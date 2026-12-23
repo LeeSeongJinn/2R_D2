@@ -1,0 +1,12 @@
+# 로봇 카메라가 시선 방향 또는 등록한 자리를 보게 한다 (manager → robot)
+uint8 GAZE=0
+uint8 PLACE=1
+string request_id
+uint8 target_type
+GazeRay ray               # target_type == GAZE
+string place              # target_type == PLACE. 좌표는 config에서 읽는다
+---
+bool success
+string reason
+---
+string phase
