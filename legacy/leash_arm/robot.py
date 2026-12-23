@@ -291,6 +291,7 @@ class OnRobotRG2(GripperIF):
             from pymodbus.client import ModbusTcpClient
         except ImportError as e:
             raise RobotError("pymodbus가 필요합니다: pip install pymodbus") from e
+        self.on_width = None                              # 녹화할 때만: 여닫는 동안 잰 폭을 넘긴다
         self.g = cfg["gripper"]
         self.unit = self.g["onrobot_unit"]
         self.cli = ModbusTcpClient(self.g["onrobot_ip"], port=self.g["onrobot_port"])
@@ -317,6 +318,8 @@ class OnRobotRG2(GripperIF):
         while self._read(self.REG_STATUS) & 0x1:
             if time.time() - t0 > self.g["cmd_timeout_s"]:
                 raise RobotError("그리퍼 동작 시간 초과")
+            if self.on_width:
+                self.on_width(self.width())
             time.sleep(self.g["poll_s"])
 
     def open(self):
@@ -372,6 +375,11 @@ class MockRobot(RobotIF):
         self.verbose = verbose
         self.world.tcp = self.xyz.copy()
 
+    def yaw(self) -> float:
+        """손목 방향. 먼 티슈를 잡을 때처럼 조금 기울어도(눕혀 잡을 때는 수평까지) 수직일 때의 방향으로 본다."""
+        a, b, c = self.abc
+        return abc_to_yaw([a, 180.0, c] if abs(b) >= 80.0 else self.abc)
+
     def move_home(self, vel=None, joints=None):
         self.movel(self.cfg["mock"]["start_xyz"], self.cfg["robot"]["tool_down_abc"],
                    self.cfg["robot"]["vel_default"], self.cfg["robot"]["acc_default"])
@@ -400,7 +408,7 @@ class MockRobot(RobotIF):
             else:
                 self.xyz = self.xyz + d / n * step
             self.trace.append((self.xyz.copy(), self.vel, list(self.abc)))
-            self.world.on_tick(self.xyz, abc_to_yaw(self.abc))
+            self.world.on_tick(self.xyz, self.yaw())
         if dt > 0:
             self.world.advance(dt)
 
@@ -447,7 +455,7 @@ class MockGripper(GripperIF):
         self.last_release = self.world.release()
 
     def close(self):
-        held = self.world.try_grasp(self.robot.xyz, abc_to_yaw(self.robot.abc))
+        held = self.world.try_grasp(self.robot.xyz, self.robot.yaw())
         self._w = float(self.m["held_width_mm"]) if held else float(self.g["width_close_mm"])
         if self.m["gripper_blind"]:
             return True                              # 폭을 못 재는 그리퍼는 항상 '잡았다'고 한다

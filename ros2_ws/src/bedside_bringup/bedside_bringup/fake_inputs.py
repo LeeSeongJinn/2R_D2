@@ -10,7 +10,7 @@ from pathlib import Path
 import rclpy
 from rclpy.node import Node
 
-from bedside_core.config import load_config
+from bedside_core.config import config_path, load_config
 from bedside_core.dialog.emergency_words import EMERGENCY, classify
 from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat, HumanState,
                                     NurseCall, PatientPrompt, RobotStatus, Utterance)
@@ -68,13 +68,13 @@ class FakeInputs(Node):
 
 
 def main() -> None:
-    os.environ["ROS_DOMAIN_ID"] = "77"
+    os.environ["ROS_DOMAIN_ID"] = os.environ.get("BEDSIDE_MOCK_DOMAIN", "77")   # 시험만 다른 값을 준다
     os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "LOCALHOST"
     rclpy.init()
     boot = rclpy.create_node("fake_inputs_params")
     root = Path(boot.declare_parameter("root", ".").value)
     boot.destroy_node()
-    node = FakeInputs(load_config(root / "config" / "common.yaml", root / "config" / "mock.yaml"))
+    node = FakeInputs(load_config(config_path(root, "common.yaml"), config_path(root, "mock.yaml")))
 
     def read() -> None:
         for line in sys.stdin:

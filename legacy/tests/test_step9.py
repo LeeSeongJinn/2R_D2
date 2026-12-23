@@ -1,4 +1,4 @@
-"""S9 시험: 자가 점검, 대체 모드 설정, 로그 재생, 리허설 기록."""
+"""S9 시험: 자가 점검, 대체 모드 설정."""
 from __future__ import annotations
 
 import copy
@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 import yaml
 
-from leash_arm import replay as rp
 from leash_arm import selftest as stt
 from leash_arm.config import ROOT, load_config, validate_config
 from leash_arm.hw.io import ScriptIO
@@ -178,7 +177,7 @@ def test_real_robot_factory_skips_software_limits(monkeypatch):
 @pytest.mark.parametrize("kw,status,word", [
     ({"moving": True}, stt.FAIL, "움직이는 중"),
     ({"force": (0, 0, 40, 0, 0, 0)}, stt.WARN, "힘"),
-    ({"xyz": (900, 0, 300)}, stt.WARN, "작업 공간 밖"),
+    ({"xyz": (1000, 0, 300)}, stt.WARN, "작업 공간 밖"),
 ])
 def test_robot_states(all_ok, kw, status, word):
     c = by(stt.run_selftest(all_ok, ctx(make_robot=lambda cfg: (fake_robot(**kw), None))), "robot")
@@ -370,7 +369,7 @@ def test_soft_failures_are_fallback(all_ok):
     def noconn(a):
         raise OSError("down")
     cs = stt.run_selftest(all_ok, ctx(import_version=no, connect=noconn, input_devices=lambda: 0))
-    for k in ("hands", "stt", "internet", "dashboard"):
+    for k in ("hands", "stt", "internet"):
         assert by(cs, k).status == stt.WARN, k
     assert stt.verdict(cs)[0] == "GO"          # WARN만 있으면 GO (할 일로 안내)
     assert stt.verdict(cs)[1]
@@ -478,154 +477,6 @@ def test_with_timeout_passes_errors_and_values():
 
 
 # ═════════════ 대체 모드 설정 ═════════════
-def _base(root):
-    c = load_config()
-    c["_root"] = str(root)
-    return c
-
-
-# ═════════════ 로그 재생 ═════════════
-@pytest.fixture(scope="module")
-def src_log(tmp_path_factory):
-    d = tmp_path_factory.mktemp("src")
-    cfg = load_config()
-    cfg["llm"]["provider"] = "mock"
-    lg = EpisodeLogger(cfg, str(d))
-    from leash_arm.scenarios import SCENARIOS
-    for s in SCENARIOS:
-        run_scenario(s, cfg, logger=lg)
-    return d / "episodes.jsonl"
-
-
-def _sha(p):
-    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
-
-
-def test_frames_order_and_timing(src_log):
-    eps, bad = rp.load_episodes(src_log)
-    assert bad == 0 and len(eps) == 8
-    ep = next(e for e in eps if e["decision"] == "바꿔 실행")
-    fr = rp.frames(ep, speed=2.0, gap_s=1.0)
-    stages = [f[1].get("stage") for f in fr]
-    assert all(s.startswith(rp.BANNER) for s in stages if s)
-    assert stages[0].endswith("명령") and stages[-1].endswith("대기")
-    n_g = len(ep["gates"])
-    assert [len(f[1]["gates"]) for f in fr[1:1 + n_g]] == list(range(1, n_g + 1))
-    assert fr[1 + n_g][1]["decision"] == "바꿔 실행"
-    ev_frames = fr[2 + n_g:-1]
-    assert len(ev_frames) == len(ep["events"])
-    assert sum(f[0] for f in ev_frames) == pytest.approx(max(e["t"] for e in ep["events"]) / 2.0, abs=1e-6)
-    assert all(f[0] >= 0 for f in fr)
-    assert all(e["t"] == round(e["t"], 2) for e in ev_frames[-1][1]["events"])
-
-
-def test_frames_bad_speed():
-    with pytest.raises(ValueError):
-        rp.frames({"command": "x", "decision": "실행"}, speed=0)
-
-
-def test_frames_minimal_episode():
-    fr = rp.frames({"command": "x", "decision": "거부"})
-    assert len(fr) == 3 and fr[1][1]["decision"] == "거부"
-
-
-def test_play_writes_replay_only(src_log, tmp_path):
-    cfg = load_config()
-    before = _sha(src_log)
-    waits = []
-    out = tmp_path / "rp"
-    w = rp.play(cfg, rp.load_episodes(src_log)[0], out, speed=1.0, sleep=waits.append, max_event_wait_s=0.5)
-    assert _sha(src_log) == before
-    lines = (out / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 8
-    st = json.loads((out / "state.json").read_text(encoding="utf-8"))
-    assert st["replay"] is True and st["stage"].startswith(rp.BANNER) and st["counts"]["시도"] == 8
-    assert (out / "topdown.png").read_bytes()[:4] == b"\x89PNG" and w.map_errors == 0
-    assert max(waits) <= 0.5 and sum(waits) > 0
-
-
-def test_play_states_always_marked(src_log, tmp_path):
-    cfg = load_config()
-    seen = []
-    orig = rp.ReplayWriter.update
-
-    def spy(self, **kw):
-        orig(self, **kw)
-        seen.append(self.state["stage"])
-    rp.ReplayWriter.update = spy
-    try:
-        rp.play(cfg, rp.load_episodes(src_log)[0][:2], tmp_path / "o", sleep=lambda s: None, draw_map=False)
-    finally:
-        rp.ReplayWriter.update = orig
-    assert seen and all(s.startswith(rp.BANNER) for s in seen)
-
-
-def test_play_loops_and_clears_out(src_log, tmp_path):
-    cfg = load_config()
-    out = tmp_path / "o"
-    out.mkdir()
-    (out / "episodes.jsonl").write_text('{"old": 1}\n', encoding="utf-8")
-    keep = out / "other.txt"
-    keep.write_text("x")
-    rp.play(cfg, rp.load_episodes(src_log)[0], out, loops=2, sleep=lambda s: None, draw_map=False)
-    lines = (out / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 16 and all("old" not in json.loads(x) for x in lines) and keep.exists()
-
-
-def test_load_episodes_skips_bad(tmp_path, src_log):
-    p = tmp_path / "e.jsonl"
-    good = src_log.read_text(encoding="utf-8").splitlines()[:2]
-    p.write_text("\n".join([good[0], "{깨짐", "[1,2]", '{"command": "x"}', "", good[1]]) + "\n", encoding="utf-8")
-    eps, bad = rp.load_episodes(p)
-    assert len(eps) == 2 and bad == 3
-
-
-def test_scene_from_graph(src_log):
-    cfg = load_config()
-    ep = rp.load_episodes(src_log)[0][0]
-    s = rp.scene_from_graph(cfg, ep["scene"])
-    assert len(s.objects) == len(ep["scene"]["objects"])
-    lap = next(o for o in s.objects if o.label == "laptop")
-    assert lap.footprint_r == cfg["objects"]["laptop"]["footprint_r"]
-    assert rp.scene_from_graph(cfg, None).objects == []
-
-
-def test_out_dir_protection(tmp_path, src_log):
-    cfg = load_config()
-    assert rp.check_out_dir(cfg, src_log, src_log.parent) is not None
-    live = Path(cfg["_root"]) / cfg["logging"]["dir"]
-    assert rp.check_out_dir(cfg, src_log, live) is not None
-    assert rp.check_out_dir(cfg, src_log, tmp_path / "ok") is None
-
-
-def test_replay_main(src_log, tmp_path, capsys):
-    before = _sha(src_log)
-    out = tmp_path / "o"
-    assert rp.main([str(src_log), "--out", str(out), "--last", "3", "--no-map"], sleep=lambda s: None) == 0
-    assert len((out / "episodes.jsonl").read_text(encoding="utf-8").splitlines()) == 3
-    assert rp.main([str(tmp_path / "none.jsonl")]) == 2
-    assert rp.main([str(src_log), "--out", str(src_log.parent)], sleep=lambda s: None) == 2
-    assert rp.main([str(src_log), "--out", str(out), "--speed", "0"]) == 2
-    empty = tmp_path / "empty.jsonl"
-    empty.write_text("", encoding="utf-8")
-    assert rp.main([str(empty), "--out", str(out)]) == 2
-    assert _sha(src_log) == before
-
-
-def test_replay_dashboard_reads_it(src_log, tmp_path):
-    """대시보드 화면 구성 함수가 재생 폴더를 그대로 읽는다."""
-    from leash_arm.dash import (
-        build_view,
-        count_all,
-        load_dash_config,
-        read_episodes,
-        read_json,
-    )
-    out = tmp_path / "o"
-    rp.play(load_config(), rp.load_episodes(src_log)[0], out, sleep=lambda s: None, draw_map=False)
-    v = build_view(read_json(out / "state.json"), read_episodes(out / "episodes.jsonl"), load_dash_config(),
-                   count_all(out / "episodes.jsonl"))
-    assert v["ok"] and v["stage"].startswith(rp.BANNER) and v["metrics"]["시도"] == 8
 
 
 # ═════════════ 리허설 기록 ═════════════

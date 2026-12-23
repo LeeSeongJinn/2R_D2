@@ -33,6 +33,7 @@ class SharedCamera:
 
     def __init__(self, cam, view_hz: float = 10.0, timeout_s: float = 3.0):
         self.cam, self.K, self.dt, self.timeout = cam, cam.K, 1.0 / view_hz, timeout_s
+        self.clock = "capture" if getattr(cam, "stamp", None) else "arrival"   # 그림 시각이 찍힌 순간인지, 받은 순간인지
         self._cv, self._new, self._n, self._err, self._stop = threading.Condition(), None, 0, None, False
         self._th = threading.Thread(target=self._run, daemon=True)
         self._th.start()
@@ -43,6 +44,7 @@ class SharedCamera:
         while not self._stop:
             try:
                 f = self.cam.read()
+                f = (f[0], f[1], getattr(self.cam, "stamp", None) or time.monotonic())
             except Exception as e:
                 with self._cv:
                     self._err = e
@@ -62,12 +64,16 @@ class SharedCamera:
                     pass                                   # 창에 못 보내도 잡기는 계속한다
 
     def read(self) -> tuple:
+        return self.read_t()[:2]
+
+    def read_t(self) -> tuple:
+        """(컬러, 깊이, 찍힌 시각). 시각은 time.monotonic() 기준 초."""
         with self._cv:
             n = self._n
             if not self._cv.wait_for(lambda: self._n > n or self._err, self.timeout) or self._err:
                 raise RuntimeError(f"카메라 영상이 오지 않습니다 ({self._err or '시간 초과'})")
-            c, d = self._new
-            return c.copy(), d.copy()
+            c, d, t = self._new
+            return c.copy(), d.copy(), t
 
     def close(self) -> None:
         self._stop = True

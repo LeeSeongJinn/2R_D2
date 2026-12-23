@@ -53,3 +53,9 @@ ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
 
 ## 로봇
 장비 연결과 안전 설정은 `docs/HW_SETUP.md`, 로봇 터미널 설정은 `legacy/tools/robot_env.sh`. 움직이는 명령은 사람이 실행한다.
+
+## 실물 평가
+로봇은 사람이 따로 실행하고, 이 도구는 자리 안내·시간·결과 기록만 한다. 조건은 `tools/config/eval.yaml`, 결과는 `data/eval/`(git 제외).
+
+    python3 tools/eval_run.py --method rule      # q로 끝내고 다시 켜면 이어서
+    python3 tools/eval_run.py --report

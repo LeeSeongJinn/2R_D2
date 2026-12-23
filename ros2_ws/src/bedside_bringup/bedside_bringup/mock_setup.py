@@ -4,12 +4,12 @@ from pathlib import Path
 
 import yaml
 
-from bedside_core.config import load_config
+from bedside_core.config import config_path, load_config
 
 
 def prepare_mock(root) -> Path:
     root = Path(root)
-    m = load_config(root / "config" / "common.yaml", root / "config" / "mock.yaml")["mock"]
+    m = load_config(config_path(root, "common.yaml"), config_path(root, "mock.yaml"))["mock"]
     card = yaml.safe_load((root / m["card_template"]).read_text(encoding="utf-8"))
     card["updated_at"] = datetime.now().replace(microsecond=0)
     out = root / m["card"]

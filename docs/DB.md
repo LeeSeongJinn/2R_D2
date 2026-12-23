@@ -8,7 +8,7 @@
 | `patient_cards` | patient_id, 금식, 수분 한도(ml), 삼킴, 상체 세움, 쓸 수 있는 손, 수정 시각, 수정한 사람 (변경마다 새 행) | backend |
 | `ingredients`, `patient_allergies`, `item_ingredients` | 성분과 연결 | backend, 초기 등록 |
 | `items` | 이름, 별칭, 섭취 여부, 1회 양, 잡는 폭, executor(rule/vla), 마지막 위치(place_id, 본 시각) | 초기 등록, manager |
-| `places` | 이름, 별칭 (로봇 좌표는 `config/`) | 초기 등록 |
+| `places` | 이름, 별칭 (로봇 좌표는 각 패키지의 `config/`) | 초기 등록 |
 | `requests` | id, patient_id, 시각, 들은 문장, 의도, item_id, 판정, 이유, 결과 | manager |
 | `intakes` | patient_id, item_id, request_id, 전달한 양, 시각 | manager |
 | `nurse_calls` | call_id, request_id(없을 수 있음), 이유, 긴급, 시각, 확인 시각 | manager, backend(확인) |

@@ -189,8 +189,9 @@ def validate_config(cfg: dict) -> None:
             e.append("wrist.vel_handover는 0보다 크고 robot.vel_handover 이하여야 합니다")
         if w.get("handover_lift_n", 0) <= 0 or w.get("handover_up_sign") not in (1, -1):
             e.append("wrist.handover_lift_n은 0보다 크고, handover_up_sign은 1 또는 -1이어야 합니다")
-        if w.get("handover_hold_s", -1) < 0 or w.get("handover_timeout_s", 0) <= 0 or w.get("handover_retreat_mm", 0) <= 0:
-            e.append("wrist.handover_hold_s는 0 이상, handover_timeout_s와 handover_retreat_mm는 0보다 커야 합니다")
+        if w.get("handover_hold_s", -1) < 0 or w.get("handover_timeout_s", 0) <= 0 or w.get("handover_retreat_mm", 0) <= 0 \
+                or w.get("nudge_wait_s", 0) <= 0:
+            e.append("wrist.handover_hold_s는 0 이상, nudge_wait_s, handover_timeout_s, handover_retreat_mm는 0보다 커야 합니다")
     hd =np.asarray(cfg["human_side_dir"], float)
     if hd.shape != (2,) or abs(np.linalg.norm(hd) - 1) > 0.01:
         e.append("human_side_dir는 길이 1인 [x, y] 벡터여야 합니다")

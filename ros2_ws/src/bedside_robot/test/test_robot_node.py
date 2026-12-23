@@ -7,10 +7,11 @@ import pytest
 
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("bedside_interfaces")
+from geometry_msgs.msg import Point                                      # noqa: E402
 from rclpy.action import ActionClient                                    # noqa: E402
 from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
 
-from bedside_core.config import load_config                              # noqa: E402
+from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
 from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat,   # noqa: E402
@@ -27,9 +28,9 @@ class Rig:
     def __init__(self, tmp_path):
         self.card_path = tmp_path / "card.yaml"
         self.write_card(npo="false")
-        cfg = load_config(ROOT / "config" / "common.yaml", ROOT / "config" / "mock.yaml")
-        store = FileStore(self.card_path, ROOT / "config" / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
-        self.node = RobotNode(cfg, store, MockArm(PHASE_S))
+        cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
+        store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        self.node = RobotNode(cfg, store, MockArm(PHASE_S, cfg["mock"]["start"]))
         self.probe = rclpy.create_node("probe")
         p = self.probe
         self.pub = {t: p.create_publisher(m, t, 10) for m, t in (
@@ -41,6 +42,7 @@ class Rig:
         self.look_client = ActionClient(p, LookAt, "look_at")
         self.release_client = p.create_client(ReleaseStop, "release_stop")
         self.sources, self.human_valid = ["voice", "gaze"], True
+        self.hands, self.object_x, self.stamped = [], 0.5, True
         p.create_timer(0.1, self.signals)
         self.exe = MultiThreadedExecutor()
         self.exe.add_node(self.node)
@@ -58,11 +60,15 @@ class Rig:
         for s in self.sources:
             self.pub["heartbeat"].publish(Heartbeat(source=s))
         if self.human_valid is not None:
-            self.pub["human_state"].publish(HumanState(valid=self.human_valid))
+            human = HumanState(valid=self.human_valid, hands=[Point(x=x, y=y, z=z) for x, y, z in self.hands])
+            human.header.frame_id = "base_link"
+            if self.stamped:
+                human.header.stamp = self.probe.get_clock().now().to_msg()
+            self.pub["human_state"].publish(human)
             m = DetectedObjects()
             m.header.frame_id = "base_link"
             o = DetectedObject(id="1", label="water", confidence=0.9)
-            o.position.x, o.position.y, o.position.z = 0.5, -0.2, 0.1
+            o.position.x, o.position.y, o.position.z = self.object_x, -0.2, 0.1
             m.objects = [o]
             self.pub["detected_objects"].publish(m)
 
@@ -191,3 +197,88 @@ def test_look_at_place_only(ok):
     assert not look(LookAt.Goal.PLACE, "nowhere").accepted
     handle = look(LookAt.Goal.PLACE, "table")
     assert handle.accepted and ok.future(handle.get_result_async()).result.success
+
+
+def _look(rig):
+    goal = LookAt.Goal(request_id="r1", target_type=LookAt.Goal.PLACE, place="table")
+    return rig.future(rig.look_client.send_goal_async(goal))
+
+
+def test_arm_without_delivery_rejects_deliver(ok):
+    ok.node.arm.can_deliver = False
+    assert not ok.deliver().accepted
+
+
+def test_arm_error_latches_and_frees_action(ok):
+    def broken(place, stop):
+        raise RuntimeError("드라이버 오류")
+    ok.node.arm.look = broken
+    handle = _look(ok)
+    assert not ok.future(handle.get_result_async()).result.success
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED and ok.state().stop_cause == RobotStatus.CAUSE_SAFETY)
+    assert not ok.node.busy
+
+
+def test_arm_fault_blocks_release(ok):
+    ok.stop()
+    assert ok.wait(lambda: ok.node.latch.stopped)
+    ok.node.arm.fault = "정지 확인 실패"
+    r = ok.release()
+    assert not r.success and "정지 확인" in r.reason
+
+
+def _stopped_by_safety(rig, result):
+    assert not rig.future(result).result.success
+    assert rig.wait(lambda: rig.state().stop_cause == RobotStatus.CAUSE_SAFETY)
+
+
+def test_forbidden_box_between_points_rejected(ok):
+    ok.node.cfg["forbidden_boxes"] = [{"min": [0.44, -0.02, 0.2], "max": [0.46, 0.02, 0.3]}]
+    assert not ok.deliver().accepted          # 물체와 놓는 자리는 상자 밖, 옮기는 길만 지난다
+
+
+def test_hand_on_route_rejects_goal(ok):
+    ok.hands = [(0.4, 0.3, 0.25)]
+    assert ok.wait(lambda: ok.node.people)
+    assert not ok.deliver().accepted
+
+
+def test_hand_appears_while_moving(ok):
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "이동" in ok.phases)
+    ok.hands = [(0.4, 0.3, 0.25)]
+    _stopped_by_safety(ok, result)
+    time.sleep(0.3)
+    ok.hands = []                               # 손이 빠져도 스스로 다시 움직이지 않는다
+    time.sleep(2 * PHASE_S)
+    assert ok.state().state == RobotStatus.STOPPED and "놓기" not in ok.phases
+
+
+def test_object_moves_before_grasp(ok):
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.object_x = 0.6
+    _stopped_by_safety(ok, result)
+    assert not ok.state().holding_object_id
+
+
+def test_arm_position_lost_stops(ok):
+    real_position = ok.node.arm.position
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.node.arm.position = lambda: (real_position()[0], time.monotonic() - 5)
+    _stopped_by_safety(ok, result)
+
+
+def test_stop_while_gripping_keeps_holding(ok):
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "잡기" in ok.phases)
+    ok.stop()
+    ok.future(result)
+    assert ok.wait(lambda: ok.state().holding_object_id == "1")
+
+
+def test_hand_without_stamp_is_refused(ok):
+    ok.stamped, ok.hands = False, [(5.0, 5.0, 5.0)]
+    assert ok.wait(lambda: ok.node.people_lag is None and ok.node.people)
+    assert not ok.deliver().accepted
