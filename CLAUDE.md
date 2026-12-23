@@ -34,6 +34,13 @@ backend/  frontend/  tools/  docs/  venvs/  work_logs/
 legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 ```
 
+## legacy 규칙 (2026-12-23 결정)
+`legacy/`는 없앨 코드다. **`legacy/`에서 작업하지 않는다.**
+- 새 기능, 개선, 리팩터링, 새 파일은 모두 새 구조(`ros2_ws/src/`, `backend/`, `frontend/`, `tools/`, `vision/`)에 만든다. 옮길 위치는 docs/INTEGRATION.md.
+- `legacy/`의 코드를 새 코드에서 import하거나 새로 참조하지 않는다. 필요하면 새 구조로 옮겨 온다.
+- `legacy/`를 고칠 수 있는 경우는 둘뿐이다: 안전 문제 수정, 새 구조로 옮긴 뒤의 삭제. 안전 문제를 고치면 회귀 테스트를 남긴다.
+- 사용자가 `legacy/` 작업을 요청하면 이 규칙을 알리고 새 구조에서 할 방법을 먼저 제안한다.
+
 ## 설계 원칙
 - 로봇·그리퍼 명령은 `bedside_robot`만 낸다. 이동 중에도 정지를 받아야 한다.
 - "멈춰"·"아파"는 LLM, FSM, DB, 백엔드를 거치지 않는다.
