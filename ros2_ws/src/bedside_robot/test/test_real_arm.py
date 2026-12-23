@@ -10,7 +10,7 @@ from bedside_robot.real_arm import RealArm, RobotError, check_startup, tool_prob
 from bedside_robot.rg2 import Rg2
 
 ROOT = Path(__file__).resolve().parents[4]
-CFG = yaml.safe_load((ROOT / "config" / "real.yaml").read_text(encoding="utf-8"))
+CFG = yaml.safe_load((ROOT / "ros2_ws" / "src" / "bedside_robot" / "config" / "real.yaml").read_text(encoding="utf-8"))
 
 
 class Done:

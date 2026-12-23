@@ -20,7 +20,6 @@
 ros2_ws/src/   ROS 2 패키지
 backend/       FastAPI
 frontend/      화면 (기술 미정)
-config/        설정값
 docs/          설계와 문서
 venvs/         가상환경별 requirements (환경 폴더는 git 제외)
 legacy/        이전 구조의 코드, 도구, 테스트

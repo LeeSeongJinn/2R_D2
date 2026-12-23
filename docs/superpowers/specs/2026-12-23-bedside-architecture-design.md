@@ -48,7 +48,7 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부
   bedside_bringup/      mock / real launch
-backend/app/  frontend/  config/  docs/  venvs/
+backend/app/  frontend/  docs/  venvs/
 legacy/   이전 코드
 ```
 
@@ -76,7 +76,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 - `GazeRay`, `HumanState`, `DetectedObjects`의 좌표는 모두 **로봇 베이스(`base_link`)** 기준이다. 보내는 쪽이 변환해서 보낸다. robot 노드는 다른 `frame_id`를 거부한다.
 - 고정 카메라 → 베이스: 고정값 TF. 보정과 발행은 gaze 담당. 카메라를 옮기면 다시 보정한다.
 - 손목 카메라 → 플랜지: 고정값 TF(손-눈 보정). 플랜지 자세는 촬영 시각의 로봇 자세를 쓴다. 변환은 perception 담당, 로봇 자세 발행은 robot 담당.
-- 프레임 이름은 `config/common.yaml`에만 적는다. 두산 드라이버의 실제 베이스 프레임 이름은 확인해야 한다.
+- 프레임 이름은 `bedside_bringup/config/common.yaml`에만 적는다. 두산 드라이버의 실제 베이스 프레임 이름은 확인해야 한다.
 - 변환을 못 하면 좌표를 보내지 않는다(`HumanState`는 `valid=false`).
 
 ## 4. 플로우차트
@@ -176,6 +176,40 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 - 카메라를 다시 달면 좌표 보정과 VLA 성능을 다시 확인한다. 장착 상태를 사진으로 남긴다.
 - 미정: 모델을 돌릴 컴퓨터, 고정 카메라를 VLA 입력에 쓸지.
 
+### VLA 흐름 (설계안, 아직 만들지 않음)
+
+```
+수집(로봇 PC) → LeRobot 형식 변환 → 학습 → 모델 저장(버전) → 실행(VLA PC) → 평가 → 실패 조건을 더 수집
+실행: 카메라 영상·로봇 상태·지시 → VLA → 동작 묶음 → bedside_vla → robot(매 스텝 검사) → M0609
+```
+
+### 카메라와 녹화 값 (설정 파일 기준, 실제 녹화로 확인 전)
+
+| 항목 | 값 | 출처 |
+|---|---|---|
+| 손목 카메라 해상도 | 848×480 | `legacy/config/config.yaml` `wrist` |
+| 카메라 프레임 | 30 fps | `vision/config/config.yaml`, legacy `camera` |
+| 녹화 영상 | 15 fps, 컬러만 | `wrist.record.fps`, `hw/record.py` |
+| 녹화 로봇값 | 20 Hz 목표 (tcp, 관절, 힘, 토크, 그리퍼 명령) | `wrist.record.state_hz` |
+
+- `realsense2_camera` 노드가 켜져 있으면 해상도는 그 노드의 실행 설정을 따른다. 녹화한 그림의 크기를 확인한다.
+- 녹화에 더할 것: 컬러에 정렬한 16비트 깊이, 카메라 내부 파라미터, 촬영 시각(지금은 받은 시각만 적음).
+
+### 담당자와 정할 것
+
+LeRobot 버전(저장소에 적혀 있지 않음), 깊이 사용 여부, 동작 값의 의미와 단위(손끝 변화량 또는 관절각)와 주기, 작업이 끝났음을 아는 방법, 모델 전달 방법(MLflow 또는 저장소, 버전 지정).
+
+### 모델 (팀 결정, work_logs/2026-12-23_1120_KimSeonWoo_컵집기.md)
+
+- ACT를 먼저(이 노트북 8GB), SmolVLA는 더 큰 GPU(로그에는 10~16GB). lerobot은 numpy 2가 필요해 가상환경을 따로 둔다.
+- ACT는 보통 지시 문장을 입력으로 받지 않는다. 작업마다 모델을 따로 두고 어느 모델을 쓸지는 우리 쪽이 고른다.
+
+### 평가
+
+- VLA는 성공 여부를 알려 주지 않는다. 사람 입력(성공/실패와 종류)을 기준으로 하고, 그리퍼 폭·힘·카메라 자동 판정은 사람 판정과 맞춰 본 뒤에 쓴다.
+- 기록: 시각, 모델 버전, 지시 문장, 물건과 위치, 성공, 실패 종류, 위험 동작(범위·속도 거부 횟수), 걸린 시간. 처음에는 CSV, 이후 DB.
+- 모델 버전끼리는 같은 위치·조건으로 비교한다. 성공률과 위험 동작 횟수를 따로 본다.
+
 ## 9. 백엔드, 프론트엔드, 저장
 
 - FastAPI. ROS와 닿는 코드는 `ros_bridge.py` 하나. 로봇 이동 명령은 보내지 않는다. 예외는 정지 해제 요청뿐이며 해제해도 로봇은 움직이지 않는다.
@@ -206,7 +240,7 @@ items    N─1 places                   (마지막 위치)
 
 - DB가 끊기거나 카드가 없거나 오래되면 전달을 거부한다. **정지와 호출 알림은 DB 없이도 동작한다.**
 - 섭취량은 전달한 양 기준. 기록에 실패하면 이후 마실 것을 거부한다.
-- 저장하지 않는 것: 음성, 얼굴·시선 영상, 실제 환자 개인정보. 설정값은 `config/`, 키와 비밀번호는 `.env`.
+- 저장하지 않는 것: 음성, 얼굴·시선 영상, 실제 환자 개인정보. 설정값은 각 패키지의 `config/`, 키와 비밀번호는 `.env`.
 
 ## 10. 기존 코드 이전
 
@@ -215,10 +249,10 @@ items    N─1 places                   (마지막 위치)
 | 기존 | 새 위치 / 처리 | 상태, 삭제를 막는 것 |
 |---|---|---|
 | `replay.py`, `dash.py`, `topdown.py`, `dashboard.yaml`, `demo_script.yaml` | 버림 | 삭제함 |
-| `robot.py` (두산·RG2) | `bedside_robot/real_arm.py`, `rg2.py`, `config/real.yaml` | 이동은 바라보기만, 실물 미검증. 원본은 `serve_robot.py`, `wrist.py`, `vision/`이 씀 |
-| `executor.py`, `planner.py`, `world.py` | `bedside_robot` | 안 옮김 (전달·실행 감시) |
+| `robot.py` (두산·RG2) | `bedside_robot/real_arm.py`, `rg2.py`, `bedside_robot/config/real.yaml` | 이동은 바라보기만, 실물 미검증. 원본은 `serve_robot.py`, `wrist.py`, `vision/`이 씀 |
+| `executor.py`, `planner.py`, `world.py` | `bedside_robot` | 이동 중 감시만 옮김(가짜 팔). 자동 재개·재계획은 옮기지 않음. 잡기 확인·건네주기는 안 옮김 |
 | `perception.py`, `hw/wrist.py` | `bedside_perception`, `bedside_robot` | 안 옮김. `gaze_ui`가 `tools/serve_robot.py`를 씀 |
-| `patient.py`, `gates.py` | `bedside_core/safety` | `patient.py`는 일부만, `gates.py`는 안 옮김 |
+| `patient.py`, `gates.py` | `bedside_core/safety` | `patient.py`는 일부만. `gates.py`는 작업 영역·금지 구역·사람 거리·물체 이동만 `safety/path.py`로 옮김. 명령 검문(TaskGate), 날·액체 규칙, 우회는 안 옮김 |
 | `pipeline.py` | `bedside_core/dialog`, `bedside_manager` | 일부만 |
 | `voice.py`, `hw/listen.py` | `bedside_voice` | 옮김. 원본은 `tools/pick_by_voice.py`가 씀 |
 | `config/flange_to_cam.npy`, `geom.py` | `config/`, `bedside_perception` | 안 옮김. `vision/`이 읽음 |

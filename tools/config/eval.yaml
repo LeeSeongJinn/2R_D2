@@ -1,0 +1,7 @@
+# tools/eval_run.py
+eval:
+  positions: [A, B, C, D, E]     # 바닥에 테이프로 표시한 자리
+  new_positions: [E]             # 녹화(학습)에 쓰지 않은 자리
+  repeat: 4                      # 자리마다 횟수 (5곳 x 4 = 20번)
+  limit_s: 30                    # 넘으면 성공이어도 시간초과
+  out: data/eval/tissue.csv      # git 제외

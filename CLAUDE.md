@@ -29,7 +29,7 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부 (모델은 담당자 범위)
   bedside_bringup/      mock / real launch
-backend/  frontend/  config/  docs/  venvs/  work_logs/
+backend/  frontend/  tools/  docs/  venvs/  work_logs/
 legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 ```
 
@@ -63,7 +63,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 6. 장비가 예상과 다르게 움직이면(방향 반대, 너무 빠름, 엉뚱한 위치) 즉시 멈추라고 말하고, 그 원인이 풀릴 때까지 다음 움직임을 제안하지 않는다.
 
 ## 코드 규칙
-- 숫자는 config/에만 (새 구조는 `config/common.yaml`, `voice.yaml`, `mock.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
+- 숫자는 각 기능 폴더의 config/에만 (새 구조는 `ros2_ws/src/bedside_bringup/config/common.yaml`·`mock.yaml`, `bedside_robot/config/real.yaml`, `bedside_voice/config/voice.yaml`, `tools/config/eval.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
 - 코드에서 `★확인` 표시를 해결하면 표시를 지우고 "확인함: 날짜, 측정값"으로 바꾼다.
 - 무엇을 고치든 끝나면 `legacy/`에서 테스트(약 2분)와 모의 데모가 그대로 통과해야 한다.
   ```

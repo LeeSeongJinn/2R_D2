@@ -1,4 +1,4 @@
-# 실제 M0609·RG2 전용 값. config/common.yaml을 덮어쓴다. 길이 m, 각도 rad.
+# 실제 M0609·RG2 전용 값. bedside_bringup/config/common.yaml을 덮어쓴다. 길이 m, 각도 rad.
 # 값은 legacy/config/config.yaml에서 옮김 (mm·도 → m·rad). 코드는 있으나 새 패키지로는 실물 미검증.
 arm:
   id: dsr01

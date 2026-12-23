@@ -12,7 +12,7 @@ from bedside_interfaces.msg import Emergency, Heartbeat, Utterance   # noqa: E40
 from bedside_voice.vad import CHUNK                             # noqa: E402
 from bedside_voice.voice_node import VoiceNode                  # noqa: E402
 
-CFG = yaml.safe_load((Path(__file__).resolve().parents[4] / "config" / "voice.yaml").read_text(encoding="utf-8"))
+CFG = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "voice.yaml").read_text(encoding="utf-8"))
 AUDIO = np.full(16000, 0.1, np.float32)
 
 

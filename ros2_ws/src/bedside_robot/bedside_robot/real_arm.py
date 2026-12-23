@@ -69,6 +69,12 @@ class RealArm:
         self._stop_reply = None
         self.fault = ""          # 비어 있지 않으면 멈춤을 믿을 수 없다. 노드를 다시 켤 때까지 남는다
 
+    def position(self):
+        return None             # 관절 이동 중 손끝 위치를 따라 읽지 않는다 → 사람이 보이면 robot이 움직이지 않는다
+
+    def remaining(self) -> list:
+        return []
+
     def can_look(self, place: str) -> bool:
         j = (self.a.get("look_joints") or {}).get(place)
         return j is not None and len(j) == 6

@@ -111,7 +111,7 @@ def main() -> None:
     from .vad import SileroVAD
 
     rclpy.init()
-    path = rclpy.create_node("voice_config").declare_parameter("config", "config/voice.yaml").value
+    path = rclpy.create_node("voice_config").declare_parameter("config", "ros2_ws/src/bedside_voice/config/voice.yaml").value
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     node = VoiceNode(cfg, SileroVAD(), WhisperSTT(cfg["stt"]), lambda t: tts.speak(t, cfg["tts"]))
