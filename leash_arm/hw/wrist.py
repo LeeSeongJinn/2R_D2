@@ -1,4 +1,5 @@
-"""손목(플랜지)에 달린 카메라로 컵 하나를 찾아 잡는다. 건네주기·옮기기는 없다: 잡기 → 들기 → (놔) 제자리에 내려놓기.
+"""손목(플랜지)에 달린 카메라로 컵 하나를 찾아 잡는다: 잡기 → 들기 → (놔) 제자리에 내려놓기.
+손에 건네주기(hand_over)는 tools/serve_robot.py(시선 웹)만 쓴다: 건네줄 곳으로 천천히 가서, 사람이 위로 들어 올리면 연다.
 
 카메라가 로봇과 함께 움직이므로 '카메라 → 로봇' 변환은 볼 때마다 바뀐다: base_T_cam = base_T_flange · flange_T_cam.
 그래서 멈춘 자세에서만 보고, 움직이는 동안은 힘만 감시한다. 이동 중 손은 보지 못한다 → 작업 공간에 사람이 없어야 한다.
@@ -456,6 +457,67 @@ class WristPicker:
             return True
         self._grip("open")
         self.held = self.grasp = None
+        return False
+
+    # ───────── 손에 건네주기 ─────────
+    def handover_plan(self) -> Plan:
+        """들고 있는 물체를 wrist.handover_xyz로 가져가는 계획. 출발 전에 게이트 2(작업 공간·금지 구역·속도)로 검사한다.
+        손목 방향은 잡은 그대로 둔다 (가는 동안 돌지 않게)."""
+        if self.held is None:
+            raise PickError("들고 있는 물체가 없어요")
+        w, c = self.cfg["wrist"], self.held
+        hx = [float(v) for v in w["handover_xyz"]]
+        abc = list(self.robot.current_abc())
+        o = SceneObject("cup_0", "red_cup", [c.x, c.y, c.table_z], [], c.height, c.diameter / 2)
+        meta = {"skill": "handover", "object": o.id}
+        kp = [Keypose(hx, abc, vel=w["vel_handover"], tag="handover:offer", holding=o.id, meta=dict(meta)),
+              Keypose([hx[0], hx[1], hx[2] + w["handover_retreat_mm"]], abc, vel=w["vel_handover"],
+                      tag="handover:retreat", meta=dict(meta))]
+        res = self.gate.check(Plan(steps=[Step("handover", {"object": o.id})], keyposes=kp), Scene(objects=[o]),
+                              start_xyz=self.robot.current_xyz())
+        if res.decision != Decision.EXECUTE:
+            raise PickError("건네주러 가지 않아요: " + "; ".join(res.reasons))
+        return res.plan
+
+    def _fz(self, n: int = 5) -> float:
+        rb, out = self.robot, []
+        for _ in range(n):
+            out.append(rb.tool_force_z())
+            rb.spin_once(self.cfg["robot"]["poll_s"])
+        return float(np.median(out))
+
+    def hand_over(self, plan: Plan) -> bool:
+        """건네줄 곳으로 천천히 가서 기다린다. 사람이 위로 handover_lift_n 이상을 handover_hold_s 동안 주면 연다.
+        받으면 True. handover_timeout_s 안에 안 받으면 집었던 자리에 돌려놓고 False.
+        기준 힘은 도착해서 멈춘 뒤에 잰다 (출발 가속 때의 힘 변화를 받는 힘으로 착각하지 않게)."""
+        w, rb = self.cfg["wrist"], self.robot
+        offer, retreat = plan.keyposes
+        if self._go(offer.xyz, offer.abc, offer.vel):
+            raise PickError("건네주러 가다가 무언가에 닿아 멈췄어요. 물체는 잡은 채로 있어요")
+        rb.spin_once(w["settle_s"])
+        base = self._fz()
+        self.say("받아 주세요. 물체를 잡고 살짝 위로 들어 올리면 놓을게요")
+        dt = 1.0 / self.cfg["checks"]["force_hz"]
+        t0, since = rb.now(), None
+        while rb.now() - t0 < w["handover_timeout_s"]:
+            rb.spin_once(dt)
+            up = w["handover_up_sign"] * (rb.tool_force_z() - base)
+            if up < w["handover_lift_n"]:
+                since = None
+                continue
+            since = rb.now() if since is None else since
+            if rb.now() - since >= w["handover_hold_s"]:
+                self.g.open()
+                self.held = self.grasp = None
+                self.say(f"건네드렸어요 (위로 {up:.1f}N)")
+                if self._go(retreat.xyz, retreat.abc, retreat.vel):
+                    raise PickError("물러나다가 무언가에 닿아 멈췄어요")
+                return True
+        self.say("받지 않으셔서 집었던 자리에 돌려놓을게요")
+        g = self.grasp                                    # 왔던 길(잡은 곳 위, 이동 높이)로 돌아간 뒤 똑바로 내려간다
+        if self._go([g.xyz[0], g.xyz[1], self.cfg["robot"]["travel_z"]], g.abc, offer.vel):
+            raise PickError("돌아가다가 무언가에 닿아 멈췄어요. 물체는 잡은 채로 있어요")
+        self.put_back()
         return False
 
     def put_back(self) -> None:

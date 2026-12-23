@@ -675,10 +675,10 @@ def test_tilted_home_goes_upright_before_descending(rig, monkeypatch):
     monkeypatch.setattr(robot, "movel_async", lambda xyz, abc, *a: (log.append(round(xyz[2])), go(xyz, abc, *a)))
     robot.abc = [170, -141, -100]
     assert say("컵 잡아", auto=True) == "picked"
-    assert log.index("upright") < next(i for i, v in enumerate(log) if isinstance(v, int))
+    assert log[0] == "upright" and "home" not in log                    # 첫 움직임이 세우기
     home[0] = False
     assert say("내려놔", auto=True) == "released"
-    assert log[-2:] == ["upright", "home"]
+    assert [v for v in log if isinstance(v, str)][-2:] == ["upright", "home"]
     monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: None)            # 세우지 못하면 내려가지 않는다
     robot.abc, n = [170, -141, -100], len(log)
     with pytest.raises(PickError, match="똑바로"):
@@ -693,3 +693,12 @@ def test_second_look_replaces_or_refuses(rig):
     assert p.closer_look(cup, [near]) is near and p.closer_look(cup, []) is cup and p.closer_look(cup, [near, far]) is cup
     with pytest.raises(PickError, match="달라요"):
         p.closer_look(cup, [far])
+
+
+def test_tissue_answer_no_returns_false(rig):
+    """2026-12-23: 팀 작업과 합칠 때 _pull 끝의 return False가 빠졌다."""
+    import dataclasses
+    cfg, w, robot, p, cup, io, say = rig
+    p.confirm = lambda q: False
+    kp = p.plan(cup).keyposes
+    assert p._pull(dataclasses.replace(cup, name="tissue"), kp[1], kp[2], 1.0, 0.0) is False and p.held is None

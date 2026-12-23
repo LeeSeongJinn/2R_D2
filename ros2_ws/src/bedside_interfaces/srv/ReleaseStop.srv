@@ -1,0 +1,5 @@
+# 정지 해제 (backend → robot). 정지 원인이 아직 남아 있으면 거부한다. 대기로 돌아갈 뿐 이전 동작을 이어서 하지 않는다
+string released_by
+---
+bool success
+string reason
