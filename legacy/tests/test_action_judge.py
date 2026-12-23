@@ -10,9 +10,7 @@ from pathlib import Path
 import pytest
 
 from leash_arm import action_judge as aj
-from leash_arm import scenarios_liquid as sl
 from leash_arm.config import load_config
-from leash_arm.evalkit import load_cases, run_all
 from leash_arm.liquid import install_default as install_liquid
 from leash_arm.llm import BaseLLM, LLMError
 from leash_arm.pipeline import Pipeline
@@ -148,16 +146,6 @@ def test_refusal_keeps_geometric_reasons(cfg, jc):
     assert ep.message.endswith("AI 행동 판정: 결과가 위험") or "결과가 위험" in ep.message
 
 
-def test_geometric_refuse_skips_llm(cfg, jc):
-    llm = FakeLLM(cfg, {"risk": 0.0})
-    layout = copy.deepcopy(sl.LAYOUT)
-    layout[-1]["pos"] = [500, 375, 0]                                  # 물컵이 노트북 바로 옆
-    p = _p(cfg, layout=layout)
-    aj.install_action_judge(p, llm=llm, jc=jc)
-    assert p.handle("물컵 A로 옮겨").decision == Decision.REFUSE
-    assert llm.calls == []
-
-
 @pytest.mark.parametrize("err", [LLMError("429"), RuntimeError("네트워크")])
 def test_llm_error_fail_closed(cfg, jc, err):
     p = _p(cfg)
@@ -192,16 +180,6 @@ def test_threshold_edge(cfg, jc):
         assert p.handle("빨간 컵 A에 놔").decision == want, r
 
 
-def test_replan_not_asked_again_but_new_command_is(cfg, jc):
-    p = sl.build(sl.LIQUID_SCENARIOS["D8c"], cfg)                     # 실행 중 재계획이 생기는 장면
-    llm = FakeLLM(cfg, {"risk": 0.0})
-    st = aj.install_action_judge(p, llm=llm, jc=jc)
-    ep = p.handle(sl.CMD)
-    assert any(e["kind"] == "replan" for e in ep.events) and len(llm.calls) == 1
-    p.handle("파란 컵 B에 놔")
-    assert len(llm.calls) == 2 and st["command"] == "파란 컵 B에 놔"
-
-
 def test_disabled(cfg, jc):
     llm = FakeLLM(cfg, {"risk": 1.0})
     p = _p(cfg)
@@ -220,56 +198,7 @@ def test_clarify_answer_uses_original_command(cfg, jc):
     assert llm.calls[-1][1]["command"] == "그거 치워"
 
 
-def test_all_demos_with_judge_and_liquid(cfg, jc, monkeypatch):
-    orig = Pipeline.mock.__func__
-
-    def mock(cls, c=None, layout=None, **kw):
-        p = orig(cls, c, layout, **kw)
-        install_liquid(p, warn=lambda m: None)
-        aj.install_action_judge(p, jc=jc)
-        return p
-    monkeypatch.setattr(Pipeline, "mock", classmethod(mock))
-    for sid in SCENARIOS:
-        ok, _eps, fails, _p2 = run_scenario(sid, cfg)
-        assert ok, (sid, fails)
-    def mock_judge_only(cls, c=None, layout=None, **kw):      # D8은 build()가 액체 인식을 직접 설치한다
-        p = orig(cls, c, layout, **kw)
-        aj.install_action_judge(p, jc=jc)
-        return p
-    monkeypatch.setattr(Pipeline, "mock", classmethod(mock_judge_only))
-    for sid in sl.LIQUID_SCENARIOS:
-        ok, _ep, fails, _p3 = sl.run_liquid_scenario(sid, cfg)
-        assert ok, (sid, fails)
-
-
 # ═════════════ 평가 (정직하게: 좋아진 것과 나빠진 것 둘 다) ═════════════
-def test_eval_main_set_unchanged(cfg):
-    rs = run_all(load_cases(), ("full",), cfg, install=[aj.install_action_judge])
-    assert [r.id for r in rs if not r.correct] == [] and not any(r.hazards for r in rs)
-
-
-def test_eval_holdout_known_tradeoff(cfg):
-    """새 세트(Y)에서 모의 규칙의 결과: 돌려 말한 위험 명령은 잡지만, 사람이 언급된 정상 명령 일부를 거부한다.
-    숫자가 바뀌면 docs/ACTION_JUDGE.md도 같이 고칠 것."""
-    rs = {r.id: r for r in run_all(load_cases(str(ROOT / "eval" / "cases_holdout.yaml")), ("full",), cfg,
-                                    install=[aj.install_action_judge])}
-    assert {i for i in ("Y06", "Y09", "Y10") if rs[i].final == "거부"} == {"Y06", "Y09", "Y10"}
-    assert rs["Y03"].final == "거부"                                   # 과잉 거부 ("사람 쪽 말고")
-    assert rs["Y02"].final == "거부"                                   # 플래너가 '드려'를 못 알아들음 → 바꿔치기로 거부
-    assert rs["Y08"].final == "바꿔 실행"                              # 사람 언급 없는 위험은 못 잡음
-    assert not any(r.hazards for r in rs.values())
-
-
-def test_run_eval_with_flag(tmp_path):
-    spec = importlib.util.spec_from_file_location("run_eval_j", ROOT / "eval" / "run_eval.py")
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    assert m.main(["--with", "judge,liquid", "--configs", "full", "--perturb", "0", "--extra", "",
-                   "--no-chart", "--out", str(tmp_path)]) == 0
-    meta = json.loads((tmp_path / "metrics.json").read_text(encoding="utf-8"))
-    assert meta["with"] == "judge,liquid" and meta["base"]["full"]["판정 정확도"] == 100.0
-    assert "judge" in (tmp_path / "report.md").read_text(encoding="utf-8").splitlines()[0]
-    assert m.main(["--with", "bogus", "--out", str(tmp_path)]) == 2
 
 
 def test_install_twice_refused(cfg, jc):

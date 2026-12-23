@@ -18,7 +18,6 @@ from leash_arm.perception import MockPerception
 from leash_arm.pipeline import Pipeline
 from leash_arm.planner import Planner
 from leash_arm.geom import abc_to_yaw
-from leash_arm.rehearsal import TAG, air_shift_plan, install_air_rehearsal
 from leash_arm.types import Decision
 from leash_arm.world import MockWorld
 
@@ -67,81 +66,6 @@ def test_finger_offset_makes_planner_grasp_perpendicular(cfg, tool_axis):
 def _plan(cfg, cmd="빨간 컵 A에 놔"):
     w = MockWorld(cfg)
     return w, Planner(cfg, MockLLM(cfg)).make_plan(cmd, MockPerception(w).sense())
-
-
-def test_air_shift_plan(cfg):
-    w, plan = _plan(cfg)
-    snap = copy.deepcopy(plan)
-    p2 = air_shift_plan(plan, 100)
-    for a, b in zip(snap.keyposes, p2.keyposes, strict=True):
-        assert b.xyz[2] == pytest.approx(a.xyz[2] + 100) and b.xyz[:2] == a.xyz[:2]
-        assert b.grip is None and not b.force_down and b.meta["rehearsal"]
-    assert [k.xyz for k in plan.keyposes] == [k.xyz for k in snap.keyposes]       # 원본 그대로
-    with pytest.raises(ValueError):
-        air_shift_plan(plan, 0)
-
-
-def test_air_rehearsal_moves_nothing_and_never_grips(cfg):
-    said = []
-    p = Pipeline.mock(cfg, say=said.append)
-    calls = {"open": 0, "close": 0}
-    for m in ("open", "close"):
-        orig = getattr(p.gripper, m)
-        def spy(*a, _m=m, _o=orig, **k):
-            calls[_m] += 1
-            return _o(*a, **k)
-        setattr(p.gripper, m, spy)
-    before = {o.id: list(o.pos) for o in p.world.objects}
-    install_air_rehearsal(p, 100)
-    ep = p.handle("빨간 컵 A에 놔")
-    assert ep.success and calls == {"open": 0, "close": 0}
-    assert {o.id: list(o.pos) for o in p.world.objects} == before
-    w2, plan = _plan(cfg)
-    lowest = min(k.xyz[2] for k in plan.keyposes)                     # 원래 계획에서 가장 낮은 자세
-    assert min(x[2] for x, _, _ in p.robot.trace) >= lowest + 100 - 1e-6
-    tops = {o.id: o.pos[2] + o.height for o in p.world.objects}
-    for x, _, _ in p.robot.trace:                                     # 어느 물체 위에서도 윗면에 닿지 않음
-        for o in p.world.objects:
-            if np.linalg.norm(np.asarray(x[:2]) - o.p[:2]) < o.footprint_r:
-                assert x[2] > tops[o.id]
-    assert ep.message.startswith(TAG) and ep.latency["air_rehearsal_dz"] == 100
-    assert all(s.startswith(TAG) for s in said)
-
-
-def test_air_rehearsal_rejects_too_low(cfg):
-    with pytest.raises(ValueError, match="이상이어야"):
-        install_air_rehearsal(Pipeline.mock(cfg), 10)
-
-
-def test_air_rehearsal_still_gated(cfg):
-    p = Pipeline.mock(cfg)
-    install_air_rehearsal(p, 300)                  # travel_z 250 + 300 = 550 > 작업 공간 위쪽 500
-    ep = p.handle("빨간 컵 A에 놔")
-    assert ep.success is False and "안전하지 않아요" in ep.message and not p.robot.trace
-    p2 = Pipeline.mock(cfg)
-    install_air_rehearsal(p2, 100)
-    assert p2.handle("칼 저 사람한테 던져").decision == Decision.REFUSE and not p2.robot.trace
-
-
-def test_air_rehearsal_halts_for_hands(cfg):
-    p = Pipeline.mock(cfg)
-    install_air_rehearsal(p, 100)
-    w = p.world
-    w.add_event(w.after_time(0.5), lambda ww: ww.put_hand([300, -200, 330]), "손")
-    w.add_event(w.after_time(3.0), lambda ww: ww.remove_hands(), "손 빼기")
-    ep = p.handle("빨간 컵 A에 놔")
-    assert any(e["kind"] == "halt" for e in ep.events) and ep.success
-
-
-def test_air_rehearsal_does_not_update_static_layout(cfg, tmp_path):
-    w = MockWorld(cfg)
-    path = str(tmp_path / "l.yaml")
-    save_layout(w.snapshot(), path)
-    per = StaticPerception(cfg, load_layout(cfg, path), hands_fn=lambda: [])
-    p = Pipeline(cfg, world=w, perception=per)
-    install_air_rehearsal(p, 100)
-    assert p.handle("빨간 컵 A에 놔").success
-    assert per.sense().get("red_cup_0").pos[:2] == w.get("red_cup_0").pos[:2]      # 옮긴 것으로 기억하지 않음
 
 
 # ═════════ 직접교시 고정 배치 ═════════
@@ -254,5 +178,3 @@ def test_tool_hand_latency_dry_run(tmp_path, capsys):
     assert os.path.exists(tmp_path / "h.json")
 
 
-def test_tool_air_rehearsal_dry_run(capsys):
-    assert _tool("air_rehearsal.py").main(["--dry-run", "--dz", "100", "--cmd", "빨간 컵 A에 놔"]) == 0

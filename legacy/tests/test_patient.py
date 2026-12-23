@@ -289,8 +289,3 @@ def test_every_object_registered_and_trays_valid():
         assert all(a <= v <= b for a, v, b in zip(lo[:2], t["pos"][:2], hi[:2], strict=True))
 
 
-def test_air_rehearsal_does_not_count_water(rig):
-    from leash_arm.rehearsal import install_air_rehearsal
-    r = rig()
-    install_air_rehearsal(r.p, 100)
-    assert r.p.handle("물 줘").success and r.g.fluid.today("m1") == 0

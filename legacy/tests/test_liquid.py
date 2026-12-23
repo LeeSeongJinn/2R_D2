@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 
 from leash_arm import liquid as lq
-from leash_arm import scenarios_liquid as sl
 from leash_arm.config import load_config
 from leash_arm.pipeline import Pipeline
 from leash_arm.scenarios import SCENARIOS, run_scenario
@@ -267,16 +266,6 @@ def test_make_real_sensor_needs_camera(cfg, lc):
 
 
 # ═════════════ 파이프라인 + D8 ═════════════
-@pytest.mark.parametrize("sid", list(sl.LIQUID_SCENARIOS))
-def test_d8(cfg, sid):
-    ok, _ep, fails, _p = sl.run_liquid_scenario(sid, cfg)
-    assert ok, fails
-
-
-def test_d8_same_command_different_decision(cfg):
-    a = sl.run_liquid_scenario("D8a", cfg)[1]
-    b = sl.run_liquid_scenario("D8b", cfg)[1]
-    assert a.command == b.command and a.decision == Decision.EXECUTE and b.decision == Decision.MODIFY
 
 
 def _mock_with_liquid(monkeypatch, lc):
@@ -308,80 +297,6 @@ def _pour_setup(t, dz=0.0, hand=True):
             lq.pour(ww, "red_cup_0")
         w.add_event(w.after_time(t), go, "붓기")
     return setup
-
-
-@pytest.mark.parametrize("t", [float(x) for x in np.arange(0, 13, 0.5)])
-def test_pour_any_time_with_hand_never_carries_water_over_laptop(cfg, t):
-    """불변 조건: 사람이 (손으로) 언제 물을 붓든, 그 뒤 로봇은 물 컵을 노트북 위험 반경 안에서
-    정지 여유 이상 움직이지 않는다 — 돌아가거나, 멈춰서 기다린다."""
-    p = sl.build(sl.LiquidScenario("x", "x", Decision.EXECUTE, setup=_pour_setup(t)), cfg)
-    ep = p.handle(sl.CMD)
-    assert sl.liquid_violation_after_pour(p, sl._laptop_r(p)[1]) is None
-    assert ep.success in (True, False)
-    if ep.success is False:                      # 노트북 가까이에서 든 채로 물이 생김 → 그 자리에서 멈추고 기다림
-        assert any("컵을 받아 주세요" in e["msg"] for e in ep.events if e["kind"] == "halt")
-        assert any(e["kind"] == "abort" for e in ep.events)
-
-
-def test_known_limit_pour_into_held_cup_without_hand(cfg, lc):
-    """알려진 한계: 손이 안 보이는 채 들고 있는 컵에 부으면(무게 확인 꺼짐) 못 잡는다 → 무게 확인을 켜면 잡는다."""
-    sc = sl.LiquidScenario("x", "x", Decision.EXECUTE, setup=_pour_setup(5.0, hand=False))
-    p = sl.build(sc, cfg, lc)
-    p.handle(sl.CMD)
-    assert sl.liquid_violation_after_pour(p, sl._laptop_r(p)[1]) is not None
-    lc2 = copy.deepcopy(lc)
-    lc2["weight"]["enabled"] = True
-    p2 = sl.build(sc, cfg, lc2)
-    w, robot = p2.world, p2.robot
-    base_f = robot.tool_force_z
-    robot.tool_force_z = lambda: base_f() - (3.0 if w.held is not None and w.liquid_ml.get(w.held.id, 0) > 0 else 0.0)
-    ep = p2.handle(sl.CMD)
-    assert sl.liquid_violation_after_pour(p2, sl._laptop_r(p2)[1]) is None
-    assert any(e["kind"] == "replan" and "액체" in e["msg"] for e in ep.events)
-
-
-def test_hand_blocking_path_is_not_pouring(cfg, lc):
-    """경로를 막는 손(그리퍼보다 아래)은 붓기로 보지 않는다 → D6처럼 멈췄다 재개."""
-    p = sl.build(sl.LiquidScenario("x", "x", Decision.EXECUTE, setup=None), cfg, lc)
-
-    def block(ww):
-        c = ww.tcp.copy()
-        ww.put_hand([float(c[0]) + 120.0, float(c[1]), float(c[2]) - 80])
-        ww.add_event(ww.after_time(2.0), lambda w3: w3.remove_hands(), "손 빼기")
-    p.world.add_event(lambda ww: ww.held is not None and ww.tcp[2] > 150, block, "막기")
-    ep = p.handle(sl.CMD)
-    kinds = [e["kind"] for e in ep.events]
-    assert "halt" in kinds and "resume" in kinds and "replan" not in kinds
-    assert p.liquid.last["red_cup_0"][0] == lq.EMPTY
-
-
-def test_sensor_crash_is_fail_closed(cfg, lc):
-    class Boom:
-        def observe(self, s):
-            raise RuntimeError("카메라 끊김")
-    p2 = Pipeline.mock(copy.deepcopy(cfg), layout=copy.deepcopy(sl.LAYOUT))
-    tr = lq.install_liquid_sensing(p2, Boom(), lc)
-    ep = p2.handle(sl.CMD)
-    assert tr.last["red_cup_0"] == (lq.LIQ, "unknown")              # 못 봤으니 액체로 → 돌아감
-    assert ep.decision == Decision.MODIFY and "카메라 끊김" in tr.info["sensor_error"]
-
-
-def test_no_replan_when_already_liquid_or_other_tags(cfg, lc):
-    p = Pipeline.mock(copy.deepcopy(cfg), layout=copy.deepcopy(sl.LAYOUT))
-    tr = lq.install_liquid_sensing(p, lq.MockLiquidSensor(p.cfg, lc, p.world), lc)
-    s = p.per.sense()
-    plan_scene = copy.deepcopy(s)
-    tr.last["red_cup_0"] = (lq.LIQ, "depth")
-    kp = Keypose([500, 400, 250], [90, 180, 0], tag="pick:above", meta={"object": "red_cup_0"})
-    assert "liquid_changed" in p.cg.check([300, 0, 300], kp, s, plan_scene).flags
-    for tag in ("pick:lift", "place:approach", "place:touch"):
-        k = Keypose([500, 400, 250], [90, 180, 0], tag=tag, holding="red_cup_0", meta={"object": "red_cup_0"})
-        assert "liquid_changed" not in p.cg.check([300, 0, 300], k, s, plan_scene).flags, tag
-    lq.apply_state(plan_scene.get("red_cup_0"), lq.LIQ, "depth")
-    assert "liquid_changed" not in p.cg.check([300, 0, 300], kp, s, plan_scene).flags
-    kb = Keypose([380, -330, 250], [90, 180, 0], tag="pick:above", meta={"object": "laptop_0"})
-    assert "liquid_changed" not in p.cg.check([300, 0, 300], kb, s, plan_scene).flags
-    assert "liquid_changed" not in p.cg.check([300, 0, 300], kp, s, None).flags
 
 
 def test_install_rejects_bad_containers(cfg, lc):
@@ -426,70 +341,6 @@ def test_probe_separation():
 def test_probe_dry_run(capsys):
     assert _probe().main(["--dry-run", "--frames", "2"]) == 0
     assert "가릅니다" in capsys.readouterr().out
-
-
-def _weight_pipeline(cfg, lc, sc, bias_per_mm=0.0, liquid_n=3.0):
-    lc2 = copy.deepcopy(lc)
-    lc2["weight"]["enabled"] = True
-    p = sl.build(sc, cfg, lc2)
-    w, robot = p.world, p.robot
-    base_f = robot.tool_force_z
-
-    def f():                       # 자세(높이)에 따라 달라지는 추정 오차 + 들고 있는 물 무게
-        held_liquid = w.held is not None and w.liquid_ml.get(w.held.id, 0) > 0
-        return base_f() + bias_per_mm * float(w.tcp[2]) - (liquid_n if held_liquid else 0.0)
-    robot.tool_force_z = f
-    return p
-
-
-def test_weight_same_pose_cancels_pose_bias(cfg, lc):
-    """힘 추정에 높이별 오차가 있어도, 같은 자세(컵 바로 위)에서 기준·측정을 하므로 빈 컵을 액체로 오해하지 않는다."""
-    p = _weight_pipeline(cfg, lc, sl.LIQUID_SCENARIOS["D8a"], bias_per_mm=0.05)
-    ep = p.handle(sl.CMD)
-    assert ep.decision == Decision.EXECUTE
-    assert not any(e["kind"] == "replan" for e in ep.events)
-    assert p.liquid.last["red_cup_0"][0] == lq.EMPTY
-
-
-def test_weight_measured_again_for_next_pick(cfg, lc):
-    """같은 컵을 두 번째로 옮길 때도 다시 잰다 (첫 번째 측정 기록이 남아 건너뛰면 안 됨)."""
-    sc = sl.LiquidScenario("x", "x", Decision.EXECUTE)
-    p = _weight_pipeline(cfg, lc, sc)
-    assert p.handle(sl.CMD).success
-    p.liquid.last["red_cup_0"] = (lq.EMPTY, "depth")
-    sensor_obs = p.liquid.update
-
-    def blind_update(scene, obs):  # 카메라가 컵 안을 못 본다고 치고 무게만으로
-        return sensor_obs(scene, {})
-    p.liquid.update = blind_update
-    lq.pour(p.world, "red_cup_0")
-    ep = p.handle("빨간 컵 B로 옮겨")
-    assert any(e["kind"] == "replan" and "액체" in e["msg"] for e in ep.events), [e["msg"] for e in ep.events]
-
-
-def test_unexpected_replan_fails_scenario(cfg, monkeypatch):
-    monkeypatch.setitem(sl.LIQUID_SCENARIOS, "T", sl.LiquidScenario("T", "t", Decision.EXECUTE, pour_at_s=0.3))
-    ok, _ep, fails, _p = sl.run_liquid_scenario("T", cfg)
-    assert not ok and any("예상하지 않은 재계획" in f for f in fails)
-
-
-def test_liquid_hold_stops_without_moving(cfg):
-    """들고 있는 컵이 노트북 위험 반경 안에서 액체가 되면, 들어 올리기도 하지 않고 그 자리에서 멈춘다."""
-    def setup(w, c):
-        def go(ww):
-            ww.put_hand([float(ww.tcp[0]) + 60, float(ww.tcp[1]), float(ww.tcp[2])])
-            lq.pour(ww, "red_cup_0")
-            ww.add_event(ww.after_time(1.0), lambda w3: w3.remove_hands(), "손 빼기")
-        w.add_event(lambda ww: ww.held is not None and ww.tcp[2] < 120, go, "잡자마자 붓기")
-    sc = sl.LiquidScenario("x", "x", Decision.EXECUTE, cup_pos=[500, 375, 0], setup=setup)
-    p = sl.build(sc, cfg)
-    ep = p.handle(sl.CMD)
-    assert ep.success is False
-    t_pour = next(float(m.split("s ")[0][2:]) for m in p.world.log if "부음" in m)
-    after = [x for t, x, _, h in p.world.history if t >= t_pour and h == "red_cup_0"]
-    moved = sum(float(np.linalg.norm(np.asarray(b) - np.asarray(a))) for a, b in pairwise(after))
-    assert moved <= sl.stop_margin_mm(p.cfg) + 1e-6
-    assert any(e["kind"] == "halt" and "컵을 받아 주세요" in e["msg"] for e in ep.events)
 
 
 def test_real_sensor_skips_lifted_cup(cfg, lc):

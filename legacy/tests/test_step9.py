@@ -13,8 +13,6 @@ import numpy as np
 import pytest
 import yaml
 
-from leash_arm import fallback as fbm
-from leash_arm import rehearsal_log as rl
 from leash_arm import replay as rp
 from leash_arm import selftest as stt
 from leash_arm.config import ROOT, load_config, validate_config
@@ -243,7 +241,7 @@ def test_camera_fail_with_layout_is_fallback(all_ok):
     assert by(cs, "camera").status == stt.FAIL
     v, todo = stt.verdict(cs)
     assert v == "대체 모드"
-    assert any("fallback --camera" in t for t in todo)
+    assert any("perception.detector를 static" in t for t in todo)
     assert any("D2" in t and "D6" in t and "금지" in t for t in todo)
 
 
@@ -486,69 +484,6 @@ def _base(root):
     return c
 
 
-def test_fallback_llm_only_changes_provider(root):
-    base = _base(root)
-    p = fbm.write_fallback(base, fbm.make_fallback(base, llm=True), "config/fb.yaml")
-    again = load_config(str(p))
-    diff = [x for x in fbm.changed_paths(again, base) if x != ("_root",)]
-    assert diff == [("llm", "provider")] and again["llm"]["provider"] == "mock"
-    assert again["safety"] == base["safety"]
-    assert p.read_text(encoding="utf-8").startswith("# 대체 모드 설정")
-
-
-def test_fallback_camera_needs_layout(root):
-    base = _base(root)
-    with pytest.raises(FileNotFoundError):
-        fbm.make_fallback(base, camera=True)
-    write_layout(root)
-    fb = fbm.make_fallback(base, camera=True)
-    assert fb["perception"]["detector"] == "static" and fb["llm"] == base["llm"]
-
-
-def test_fallback_refuses_other_changes(root):
-    base = _base(root)
-    fb = fbm.make_fallback(base, llm=True)
-    fb["safety"]["commit_hand_clearance"] = 10
-    with pytest.raises(RuntimeError, match="허용되지 않은"):
-        fbm.write_fallback(base, fb, "config/fb.yaml")
-    assert not (root / "config" / "fb.yaml").exists()
-
-
-def test_fallback_needs_a_flag(root):
-    with pytest.raises(ValueError):
-        fbm.make_fallback(_base(root))
-
-
-def test_fallback_keeps_baseline(root):
-    base = _base(root)
-    stt.save_baseline(base)
-    write_layout(root)
-    p = fbm.write_fallback(base, fbm.make_fallback(base, llm=True, camera=True), "config/fb.yaml")
-    fb = load_config(str(p))
-    fb["_root"] = str(root)
-    assert stt.check_baseline(fb, {}).status == stt.OK
-
-
-def test_fallback_main(root, monkeypatch, capsys):
-    monkeypatch.setattr(fbm, "load_config", lambda path=None: _base(root) if path is None else load_config(path))
-    assert fbm.main(["--llm"]) == 0
-    assert (root / "config" / "config_fallback.yaml").exists()
-    assert fbm.main([]) == 2
-    assert fbm.main(["--camera"]) == 2                 # 배치 파일 없음
-    assert "record_layout" in capsys.readouterr().out
-
-
-def test_fallback_runs_scenarios(root):
-    """대체 모드 설정으로 D1~D7이 실제로 돈다 (비상 대책이 말로만 있지 않게)."""
-    base = _base(root)
-    p = fbm.write_fallback(base, fbm.make_fallback(base, llm=True), "config/fb.yaml")
-    cfg = load_config(str(p))
-    cfg["_root"] = str(root)
-    lg = EpisodeLogger(cfg, str(root / "logs"))
-    from leash_arm.scenarios import SCENARIOS
-    assert all(run_scenario(s, cfg, logger=lg)[0] for s in SCENARIOS)
-
-
 # ═════════════ 로그 재생 ═════════════
 @pytest.fixture(scope="module")
 def src_log(tmp_path_factory):
@@ -694,99 +629,6 @@ def test_replay_dashboard_reads_it(src_log, tmp_path):
 
 
 # ═════════════ 리허설 기록 ═════════════
-@pytest.fixture
-def script():
-    return rl.load_script()
-
-
-def test_script_valid(script):
-    assert sum(s["budget_s"] for s in script["segments"]) == 180
-    demos = rl.planned_demos(script)
-    assert demos == ["D1", "D2", "D3", "D4", "D7", "D6"]
-    assert next(s for s in script["segments"] if s["id"] == "hand").get("needs_camera") is True
-
-
-def test_script_bad(tmp_path, script):
-    s = copy.deepcopy(script)
-    s["total_budget_s"] = 200
-    p = tmp_path / "s.yaml"
-    p.write_text(yaml.safe_dump(s, allow_unicode=True), encoding="utf-8")
-    with pytest.raises(ValueError, match="합"):
-        rl.load_script(str(p))
-    s = copy.deepcopy(script)
-    s["segments"][1]["demos"] = ["D9"]
-    p.write_text(yaml.safe_dump(s, allow_unicode=True), encoding="utf-8")
-    with pytest.raises(ValueError, match="모르는"):
-        rl.load_script(str(p))
-
-
-def _all_ok(script):
-    return {d: True for d in rl.planned_demos(script)}
-
-
-def test_evaluate(script):
-    on_time = {s["id"]: s["budget_s"] for s in script["segments"]}
-    assert rl.evaluate(script, on_time, _all_ok(script))["passed"]
-    slow = dict(on_time, normal=60 + 11)
-    r = rl.evaluate(script, slow, _all_ok(script))
-    assert not r["passed"] and not r["in_time"] and r["segments"][1]["over_s"] == 11
-    assert rl.evaluate(script, dict(on_time, normal=60 + 10), _all_ok(script))["in_time"]   # 허용 10초
-    f = dict(_all_ok(script), D2=False)
-    assert rl.evaluate(script, on_time, f)["failed"] == ["D2"]
-    m = _all_ok(script)
-    del m["D7"]
-    assert rl.evaluate(script, on_time, m)["missing"] == ["D7"]
-    sk = {k: v for k, v in _all_ok(script).items() if k != "D6"}
-    r = rl.evaluate(script, on_time, sk, skip=("D6",))
-    assert not r["failed"] and not r["missing"] and not r["passed"]                    # 뺐으면 완전 통과 아님
-    sub = dict({k: v for k, v in _all_ok(script).items() if k != "D3"}, D5=True)
-    r = rl.evaluate(script, on_time, sub, substitutions={"D3": "D5"})
-    assert not r["missing"] and not r["passed"]
-
-
-def test_streak():
-    P, F = {"passed": True}, {"passed": False}
-    assert rl.streak([]) == 0
-    assert rl.streak([P, P, F, P, P, P]) == 3
-    assert rl.streak([P, P, P, F]) == 0
-    assert "충족" in rl.summary_line([P, P, P]) and "2/3" in rl.summary_line([F, P, P])
-
-
-def test_run_interactive(script):
-    clock = itertools.count(0, 25)                     # 구간마다 25초
-    answers = ["", "", "", "", "", "",                 # 시작 + 구간 5개
-               "y", "y", "D5", "y", "말이 겹침", "D3 대사 줄임", "y", "n", "그리퍼 미끄러짐", "", "y", "메모"]
-    io = ScriptIO(answers)
-    run = rl.run_interactive(script, io, clock=lambda: next(clock))
-    assert run["total_s"] == 125 and run["in_time"]
-    assert run["substitutions"] == {"D3": "D5"} and run["results"]["D5"] is True
-    assert run["failed"] == ["D7"] and not run["passed"]
-    assert run["notes"]["D7"]["원인"] == "그리퍼 미끄러짐" and run["notes"]["D3"]["수정"] == "D3 대사 줄임"
-    assert run["memo"] == "메모"
-    assert "⚠" in io.text                               # numbers 구간 20초 < 25초 → 초과 표시
-
-
-def test_rehearsal_tool(tmp_path, script, capsys):
-    spec = importlib.util.spec_from_file_location("reh", ROOT / "tools" / "rehearsal.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    log = tmp_path / "r.jsonl"
-    ok_answers = [""] * 6 + ["y"] * 6 + [""]
-    for _ in range(3):
-        assert mod.main([], io=ScriptIO(ok_answers), log_path=log) == 0
-    assert "충족" in capsys.readouterr().out
-    assert mod.main(["--skip", "D6"], io=ScriptIO([""] * 6 + ["y"] * 5 + [""]), log_path=log) == 1
-    assert mod.main(["--status"], log_path=log) == 0
-    assert "0/3" in capsys.readouterr().out
-    assert mod.main(["--skip", "D9"], log_path=log) == 2
-    assert len(rl.load_runs(log)) == 4
-
-
-def test_load_runs_skips_bad(tmp_path):
-    p = tmp_path / "r.jsonl"
-    p.write_text('{"passed": true}\n깨짐\n{"passed": true}\n', encoding="utf-8")
-    assert rl.streak(rl.load_runs(p)) == 2
-    assert rl.load_runs(tmp_path / "none") == []
 
 
 def test_real_config_still_valid_after_s9():

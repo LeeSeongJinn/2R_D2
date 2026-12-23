@@ -41,14 +41,14 @@ BASELINE_KEYS = {"safety": None, "robot": ["vel_near_human", "vel_handover", "ve
 
 # 대체 수단: 부품 → (대신 쓰는 것, 명령)
 FALLBACKS = {
-    "llm": ("규칙 기반 모의 LLM", "python -m leash_arm.fallback --llm"),
-    "camera": ("고정 배치 파일 (perception.detector=static)", "python -m leash_arm.fallback --camera"),
-    "calibration": ("고정 배치 파일 (perception.detector=static)", "python -m leash_arm.fallback --camera"),
+    "llm": ("규칙 기반 모의 LLM", "config/config.yaml에서 llm.provider를 mock으로"),
+    "camera": ("고정 배치 파일 (perception.detector=static)", "config/config.yaml에서 perception.detector를 static으로"),
+    "calibration": ("고정 배치 파일 (perception.detector=static)", "config/config.yaml에서 perception.detector를 static으로"),
     "hands": ("손 감지 없음 → D2(건네기)·D6(손 넣기) 빼고 진행", "대본에서 D2는 D5로, D6은 수치 화면으로 대체"),
     "tts": ("화면 글자 (PrintTTS)", "자동 — 스피커가 안 되면 화면에 나옴"),
-    "stt": ("키보드 텍스트 입력", "tools/run_live.py를 --voice 없이 실행"),
-    "internet": ("모의 LLM + pyttsx3", "python -m leash_arm.fallback --llm"),
-    "dashboard": ("터미널 출력만", "대시보드 없이 진행 (수치는 eval/out/chart.png)"),
+    "stt": ("키보드 텍스트 입력", "글자로 입력"),
+    "internet": ("모의 LLM + pyttsx3", "config/config.yaml에서 llm.provider를 mock으로"),
+    "dashboard": ("터미널 출력만", "대시보드 없이 진행"),
 }
 CRITICAL = {"config", "baseline", "robot", "gripper", "logs", "pipeline", "features"}
 
@@ -313,7 +313,7 @@ def check_stt(cfg, ctx) -> Check:
         n_in = ctx["input_devices"]()
     except Exception as e:  # noqa: BLE001
         return Check("stt", "음성 인식 (마이크)", WARN, f"{type(e).__name__}: {str(e)[:60]}",
-                     "텍스트 입력으로 진행 (run_live.py를 --voice 없이)")
+                     "텍스트 입력으로 진행")
     if n_in < 1:
         return Check("stt", "음성 인식 (마이크)", WARN, "입력 장치(마이크) 없음", "마이크 연결 또는 텍스트 입력")
     return Check("stt", "음성 인식 (마이크)", OK, f"faster-whisper, 마이크 {n_in}개")
@@ -378,7 +378,7 @@ def check_pipeline(cfg, ctx) -> Check:
 
 
 def check_features(cfg, ctx) -> Check:
-    """추가 기능 설정(액체 인식·LLM 의미 판정)이 읽히는지. 깨져 있으면 run_live가 시작하자마자 멈춘다."""
+    """추가 기능 설정(액체 인식·LLM 의미 판정)이 읽히는지. 깨져 있으면 실행 프로그램이 시작하자마자 멈춘다."""
     from .action_judge import load_judge_config
     from .liquid import load_liquid_config, validate_liquid_config
     on = []
