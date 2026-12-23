@@ -20,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gaze"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import DESK, FACE, MODELS, open_cam  # noqa: E402
+import device  # noqa: E402
 import engines  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
 
@@ -250,11 +251,34 @@ calib = {"groups": [], "view": (1920, 1080)}   # 보정 중 모은 점들
 app = Flask(__name__, static_folder=None)
 
 
+DEVICE = {"label": "?"}                        # 장치 검사 결과 (대시보드 표시용)
+
+
+def make_engine(args):
+    """--engine auto: 장치 검사 → GPU(CUDA)면 kkrausse, 아니면 eyetrax.
+    kkrausse가 안 켜지거나 CPU로 돌게 되면 (한 장에 2초 넘게 걸림) eyetrax로 바꾼다."""
+    info = device.check()
+    print(device.report(info), flush=True)
+    name = device.pick(info) if args.engine == "auto" else args.engine
+    print(f"시선 엔진 준비 중: {name}", flush=True)
+    try:
+        eng = engines.ENGINES[name](args)
+    except Exception as e:
+        if args.engine != "auto" or name == "eyetrax":
+            raise
+        print(f"kkrausse를 못 켰어요 ({e!r}). eyetrax로 진행합니다", flush=True)
+        name, eng = "eyetrax", engines.ENGINES["eyetrax"](args)
+    if args.engine == "auto" and name == "kkrausse" and eng.xa.get_providers()[0] != "CUDAExecutionProvider":
+        print("kkrausse가 GPU를 못 써서 eyetrax로 진행합니다 (CUDA 라이브러리를 확인하세요)", flush=True)
+        eng = engines.ENGINES["eyetrax"](args)
+    DEVICE.update(info, label=device.label(info, eng.key))
+    return eng
+
+
 def setup(args):
     global face
-    print(f"시선 엔진 준비 중: {args.engine}", flush=True)
-    face = FaceWorker(engines.ENGINES[args.engine](args))
-    print(f"시선 엔진: {face.engine.title}", flush=True)
+    face = FaceWorker(make_engine(args))
+    print(f"시선 엔진: {face.engine.title} · {DEVICE['label']}", flush=True)
     return face
 
 
@@ -316,8 +340,10 @@ def state():
                    engine=face.engine.title, fps=round(face.fps, 1),
                    calibrated_at=st.get("calibrated_at"), calib_err=st.get("calib_err"),
                    adapted=st.get("adapted", 0), aligned_at=st.get("aligned_at"),
-                   last_test=st.get("last_test"), items=read_json(ITEMS, []), desk_size=[w, h],
-                   robot=robot.url or None)
+                   last_test=st.get("last_test"), last_bench=st.get("last_bench"),
+                   items=read_json(ITEMS, []), desk_size=[w, h],
+                   robot=robot.url or None, device=DEVICE["label"],
+                   calib_turns=bool(getattr(face.engine, "calib_turns", False)))
 
 
 @app.get("/api/compare")
@@ -329,6 +355,7 @@ def compare():
         if st:
             rows.append({"key": d, "title": st.get("title", d), "current": face.engine.key == d,
                          "calib_err": st.get("calib_err"), "last_test": st.get("last_test"),
+                         "last_bench": st.get("last_bench"), "bench_runs": st.get("bench_runs", 0),
                          "fps": st.get("fps")})
     return jsonify(rows)
 
@@ -384,7 +411,7 @@ def calib_reset():
     """보정 초기화: 이 엔진의 보정을 지우고 눈 깜빡임 기준도 새로 잡는다."""
     face.reset()
     st = status()
-    for k in ("calibrated_at", "calib_err", "last_test", "adapted", "aligned_at"):
+    for k in ("calibrated_at", "calib_err", "last_test", "last_bench", "adapted", "aligned_at"):   # bench.jsonl 기록은 남김
         st.pop(k, None)
     write_json(face.status_file, st)
     return jsonify(ok=True)
@@ -444,6 +471,36 @@ def save_test():
     d = request.get_json()
     save_status(last_test={"hit": int(d["hit"]), "total": int(d["total"]), "at": time.strftime("%Y-%m-%d %H:%M")},
                 fps=round(face.fps, 1))
+    return jsonify(ok=True)
+
+
+# 비교 테스트에서 받는 값 (숫자만. 시선 좌표 원본이나 영상은 받지 않는다)
+BENCH_KEYS = ("err_pct", "err_px", "jit_pct", "jit_px", "grid_hit", "grid_n", "grid_lost",
+              "blink_ms", "blink_jump_pct", "blink_ok", "blink_n", "blink_seen",
+              "dwell_ok", "dwell_n", "dwell_s", "dwell_sec",
+              "pose_err_pct", "pose_err_px", "pose_hit", "pose_n", "pose_lost", "smooth", "pad")
+
+
+def num(v):
+    """숫자면 그대로, 아니면 None (NaN·무한대도 None)"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
+        return None
+    return v
+
+
+@app.post("/api/bench")
+def save_bench():
+    """비교 테스트 결과. 엔진의 status.json에 마지막 값을, bench.jsonl에 모든 기록을 남긴다."""
+    d = request.get_json(silent=True) or {}
+    rec = {k: num(d.get(k)) for k in BENCH_KEYS}
+    scr = d.get("screen")
+    rec["screen"] = [num(v) for v in scr[:2]] if isinstance(scr, list) else None
+    rec.update(at=time.strftime("%Y-%m-%d %H:%M"), engine=face.engine.key, fps=round(face.fps, 1),
+               calibrated_at=status().get("calibrated_at"))
+    os.makedirs(face.dir, exist_ok=True)
+    with open(os.path.join(face.dir, "bench.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    save_status(last_bench=rec, bench_runs=status().get("bench_runs", 0) + 1, fps=rec["fps"])
     return jsonify(ok=True)
 
 

@@ -106,11 +106,11 @@ figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
 .target.on .ring { opacity: 1; }
 
 /* 보정 */
-#calibDot { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: #fff; display: none; }
-#calibDot::after { content: ""; position: absolute; inset: 16px; border-radius: 50%; background: #e11d48; }
-#calibDot.settle { display: block; animation: shrink .8s ease-out both; }
-#calibDot.collect { display: block; background: #fbbf24; }
-#calibDot.got { display: block; background: var(--ring); transition: background .2s; }
+#calibDot, #benchDot { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: #fff; display: none; }
+#calibDot::after, #benchDot::after { content: ""; position: absolute; inset: 16px; border-radius: 50%; background: #e11d48; }
+#calibDot.settle, #benchDot.settle { display: block; animation: shrink .8s ease-out both; }
+#calibDot.collect, #benchDot.collect { display: block; background: #fbbf24; }
+#calibDot.got, #benchDot.got { display: block; background: var(--ring); transition: background .2s; }
 @keyframes shrink { from { transform: scale(2.2); } to { transform: scale(1); } }
 
 /* 정확도 테스트 */
@@ -125,6 +125,17 @@ figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
 .score { font-size: 120px; font-weight: 800; }
 .result p { font-size: 26px; margin: 0 0 10px; color: #d1d5db; }
 .result .btn.big { width: 360px; margin: 10px auto 0; }
+
+/* 비교 테스트 */
+.six { position: absolute; inset: 90px 40px 40px; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 1fr 1fr; gap: 40px; }
+.six[hidden], .fs-bar[hidden] { display: none; }
+.result h2 { font-size: 34px; margin: 0 0 6px; color: #fff; }
+.result h2 small { font-size: 18px; color: #9ca3af; font-weight: 500; }
+.bench-tbl { border-collapse: collapse; font-size: 22px; text-align: left; margin: 0 auto; font-variant-numeric: tabular-nums; }
+.bench-tbl th { color: #9ca3af; font-weight: 500; padding: 7px 24px 7px 0; }
+.bench-tbl td { padding: 7px 0; font-weight: 700; }
+.bench-tbl td small { color: #9ca3af; font-weight: 400; font-size: 16px; margin-left: 8px; }
+.result p.note { font-size: 16px; color: #9ca3af; margin-top: 10px; }
 
 /* 환자 화면 */
 #pStage { position: absolute; }
@@ -178,8 +189,8 @@ figure[hidden] { display: none; }
 .link:hover { text-decoration: underline; }
 .link.danger { color: var(--bad); }
 .settings select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
-#calibDot.align { display: block; background: #fff; }
-#calibDot.align::after { background: #2563eb; }
+#calibDot.align, #benchDot.align { display: block; background: #fff; }
+#calibDot.align::after, #benchDot.align::after { background: #2563eb; }
 
 /* 자세 경고 */
 #poseWarn { position: fixed; left: 50%; bottom: 90px; transform: translateX(-50%); z-index: 90; background: rgba(217,119,6,.95); color: #fff;
@@ -191,7 +202,8 @@ figure[hidden] { display: none; }
 
 /* 엔진 비교 */
 .compare { grid-column: 2; }
-.compare table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.compare .tbl-wrap { overflow-x: auto; }
+.compare table { width: 100%; border-collapse: collapse; font-size: 14px; white-space: nowrap; }
 .compare th { text-align: left; color: var(--muted); font-weight: 500; font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .compare td { padding: 9px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .compare tr.cur td { background: #f0f7ff; }

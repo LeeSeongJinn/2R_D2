@@ -13,6 +13,7 @@
     eyetrax   지금까지 쓰던 방식. 눈 주변 얼굴 점 + 머리 자세. CPU로 충분
     unigaze   UniGaze (WACV 2026). 얼굴 영상 → 3D 시선 방향. GPU 권장
     kkrausse  kkrausse/gaze (Sapiens2 기반). 보정 점 9개를 함께 보고 화면 위치(mm)를 냄. GPU 권장
+              모델 출력에 머리 자세를 붙여서, 고개를 조금 돌려도 Ridge가 어긋남을 바로잡게 함
 """
 import json, math, os, sys, time, urllib.request
 from collections import deque
@@ -128,6 +129,33 @@ def pose_vec(pts, hR, w, h):
     l, r = pts[33], pts[263]
     c = (l + r) / 2
     return np.array([yaw, pitch, c[0] / w, c[1] / h, math.log(np.linalg.norm(r - l) / w + 1e-6)])
+
+
+class OneEuro1:
+    """떨림은 줄이고 빠른 움직임은 따라가는 필터 (값 여러 개를 한 번에). 브라우저 시선 필터와 같은 방식."""
+    def __init__(self, min_cut, beta, d_cut=1.0):
+        self.min_cut, self.beta, self.d_cut = min_cut, beta, d_cut
+        self.x = self.dx = self.t = None
+
+    @staticmethod
+    def _a(cut, dt):
+        r = 2 * math.pi * cut * dt
+        return r / (r + 1)
+
+    def __call__(self, x, t):
+        x = np.asarray(x, float)
+        if self.x is None or t - self.t > 0.5:          # 처음이거나 오래 끊겼으면 그대로
+            self.x, self.dx, self.t = x, np.zeros_like(x), t
+            return x
+        dt = max(t - self.t, 1e-3)
+        dx = (x - self.x) / dt
+        self.dx = self.dx + self._a(self.d_cut, dt) * (dx - self.dx)
+        a = self._a(self.min_cut + self.beta * np.abs(self.dx), dt)   # 빨리 움직일수록 덜 거름
+        self.x, self.t = self.x + a * (x - self.x), t
+        return self.x
+
+    def reset(self):
+        self.x = self.dx = self.t = None
 
 
 # ───────── 1. eyetrax (지금까지 방식) ─────────
@@ -256,6 +284,18 @@ class UniGazeEngine:
 # ───────── 3. kkrausse/gaze (Sapiens2 기반, 보정 점을 직접 보는 모델) ─────────
 
 LM6 = [33, 133, 362, 263, 61, 291]          # 눈꼬리 4점 + 입꼬리 2점
+# 머리 자세 필터 [좌우 돌림, 끄덕임, 위치x, 위치y, log거리]. 머리는 눈보다 느리게 움직이니 세게 걸어도 늦지 않다.
+# 0.3Hz·beta 0.8: 합성 시험에서 머리 자세 떨림이 시선 점에 더하는 흔들림 약 1px, 고개를 돌린 뒤 90% 따라오기 약 0.18초
+# (0.6Hz·1.5는 +2.3px·0.14초, 0.2Hz·0.4는 +0.7px·0.42초. 2026-12-23 합성 데이터, 실측 아님)
+HEAD_CUT, HEAD_BETA = 0.3, (0.8, 0.8, 4.0, 4.0, 4.0)
+
+
+def kk_feat(mm, h):
+    """모델이 낸 화면 위치(mm/100) + 머리 자세 → Ridge 입력.
+    돌림·끄덕임·위치·거리는 화면 위치를 통째로 미는 양을, 돌림×x·끄덕임×y는 고개를 돌렸을 때 폭이 늘거나 주는 양을 배운다."""
+    mx, my = float(mm[0]), float(mm[1])
+    yaw, pitch, px, py, ld = (float(v) for v in h)
+    return np.array([mx, my, yaw, pitch, px, py, ld, yaw * mx, pitch * my])
 MM_PER_PX = 25.4 / 96                       # 데모와 같은 가정 (CSS px 96dpi). 모델 안에서 단위가 상쇄됨
 
 
@@ -269,7 +309,8 @@ def py_round(v):
 
 class KKrausseEngine:
     cam_size, sample_every = (1280, 720), 2   # 보정 때 눈 영상은 두 장에 한 장만 모음 (메모리)
-    version = 1
+    version = 2                               # 2: 머리 자세 특징을 더함 (이전 보정은 다시 해야 함)
+    calib_turns = True                        # 보정에 "고개를 돌린 채 점 보기" 단계를 더함
 
     def __init__(self, args):
         import onnxruntime as ort
@@ -296,6 +337,7 @@ class KKrausseEngine:
         self.xa_out = [o.name for o in self.xa.get_outputs()]
         self.lm, self.blink, self.fm = Landmarker(), Blink(), face_model6()
         self.focal = args.focal
+        self.head_f = OneEuro1(HEAD_CUT, np.array(HEAD_BETA))
         self.sref = 0.0
         self.empty = self._pack(np.zeros((self.K, self.R, self.D), np.float32),
                                 np.zeros((self.K, 2), np.float32), np.zeros(self.K, np.float32))
@@ -361,17 +403,18 @@ class KKrausseEngine:
     def step(self, frame):
         pts = self.lm(frame)                                       # 원본(좌우반전 안 한) 영상
         if pts is None:
+            self.head_f.reset()
             return Obs()
         h, w = frame.shape[:2]
         hR, _ = head_pose(pts, camera_matrix(w, h, self.focal), self.fm)
-        head = pose_vec(pts, hR, w, h)
+        head = self.head_f(pose_vec(pts, hR, w, h), time.time())   # 머리 자세 떨림이 시선 점에 옮지 않게
         if self.blink(pts):
             return Obs(True, True, head=head)
         sample = self.cut(frame, pts)
         feat = None
         if self.ready:
-            feat = np.asarray(self._run(sample, self.ctx)["mm"]).reshape(2) / 100
-        return Obs(True, False, feat, (sample[0].astype(np.uint8), sample[1]), head)
+            feat = kk_feat(np.asarray(self._run(sample, self.ctx)["mm"]).reshape(2) / 100, head)
+        return Obs(True, False, feat, (sample[0].astype(np.uint8), sample[1], head.copy()), head)
 
     def weights(self, d):
         return np.ones(d)
@@ -379,8 +422,8 @@ class KKrausseEngine:
     def features(self, samples):
         rows = []
         for s in samples:
-            if isinstance(s, tuple):
-                s = np.asarray(self._run(s, self.ctx)["mm"]).reshape(2) / 100
+            if isinstance(s, tuple):                         # (눈 영상, aux, 머리 자세)
+                s = kk_feat(np.asarray(self._run(s[:2], self.ctx)["mm"]).reshape(2) / 100, s[2])
             rows.append(s)
         return np.array(rows)
 
@@ -406,7 +449,7 @@ class KKrausseEngine:
         mm = np.zeros((self.K, 2), np.float32)
         keep = np.zeros(self.K, np.float32)
         for i, p in enumerate(order):
-            cal[i] = np.asarray(self._run(pts[p], self.empty)["cal"]).reshape(self.R, self.D)
+            cal[i] = np.asarray(self._run(pts[p][:2], self.empty)["cal"]).reshape(self.R, self.D)
             mm[i] = page_to_mm(p[0] * vw, p[1] * vh, vw, vh)
             keep[i] = 1
         self.ctx, self.ready = self._pack(cal, mm, keep), True
@@ -415,6 +458,7 @@ class KKrausseEngine:
 
     def reset(self):
         self.blink.reset()
+        self.head_f.reset()
         self.ctx, self.ready, self.sref = self.empty, False, 0.0
         if os.path.exists(self.ctx_file):
             os.remove(self.ctx_file)
@@ -424,7 +468,8 @@ ENGINES = {"eyetrax": EyetraxEngine, "unigaze": UniGazeEngine, "kkrausse": KKrau
 
 
 def add_args(p):
-    p.add_argument("--engine", choices=list(ENGINES), default=os.environ.get("GAZE_ENGINE", "eyetrax"))
+    p.add_argument("--engine", choices=["auto", *ENGINES], default=os.environ.get("GAZE_ENGINE", "auto"),
+                   help="auto(기본): 장치 검사 후 GPU면 kkrausse, CPU면 eyetrax")
     p.add_argument("--unigaze-model", default="unigaze_h14_joint",
                    help="unigaze_b16_joint / unigaze_l16_joint / unigaze_h14_joint / unigaze_h14_cross_X")
     p.add_argument("--kk-repo", default="kkrausse/gaze-nc", help="kkrausse/gaze-nc (보정 9점) 또는 kkrausse/gaze (4점)")

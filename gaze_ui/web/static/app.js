@@ -176,7 +176,7 @@ let back = "dash";                                  // 보정/위치 맞추기�
 function go(id) {
   if (id === "calib" || id === "align") back = $("#patient").classList.contains("show") ? "patient" : "dash";
   mode?.stop?.(); mode = null;
-  const starts = { dash: startDash, setup: startSetup, calib: startCalib, align: startAlign, test: startTest, patient: startPatient };
+  const starts = { dash: startDash, setup: startSetup, calib: startCalib, align: startAlign, test: startTest, bench: startBench, patient: startPatient };
   starts[id]();
 }
 function goBack() { const b = back; back = "dash"; go(b); }
@@ -200,7 +200,7 @@ async function renderRobotPill() {
 function renderDash() {
   renderRobotPill();
   $("#pillDesk").classList.toggle("on", state.desk_ok);
-  $("#pillEngine").textContent = `시선 엔진 · ${state.engine ?? "?"}${state.fps ? ` · ${state.fps} fps` : ""}`;
+  $("#pillEngine").textContent = `시선 엔진 · ${state.engine ?? "?"}${state.device ? ` · ${state.device}` : ""}${state.fps ? ` · ${state.fps} fps` : ""}`;
   const step = (id, cls, text) => { const li = $(id); li.className = cls; $(".st-detail", li).textContent = text; };
   step("#stCalib", state.calibrated ? "done" : "",
     state.calibrated ? [state.calibrated_at ?? "완료",
@@ -210,17 +210,26 @@ function renderDash() {
   const t = state.last_test;
   step("#stTest", t ? (t.hit >= 18 ? "done" : "warn") : "",
     t ? `${t.hit}/${t.total}${t.hit >= 18 ? " · 좋아요" : " · 18 이상이 목표예요"}` : "목표 18/20 이상");
+  const b = state.last_bench;
+  step("#stBench", b ? "done" : "",
+    b ? [`오차 ${b.err_pct ?? "–"}%`, `흔들림 ${b.jit_pct ?? "–"}%`, `깜빡임 ${b.blink_ms != null ? (b.blink_ms / 1000).toFixed(2) + "초" : "–"}`,
+      `응시 ${frac(b.dwell_ok, b.dwell_n)}`, (b.at ?? "").slice(11)].join(" · ") : "엔진을 바꿔 가며 같은 조건에서 해 보세요");
   step("#stItems", state.items.length ? "done" : "",
     state.items.length ? state.items.map(i => i.name).join(", ") : "아직 없어요");
 }
 async function renderCompare() {
   const rows = await api("/api/compare");
   const fmt = r => r.last_test ? `${r.last_test.hit}/${r.last_test.total}` : "–";
+  const v = (x, unit = "") => x == null ? "–" : x + unit;
+  const bench = b => !b ? '<td colspan="6" class="empty">비교 테스트 안 함</td>' :
+    `<td><b>${v(b.err_pct, "%")}</b></td><td>${v(b.jit_pct, "%")}</td><td>${frac(b.grid_hit, b.grid_n)}</td>
+     <td>${b.blink_ms != null ? (b.blink_ms / 1000).toFixed(2) + "초" : "–"} <small>(${frac(b.blink_ok, b.blink_n)})</small></td>
+     <td>${frac(b.dwell_ok, b.dwell_n)}</td><td>${v(b.pose_err_pct, "%")}</td>`;
   $("#cmpBody").innerHTML = rows.length ? rows.map(r => `<tr class="${r.current ? "cur" : ""}">
-      <td>${esc(r.title)}${r.current ? ' <span class="tag yes">사용 중</span>' : ""}</td>
+      <td>${esc(r.title)}${r.current ? ' <span class="tag yes">사용 중</span>' : ""}${r.last_bench ? `<br><small>${esc(r.last_bench.at)} · ${r.bench_runs}회</small>` : ""}</td>
       <td>${r.calib_err != null ? r.calib_err + "%" : "–"}</td>
-      <td><b>${fmt(r)}</b></td><td>${r.fps ?? "–"}</td></tr>`).join("")
-    : `<tr><td colspan="4" class="empty">아직 기록이 없어요</td></tr>`;
+      <td><b>${fmt(r)}</b></td>${bench(r.last_bench)}<td>${r.fps ?? "–"}</td></tr>`).join("")
+    : `<tr><td colspan="10" class="empty">아직 기록이 없어요</td></tr>`;
 }
 async function renderLog() {
   const rows = await api("/api/log");
@@ -229,6 +238,7 @@ async function renderLog() {
      <span class="tag ${r.answer === "yes" ? "yes" : "no"}">${r.answer === "yes" ? "가져다줌" : "취소"}</span></li>`).join("")
     : `<li class="empty">아직 없어요</li>`;
 }
+const frac = (a, b) => (a == null || b == null ? "–" : `${a}/${b}`);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function startDash() {
@@ -372,6 +382,13 @@ const ROUNDS = [
   { title: "머리를 왼쪽으로 조금(5~10cm) 옮겨 주세요", sub: "옮긴 자세 그대로 점을 바라보세요", pts: FIVE },
   { title: "이번엔 머리를 오른쪽으로 조금(5~10cm) 옮겨 주세요", sub: "옮긴 자세 그대로 점을 바라보세요", pts: FIVE },
 ];
+// 고개 돌림 단계 (kkrausse처럼 calib_turns 인 엔진만). 고개를 돌린 채 눈으로 점을 보면, 돌린 만큼 어긋나는 양을 배웁니다.
+// 너무 많이 돌리면 눈이 가려져서 오히려 나빠져요. 코끝이 화면 가장자리를 향할 정도(약 15°)까지만.
+const TURN_ROUNDS = [
+  { title: "편한 자세로 돌아와서, 고개만 왼쪽으로 살짝 돌려 주세요", sub: "코끝이 화면 왼쪽 끝을 향할 정도. 눈으로 점을 바라보세요", pts: FIVE },
+  { title: "이번엔 고개만 오른쪽으로 살짝 돌려 주세요", sub: "코끝이 화면 오른쪽 끝을 향할 정도. 눈으로 점을 바라보세요", pts: FIVE },
+  { title: "고개를 정면으로 하고 턱을 살짝 당겨 주세요", sub: "고개를 조금 숙인 채 눈으로 점을 바라보세요", pts: FIVE },
+];
 async function startCalib() {
   let on = true; const alive = () => on;
   mode = { fs: true, noDot: true, stop() { on = false; $("#calibDot").className = ""; } };
@@ -380,13 +397,15 @@ async function startCalib() {
   await enterFS(); show("calib");
   try {
     await api("/api/calib/start", { w: innerWidth, h: innerHeight });
+    await refreshState();
+    const rounds = state.calib_turns ? [...ROUNDS, ...TURN_ROUNDS] : ROUNDS;
     msg("화면 가운데를 보고 머리를 편하게 두세요", "얼굴을 찾는 중…");
     await waitFace(alive, msg);
-    for (let r = 0; r < ROUNDS.length && on; r++) {
-      const R = ROUNDS[r];
-      await countdown(alive, msg, R.title, `${r + 1}/${ROUNDS.length}단계 · ${R.sub}`, r ? 4 : 3);
+    for (let r = 0; r < rounds.length && on; r++) {
+      const R = rounds[r];
+      await countdown(alive, msg, R.title, `${r + 1}/${rounds.length}단계 · ${R.sub}`, r ? 4 : 3);
       await waitFace(alive, msg);
-      await showPoints(R.pts, alive, msg, "", `${r + 1}/${ROUNDS.length}단계 · `, r);
+      await showPoints(R.pts, alive, msg, "", `${r + 1}/${rounds.length}단계 · `, r);
     }
     if (!on) return;
     msg("계산 중…", "편한 자세로 돌아오세요");
@@ -467,6 +486,168 @@ async function startTest() {
   await enterFS(); show("test"); next();
 }
 $("#testDone").addEventListener("click", () => go("dash"));
+
+// ───────── 비교 테스트 (약 2분): 엔진끼리 숫자로 비교 ─────────
+// 4칸 테스트는 금방 20/20이 나와 엔진 차이가 안 보여서 따로 잽니다.
+// 환자 화면과 똑같이 브라우저 필터(중앙값 + OneEuro)를 거친 점으로 잽니다. 이 테스트 중에는 쓰면서 보정을 하지 않아요.
+const B9 = [0.15, 0.5, 0.85].flatMap(y => [0.15, 0.5, 0.85].map(x => [x, y]));
+const B5 = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]];
+const BLINK_R = 0.05, BLINK_HOLD_MS = 200, BLINK_MAX_MS = 3000;   // 깜빡임 뒤 대각선의 5% 안에 0.2초 머물면 "다시 잡힘", 3초 넘으면 실패
+const DWELL_N = 6, DWELL_MAX_S = 10;                              // 응시 선택 6번, 한 번에 10초 넘으면 실패
+const avg = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+const r1 = v => v == null ? null : Math.round(v * 10) / 10;
+const r2 = v => v == null ? null : Math.round(v * 100) / 100;
+const cell3 = v => (v < 1 / 3 ? 0 : v < 2 / 3 ? 1 : 2);
+const diag = () => Math.hypot(innerWidth, innerHeight);
+
+// ms 동안 새로 들어온 시선 점만 모음 (깜빡이는 동안은 뺌)
+async function gatherGaze(ms, alive) {
+  const out = [], t0 = performance.now(); let last = gaze.at;
+  while (alive() && performance.now() - t0 < ms) {
+    if (gaze.at !== last) { last = gaze.at; const p = gazePoint(); if (p && !gaze.blink) out.push(p); }
+    await sleep(10);
+  }
+  return out;
+}
+
+// 점들을 차례로 보며 오차·흔들림·칸 맞힘을 잼
+async function benchPoints(pts, alive, msg, label) {
+  const dot = $("#benchDot"), res = [];
+  for (let k = 0; k < pts.length && alive(); k++) {
+    const [x, y] = pts[k], T = [x * innerWidth, y * innerHeight];
+    msg("", `${label} ${k + 1} / ${pts.length}`);
+    Object.assign(dot.style, { left: x * 100 + "%", top: y * 100 + "%" });
+    dot.className = ""; void dot.offsetWidth; dot.className = "settle";
+    await sleep(1000);                                // 눈이 옮겨 가고 필터가 따라올 시간
+    if (!alive()) break;
+    dot.className = "collect";
+    const s = await gatherGaze(1500, alive);
+    dot.className = s.length >= 5 ? "got" : ""; await sleep(250);
+    if (s.length < 5) { res.push(null); continue; }   // 얼굴을 놓침
+    const xs = s.map(p => p[0]), ys = s.map(p => p[1]), cx = avg(xs), cy = avg(ys);
+    res.push({
+      err: median(s.map(p => Math.hypot(p[0] - T[0], p[1] - T[1]))),
+      jit: Math.sqrt(avg(s.map(p => (p[0] - cx) ** 2 + (p[1] - cy) ** 2))),
+      hit: cell3(median(xs) / innerWidth) === cell3(x) && cell3(median(ys) / innerHeight) === cell3(y),
+    });
+  }
+  dot.className = "";
+  const ok = res.filter(Boolean), D = diag();
+  const e = avg(ok.map(r => r.err)), j = avg(ok.map(r => r.jit));
+  return { err_px: r1(e), err_pct: e == null ? null : r2(e / D * 100), jit_px: r1(j), jit_pct: j == null ? null : r2(j / D * 100),
+    hit: ok.filter(r => r.hit).length, n: pts.length, lost: pts.length - ok.length };
+}
+
+// 가운데 점을 보다가 눈을 감았다 뜸. 뜬 뒤 깜빡이기 전 자리로 돌아오는 시간과 가장 크게 튄 거리
+// (목표가 아니라 깜빡이기 전 시선 자리를 기준으로 해서, 정확도와 상관없이 깜빡임 처리만 봄)
+async function benchBlinks(alive, msg, n = 3) {
+  const dot = $("#benchDot"), D = diag(), out = [];
+  Object.assign(dot.style, { left: "50%", top: "50%" });
+  for (let k = 0; k < n && alive(); k++) {
+    dot.className = "collect";
+    msg("", `가운데 점을 보다가, 눈을 한 번 꼭 감았다 뜨세요 · ${k + 1} / ${n}`);
+    await sleep(1200);                                 // 깜빡이기 전에 시선이 자리 잡을 시간
+    const before = [], t0 = performance.now(); let last = gaze.at;
+    while (alive() && !gaze.blink && performance.now() - t0 < 8000) {
+      if (gaze.at !== last && gaze.p) { last = gaze.at; before.push([performance.now(), ...gaze.p]); }
+      await sleep(10);
+    }
+    if (!alive()) break;
+    if (!gaze.blink) { out.push({ seen: false }); msg("", "눈 감은 걸 못 알아챘어요. 다음으로 넘어갈게요"); await sleep(1200); continue; }
+    const tb = performance.now(), recent = before.filter(v => tb - v[0] < 600);
+    if (recent.length < 3) { out.push({ seen: false }); continue; }       // 깜빡이기 전 시선이 없었음
+    const H = [median(recent.map(v => v[1])), median(recent.map(v => v[2]))];
+    while (alive() && gaze.blink && performance.now() - tb < 5000) await sleep(10);   // 뜰 때까지
+    const end = performance.now(); let inSince = null, rec = null, jump = 0;
+    while (alive() && performance.now() - end < BLINK_MAX_MS) {
+      const p = gazePoint(), now = performance.now();
+      const d = p ? Math.hypot(p[0] - H[0], p[1] - H[1]) : Infinity;
+      if (p && !gaze.blink) jump = Math.max(jump, d);
+      if (p && !gaze.blink && d <= BLINK_R * D) { inSince ??= now; if (now - inSince >= BLINK_HOLD_MS) { rec = inSince - end; break; } }
+      else inSince = null;
+      await sleep(10);
+    }
+    out.push({ seen: true, ms: rec, jump: jump / D * 100 });
+    dot.className = rec !== null ? "got" : ""; await sleep(700);
+  }
+  dot.className = "";
+  const seen = out.filter(o => o.seen), ok = seen.filter(o => o.ms !== null);
+  return { blink_ms: ok.length ? Math.round(median(ok.map(o => o.ms))) : null,
+    blink_jump_pct: seen.length ? r2(median(seen.map(o => o.jump))) : null,
+    blink_ok: ok.length, blink_n: n, blink_seen: seen.length };
+}
+
+// 환자 화면처럼 6칸 중 초록 점 칸을 S.dwell초 응시해서 고름
+async function benchDwell(alive) {
+  const grid = $("#benchGrid"), bar = $("#benchBar"), res = [];
+  grid.innerHTML = [1, 2, 3, 4, 5, 6].map(i => `<div class="cell target">${i}<div class="ring"></div></div>`).join("");
+  const cells = $$(".cell", grid), M = mode; grid.hidden = false; bar.hidden = false; M.noDot = false;   // 환자 화면처럼 시선 점을 보여 줌
+  let goal = -1;
+  for (let k = 0; k < DWELL_N && alive(); k++) {
+    let g; do g = Math.floor(Math.random() * 6); while (g === goal); goal = g;
+    cells.forEach((c, i) => { c.className = "cell target" + (i === goal ? " goal" : ""); });
+    bar.innerHTML = `초록 점이 있는 칸을 ${S.dwell}초 바라보세요 · <b>${k + 1}</b> / ${DWELL_N}`;
+    const dw = new Dwell(S.dwell), t0 = performance.now(); let done = null;
+    while (alive() && done === null && performance.now() - t0 < DWELL_MAX_S * 1000) {
+      done = dw.update(hitTest(gazePoint(), cells), gaze.blink); paint(cells, dw);
+      await sleep(15);
+    }
+    if (!alive()) break;
+    res.push({ ok: done === goal, s: (performance.now() - t0) / 1000 });
+    if (done !== null) cells[done].classList.add(done === goal ? "hit" : "miss");
+    paint(cells, { cand: null, progress: () => 0 });
+    await sleep(600);
+  }
+  grid.hidden = true; bar.hidden = true; M.noDot = true;
+  const ok = res.filter(r => r.ok);
+  return { dwell_ok: ok.length, dwell_n: DWELL_N, dwell_s: r1(avg(ok.map(r => r.s))), dwell_sec: S.dwell };
+}
+
+async function startBench() {
+  await refreshState();
+  if (!state.calibrated) { toast("먼저 시선 보정을 하세요"); startDash(); return; }
+  let on = true; const alive = () => on;
+  mode = { fs: true, noDot: true, stop() { on = false; $("#benchDot").className = ""; $("#bench").style.cursor = ""; } };
+  const msg = (a, b = "") => { $("#benchMsg").textContent = a; $("#benchSub").textContent = b; };
+  $("#benchResult").hidden = true; $("#benchGrid").hidden = true; $("#benchBar").hidden = true;
+  msg("비교 테스트 (약 2분)", "보정할 때처럼 편한 자세로 점을 바라보세요");
+  await enterFS(); show("bench");
+  await countdown(alive, msg, "비교 테스트 (약 2분)", "1/4 · 점 9개를 차례로 바라보세요");
+  await waitFace(alive, msg);
+  const A = await benchPoints(B9, alive, msg, "1/4 · 점");
+  if (on) { await countdown(alive, msg, "깜빡임 테스트", "2/4 · 가운데 점을 보다가 안내가 나오면 눈을 감았다 뜨세요", 2); msg(""); }
+  const Bk = on ? await benchBlinks(alive, msg) : {};
+  if (on) { await countdown(alive, msg, "응시 선택", `3/4 · 환자 화면처럼 초록 점 칸을 ${S.dwell}초 바라보세요`, 2); msg(""); }
+  const C = on ? await benchDwell(alive) : {};
+  if (on) await countdown(alive, msg, "머리를 왼쪽이나 오른쪽으로 10cm쯤 옮겨 주세요", "4/4 · 옮긴 자세 그대로 점 5개를 바라보세요", 5);
+  if (on) await waitFace(alive, msg);
+  const P = on ? await benchPoints(B5, alive, msg, "4/4 · 자세 바꾼 뒤 점") : {};
+  if (!on) return;
+  msg("");
+  const r = { screen: [innerWidth, innerHeight], smooth: S.smooth, pad: S.pad,
+    err_pct: A.err_pct, err_px: A.err_px, jit_pct: A.jit_pct, jit_px: A.jit_px, grid_hit: A.hit, grid_n: A.n, grid_lost: A.lost,
+    ...Bk, ...C, pose_err_pct: P.err_pct, pose_err_px: P.err_px, pose_hit: P.hit, pose_n: P.n, pose_lost: P.lost };
+  let saved = true;
+  try { await api("/api/bench", r); } catch { saved = false; }
+  showBenchResult(r, saved);
+  $("#bench").style.cursor = "default";
+}
+const fmtPct = (v, px) => v == null ? "–" : `${v}%` + (px != null ? `<small>${px}px</small>` : "");
+const fmtSec = v => v == null ? "–" : `${(v / 1000).toFixed(2)}초`;
+function showBenchResult(r, saved) {
+  $("#benchEngine").textContent = `· ${state.engine ?? ""}${saved ? "" : " · 저장 못 함"}`;
+  const rows = [
+    ["시선 오차 (9점)", fmtPct(r.err_pct, r.err_px) + "<small>화면 대각선 대비</small>"],
+    ["흔들림", fmtPct(r.jit_pct, r.jit_px)],
+    ["9칸 맞힘", `${r.grid_hit} / ${r.grid_n}` + (r.grid_lost ? `<small>얼굴 놓침 ${r.grid_lost}</small>` : "")],
+    ["깜빡임 뒤 다시 잡힘", fmtSec(r.blink_ms) + `<small>성공 ${r.blink_ok}/${r.blink_n} · 가장 크게 튐 ${r.blink_jump_pct ?? "–"}%</small>`],
+    [`응시 선택 (${r.dwell_sec}초)`, `${r.dwell_ok} / ${r.dwell_n}` + (r.dwell_s != null ? `<small>평균 ${r.dwell_s}초 걸림</small>` : "")],
+    ["자세 바꾼 뒤 오차 (5점)", fmtPct(r.pose_err_pct, r.pose_err_px) + `<small>5칸 맞힘 ${r.pose_hit}/${r.pose_n}</small>`],
+  ];
+  $("#benchTbl").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("");
+  $("#benchResult").hidden = false;
+}
+$("#benchDone").addEventListener("click", () => go("dash"));
 
 // ───────── 환자 화면 ─────────
 async function startPatient() {
