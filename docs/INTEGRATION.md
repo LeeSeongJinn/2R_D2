@@ -23,7 +23,7 @@
 | 보정값 | `config/flange_to_cam.npy`, `geom.py` | `bedside_perception/config` | - | 안 옮김. `vision/`이 읽음 |
 | 시선 | `gaze_ui/gaze` | `bedside_gaze` | LeeSeongJinn | 안 옮김 |
 | 환자 화면 | `gaze_ui/web` | `backend`, `frontend` | LeeSeongJinn, Kim Seon Woo | 안 옮김 |
-| VLA 녹화 | `hw/record.py`, `tools/vla_data.py` | `bedside_vla` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
+| VLA(ACT) 녹화 | `hw/record.py`, `hw/stream.py`, `tools/vla_data.py`, `tools/probe/record_check.py` | `bedside_vla` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
 | 장비 점검 도구 | `tools/check_*.py`, `tools/probe/`, `calibrate.py` | `tools/` | - | 안 옮김 |
 | 옮기지 않고 버릴 후보 | `pipeline.py`, `planner.py`, `run.py`, `scenarios.py`, `selftest.py`, `replay.py`, `topdown.py`, `dash.py`, `liquid.py`, `action_judge.py` | - | - | 쓰는 기능이 새 구조에 생긴 뒤 팀 확인 |
 
@@ -41,3 +41,6 @@
 | 7 | `legacy/` 삭제 | 저장소에서 `legacy`, `leash_arm`을 부르는 곳이 없음 |
 
 사람 감시(HumanState)는 옮기는 일이 아니라 새로 만드는 일이다. **3단계를 실물에서 확인하기 전에** 있어야 한다.
+
+## 정해진 것
+- VLA는 ACT를 쓴다 (2026-12-23). 연결부는 `bedside_vla`, 모델은 ROS와 다른 프로세스·가상환경에서 돈다.
