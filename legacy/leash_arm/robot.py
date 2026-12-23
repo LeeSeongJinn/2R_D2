@@ -291,6 +291,7 @@ class OnRobotRG2(GripperIF):
             from pymodbus.client import ModbusTcpClient
         except ImportError as e:
             raise RobotError("pymodbus가 필요합니다: pip install pymodbus") from e
+        self.on_width = None                              # 녹화할 때만: 여닫는 동안 잰 폭을 넘긴다
         self.g = cfg["gripper"]
         self.unit = self.g["onrobot_unit"]
         self.cli = ModbusTcpClient(self.g["onrobot_ip"], port=self.g["onrobot_port"])
@@ -317,6 +318,8 @@ class OnRobotRG2(GripperIF):
         while self._read(self.REG_STATUS) & 0x1:
             if time.time() - t0 > self.g["cmd_timeout_s"]:
                 raise RobotError("그리퍼 동작 시간 초과")
+            if self.on_width:
+                self.on_width(self.width())
             time.sleep(self.g["poll_s"])
 
     def open(self):

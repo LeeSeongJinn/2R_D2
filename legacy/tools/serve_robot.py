@@ -3,7 +3,7 @@
 
   python tools/serve_robot.py                  # 이 PC의 시선 웹만 받는다 (127.0.0.1:8765)
   ROBOT_TOKEN=아무글자 python tools/serve_robot.py --host 0.0.0.0   # 다른 PC(시선 PC)에서 받는다. 토큰 필수
-  python tools/serve_robot.py --pick-only      # 티슈만 뽑아 든 채 멈춘다. 사람 쪽으로 가지 않는다 (컵은 받지 않음)
+  python tools/serve_robot.py --pick-only      # 티슈만 뽑아 든 채 멈춘다. 위로 3N 밀면 그 자리에서 연다. 사람 쪽으로 가지 않는다 (컵은 받지 않음)
   python tools/serve_robot.py --dry-run        # 모의 로봇·모의 카메라. 장비를 안 움직인다 (웹 연결 시험용)
 
 순서: 찾기 → 잡기 → 건네줄 곳(wrist.handover_xyz)으로 천천히 → 사람이 위로 3N 이상 들어 올리면 열기 → 홈.
@@ -102,6 +102,7 @@ class RobotService:
         self.pick_only = pick_only                        # 뽑아서 든 채로 끝낸다 (건네주지 않음)
         self.cfg, self.robot, self.picker, self.look = cfg, robot, picker, look
         self.ev = threading.Event()
+        self.no_wait = threading.Event()                  # 조작자가 Enter로 놓기를 골랐다 → 위로 미는 힘을 그만 기다린다
         self.mv = make_stoppable(robot, self.ev)
         w = cfg["wrist"]
         self.status = Status(sorted(w["targets"]))
@@ -130,6 +131,7 @@ class RobotService:
             if self.pick_only and self.picker.held is not None:
                 return 409, {"ok": False, "error": "이미 들고 있어요. 직원이 받을 때까지 기다려 주세요", "state": s}
             self.ev.clear()
+            self.no_wait.clear()
             self.status.set(state="working", item=t[0], result=None, message=f"{t[0]} 찾는 중")
             self.jobs.put(("fetch", item))
         return 202, {"ok": True, "item": t[0]}
@@ -152,6 +154,7 @@ class RobotService:
     def release(self) -> None:
         """든 티슈를 놓기만 한다 (움직이지 않음). 홈으로 가는 것은 손을 뺀 뒤 따로 확인받는다."""
         self.ev.clear()
+        self.no_wait.set()
         self.status.set(state="working", message="티슈를 놓는 중")
         self.jobs.put(("release", None))
 
@@ -168,7 +171,7 @@ class RobotService:
         self.lines, self.mv["moved"], t0 = [], False, time.time()
         try:
             out = self._fetch(arg) if kind == "fetch" else self._release() if kind == "release" else self._recover()
-            if kind == "release":
+            if out == "released":                         # 손이 아직 가까이 있을 수 있다 → 사람이 확인할 때까지 멈춰 있는다
                 self.status.set(state="stopped", result=out)
             else:
                 self.status.set(state="idle", result=out)
@@ -247,11 +250,22 @@ class RobotService:
             self.say("잘 못 잡았어요. 다시 골라 주세요")
             return "missed"
         self.say(f"{t[0]} 뽑았어요. 직원이 받아 드릴게요")
-        self._say("👉 티슈를 받을 준비가 되면 이 터미널에서 Enter를 누르세요")
-        return "picked"
+        self._say("👉 그리퍼 끝을 아래에서 위로 살짝 밀면 놓습니다. 안 되면 이 터미널에서 Enter를 누르세요")
+        self.status.set(state="handover")
+        up = p.wait_lift(self.cfg["wrist"]["nudge_wait_s"], self.no_wait.is_set)
+        if up is None:
+            if not self.no_wait.is_set():
+                self.say("미는 힘이 없어서 들고 있어요. 직원이 놓아 드릴게요")
+            return "picked"
+        p.let_go(up)
+        return self._released()
 
     def _release(self) -> str:
-        self.picker.put_back()
+        if self.picker.held is not None:                  # y를 누르는 사이에 위로 밀어서 이미 놓았을 수 있다
+            self.picker.put_back()
+        return self._released()
+
+    def _released(self) -> str:
         self.say("티슈를 놓았어요. 직원이 확인하는 중이에요")
         self._say("👉 티슈를 치우고 손을 뺀 뒤 Enter를 누르세요 (홈으로 갑니다)")
         return "released"
@@ -356,7 +370,7 @@ def dry_tissue(want=None):
     return ([Cup("tissue", 380.0, 0.0, 160.0, 118.0, 0.0, 1.0, 145.0, 90.0)] if ok else []), [], 0.0
 
 
-def dry_rig(cfg):
+def dry_rig(cfg, pick_only=False):
     """모의 로봇 + 모의 카메라 + 건네줄 곳에서 2초 뒤 위로 드는 사람. 실제 시간에 맞춰 천천히 움직인다."""
     import numpy as np
 
@@ -376,7 +390,9 @@ def dry_rig(cfg):
 
     def person(*_):
         f = force()
-        if world.held is not None and np.linalg.norm(robot.current_xyz() - hx) < 2 and not robot.is_moving():
+        at = (abs(robot.current_xyz()[2] - cfg["wrist"]["tissue"]["lift_z"]) < 2 if pick_only
+              else world.held is not None and np.linalg.norm(robot.current_xyz() - hx) < 2)
+        if at and not robot.is_moving():
             arrive["t"] = arrive["t"] or robot.now()
             if robot.now() - arrive["t"] > 2.0:
                 f[2] += cfg["wrist"]["handover_up_sign"] * 5.0
@@ -414,7 +430,7 @@ def main(argv=None) -> int:
     os.makedirs(log, exist_ok=True)
     cam = None
     if a.dry_run:
-        robot, grip, look = dry_rig(cfg)
+        robot, grip, look = dry_rig(cfg, a.pick_only)
         look = dry_tissue if a.pick_only else look
     else:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe"))
@@ -465,7 +481,7 @@ def main(argv=None) -> int:
             if key == "q":
                 break
             s = svc.status.get()
-            if a.pick_only and picker.held is not None and s["state"] in ("idle", "stopped", "error"):
+            if a.pick_only and picker.held is not None and s["state"] in ("idle", "handover", "stopped", "error"):
                 if yes(io.ask("그리퍼를 열어 티슈를 놓습니다. 로봇은 움직이지 않습니다 (y/n)")):
                     svc.release()
             elif s["state"] in ("stopped", "error"):

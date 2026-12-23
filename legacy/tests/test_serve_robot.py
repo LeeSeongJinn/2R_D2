@@ -262,6 +262,64 @@ def test_pick_only_lifts_tissue_and_waits_without_going_to_the_person(tissue):
     assert s.run_job(*s.jobs.get_nowait()) == "recovered" and s.fetch("티슈")[0] == 202
 
 
+def push_at_lift(robot, cfg, n, last_s=None):
+    """뽑아 올린 자리에 멈춘 뒤 1초 지나면 그리퍼를 위로 n 뉴턴 민다."""
+    t = {}
+
+    def force():
+        f = np.zeros(6)
+        if abs(robot.xyz[2] - cfg["wrist"]["tissue"]["lift_z"]) < 1 and robot.target is None:
+            dt = robot.now() - t.setdefault("at", robot.now())
+            if dt > 1.0 and (last_s is None or dt < 1.0 + last_s):
+                f[2] = cfg["wrist"]["handover_up_sign"] * n
+        return f
+    robot.tool_force = force
+
+
+def test_pick_only_nudge_up_opens_without_moving_and_waits_for_staff(tissue):
+    s, cfg, w, robot, p, up = tissue
+    push_at_lift(robot, cfg, 3.5)
+    s.fetch("티슈")
+    assert s.run_job(*s.jobs.get_nowait()) == "released" and p.held is None
+    assert p.g.width() == cfg["gripper"]["width_open_mm"]
+    assert robot.current_xyz() == pytest.approx([380, 0, cfg["wrist"]["tissue"]["lift_z"]])   # 손이 가까우니 움직이지 않는다
+    assert s.status.get()["state"] == "stopped" and s.fetch("티슈")[0] == 409
+
+
+@pytest.mark.parametrize("n,last", [(-5.0, None), (2.5, None), (5.0, 0.1)])
+def test_pick_only_keeps_holding_when_pulled_down_weak_or_bumped(tissue, n, last):
+    s, cfg, w, robot, p, up = tissue
+    push_at_lift(robot, cfg, n, last)
+    s.fetch("티슈")
+    assert s.run_job(*s.jobs.get_nowait()) == "picked" and p.held.name == "tissue"
+
+
+def test_pick_only_stop_and_enter_work_while_waiting_for_the_nudge(tissue):
+    s, cfg, w, robot, p, up = tissue
+    say, seen = p.say, []
+
+    def at_wait(m, act):
+        say(m)
+        if "위로 밀면" in m and not seen:
+            seen.append(s.status.get()["state"])
+            act()
+    p.say = lambda m: at_wait(m, s.stop)
+    s.fetch("티슈")
+    assert s.run_job(*s.jobs.get_nowait()) == "stopped" and p.held is not None and seen == ["handover"]
+    s.release()
+    assert s.run_job(*s.jobs.get_nowait()) == "released"
+    s.recover()
+    s.run_job(*s.jobs.get_nowait())
+    seen.clear()
+    p.say = lambda m: at_wait(m, s.release)                                 # Enter → y
+    s.fetch("티슈")
+    t0 = robot.now()
+    assert s.run_job(*s.jobs.get_nowait()) == "picked" and robot.now() - t0 < cfg["wrist"]["nudge_wait_s"]
+    assert s.run_job(*s.jobs.get_nowait()) == "released" and p.held is None
+    s.release()                                                             # 이미 놓은 뒤에 y를 눌러도 오류가 아니다
+    assert s.run_job(*s.jobs.get_nowait()) == "released" and s.status.get()["state"] == "stopped"
+
+
 @pytest.mark.parametrize("ticks", [3, 40, 90])
 def test_pick_only_web_stop_halts(tissue, ticks):
     s, cfg, w, robot, p, up = tissue

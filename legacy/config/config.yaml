@@ -92,8 +92,10 @@ wrist:                          # 손목 카메라로 컵 집기 (tools/pick_by_
   grasp_dz: 30                  # 컵 윗면보다 이만큼 아래를 잡는다
   record:                       # --record: VLA 학습 데이터 (leash_arm/hw/record.py)
     dir: data/vla
-    fps: 15
+    fps: 10                     # 그림·깊이. 카메라 30장 중 3장마다 1장. 15에서 줄임 (2026-12-23 사용자 결정: 최소로 먼저 확인). 모으는 중간에 바꾸지 않는다
+    force_hz: 30                # 힘·토크를 읽는 빈도. 관절은 드라이버가 100Hz로 보낸다
     state_hz: 20                # 위치·힘·토크를 적는 빈도 목표 (읽는 시간 때문에 실제는 조금 낮다)
+    tasks: {tissue: pull a tissue out of the box}   # VLA가 배우는 명령 문장 (SmolVLA는 영어로 학습됨). 음성 인식 글은 오타가 있어 said에 따로 남긴다
     target: 50                  # SmolVLA 문서 권장 시작점 (5곳 x 10번)
   cup_clear_mm: 85              # 컵 중심에서 이 안에 손끝보다 높은 다른 물건이 있으면 잡지 않는다
   red_hsv: [8, 172, 130, 60]    # 빨간색: 색상 ≤8 또는 ≥172, 채도 ≥130, 밝기 ≥60. 확인함: 2026-12-23 실물 컵 (색상 1, 채도 236)
@@ -126,7 +128,9 @@ wrist:                          # 손목 카메라로 컵 집기 (tools/pick_by_
   vel_handover: 50              # 건네주는 곳까지 가는 속도 (robot.vel_handover 이하만 허용)
   handover_lift_n: 3.0          # 사람이 물체를 위로 이만큼 들어 올리면 그리퍼를 연다 (사용자 결정)
   handover_up_sign: 1           # 위로 들 때 fz가 커지면 1, 작아지면 -1 ★확인: python tools/probe/lift_sign.py
+                                # 근거: 2026-12-23 실물에서 갑이 손끝을 위로 밀 때 fz +25.6N, 티슈가 아래로 당길 때 fz가 줄어듦
   handover_hold_s: 0.2          # 그 힘이 이 시간 이어져야 연다 (순간 튀는 값 무시)
+  nudge_wait_s: 120             # serve_robot --pick-only: 뽑은 자리에서 위로 미는 힘을 기다리는 시간. 지나면 계속 들고 있고 Enter로 놓는다
   handover_timeout_s: 20        # 이 시간 안에 안 받으면 집었던 자리에 돌려놓는다
   handover_retreat_mm: 80       # 연 뒤 위로 물러나는 거리
 
