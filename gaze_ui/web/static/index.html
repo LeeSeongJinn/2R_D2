@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>시선 선택</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- ───────── 대시보드 ───────── -->
+<section id="dash" class="screen page">
+  <header class="top">
+    <div>
+      <h1>시선 선택</h1>
+      <p class="sub">눈으로 물건을 고르면 로봇이 가져다줍니다</p>
+    </div>
+    <div class="pills">
+      <span class="pill on" id="pillEngine">시선 엔진</span>
+      <span class="pill" id="pillFace">얼굴 카메라</span>
+      <span class="pill" id="pillDesk">책상 카메라</span>
+      <span class="pill" id="pillRobot">로봇</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card steps">
+      <h2>준비 순서</h2>
+      <ol>
+        <li id="stCalib">
+          <div class="st-text"><b>시선 보정</b><span class="st-detail"></span>
+            <span class="st-more">
+              <button class="link" data-go="align">위치 맞추기</button> ·
+              <button class="link danger" id="btnReset">초기화</button>
+            </span>
+          </div>
+          <button class="btn" data-go="calib">보정하기</button>
+        </li>
+        <li id="stTest">
+          <div class="st-text"><b>정확도 테스트</b><span class="st-detail"></span></div>
+          <button class="btn" data-go="test">테스트</button>
+        </li>
+        <li id="stItems">
+          <div class="st-text"><b>물건 등록</b><span class="st-detail"></span></div>
+          <button class="btn" data-go="setup">등록하기</button>
+        </li>
+      </ol>
+      <button class="btn primary big" data-go="patient">환자 화면 시작</button>
+      <p class="hint">전체 화면으로 열립니다. 끝낼 때는 <kbd>ESC</kbd></p>
+    </div>
+
+    <div class="card cams">
+      <div class="card-head">
+        <h2>카메라</h2>
+        <button class="btn small" id="btnFace">내 얼굴 보기</button>
+      </div>
+      <div class="cam-row" id="camRow">
+        <figure>
+          <div class="cam-box"><img id="dDesk" alt=""></div>
+          <figcaption>책상 · C270</figcaption>
+        </figure>
+        <figure id="faceFig" hidden>
+          <div class="cam-box"><img id="dFace" alt=""><span class="badge" id="faceBadge">확인 중</span></div>
+          <figcaption>내 얼굴 · 노트북 웹캠 (좌우반전)</figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div class="card compare">
+      <h2>엔진 비교</h2>
+      <table>
+        <thead><tr><th>시선 엔진</th><th>보정 오차</th><th>정확도 테스트</th><th>속도</th></tr></thead>
+        <tbody id="cmpBody"></tbody>
+      </table>
+      <p class="hint">엔진을 바꾸려면 서버를 다시 켜세요: <code>./run_gpu.sh --engine unigaze</code> / <code>--engine kkrausse</code> / <code>--engine eyetrax</code>.
+        엔진마다 보정 → 정확도 테스트를 한 번씩 하면 여기에 쌓여요.</p>
+    </div>
+
+    <div class="card log">
+      <h2>선택 기록</h2>
+      <ul id="logList"><li class="empty">아직 없어요</li></ul>
+    </div>
+
+    <div class="card settings">
+      <h2>설정</h2>
+      <label>물건 응시 시간 <span><input type="number" id="sDwell" min="1" max="10" step="0.5"> 초</span></label>
+      <label>예/아니요 응시 시간 <span><input type="number" id="sHold" min="0.5" max="5" step="0.5"> 초</span></label>
+      <label>판정 여유 <span><input type="number" id="sPad" min="0" max="200" step="10"> px</span></label>
+      <label>시선 떨림 줄이기
+        <select id="sSmooth">
+          <option value="0">약하게 (빠름)</option>
+          <option value="1">보통</option>
+          <option value="2">강하게 (안정)</option>
+        </select>
+      </label>
+      <p class="hint">시선이 덜덜 떨리면 강하게, 늦게 따라오면 약하게.</p>
+    </div>
+
+    <div class="card tips">
+      <h2>잘 맞게 하려면</h2>
+      <ul>
+        <li>화면에서 <b>50~60cm</b> 떨어져 앉기</li>
+        <li>얼굴 <b>앞쪽을 밝게</b> (뒤에 창문 X)</li>
+        <li>보정 뒤에는 노트북과 머리를 <b>되도록 움직이지 않기</b></li>
+        <li>정확도가 <b>18/20 이상</b>이면 환자 화면을 써도 좋아요</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ───────── 물건 등록 ───────── -->
+<section id="setup" class="screen page">
+  <header class="top">
+    <div>
+      <h1>물건 등록</h1>
+      <p class="sub">책상 사진에서 물건마다 마우스로 네모를 그리고 이름을 적으세요</p>
+    </div>
+    <div class="actions">
+      <button class="btn" id="btnSnap">사진 다시 찍기</button>
+      <button class="btn" data-go="dash">돌아가기</button>
+      <button class="btn primary" id="btnSave">저장</button>
+    </div>
+  </header>
+  <div class="setup-body">
+    <div class="card stage-card">
+      <div id="setupStage" class="stage"><img id="setupImg" alt="" draggable="false"><div class="boxes"></div></div>
+    </div>
+    <div class="card item-list">
+      <h2>등록한 물건 <span id="itemCount"></span></h2>
+      <ul id="itemList"></ul>
+      <p class="hint">책상 카메라를 옮기거나 물건 자리가 바뀌면 다시 등록하세요.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ───────── 보정 (전체 화면) ───────── -->
+<section id="calib" class="screen fs">
+  <div class="fs-msg" id="calibMsg"></div>
+  <div class="fs-sub" id="calibSub"></div>
+  <div id="calibDot"></div>
+</section>
+
+<!-- ───────── 정확도 테스트 (전체 화면) ───────── -->
+<section id="test" class="screen fs">
+  <div class="fs-bar" id="testBar"></div>
+  <div class="quad" id="testGrid"></div>
+  <div class="result" id="testResult" hidden>
+    <div class="score" id="testScore"></div>
+    <p id="testVerdict"></p>
+    <button class="btn primary big" id="testDone">대시보드로</button>
+  </div>
+</section>
+
+<!-- ───────── 환자 화면 (전체 화면) ───────── -->
+<section id="patient" class="screen fs">
+  <div id="pStage" class="stage"><img id="pDesk" alt=""><div class="boxes"></div></div>
+  <div class="fs-bar">가져다 드릴 물건을 <b id="pSec">3</b>초 동안 바라보세요</div>
+  <div class="nogaze" id="pNoGaze" hidden>얼굴이 안 보여요</div>
+  <figure class="pip" id="pFace" hidden><img id="pFaceImg" alt=""><figcaption>내 얼굴</figcaption></figure>
+  <div class="corner">
+    <button class="corner-btn" data-go="align">위치 맞추기 <kbd>R</kbd></button>
+    <button class="corner-btn" data-go="calib">다시 보정 <kbd>C</kbd></button>
+    <button class="corner-btn" id="pFaceBtn">내 얼굴 보기 <kbd>F</kbd></button>
+  </div>
+
+  <div id="confirm" hidden>
+    <div class="c-head">
+      <canvas id="cThumb"></canvas>
+      <div class="c-name" id="cName"></div>
+      <div class="c-q">이걸 가져다드릴까요?</div>
+    </div>
+    <div class="c-choices">
+      <div class="target choice yes"><span>예</span><div class="ring"></div></div>
+      <div class="target choice no"><span>아니요</span><div class="ring"></div></div>
+    </div>
+  </div>
+
+  <div id="done" hidden><div class="done-msg" id="doneMsg"></div></div>
+
+  <div id="robot" hidden>
+    <div class="r-item" id="rItem"></div>
+    <div class="r-msg" id="rMsg">가져오는 중이에요</div>
+    <div class="r-sub" id="rSub"></div>
+    <div class="target stopbtn" id="rStop"><span>멈춤</span><div class="ring"></div></div>
+    <div class="r-hint">멈추려면 빨간 버튼을 1초 바라보세요 · 옆 사람은 버튼 클릭 또는 <kbd>Space</kbd></div>
+  </div>
+</section>
+
+<div id="poseWarn" hidden>
+  <b id="poseText"></b>
+  <span>보정할 때 자세로 돌아오거나, <kbd>R</kbd> 위치 맞추기를 해 주세요</span>
+</div>
+<div id="dot"></div>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

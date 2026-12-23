@@ -180,7 +180,18 @@ def validate_config(cfg: dict) -> None:
         point_ok(f"zones.{z}", p, z_add=r["travel_z"] - p[2])   # 구역 위 이동 높이 기준
         point_ok(f"zones.{z}", p)
     point_ok("handover_point", cfg["handover_point"])
-    hd = np.asarray(cfg["human_side_dir"], float)
+    w = cfg.get("wrist", {})
+    if "handover_xyz" in w:                                   # 손목 집기 → 손에 건네주기 (tools/serve_robot.py)
+        hx = w["handover_xyz"]
+        point_ok("wrist.handover_xyz", hx)
+        point_ok("wrist.handover_xyz 물러난 곳", hx, z_add=w.get("handover_retreat_mm", 0))
+        if not 0 < w.get("vel_handover", 0) <= r["vel_handover"]:
+            e.append("wrist.vel_handover는 0보다 크고 robot.vel_handover 이하여야 합니다")
+        if w.get("handover_lift_n", 0) <= 0 or w.get("handover_up_sign") not in (1, -1):
+            e.append("wrist.handover_lift_n은 0보다 크고, handover_up_sign은 1 또는 -1이어야 합니다")
+        if w.get("handover_hold_s", -1) < 0 or w.get("handover_timeout_s", 0) <= 0 or w.get("handover_retreat_mm", 0) <= 0:
+            e.append("wrist.handover_hold_s는 0 이상, handover_timeout_s와 handover_retreat_mm는 0보다 커야 합니다")
+    hd =np.asarray(cfg["human_side_dir"], float)
     if hd.shape != (2,) or abs(np.linalg.norm(hd) - 1) > 0.01:
         e.append("human_side_dir는 길이 1인 [x, y] 벡터여야 합니다")
 

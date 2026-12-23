@@ -93,6 +93,14 @@ wrist:                          # 손목 카메라로 컵 집기 (tools/pick_by_
   held_width_tol_mm: 25         # 잡은 폭이 잰 지름과 이보다 다르면 못 잡은 것
   vel_move: 60                  # 옆으로 가는 속도
   vel_down: 20                  # 내려가는 속도
+  # ── 손에 건네주기 (tools/serve_robot.py, 시선 웹). 2026-12-23 LeeSeongJinn 결정. 위 handover_point(LLM 파이프라인용)와 별개
+  handover_xyz: [500, 300, 250] # 건네줄 때 손끝 위치. 베이스 기준 +x와 +y 사이(약 31도), 이동 높이 그대로 ★확인: 환자 손이 닿는 곳으로
+  vel_handover: 50              # 건네주는 곳까지 가는 속도 (robot.vel_handover 이하만 허용)
+  handover_lift_n: 3.0          # 사람이 물체를 위로 이만큼 들어 올리면 그리퍼를 연다 (사용자 결정)
+  handover_up_sign: 1           # 위로 들 때 fz가 커지면 1, 작아지면 -1 ★확인: python tools/probe/lift_sign.py
+  handover_hold_s: 0.2          # 그 힘이 이 시간 이어져야 연다 (순간 튀는 값 무시)
+  handover_timeout_s: 20        # 이 시간 안에 안 받으면 집었던 자리에 돌려놓는다
+  handover_retreat_mm: 80       # 연 뒤 위로 물러나는 거리
 
 perception:
   detector: yolo_world          # yolo_world | static (카메라·검출기 고장 대비: 고정 배치 파일 사용)
