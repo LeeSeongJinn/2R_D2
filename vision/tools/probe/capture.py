@@ -18,7 +18,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from vision.settings import ROOT, load_config  # noqa: E402
-from vision.dataset.scene_io import depth_view, load_capture, progress, scene_specs  # noqa: E402
+from vision.dataset.scene_io import depth_view, load_capture, progress, scene_specs, table_z  # noqa: E402
 
 
 def show_progress(root, session, specs):
@@ -47,7 +47,17 @@ def verify(path: Path) -> int:
     else:
         b = c.points(step=4, frame="base")
         print(f"  베이스 좌표 z (mm) 5/50/95%: {np.percentile(b[:, 2], [5, 50, 95]).round(1).tolist()}"
-              "  (5%가 대략 테이블 높이)")
+              "  (옆 책상이나 바닥이 보이면 5%는 테이블이 아님)")
+        t = load_config()["capture"]["table"]
+        z = table_z(b, t["area"])
+        if z is None:
+            print("  ❌ 작업 구역에 점이 거의 없음 (촬영 자세 확인)")
+            return 1
+        ok = abs(z - t["expect_z_mm"]) <= t["tol_mm"]
+        print(f"  {'✅' if ok else '❌'} 작업 구역 테이블 높이 {z:.1f}mm (기준 {t['expect_z_mm']} ± {t['tol_mm']})"
+              + ("" if ok else ". 멈추고 원인부터 찾는다"))
+        if not ok:
+            return 1
     for w in c.meta.get("warnings", []):
         print(f"  ⚠ {w}")
     return 0

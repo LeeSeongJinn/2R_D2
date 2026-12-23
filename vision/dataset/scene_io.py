@@ -138,6 +138,17 @@ def deproject(depth_mm: np.ndarray, K: np.ndarray, mask: Optional[np.ndarray] = 
     return np.c_[(u - K[0, 2]) * z / K[0, 0], (v - K[1, 2]) * z / K[1, 1], z]
 
 
+def table_z(pts: np.ndarray, area) -> Optional[float]:
+    """베이스 좌표 점에서 작업 구역 안의 가장 넓은 수평면 높이 (4mm 칸의 최빈값 근처 중앙값). 점이 적으면 None."""
+    x0, y0, x1, y1 = area
+    z = pts[(pts[:, 0] > x0) & (pts[:, 0] < x1) & (pts[:, 1] > y0) & (pts[:, 1] < y1), 2]
+    if z.size < 500:
+        return None
+    k, n = np.unique(np.floor(z / 4.0), return_counts=True)
+    c = k[np.argmax(n)] * 4.0 + 2.0
+    return float(np.median(z[np.abs(z - c) <= 6.0]))
+
+
 def file_sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 

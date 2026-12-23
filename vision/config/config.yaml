@@ -51,6 +51,10 @@ capture:
     warmup: 15                  # 자동 노출 안정화용으로 버리는 프레임
   discard: 5                    # 저장 전에 쌓인 프레임 버리기
   frames: 10                    # 한 장면에 저장하는 깊이 프레임 수 (중앙값용)
+  table:                        # --verify의 테이블 높이 확인. 화면에 옆 책상과 바닥이 보이면 전체의 5% 값은 테이블이 아니다 (2026-12-23 실물 -247mm)
+    area: [150, -250, 750, 350] # 베이스 좌표 [x최소, y최소, x최대, y최대] mm. 팀 wrist.tissue.area와 같음
+    expect_z_mm: 1.0            # 팀 checks.table_z_mm
+    tol_mm: 10                  # 확인함: 2026-12-23 여러 자세에서 잰 값 -4.2~1.6
   still_mm: 0.5                 # 찍는 동안 플랜지가 이보다 움직이면 버림 (팀 wrist.still_mm과 같음)
   still_deg: 0.2
   min_valid_depth: 0.70         # 유효 깊이 비율 경고 기준. 팀 check_camera 기준 70%와 같음

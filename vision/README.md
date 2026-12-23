@@ -4,14 +4,27 @@
 
 마지막 갱신: 2026-12-23. 끝난 단계는 [x]로 바꾸고 날짜를 적는다.
 
-- [x] 0. 읽기 전용 RGB-D 수집 도구 (`tools/probe/capture.py`). 장비 없이 테스트 30개 통과. **실물에서는 아직 실행 안 함**
-- [ ] 1. 로봇 PC에서 실물 수집 ← **지금 여기.** 아래 "수집 순서"대로
+- [x] 0. 읽기 전용 RGB-D 수집 도구 (`tools/probe/capture.py`). 테스트 32개 통과. 2026-12-23 로봇 PC에서 시험 1장 저장 성공 (직접 열기, 드라이버 자세 읽기. ROS 카메라 노드 경로는 미확인)
+- [ ] 1. 로봇 PC에서 실물 수집 ← **지금 여기.** 2026-12-23 23/23장 찍고 확인함 (세션 20261223). 남은 것: 물체 크기 `size_mm` 적기, 개인 PC로 복사
 - [ ] 2. 검출기 비교 (YOLO11-seg COCO / YOLO-World / YOLOE): 클래스별 검출 수, 오인식표 (곽티슈가 cup으로 잡히는지)
 - [ ] 3. 필요하면 커스텀 분할 모델 학습 (로봇 PC GPU)
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
 - [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
 - [ ] 6. 장면 그래프(Neo4j): 관계, 치울 순서, 되돌리기용 장면 저장
 - 통합 출력 형식은 새 구조의 `DetectedObjects`(m, rad). 연결은 통합 담당이 한다
+
+### 이어받는 사람에게 (2026-12-23 수집분)
+
+- 데이터: 로봇 PC `~/leash_arm/vision/datasets/raw/20261223/` (23장, 36MB). **git에 없다.** 로봇 PC에서 직접 복사해 개인 PC의 같은 위치에 둔다. 옆 사람 몸이 여러 장에 보이므로(얼굴 없음) 공개된 곳에 올리지 않는다
+- 받은 뒤 확인: `python vision/tools/probe/capture.py --list --session 20261223` → 합계 23/23
+- 촬영 자세: 23장 모두 같음 (`legacy/config/config.yaml`의 `wrist.view_j`). 비스듬히 내려다보는 자세다
+- 유효 깊이 97%, 작업 구역 테이블 높이 -2.6~-4.4mm, 경고 없음
+- meta.json에 없는 물통 자세: cup_bottle_far/01·02, cup_bottle_near/01·02, bottle_between/01은 세움. cup_bottle_far/03, bottle_between/02는 눕힘
+- bottle_standing은 02, 03만 있다. 눕힌 두 장이 잘못 들어가 bottle_lying/01·02로 옮겼다 (meta의 `relabeled`)
+- 물통이 투명하다. 눕힌 장(bottle_lying/01)에서 몸통 깊이가 테이블 높이에 가깝게 나온다. 깊이가 물통을 뚫고 잰 것으로 추정. 4단계에서 주의
+- 깊이로 잰 컵 윗부분 높이가 자리에 따라 67~87mm로 다르다. 원인 미확인
+- 남은 일: 컵·물통·곽티슈를 줄자로 재서 `size_mm` 적기 → 2단계 검출기 비교 (로봇 없이 가능)
+- 자세한 기록: `work_logs/2026-12-23_1720_KimSeonWoo_비전수집시작.md`
 
 ### 수집 순서 (로봇 PC)
 
@@ -27,7 +40,7 @@
    python vision/tools/probe/capture.py --scene empty_table          # Space/S 저장, Q/Esc 종료
    python vision/tools/probe/capture.py --verify vision/datasets/raw/<날짜>/empty_table/01
    ```
-   유효 깊이 70% 이상, 베이스 z 5% 값이 팀 테이블 높이(약 1mm, `legacy/config/config.yaml`의 `checks.table_z_mm`)에 가까우면 통과. 다르면 멈추고 원인부터 찾는다 (hand-eye가 "실물 재검증 전")
+   유효 깊이 70% 이상이고 `✅ 작업 구역 테이블 높이`가 나오면 통과 (기준은 `capture.table`). 다르면 멈추고 원인부터 찾는다 (hand-eye가 "실물 재검증 전")
 4. 나머지 장면: `--scene` 이름만 바꿔 정한 장 수만큼. 진행 상황은 `--list`
 
    | 장면 | 장 수 | 배치 |
