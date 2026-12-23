@@ -298,7 +298,7 @@ class WristPicker:
             while not rb.is_moving() and rb.now() - t0 < r["start_wait_s"]:
                 rb.spin_once(r["poll_s"])
             while rb.is_moving():
-                rb.spin_once(1.0 / (self.cfg["wrist"]["record"]["state_hz"] if self.rec else self.cfg["executor"]["monitor_hz"]))
+                rb.spin_once(1.0 / (self.cfg["wrist"]["record"]["state_hz"] if self.rec and self.rec.stream is None else self.cfg["executor"]["monitor_hz"]))
                 ft = rb.tool_force()
                 force = float(np.linalg.norm(ft[:3] - base)) if pull_from is None else max(0.0, pull_from - float(ft[2]))
                 if floor is not None and rb.now() - shown >= 0.5:
@@ -390,15 +390,16 @@ class WristPicker:
     def pick(self, cup: Cup, plan: Plan) -> bool:
         if self.rec is None:
             return self._pick(cup, plan)
-        self.width = None
-        self.rec.begin(task=self.rec_task, object=cup.name, xy=[round(cup.x, 1), round(cup.y, 1)], top_z=round(cup.top_z, 1),
+        self.width = self.lift_width = None
+        self.rec.begin(task=self.cfg["wrist"]["record"]["tasks"].get(cup.name, self.rec_task), said=self.rec_task, object=cup.name, xy=[round(cup.x, 1), round(cup.y, 1)], top_z=round(cup.top_z, 1),
                        tip_z=round(plan.keyposes[1].xyz[2], 1), angle=cup.angle)
         res = "error"
         try:
             ok = self._pick(cup, plan)
             if cup.name == "tissue" and self.confirm is None:                # 얇은 티슈는 폭으로 어림한다. 사람이 "실패"로 고칠 수 있다
-                ok_w = self.width is not None and self.width > self.cfg["wrist"]["tissue"]["held_width_mm"]
-                res = "success" if ok and ok_w else "fail"
+                res = "success" if ok and self.sure else "fail"
+                self.rec.meta["auto_check"] = {"close_width": self.width, "lift_width": self.lift_width, "pull_n": round(self.peak, 1),
+                                               "min_width": self.cfg["wrist"]["tissue"]["held_width_mm"]}
             else:
                 res = "success" if ok else "fail"
             return ok
@@ -450,10 +451,15 @@ class WristPicker:
             self._grip("open")
             self.held = self.grasp = None
             raise PickError(f"뽑다가 걸려서 놓았어요 (아래로 당기는 힘 {self.peak:.1f}N). 갑이 딸려 왔는지 보세요")
-        self.say(f"뽑아 올렸어요 (폭 {width:.1f}mm, 당기는 힘 {self.peak:.1f}N). 티슈는 얇아서 잡았는지 폭으로는 알 수 없어요")
-        if self.confirm is None:
-            self.sure = False
+        up = self.lift_width = round(float(self.g.width()), 1)  # 올리는 동안 빠졌으면 폭이 빈손(0.7)으로 돌아간다
+        if self.rec:
+            self.rec.event("lift_done", width=up)
+        if self.confirm is None:                           # 닫을 때와 올린 뒤 두 번 모두 빈손보다 두꺼워야 성공으로 본다
+            self.sure = min(width, up) > self.cfg["wrist"]["tissue"]["held_width_mm"]
+            self.say(f"뽑아 올렸어요. 자동 판정: {'티슈를 잡음' if self.sure else '빈손 같아요'}"
+                     f" (폭 닫을 때 {width:.1f}, 올린 뒤 {up:.1f}mm, 당기는 힘 {self.peak:.1f}N)")
             return True
+        self.say(f"뽑아 올렸어요 (폭 {width:.1f} → {up:.1f}mm, 당기는 힘 {self.peak:.1f}N)")
         if self.confirm("티슈만 뽑혔나요? 갑은 그대로인가요? (y/n)"):
             return True
         self._grip("open")
@@ -487,20 +493,16 @@ class WristPicker:
             rb.spin_once(self.cfg["robot"]["poll_s"])
         return float(np.median(out))
 
-    def hand_over(self, plan: Plan) -> bool:
-        """건네줄 곳으로 천천히 가서 기다린다. 사람이 위로 handover_lift_n 이상을 handover_hold_s 동안 주면 연다.
-        받으면 True. handover_timeout_s 안에 안 받으면 집었던 자리에 돌려놓고 False.
-        기준 힘은 도착해서 멈춘 뒤에 잰다 (출발 가속 때의 힘 변화를 받는 힘으로 착각하지 않게)."""
+    def wait_lift(self, timeout_s: float, cancel: Optional[Callable[[], bool]] = None) -> Optional[float]:
+        """멈춘 채로 기다린다. 사람이 위로 handover_lift_n 이상을 handover_hold_s 동안 주면 그 힘(N), 아니면 None.
+        로봇을 움직이지도 그리퍼를 열지도 않는다. 기준 힘은 멈춘 뒤에 잰다. cancel이 참이면 그만 기다린다."""
         w, rb = self.cfg["wrist"], self.robot
-        offer, retreat = plan.keyposes
-        if self._go(offer.xyz, offer.abc, offer.vel):
-            raise PickError("건네주러 가다가 무언가에 닿아 멈췄어요. 물체는 잡은 채로 있어요")
         rb.spin_once(w["settle_s"])
         base = self._fz()
-        self.say("받아 주세요. 물체를 잡고 살짝 위로 들어 올리면 놓을게요")
+        self.say("받아 주세요. 살짝 위로 밀면 놓을게요")
         dt = 1.0 / self.cfg["checks"]["force_hz"]
         t0, since = rb.now(), None
-        while rb.now() - t0 < w["handover_timeout_s"]:
+        while rb.now() - t0 < timeout_s and not (cancel and cancel()):
             rb.spin_once(dt)
             up = w["handover_up_sign"] * (rb.tool_force_z() - base)
             if up < w["handover_lift_n"]:
@@ -508,12 +510,29 @@ class WristPicker:
                 continue
             since = rb.now() if since is None else since
             if rb.now() - since >= w["handover_hold_s"]:
-                self.g.open()
-                self.held = self.grasp = None
-                self.say(f"건네드렸어요 (위로 {up:.1f}N)")
-                if self._go(retreat.xyz, retreat.abc, retreat.vel):
-                    raise PickError("물러나다가 무언가에 닿아 멈췄어요")
-                return True
+                return up
+        return None
+
+    def let_go(self, up: float) -> None:
+        """위로 미는 힘을 느낀 뒤 그리퍼만 연다."""
+        self._grip("open")
+        self.held = self.grasp = None
+        self.say(f"건네드렸어요 (위로 {up:.1f}N)")
+
+    def hand_over(self, plan: Plan) -> bool:
+        """건네줄 곳으로 천천히 가서 기다린다. 사람이 위로 handover_lift_n 이상을 handover_hold_s 동안 주면 연다.
+        받으면 True. handover_timeout_s 안에 안 받으면 집었던 자리에 돌려놓고 False.
+        기준 힘은 도착해서 멈춘 뒤에 잰다 (출발 가속 때의 힘 변화를 받는 힘으로 착각하지 않게)."""
+        w = self.cfg["wrist"]
+        offer, retreat = plan.keyposes
+        if self._go(offer.xyz, offer.abc, offer.vel):
+            raise PickError("건네주러 가다가 무언가에 닿아 멈췄어요. 물체는 잡은 채로 있어요")
+        up = self.wait_lift(w["handover_timeout_s"])
+        if up is not None:
+            self.let_go(up)
+            if self._go(retreat.xyz, retreat.abc, retreat.vel):
+                raise PickError("물러나다가 무언가에 닿아 멈췄어요")
+            return True
         self.say("받지 않으셔서 집었던 자리에 돌려놓을게요")
         g = self.grasp                                    # 왔던 길(잡은 곳 위, 이동 높이)로 돌아간 뒤 똑바로 내려간다
         if self._go([g.xyz[0], g.xyz[1], self.cfg["robot"]["travel_z"]], g.abc, offer.vel):
@@ -564,7 +583,7 @@ class RosCamera:
         from rclpy.qos import qos_profile_sensor_data as qos
         from sensor_msgs.msg import CameraInfo, Image
         self._cv = threading.Condition()
-        self._c, self._pair, self.K = {}, None, None
+        self._c, self._pair, self.K, self.stamp = {}, None, None, None
         self._ctx = rclpy.Context()
         rclpy.init(context=self._ctx, domain_id=domain, signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
         self._node = rclpy.create_node("leash_wrist_camera", context=self._ctx)
@@ -601,7 +620,7 @@ class RosCamera:
             return
         d = np.frombuffer(m.data, np.uint16).reshape(m.height, m.step // 2)[:, :m.width].astype(np.float32)   # 16UC1 = mm
         with self._cv:
-            self._pair = (c, d)
+            self._pair = (c, d, m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
             self._cv.notify_all()
 
     def read(self, timeout: float = 2.0):
@@ -614,7 +633,8 @@ class RosCamera:
                     raise PickError("카메라 노드에서 영상이 오지 않아요")
                 self._cv.wait(left)
             pair, self._pair = self._pair, None
-        return pair
+        self.stamp = time.monotonic() - (time.time() - pair[2])   # 노드가 붙인 찍힌 시각
+        return pair[:2]
 
     def close(self) -> None:
         self._run = False

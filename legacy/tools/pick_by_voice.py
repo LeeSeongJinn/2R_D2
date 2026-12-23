@@ -4,7 +4,8 @@
   python tools/pick_by_voice.py --enter       # 말하기 앞뒤로 Enter (주변이 시끄러울 때)
   python tools/pick_by_voice.py --mic         # 로봇에 연결하지 않는다: 말이 어떻게 들리는지만 본다
   python tools/pick_by_voice.py --text        # 마이크 대신 글로
-  python tools/pick_by_voice.py --record      # VLA 학습 데이터 녹화 (data/vla). 결과가 틀리면 "실패" 또는 "성공"이라고 말해 고친다
+  python tools/pick_by_voice.py --go --record # 말 없이 Enter로만: Enter → 티슈 뽑기, Enter → 놓고 홈으로 (데이터 모으기용)
+  python tools/pick_by_voice.py --record      # VLA 학습 데이터 녹화 (data/vla). 성공은 자동으로 판정해 저장한다. 틀렸을 때만 "실패" 또는 "성공"이라고 말해 고친다
   python tools/pick_by_voice.py --no-view     # 카메라 창을 띄우지 않는다
   python tools/pick_by_voice.py --look        # 로봇을 움직이지 않는다: 지금 자세에서 컵 위치만 재기 (사진 logs/wrist_look.jpg)
   python tools/pick_by_voice.py --ask         # 움직이기 전마다 y를 묻는다 (기본은 묻지 않고 바로 움직인다, 2026-12-23 사용자 결정)
@@ -107,6 +108,11 @@ def make_ear(stt, free):
     return ear
 
 
+def go_key(key: str, held: bool, go: str) -> str:
+    """--go: 그냥 Enter면 다음 할 일을 명령으로 바꾼다. 글자를 치면 그대로 명령이 된다."""
+    return key if key.strip() else "내려놔" if held else go
+
+
 def handle(text, cfg, picker, look, task_gate, io, auto=False) -> str:
     """말 한마디 처리. 결과: ignored | refused | released | cancelled | missed | picked"""
     if not text:
@@ -168,6 +174,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ask", action="store_true")
     ap.add_argument("--enter", action="store_true")
     ap.add_argument("--record", action="store_true")
+    ap.add_argument("--go", nargs="?", const="티슈")
     ap.add_argument("--no-view", action="store_true")
     ap.add_argument("--free", action="store_true")
     ap.add_argument("--mic", action="store_true")
@@ -179,14 +186,14 @@ def main(argv=None) -> int:
     if a.free and a.auto and not a.mic:                 # 옆 사람 말만으로 로봇이 움직이면 안 된다
         print("--free는 옆 사람 말에도 움직일 수 있어서 --ask와 함께만 쓸 수 있습니다")
         return 2
-    cfg, io = load(a), LogIO()
+    cfg, io, stream = load(a), LogIO(), None
     cfg["robot"]["home_j"] = list(cfg["wrist"]["view_j"])   # 이 프로그램의 홈은 테이블 전체를 비스듬히 보는 자세
     if not a.look and not a.mic:                           # 컵은 옆에서 잡는 동작이 생길 때까지 위에서 잡지 않는다 (2026-12-23 충돌)
         cfg["wrist"]["targets"] = {k: v for k, v in cfg["wrist"]["targets"].items() if v == ["tissue"]}
     log = resolve(cfg, cfg["logging"]["dir"])
     os.makedirs(log, exist_ok=True)
     stt = None
-    if not a.text and not a.look:
+    if not a.text and not a.look and not a.go:
         stt = make_stt()
     ear = make_ear(stt, a.free) if stt and not a.enter else None
     if a.mic:                                              # 로봇에 연결하기 전에 끝난다
@@ -241,7 +248,10 @@ def main(argv=None) -> int:
                 print("  (버림)", b)
             print("물체 없음" if not cups else f"물체 {len(cups)}개", "/ 사진", os.path.join(log, "wrist_look.jpg"))
             return 0 if cups else 1
-        if a.auto:
+        if a.go:
+            if io.ask("비상정지 버튼 옆에 있고 길이 비었으면 Enter → 홈으로 갑니다 (q: 종료)").strip():
+                return 0
+        elif a.auto:
             print("⚠ 확인 질문 없이 움직입니다. 지금 홈으로 갑니다. 비상정지 버튼 옆에 있으세요")
         elif not confirm_estop(io):
             return 1
@@ -251,15 +261,25 @@ def main(argv=None) -> int:
         if not a.auto and not yes(io.ask("보는 자세(홈)로 천천히 갑니다. 그리퍼가 비어 있고 길에 아무것도 없나요? (y/n)")):
             return 1
         if a.record:
-            from leash_arm.hw.record import Recorder
-            picker.rec = Recorder(resolve(cfg, cfg["wrist"]["record"]["dir"]), cam.cam.read, cfg["wrist"]["record"]["fps"])
+            from leash_arm.hw.record import Recorder, check_episode, usable
+            from leash_arm.hw.stream import RobotStream
+            stream = RobotStream(hz=cfg["wrist"]["record"]["force_hz"])
+            picker.rec = Recorder(resolve(cfg, cfg["wrist"]["record"]["dir"]), cam.cam.read_t, cfg["wrist"]["record"]["fps"],
+                                  stream=stream, fk=lambda q: robot.dr.fkin(q, 0),
+                                  info={"camera_K": np.asarray(cam.cam.K).tolist(), "depth_unit_mm": 1, "camera_clock": cam.cam.clock})
+            gripper.on_width = picker.rec.width
             print("⏺ 녹화 켜짐: 잡을 때마다 저장합니다")
         picker.via = list(cfg["wrist"]["look_j"])
         picker.look_pose()
         gate = TaskGate(cfg, MockLLM(cfg))                 # 규칙만 쓴다: 인터넷 없이 되고 말이 밖으로 나가지 않는다
         n = {"picked": 0, "missed": 0, "error": 0}
         while True:
-            key = ear() if ear else io.ask("\n🎤 Enter 누르고 말하기 (q: 종료)" if stt else "\n명령 (q: 종료):")
+            if a.go:
+                held = picker.held is not None
+                key = go_key(io.ask("\n▶ Enter → 티슈를 놓고 바로 홈으로 갑니다 (손을 빼세요)" if held else
+                                       f"\n▶ 갑을 놓고 손을 뺐으면 Enter → {a.go} 잡으러 갑니다 (실패: 방금 것 빼기, q: 종료)"), held, a.go)
+            else:
+                key = ear() if ear else io.ask("\n🎤 Enter 누르고 말하기 (q: 종료)" if stt else "\n명령 (q: 종료):")
             if key is None:
                 continue
             if key == "q" or key.replace(" ", "") == "종료":
@@ -291,12 +311,17 @@ def main(argv=None) -> int:
                 f.write(json.dumps({"t": time.strftime("%F %T"), "text": text if not ear or out != "ignored" else "(명령 아님)", "result": out, "s": round(time.time() - t0, 1),
                                     "count": n, "lines": io.lines}, ensure_ascii=False) + "\n")
             if picker.rec and picker.rec.last and out in ("picked", "unsure", "missed", "error"):
-                print(f"⏺ {picker.rec.last.name}: {picker.rec.meta['result']} (틀리면 \"실패\" 또는 \"성공\"이라고 말하세요)")
+                r, bad = picker.rec.meta["result"], check_episode(picker.rec.last)
+                good, goal = len(usable(picker.rec.root)), cfg["wrist"]["record"]["target"]
+                print(f"⏺ 저장함 {picker.rec.last.name}: " + ("성공 ✅" if r == "success" else f"{r} (학습에 안 씀)")
+                      + (f" ⚠ 학습에 못 씀: {'; '.join(bad)}" if bad else "") + f"  /  모은 성공 {good}/{goal}회")
             print(f"결과 {out} / 성공 {n['picked']}, 놓침 {n['missed']}, 중단 {n['error']}")
         if picker.held is not None:
             print("물체를 아직 잡고 있습니다. 그리퍼는 닫힌 채로 끝냅니다")
         return 0
     finally:
+        if stream is not None:
+            stream.close()
         cam.close()
 
 

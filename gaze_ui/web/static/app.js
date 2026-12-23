@@ -515,8 +515,8 @@ async function startPatient() {
       return;
     }
     robEnd = 0;
-    $("#rMsg").textContent = halted ? "멈췄어요" : rob.state === "stopping" ? "멈추는 중이에요" : rob.message || "가져오는 중이에요";
-    $("#rSub").textContent = halted ? "직원이 확인할 때까지 기다려 주세요" : rob.state === "handover" ? "물건을 잡고 살짝 위로 들어 올리면 놓아요" : "";
+    $("#rMsg").textContent = halted ? (rob.result === "released" ? "티슈를 가져가세요" : "멈췄어요") : rob.state === "stopping" ? "멈추는 중이에요" : rob.message || "가져오는 중이에요";
+    $("#rSub").textContent = halted ? "직원이 확인할 때까지 기다려 주세요" : rob.state === "handover" ? "살짝 위로 밀면 놓아요" : "";
   };
   const openConfirm = i => {
     const r = boxes[i].getBoundingClientRect();     // 방금 본 물건의 화면 위치 (쓰면서 보정용)

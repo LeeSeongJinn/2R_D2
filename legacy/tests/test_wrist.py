@@ -471,7 +471,7 @@ def test_real_bump_in_the_air_still_stops(rig, monkeypatch):
 
 
 # ───────── VLA 녹화 ─────────
-def _recorder(tmp_path, delay=0.005, fail=False):
+def _recorder(tmp_path, delay=0.005, fail=False, stream=None):
     import time as tm
 
     from leash_arm.hw.record import Recorder
@@ -480,8 +480,17 @@ def _recorder(tmp_path, delay=0.005, fail=False):
         tm.sleep(delay)
         if fail:
             raise RuntimeError("카메라 빠짐")
-        return np.zeros((48, 84, 3), np.uint8), None
-    return Recorder(tmp_path / "vla", read, 100)
+        return np.zeros((48, 84, 3), np.uint8), np.full((48, 84), 612.4, np.float32), tm.monotonic() - 0.002
+    return Recorder(tmp_path / "vla", read, 100, stream=stream, fk=lambda q: [q[0], 0, 0, 0, 180, 0],
+                    info={"camera_clock": "capture"})
+
+
+class FakeStream:
+    """관절 1번 = 시각 x 10도/s. 그림과 로봇 값의 시각이 맞는지 값만 보고 알 수 있다."""
+    def between(self, t0, t1):
+        six = lambda v: [v] * 6  # noqa: E731
+        return ([(t, six(10 * t)) for t in np.arange(t0 - 0.05, t1 + 0.05, 0.01)],
+                [(t, dict(force=six(t), joint_torque=six(1.0), ext_torque=six(0.0))) for t in np.arange(t0 - 0.05, t1 + 0.05, 0.033)])
 
 
 def test_recording_saves_synced_episode_and_label(rig, tmp_path, monkeypatch):
@@ -490,17 +499,47 @@ def test_recording_saves_synced_episode_and_label(rig, tmp_path, monkeypatch):
 
     from leash_arm.hw.record import check_episode
     cfg, w, robot, p, cup, io, say = rig
-    p.rec, p.rec_task = _recorder(tmp_path), "티슈 뽑아"
+    p.rec, p.rec_task = _recorder(tmp_path, stream=FakeStream()), "티슈 뽑아"
     spin = robot.spin_once
     monkeypatch.setattr(robot, "spin_once", lambda dt=0.0: (tm.sleep(0.003), spin(dt))[1])
     monkeypatch.setattr(p.g, "width", lambda: 1.7)
-    assert say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)], auto=True) in ("picked", "unsure")
+    assert say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)], auto=True) == "picked"
     d = p.rec.last
     m = json.loads((d / "meta.json").read_text())
-    assert m["result"] == "success" and m["width_mm"] == 1.7 and m["task"] == "티슈 뽑아" and check_episode(d) == []
-    st = [json.loads(x) for x in (d / "states.jsonl").read_text().splitlines()]
-    assert {s["grip_cmd"] for s in st} == {"open", "close"} and min(s["tcp"][2] for s in st) < 140
+    assert m["result"] == "success" and m["width_mm"] == 1.7 and m["task"] == cfg["wrist"]["record"]["tasks"]["tissue"] and m["said"] == "티슈 뽑아" and check_episode(d) == []
+    assert m["labeled_by"] == "auto" and m["auto_check"]["lift_width"] == 1.7                 # 사람에게 묻지 않고 성공으로 저장
+    sy = [json.loads(x) for x in (d / "synced.jsonl").read_text().splitlines()]
+    assert len(sy) == m["frames"] == m["depth"] and {x["grip_cmd"] for x in sy} == {"open", "close"}
+    assert all(abs(x["joint"][0] - 10 * x["t"]) < 1e-2 and abs(x["force"][0] - x["t"]) < 2e-3 for x in sy)   # 찍힌 순간의 값
+    import cv2
+    dep = cv2.imread(str(d / "depth" / "000000.png"), -1)
+    assert dep.dtype == np.uint16 and (dep == 612).all()
+    from leash_arm.hw.record import usable
+    assert usable(p.rec.root) == [d]
     assert p.rec.mark("fail") and json.loads((d / "meta.json").read_text())["labeled_by"] == "human"
+
+
+def test_tissue_lost_while_lifting_is_not_success(rig, tmp_path, monkeypatch):
+    """닫을 때는 잡았지만(1.2) 올린 뒤 빈손(0.7)이면 자동으로 실패."""
+    import json
+    cfg, w, robot, p, cup, io, say = rig
+    p.rec = _recorder(tmp_path, stream=FakeStream())
+    lift = cfg["wrist"]["tissue"]["lift_z"]
+    monkeypatch.setattr(p.g, "width", lambda: 0.7 if robot.current_xyz()[2] > lift - 5 else 1.2)
+    assert say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)], auto=True) == "unsure"
+    m = json.loads((p.rec.last / "meta.json").read_text())
+    assert m["result"] == "fail" and m["auto_check"]["close_width"] == 1.2 and m["auto_check"]["lift_width"] == 0.7
+
+
+def test_missing_robot_values_are_left_empty_not_invented():
+    from leash_arm.hw.record import sync_rows
+    six = lambda v: [v] * 6  # noqa: E731
+    joints = [(t, six(t)) for t in (0.0, 0.01, 0.02, 0.50, 0.51)]              # 0.02~0.50이 빔
+    forces = [(t, dict(force=six(0.0), joint_torque=six(0.0), ext_torque=six(0.0))) for t in np.arange(0, 0.6, 0.03)]
+    ev = [{"t": 0.0, "name": "open_done", "width": 100.0}, {"t": 0.2, "name": "close"}, {"t": 0.4, "name": "close_done", "width": 0.0}]
+    a, b, c = sync_rows([{"i": 0, "t": 0.015}, {"i": 1, "t": 0.3}, {"i": 2, "t": 0.505}], joints, forces, ev, lambda q: q)
+    assert a["joint"][0] == 0.015 and a["width"] == 100.0 and a["grip_cmd"] == "open"
+    assert b["joint"] is None and b["tcp"] is None and b["width"] == 50.0 and b["grip_cmd"] == "close" and c["joint"][0] == 0.505
 
 
 def test_empty_grip_is_labeled_fail_and_camera_loss_does_not_stop_the_robot(rig, tmp_path, monkeypatch):
@@ -712,3 +751,13 @@ def test_low_arm_rises_to_travel_height_before_going_straight_home(rig, monkeypa
     monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: (at.append((joints, robot.xyz[2])), move(vel)))
     p.look_pose()
     assert at == [(None, pytest.approx(cfg["robot"]["travel_z"]))]
+
+
+def test_enter_only_mode_picks_then_releases(rig):
+    """--go: Enter만으로 뽑기 → 놓고 홈. 글자를 치면 그대로 명령이다."""
+    PV = _tool()
+    cfg, w, robot, p, cup, io, say = rig
+    box = [Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)]
+    assert say(PV.go_key("", p.held is not None, "티슈"), cups=box, auto=True) in ("picked", "unsure") and p.held is not None
+    assert say(PV.go_key("", p.held is not None, "티슈"), cups=box, auto=True) == "released" and p.held is None
+    assert PV.go_key("실패", False, "티슈") == "실패" and PV.go_key("q", True, "티슈") == "q"
