@@ -31,13 +31,13 @@
 [판단]
   manager (FSM) ─ core/llm (LangChain → Claude / GPT)
                 ├ core/safety (환자 상태 판단)
-                └ core/store (PostgreSQL)
+                └ core/store (Neo4j, PostgreSQL)
 [동작]
   manager ─ LookAt / Deliver → robot → M0609 · RG2
                                  ↕ 전용 연결
                             VLA PC (담당자)
 [화면]
-  frontend ↔ backend (FastAPI) ↔ ROS 2 · PostgreSQL
+  frontend ↔ backend (FastAPI) ↔ ROS 2 · Neo4j · PostgreSQL
 ```
 
 ```
@@ -216,7 +216,7 @@ LeRobot 버전(저장소에 적혀 있지 않음), 깊이를 학습 입력으로
 - FastAPI. ROS와 닿는 코드는 `ros_bridge.py` 하나. 로봇 이동 명령은 보내지 않는다. 예외는 정지 해제 요청뿐이며 해제해도 로봇은 움직이지 않는다.
 - 백엔드나 manager가 죽어도 robot의 정지는 동작한다. 긴급 알림은 backend가 voice에서 직접 받는다.
 - 화면: 간호사 호출 알림, 환자 상태 입력, 로봇 상태 모니터, 환자용 화면(질문 표시, 대답은 음성).
-- 저장은 PostgreSQL(+pgvector). 여러 컴퓨터에서 접속하기 때문이다. 접근 코드는 `bedside_core/store`.
+- 환자 상태는 Neo4j(DB PC), 요청·섭취·호출 기록은 PostgreSQL. 구조는 `docs/DB.md`. 접근 코드는 `bedside_core/store`.
 - 다른 컴퓨터는 가능하면 backend API로 접속한다. DB에 직접 접속해야 하면 허용할 IP와 계정을 정하고, 화면용 계정은 필요한 권한만 준다.
 
 | 데이터 | 항목 |
@@ -276,7 +276,7 @@ M0609 연속 동작 확인은 VLA 담당자와 누가 할지 정해 1과 함께 
 | 항목 | 기본값 |
 |---|---|
 | 환자를 보는 카메라 | 고정 카메라 있음 (확인함). 로봇 좌표 보정 필요 |
-| DB 위치 | 이 컴퓨터 (확인함) |
+| DB 위치 | Neo4j·PostgreSQL 모두 DB PC (로봇 PC와 별도) |
 | LLM 모델 | Claude·GPT 전환, 구체 모델과 시간 제한은 측정 후 |
 | 추적 | Langfuse |
 | 임베딩 모델 | 미정 |
