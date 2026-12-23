@@ -1,0 +1,70 @@
+# 단독 RGB 분석용. wrist/실물 파지기와 독립적이며 출력은 원본 이미지 픽셀 단위다.
+vision_probe:
+  weights: models/yolo11n-seg.pt
+  sample: samples/bottle.jpg
+  output: results
+  classes: {bottle: 39, cup: 41}
+  confidence: 0.35
+  image_size: 640
+  rotations_ccw: [0, -90, 90, -45, 45, -135, 135, 180]
+  rotation_padding: 114
+  bottle:
+    min_area_px: 300
+    min_main_fraction: 0.90
+    border_px: 1
+    min_eigen_ratio: 2.0
+    axis_percentiles: [1, 99]
+    end_fraction: 0.30
+    sections: 21
+    min_width_px: 8
+    min_valid: 11
+    band_radius: 2
+    max_drift: 0.12
+    max_deviation: 0.15
+    center_weight: 0.02
+  preview:
+    max_width: 960
+    max_height: 740
+    max_scale: 2.0
+    min_width: 520
+    tint: 0.21
+  check:
+    angles_ccw: [0, 30, 45, 60, 90, 135]
+    tolerance_deg: 5
+
+# RGB-D 장면 수집 (tools/probe/capture.py). 로봇을 움직이지 않는다. 경로는 vision/ 기준.
+capture:
+  root: datasets/raw            # <root>/<세션>/<장면>/<번호>/ 에 저장. git에는 안 올라감
+  source: auto                  # auto: 켜진 카메라 노드 먼저, 없으면 직접 연다 | ros | realsense
+  ros:                          # 팀 legacy/leash_arm/hw/wrist.py RosCamera와 같은 토픽과 도메인
+    domain: 60
+    color: /camera/color/image_raw
+    depth: /camera/aligned_depth_to_color/image_raw   # 16UC1 = mm
+    info: /camera/color/camera_info
+    depth_scale_m: 0.001        # realsense2_camera가 내보내는 16UC1의 한 칸
+    sync_s: 0.05                # 컬러·깊이 시각 차가 이보다 크면 짝짓지 않음. 확인함: 2026-12-23 팀 로그 (정확히 같은 시각 0/107)
+    wait_s: 4.0
+  realsense:                    # 직접 열 때. 팀 wrist 설정과 같은 해상도
+    width: 848
+    height: 480
+    fps: 30
+    warmup: 15                  # 자동 노출 안정화용으로 버리는 프레임
+  discard: 5                    # 저장 전에 쌓인 프레임 버리기
+  frames: 10                    # 한 장면에 저장하는 깊이 프레임 수 (중앙값용)
+  still_mm: 0.5                 # 찍는 동안 플랜지가 이보다 움직이면 버림 (팀 wrist.still_mm과 같음)
+  still_deg: 0.2
+  min_valid_depth: 0.70         # 유효 깊이 비율 경고 기준. 팀 check_camera 기준 70%와 같음
+  hand_eye_file: ../legacy/config/flange_to_cam.npy   # 팀 보정값(플랜지→컬러 카메라, mm). 읽기만 하고 내용과 해시를 meta에 같이 저장
+  objects:                      # 이름: 설명. 실제 크기는 줄자로 재서 size_mm에 [가로, 세로, 높이]로 적는다
+    cup: {desc: 빨간색 플라스틱 컵, size_mm: null}
+    bottle: {desc: 물통, size_mm: null}
+    tissue_box: {desc: 분홍색 곽티슈, size_mm: null}
+  scenes:                       # 늘릴 때 항목만 추가. objects는 "이름" 또는 "이름:자세"(standing | lying)
+    - {id: empty_table, shots: 3, objects: [], desc: 빈 책상}
+    - {id: cup_single, shots: 5, objects: [cup], desc: 컵 단독}
+    - {id: bottle_standing, shots: 2, objects: ["bottle:standing"], desc: 세워진 물통}
+    - {id: bottle_lying, shots: 3, objects: ["bottle:lying"], desc: 누워있는 물통}
+    - {id: cup_bottle_far, shots: 3, objects: [cup, bottle], desc: 컵과 물통 멀리}
+    - {id: cup_bottle_near, shots: 2, objects: [cup, bottle], desc: 컵과 물통 가까이}
+    - {id: cup_tissue, shots: 3, objects: [cup, tissue_box], desc: 컵 옆에 곽티슈}
+    - {id: bottle_between, shots: 2, objects: [cup, bottle, tissue_box], desc: 컵과 곽티슈 사이에 물통}
