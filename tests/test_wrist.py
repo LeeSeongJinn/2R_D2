@@ -184,67 +184,12 @@ def test_table_out_of_range_is_refused_not_guessed():
     assert abs(table_height(pts, load_config()["wrist"]["table_z_range"]) - 1) < 1.5
 
 
-# ───────── 과일 ─────────
-def _bump(K, X, fl, shape_fn):
-    """테이블 위 물체(높이 함수)를 카메라에서 본 깊이. 광선마다 위에서 아래로 처음 닿는 곳."""
-    T = pose_to_T(fl) @ X
-    v, u = np.mgrid[0:480, 0:848]
-    d = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones((480, 848))], -1) @ T[:3, :3].T
-    o, out = T[:3, 3], np.full((480, 848), np.nan)
-    for z in np.arange(100, -0.1, -1.0):
-        t = (z - o[2]) / d[..., 2]
-        p = o + d * t[..., None]
-        hit = np.isnan(out) & (shape_fn(p[..., 0], p[..., 1]) >= z)
-        out[hit] = t[hit]
-    return out, T
-
-
-def test_fruit_words():
-    w = load_config()["wrist"]
-    assert find_target("오렌지 잡아", w)[1] == ["orange"] and find_target("바나나 집어 줘", w)[1] == ["banana"]
-
-
-@pytest.mark.parametrize("deg", [0, 30, 90])
-def test_long_fruit_is_grasped_across_its_short_side(geo, deg):
-    from leash_arm.hw.grasp_plan import plan
-    from leash_arm.hw.wrist import make_plan
-    K, X, fl = geo
-    c = (pose_to_T(fl) @ X)[:2, 3]
-    a = np.radians(deg)
-
-    def ridge(x, y):
-        s, t = (x - c[0]) * np.cos(a) + (y - c[1]) * np.sin(a), -(x - c[0]) * np.sin(a) + (y - c[1]) * np.cos(a)
-        return np.where((np.abs(s) < 60) & (np.abs(t) < 17), 17 + np.sqrt(np.maximum(17 ** 2 - t ** 2, 0)), 0.0)
-    depth, T = _bump(K, X, fl, ridge)
-    g = plan(np.nan_to_num(depth), K.ravel(), T, [200, 40, 650, 440])
-    assert abs((g["angle"] - deg - 90 + 90) % 180 - 90) <= 15 and abs(g["width"] - 34) < 8
-    assert np.hypot(*(g["xy"] - c)) < 15 and g["tip"] >= g["surf"] + 8
-    cfg = load_config()
-    f = Cup("banana", *g["xy"], g["top"], 0.0, g["width"], 0.9, g["tip"], g["angle"])
-    yaw = make_plan(cfg, f, [0, 180, 0])[0].keyposes[1].abc[0]
-    assert abs((yaw - g["angle"] + 90) % 180 - 90) < 0.1 and abs(yaw) <= 90          # 손가락 = 툴 x축 (offset 90)
-
-
 def test_no_descent_when_person_says_direction_is_wrong(rig):
     cfg, w, robot, p, cup, io, say = rig
     p.confirm = lambda q: False
     with pytest.raises(PickError, match="내려가지 않았어요"):
         say("컵 잡아")
     assert robot.current_xyz()[2] == cfg["robot"]["travel_z"] and w.held is None
-
-
-@pytest.mark.parametrize("seed", [0, 1])
-def test_round_fruit_is_grasped_at_the_middle(geo, seed):
-    """2026-12-23 실물: 폭만 좁게 고르다가 오렌지 가장자리(폭 21mm)를 잡으려 했다."""
-    from leash_arm.hw.grasp_plan import plan
-    K, X, fl = geo
-    c = (pose_to_T(fl) @ X)[:2, 3]
-    R = 35.0
-    depth, T = _bump(K, X, fl, lambda x, y: np.where(
-        np.hypot(x - c[0], y - c[1]) < R, R + np.sqrt(np.maximum(R ** 2 - (x - c[0]) ** 2 - (y - c[1]) ** 2, 0)), 0.0))
-    depth = np.nan_to_num(depth) + np.random.default_rng(seed).normal(0, 1.0, depth.shape)
-    g = plan(depth, K.ravel(), T, [320, 130, 530, 350])
-    assert np.hypot(*(g["xy"] - c)) < 6 and g["width"] > 60
 
 
 def test_log_io_keeps_messages_and_answers(monkeypatch, capsys):
@@ -311,7 +256,7 @@ def test_hands_free_never_skips_the_key_confirmation(monkeypatch):
     import importlib
     import pathlib
     monkeypatch.syspath_prepend(str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
-    assert importlib.import_module("pick_by_voice").main(["--auto", "--free"]) == 2
+    assert importlib.import_module("pick_by_voice").main(["--free"]) == 2
 
 
 def test_home_word_needs_yes_and_empty_hand(rig):
@@ -422,3 +367,329 @@ def test_auto_asks_nothing_but_keeps_gate_and_force_stop(rig, monkeypatch):
                                                                and robot.target[2] < 120 else 0, 0, 0, 0]))
     with pytest.raises(PickError, match="잡기 전에 닿아서"):
         say("컵 잡아", auto=True)
+
+
+# ───────── 실물 사진: 빨간 컵과 곽티슈 (2026-12-23, 홈 자세) ─────────
+REAL_K = [[603.2089233398438, 0.0, 423.44287109375], [0.0, 602.9675903320312, 246.93531799316406], [0.0, 0.0, 1.0]]
+
+
+@pytest.fixture(scope="module")
+def shot():
+    import pathlib
+
+    import cv2
+    d = pathlib.Path(__file__).parent / "data"
+    K = np.array(REAL_K)
+    T = pose_to_T([367.44, 8.09, 423.04, 63.03, -180, 63.03]) @ np.load(d.parents[1] / "config" / "flange_to_cam.npy")
+    return cv2.imread(str(d / "cup_tissue.jpg")), cv2.imread(str(d / "cup_tissue_depth.png"), -1).astype(float), K, T
+
+
+def test_real_red_cup_is_found_by_colour(shot):
+    from leash_arm.hw.wrist import cloud, crowded, find_red_cup
+    color, depth, K, T = shot
+    w = load_config()["wrist"]
+    c = find_red_cup(color, depth, K, T, 1.0, w)
+    assert abs(c.height - 89) < 3 and abs(c.diameter - 72) < 4
+    scene = cloud(depth, K, T, step=3)
+    assert not crowded(scene, c, w)
+    wall = np.c_[np.full(50, c.x + 70), np.linspace(c.y - 20, c.y + 20, 50), np.full(50, 100.0)]
+    assert crowded(np.r_[scene, wall], c, w)
+
+
+def test_real_tissue_is_pinched_above_the_box(shot):
+    from leash_arm.hw.wrist import find_tissue
+    color, depth, K, T = shot
+    w = load_config()["wrist"]
+    t = find_tissue(depth, K, T, 1.0, w)
+    assert abs(t.table_z - 118.5) < 2 and abs(t.top_z - 151.5) < 2          # 갑 윗면, 티슈 끝
+    assert t.table_z + 24 < t.tip_z < t.top_z - 7                          # 갑에는 안 닿고 티슈에는 걸리는 높이
+    p = np.linalg.inv(T) @ [t.x, t.y, t.top_z, 1]
+    u, v = K[0, 0] * p[0] / p[2] + K[0, 2], K[1, 1] * p[1] / p[2] + K[1, 2]
+    assert 200 < u < 320 and 230 < v < 380                                 # 솟은 왼쪽 모서리 근처
+
+
+def test_flat_tissue_or_no_box_is_refused(shot):
+    from leash_arm.hw.wrist import find_tissue
+    color, depth, K, T = shot
+    w = load_config()["wrist"]
+    with pytest.raises(PickError, match="갑이 안 보여요"):
+        find_tissue(np.where(np.arange(848) < 450, 0, depth), K, T, 1.0, w)
+    v, u = np.mgrid[0:480, 0:848]
+    ray = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones((480, 848))], -1) @ T[:3, :3].T
+    limit = (125.0 - T[2, 3]) / ray[..., 2]                                # 125mm보다 높은 것은 눌린 것으로
+    with pytest.raises(PickError):
+        find_tissue(np.where(depth > 0, np.maximum(depth, limit), 0), K, T, 1.0, w)
+
+
+def test_tissue_pull_goes_high_and_never_returns_to_the_box(rig):
+    cfg, w, robot, p, cup, io, say = rig
+    t = Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)
+    assert say("티슈 뽑아 줘", cups=[t]) == "picked" or not p.sure
+    zs = [x[0][2] for x in robot.trace]
+    assert min(zs) >= 133 - 0.5 and abs(robot.current_xyz()[2] - cfg["wrist"]["tissue"]["lift_z"]) < 1
+    n = len(robot.trace)
+    assert say("내려놔") == "released" and p.held is None
+    assert min(x[0][2] for x in robot.trace[n:]) > 190
+
+
+def test_tissue_snag_opens_the_gripper(rig, monkeypatch):
+    cfg, w, robot, p, cup, io, say = rig
+    monkeypatch.setattr(robot, "tool_force", lambda: np.array([0, 0, -20.0 if p.held is not None and robot.xyz[2] > 200 else 0, 0, 0, 0]))
+    with pytest.raises(PickError, match="걸려서 놓았어요"):
+        say("휴지 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)])
+    assert p.held is None
+
+
+def test_words_for_new_objects():
+    w = load_config()["wrist"]
+    assert find_target("휴지 줘", w)[1] == ["tissue"] and find_target("곽티슈 뽑아", w)[1] == ["tissue"]
+    assert find_target("물티슈 잡아", w) is None and find_target("오렌지 잡아", w) is None
+
+
+def test_start_jolt_in_the_air_is_not_contact_but_descent_limit_stays(rig, monkeypatch):
+    """2026-12-23 실물: 컵 위로 출발하자마자 닿은 것 없이 8.3N이 나와 멈췄다."""
+    cfg, w, robot, p, cup, io, say = rig
+    down = [False]
+
+    def force():
+        t = robot.target
+        jolt = 8.3 if t is not None and (t[2] >= 200 or down[0]) else 0.0
+        return np.array([0, 0, jolt, 0, 0, 0])
+    monkeypatch.setattr(robot, "tool_force", force)
+    assert say("컵 잡아", auto=True) == "picked"
+    assert say("내려놔", auto=True) == "released"
+    down[0] = True                                         # 내려갈 때는 8N 그대로
+    with pytest.raises(PickError, match="잡기 전에 닿아서"):
+        say("컵 잡아", auto=True)
+
+
+def test_real_bump_in_the_air_still_stops(rig, monkeypatch):
+    cfg, w, robot, p, cup, io, say = rig
+    monkeypatch.setattr(robot, "tool_force", lambda: np.array([20.0 if robot.target is not None else 0, 0, 0, 0, 0, 0]))
+    with pytest.raises(PickError, match="물체 위로 가다가"):
+        say("컵 잡아", auto=True)
+
+
+# ───────── VLA 녹화 ─────────
+def _recorder(tmp_path, delay=0.005, fail=False):
+    import time as tm
+
+    from leash_arm.hw.record import Recorder
+
+    def read():
+        tm.sleep(delay)
+        if fail:
+            raise RuntimeError("카메라 빠짐")
+        return np.zeros((48, 84, 3), np.uint8), None
+    return Recorder(tmp_path / "vla", read, 100)
+
+
+def test_recording_saves_synced_episode_and_label(rig, tmp_path, monkeypatch):
+    import json
+    import time as tm
+
+    from leash_arm.hw.record import check_episode
+    cfg, w, robot, p, cup, io, say = rig
+    p.rec, p.rec_task = _recorder(tmp_path), "티슈 뽑아"
+    spin = robot.spin_once
+    monkeypatch.setattr(robot, "spin_once", lambda dt=0.0: (tm.sleep(0.003), spin(dt))[1])
+    monkeypatch.setattr(p.g, "width", lambda: 1.7)
+    assert say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)], auto=True) in ("picked", "unsure")
+    d = p.rec.last
+    m = json.loads((d / "meta.json").read_text())
+    assert m["result"] == "success" and m["width_mm"] == 1.7 and m["task"] == "티슈 뽑아" and check_episode(d) == []
+    st = [json.loads(x) for x in (d / "states.jsonl").read_text().splitlines()]
+    assert {s["grip_cmd"] for s in st} == {"open", "close"} and min(s["tcp"][2] for s in st) < 140
+    assert p.rec.mark("fail") and json.loads((d / "meta.json").read_text())["labeled_by"] == "human"
+
+
+def test_empty_grip_is_labeled_fail_and_camera_loss_does_not_stop_the_robot(rig, tmp_path, monkeypatch):
+    import json
+
+    from leash_arm.hw.record import check_episode
+    cfg, w, robot, p, cup, io, say = rig
+    p.rec = _recorder(tmp_path, fail=True)
+    monkeypatch.setattr(p.g, "width", lambda: 0.7)
+    say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)], auto=True)
+    assert abs(robot.current_xyz()[2] - cfg["wrist"]["tissue"]["lift_z"]) < 1            # 끝까지 움직였다
+    m = json.loads((p.rec.last / "meta.json").read_text())
+    assert (m["result"] == "fail" or p.confirm is not None) and "카메라 빠짐" in m["error"] and check_episode(p.rec.last)
+
+
+@pytest.mark.parametrize("when", ["closing", "descending"])
+def test_no_command_after_the_robot_stops_itself(rig, monkeypatch, when):
+    """2026-12-23 실물: 컵을 조이다 충돌 감지(7060)로 멈췄는데, 0.9초 뒤 들어 올리는 명령을 보냈다."""
+    import types
+
+    from leash_arm.robot import RobotError
+    cfg, w, robot, p, cup, io, say = rig
+    st = [1]
+    monkeypatch.setattr(robot, "dr", types.SimpleNamespace(get_robot_state=lambda: st[0]), raising=False)
+    sent, close, go = [], p.g.close, robot.movel_async
+    monkeypatch.setattr(robot, "movel_async", lambda xyz, *a: (sent.append((st[0], xyz[2])), go(xyz, *a),
+                                                               st.__setitem__(0, 5) if when == "descending" and xyz[2] < 150 else None))
+    monkeypatch.setattr(p.g, "close", lambda: (close(), st.__setitem__(0, 5))[0])
+    with pytest.raises(RobotError, match="스스로 멈췄습니다"):
+        say("컵 잡아", auto=True)
+    assert len(sent) == 2 and all(s == 1 for s, _ in sent)
+    with pytest.raises(RobotError):
+        p.look_pose()
+    assert len(sent) == 2
+
+
+def test_every_pick_starts_from_home(rig):
+    cfg, w, robot, p, cup, io, say = rig
+    home = np.asarray(cfg["mock"]["start_xyz"], float)
+    robot.movel([500, 100, 250], [0, 180, 0], 60, 100)                      # 중간에 멈춘 자리
+    assert not p.at_home()
+    n = len(robot.trace)
+    assert say("컵 잡아", auto=True) == "picked"
+    xy = np.array([t[0] for t in robot.trace[n:]])
+    i = int(np.argmin(np.linalg.norm(xy - home, axis=1)))
+    assert np.linalg.norm(xy[i] - home) < 1 and xy[:i + 1, 2].min() > 190   # 물체로 내려가기 전에 홈을 거친다
+
+
+def test_home_check_uses_joint_angles_on_the_real_robot(rig):
+    import types
+    cfg, w, robot, p, *_ = rig
+    j = list(cfg["robot"]["home_j"])
+    p.robot = types.SimpleNamespace(dr=types.SimpleNamespace(get_current_posj=lambda: j))
+    assert p.at_home()
+    j[5] += 2
+    assert not p.at_home()
+
+
+def test_released_press_is_not_a_snag(rig, monkeypatch, capsys):
+    """2026-12-23 실물: 닫을 때 갑을 25.6N으로 눌렀고, 올라가며 그 힘이 풀리자 '걸렸다'며 티슈를 놓았다."""
+    cfg, w, robot, p, cup, io, say = rig
+    monkeypatch.setattr(robot, "tool_force", lambda: np.array([0, 0, 25.6 if robot.xyz[2] < 134 and p.g._w < 50 else 3.7, 0, 0, 0]))
+    say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 174, 117, 0, 1.0, 132, 68.0)], auto=True)
+    assert p.held is not None and abs(robot.current_xyz()[2] - cfg["wrist"]["tissue"]["lift_z"]) < 1
+    assert "눌렀어요" in io.text
+    assert "바닥면까지" in capsys.readouterr().out          # 남은 거리 표시
+
+
+def test_cut_off_box_says_so(shot):
+    """2026-12-23 실물: 갑이 화면 아래에서 잘렸는데 '안 보여요'라고만 나와 7번 반복했다."""
+    from leash_arm.hw.wrist import find_tissue
+    color, depth, K, T = shot
+    v = np.mgrid[0:480, 0:848][0]
+    with pytest.raises(PickError, match="잘렸어요"):
+        moved = np.where(v >= 180, np.roll(depth, 180, axis=0), 0)          # 갑을 화면 아래로 180픽셀 내린다
+        find_tissue(moved, K, T, 1.0, load_config()["wrist"])
+
+
+def test_shared_camera_gives_only_fresh_frames_to_everyone(tmp_path, monkeypatch):
+    import threading
+    import time as tm
+
+    from leash_arm.hw import view
+    monkeypatch.setattr(view, "VIEW", tmp_path / "v.jpg")
+
+    class Cam:
+        K, n, closed = np.eye(3), 0, False
+
+        def read(self):
+            tm.sleep(0.01)
+            Cam.n += 1
+            if Cam.n > 60:
+                raise RuntimeError("빠짐")
+            return np.full((8, 8, 3), Cam.n, np.uint8), np.full((8, 8), Cam.n, np.float32)
+
+        def close(self):
+            Cam.closed = True
+    s = view.SharedCamera(Cam())
+    got = [[], []]
+    th = [threading.Thread(target=lambda g: g.extend(int(s.read()[1][0, 0]) for _ in range(10)), args=(g,)) for g in got]
+    [t.start() for t in th]
+    [t.join() for t in th]
+    assert all(g == sorted(set(g)) and len(g) == 10 for g in got) and (tmp_path / "v.jpg").exists()
+    with pytest.raises(RuntimeError, match="카메라"):
+        for _ in range(100):
+            s.read()
+    s.close()
+    assert Cam.closed
+
+
+def test_tall_tissue_is_gripped_higher(shot):
+    from leash_arm.hw.wrist import find_tissue
+    color, depth, K, T = shot
+    w = load_config()["wrist"]
+    low = find_tissue(depth, K, T, 1.0, w)
+    v, u = np.mgrid[0:480, 0:848]
+    ray = np.stack([(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones((480, 848))], -1) @ T[:3, :3].T
+    z = ray[..., 2] * depth + T[2, 3]
+    up = np.where((depth > 0) & (z > 140), depth + 30.0 / ray[..., 2], depth)          # 솟은 부분을 30mm 더 높게
+    tall = find_tissue(up, K, T, 1.0, w)
+    assert abs(low.tip_z - low.table_z - 25) < 0.1 and abs(tall.tip_z - tall.table_z - 35) < 0.1
+
+
+def test_joint_torque_is_recorded(tmp_path):
+    import json
+    import time as tm
+    import types
+    r = _recorder(tmp_path)
+    dr = types.SimpleNamespace(get_current_posx=lambda: ([1, 2, 3, 0, 180, 0], 0), get_current_posj=lambda: [0, 0, 90, 0, 90, 0],
+                               get_joint_torque=lambda: [0.1, -26.2, -28.0, 4.4, -0.2, -0.3], get_external_torque=lambda: [0.0] * 6)
+    r.begin(task="t")
+    r.state(types.SimpleNamespace(dr=dr), [0.0] * 6)
+    tm.sleep(0.05)
+    r.end("fail")
+    st = json.loads((r.last / "states.jsonl").read_text().splitlines()[0])
+    assert st["joint_torque"][1] == -26.2 and len(st["ext_torque"]) == 6 and st["tcp"][2] == 3 and r.meta["error"] is None
+
+
+def test_look_pose_points_straight_down_and_is_higher():
+    j = load_config()["wrist"]["look_j"]
+    a, b, c = np.radians([j[1], j[1] + j[2], j[1] + j[2] + j[4]])
+    x = 411 * np.sin(a) + 368 * np.sin(b) + 334 * np.sin(c)
+    z = 135 + 411 * np.cos(a) + 368 * np.cos(b) + 334 * np.cos(c)
+    assert abs(np.degrees(c) - 180) < 0.05 and abs(x - 368) < 2 and abs(z - 332) < 2 and j[0] == j[3] == j[5] == 0
+
+
+def test_box_outside_the_table_area_is_ignored(shot):
+    import copy
+
+    from leash_arm.hw.wrist import find_tissue
+    color, depth, K, T = shot
+    w = copy.deepcopy(load_config()["wrist"])
+    w["tissue"]["area"] = [450, -250, 750, 350]
+    with pytest.raises(PickError, match="안 보여요|잘렸어요"):
+        find_tissue(depth, K, T, 1.0, w)
+
+
+def test_tilted_home_goes_upright_before_descending(rig, monkeypatch):
+    """새 홈(2026-12-23)은 기울어져 있다. 똑바로 세운 뒤에만 내려가고, 돌아올 때도 그 자세를 거친다."""
+    cfg, w, robot, p, cup, io, say = rig
+    p.via, log, home = list(cfg["wrist"]["look_j"]), [], [True]
+    monkeypatch.setattr(p, "at_home", lambda: home[0])
+    move = robot.move_home
+
+    def move_home(vel=None, joints=None):
+        log.append("upright" if joints else "home")
+        move(vel)
+        home[0] = not joints
+        robot.abc = [0, 180, 0] if joints else [170, -141, -100]
+    monkeypatch.setattr(robot, "move_home", move_home)
+    go = robot.movel_async
+    monkeypatch.setattr(robot, "movel_async", lambda xyz, abc, *a: (log.append(round(xyz[2])), go(xyz, abc, *a)))
+    robot.abc = [170, -141, -100]
+    assert say("컵 잡아", auto=True) == "picked"
+    assert log.index("upright") < next(i for i, v in enumerate(log) if isinstance(v, int))
+    home[0] = False
+    assert say("내려놔", auto=True) == "released"
+    assert log[-2:] == ["upright", "home"]
+    monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: None)            # 세우지 못하면 내려가지 않는다
+    robot.abc, n = [170, -141, -100], len(log)
+    with pytest.raises(PickError, match="똑바로"):
+        p.down_pose()
+    assert len(log) == n
+
+
+def test_second_look_replaces_or_refuses(rig):
+    import dataclasses
+    cfg, w, robot, p, cup, io, say = rig
+    near, far = dataclasses.replace(cup, x=cup.x + 8), dataclasses.replace(cup, x=cup.x + 90)
+    assert p.closer_look(cup, [near]) is near and p.closer_look(cup, []) is cup and p.closer_look(cup, [near, far]) is cup
+    with pytest.raises(PickError, match="달라요"):
+        p.closer_look(cup, [far])

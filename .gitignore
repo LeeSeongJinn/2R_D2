@@ -5,3 +5,5 @@ logs/
 logs_replay/
 *.pt
 models/
+data/
+!tests/data/
