@@ -4,6 +4,9 @@ numpy==1.26.4          # mediapipe 때문에 2 미만
 PyYAML==6.0.1
 pytest==8.4.2          # 7.4.4는 이전 테스트에서 41개 오류
 pytest-timeout==2.4.0
+# GPT 연결 (llm:=gpt)
+langchain-openai==1.8.11
+brotli==1.2.1          # 시스템 brotli 1.1은 응답을 못 풀어 TypeError가 난다
 # 음성 노드 실행에 필요 (아직 설치 안 함. 설치하면 버전을 적고 주석을 푼다)
 # sounddevice
 # torch

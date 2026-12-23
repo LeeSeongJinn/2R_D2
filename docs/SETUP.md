@@ -26,6 +26,13 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 launch bedside_bringup mock.launch.py          # 터미널 1
     ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파
 
+## GPT로 해석하기
+`.env`의 `OPENAI_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`).
+
+    ros2 launch bedside_bringup mock.launch.py llm:=gpt
+
+대기 중에 들은 문장과 물건 이름이 OpenAI로 전송된다. 환자 정보는 보내지 않는다.
+
 ## 테스트 (새 구조)
 위처럼 source한 터미널에서 실행한다. 코드를 고치면 먼저 다시 빌드한다.
 

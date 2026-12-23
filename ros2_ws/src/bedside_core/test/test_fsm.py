@@ -232,3 +232,10 @@ def test_intake_recorded_even_if_stop_arrives_before_the_result():
     assert d.store.intakes == [("water", 200)]
     d.on_deliver_done(True, "")
     assert len(d.store.intakes) == 1
+
+
+def test_precomputed_intent_is_used_instead_of_rules():
+    from bedside_core.llm.fake import Intent
+    d = dialog()
+    out = d.on_utterance("r1", "목말라", Intent("deliver", "water"))
+    assert of(out, Say)[0].object_id == "1" and d.state == "CONFIRMING"
