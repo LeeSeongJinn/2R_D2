@@ -49,7 +49,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 1. **로봇·그리퍼를 움직이는 명령은 직접 실행하지 않는다.** 실행할 명령을 코드 블록으로 보여 주고, 사람이 별도 터미널에서 실행한 뒤 출력을 붙여 주게 한다.
    - 움직이는 명령: `tools/check_robot.py`, `tools/check_gripper.py`, `tools/calibrate.py`(--verify 포함), `python -m leash_arm.run`(real 모드),
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
-     `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/air_rehearsal.py`, `tools/run_live.py`(`--mock` 제외),
+     `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외), `tools/air_rehearsal.py`, `tools/run_live.py`(`--mock` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
    - 새 코드: real launch, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
