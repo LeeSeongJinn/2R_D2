@@ -1,3 +1,51 @@
+# vision — 물체 인식과 파지 판단 (담당: WooSeung00)
+
+## 지금 상태와 다음 할 일 (AI도 이 절부터 읽는다)
+
+마지막 갱신: 2026-12-23. 끝난 단계는 [x]로 바꾸고 날짜를 적는다.
+
+- [x] 0. 읽기 전용 RGB-D 수집 도구 (`tools/probe/capture.py`). 장비 없이 테스트 30개 통과. **실물에서는 아직 실행 안 함**
+- [ ] 1. 로봇 PC에서 실물 수집 ← **지금 여기.** 아래 "수집 순서"대로
+- [ ] 2. 검출기 비교 (YOLO11-seg COCO / YOLO-World / YOLOE): 클래스별 검출 수, 오인식표 (곽티슈가 cup으로 잡히는지)
+- [ ] 3. 필요하면 커스텀 분할 모델 학습 (로봇 PC GPU)
+- [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
+- [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
+- [ ] 6. 장면 그래프(Neo4j): 관계, 치울 순서, 되돌리기용 장면 저장
+- 통합 출력 형식은 새 구조의 `DetectedObjects`(m, rad). 연결은 통합 담당이 한다
+
+### 수집 순서 (로봇 PC)
+
+이 스크립트는 로봇을 움직이지 않는다. 카메라와 로봇 자세를 읽기만 한다.
+
+1. 준비
+   - 펜던트로 로봇을 책상 전체가 보이는 촬영 자세로 둔다. 모든 장면을 같은 자세로 찍는다. 로봇을 움직이는 일은 사람이 한다
+   - 두산 드라이버가 켜져 있으면 자세가 같이 저장된다. 꺼져 있으면 `--pose none`을 붙인다 (대신 베이스 좌표를 만들 수 없음)
+   - 컵·물통·곽티슈 크기를 줄자로 재서 `config/config.yaml`의 `capture.objects.*.size_mm`에 `[가로, 세로, 높이]`로 적는다
+2. 환경: 저장소 루트에서 `source legacy/tools/robot_env.sh`
+3. 빈 책상 1장 찍고 확인 (가장 먼저)
+   ```bash
+   python vision/tools/probe/capture.py --scene empty_table          # Space/S 저장, Q/Esc 종료
+   python vision/tools/probe/capture.py --verify vision/datasets/raw/<날짜>/empty_table/01
+   ```
+   유효 깊이 70% 이상, 베이스 z 5% 값이 팀 테이블 높이(약 1mm, `legacy/config/config.yaml`의 `checks.table_z_mm`)에 가까우면 통과. 다르면 멈추고 원인부터 찾는다 (hand-eye가 "실물 재검증 전")
+4. 나머지 장면: `--scene` 이름만 바꿔 정한 장 수만큼. 진행 상황은 `--list`
+
+   | 장면 | 장 수 | 배치 |
+   |---|---|---|
+   | empty_table | 3 | 빈 책상 |
+   | cup_single | 5 | 컵 하나 (위치·방향을 바꿔 가며) |
+   | bottle_standing | 2 | 물통 세워서 |
+   | bottle_lying | 3 | 물통 눕혀서 (방향을 바꿔 가며) |
+   | cup_bottle_far | 3 | 컵과 물통 멀리 |
+   | cup_bottle_near | 2 | 컵과 물통 붙여서 |
+   | cup_tissue | 3 | 컵 옆에 곽티슈 |
+   | bottle_between | 2 | 컵과 곽티슈 사이에 물통 |
+
+5. 끝나면 `vision/datasets/raw/<날짜>/`를 개인 PC의 같은 위치로 복사한다. 데이터는 커밋하지 않는다 (`.gitignore`)
+6. 수집 결과(찍은 수, 경고, 실패)를 `work_logs/`에 새 로그로 남긴다
+
+---
+
 # RGB 사진에서 물통 파지 후보와 컵 마스크 확인
 
 이 도구는 로봇, 그리퍼, ROS 2에 연결하지 않는다. `legacy/leash_arm/hw/wrist.py`의 깊이 기반 컵 측정과 `grasp_plan.py`의 실제 파지 계획은 그대로 둔다.
