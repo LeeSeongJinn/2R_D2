@@ -112,3 +112,13 @@ detect_eval:
     pairs:                      # 두 장의 벡터를 평균해 쓰는 시험 (방향이 다른 누운 물통끼리)
       - [bottle_lying/01, bottle_lying/03]
       - [bottle_lying/02, cup_bottle_far/03]
+
+# 물건 지식 그래프 (tools/knowledge_graph.py, Neo4j). 로봇을 움직이지 않는다. 비밀번호는 저장소 루트의 .env
+knowledge_graph:
+  file: scene_graph/knowledge.yaml
+  env_file: ../.env
+  uri: bolt://127.0.0.1:7687    # 다른 PC의 Neo4j를 쓸 때는 환경변수 NEO4J_URI
+  timeout_s: 3                  # 임시값
+  state_max_age_h:              # 이보다 오래된 상태는 모르는 것으로 본다. null은 제한 없음
+    contents: null              # 사람이 바꿀 때만 달라진다
+    plug: 1                     # 임시값

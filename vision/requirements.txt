@@ -9,3 +9,4 @@ opencv-python==4.11.0.86
 ultralytics==8.4.254
 matplotlib>=3.8,<3.11  # eval/run_eval.py의 팀 평가 그래프
 clip @ git+https://github.com/ultralytics/CLIP.git  # YOLO-World 글자 프롬프트 (2단계 검출기 비교)
+neo4j==5.28.8  # 물건 지식 그래프 (서버는 scene_graph/compose.yaml)
