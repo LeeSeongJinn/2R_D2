@@ -1,0 +1,528 @@
+"""화면이 아니라 책상 위 실제 물건을 3초 바라봐서 고르고, 예/아니오 카드를 봐서 답한다.
+gaze_desk.py와 같은 폴더에 두고 실행한다. 물건은 웹 화면에서 등록한 것(예: 휴지)을 쓴다.
+
+python gaze_real.py --setup --calib --test   처음: 책상 점 클릭, 시선 보정, 정확도 재기
+python gaze_real.py --calib --test           C270은 그대로, 사람만 다시 앉았을 때
+python gaze_real.py                          실제 선택 (로봇 없이 고른 결과만 출력)
+GAZE_ROBOT_URL=http://로봇PC:8765 GAZE_ROBOT_TOKEN=... python gaze_real.py
+                                             "예"면 로봇 서버(legacy/tools/serve_robot.py --pick-only)에 보냄
+
+책상에 붙일 점 9개 (환자가 앉은 자리에서 본 모습, 기본 가로 60cm x 세로 30cm)
+    1(예 카드)   2   3(아니오 카드)    <- 먼 쪽
+    4            5   6
+    7            8   9                 <- 환자 쪽
+좌표는 7번 점이 (0, 0), 오른쪽이 x, 먼 쪽이 y, 단위 cm.
+
+키: SPACE 시작, C 5번 점으로 어긋남 바로잡기, Y/N 보호자가 대신 답하기, ESC 종료
+로봇이 움직이는 동안: S 또는 SPACE 바로 멈춤, ESC 멈추고 끝냄. 이 멈춤은 물리 비상정지를 대신하지 않는다.
+"""
+import argparse, json, os, random, shutil, subprocess, sys, time
+from collections import deque
+
+import cv2
+import numpy as np
+
+from common import DESK, FACE, MODELS
+from gaze_desk import GREEN, ITEMS, WHITE, YELLOW, Desk, open_cam, write
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"))
+from robot_link import RobotLink  # noqa: E402
+
+# 물건 가운데의 높이(cm). 키 큰 물건은 시선이 물건 뒤쪽 책상에 닿으므로 꼭 필요하다
+HEIGHT = {"cup": 5, "bottle": 10, "eyeglasses": 2, "tissue box": 5,
+          "cell phone": 0.5, "remote control": 1,
+          "휴지": 5, "티슈": 5, "곽티슈": 5, "화장지": 5, "컵": 5, "물통": 10, "안경": 2}   # 웹에서 등록한 이름
+CARD_HEIGHT = 7      # 세워 둔 예/아니오 카드 가운데 높이(cm)
+MODEL, SETUP = os.path.join(MODELS, "gaze_real_model.pkl"), os.path.join(MODELS, "gaze_real_setup.json")
+WIN = "real desk"
+LIMIT = 8.0          # 시선이 물건에서 이 각도(도) 안이면 그 물건으로 인정
+APART = 7.0          # 물건끼리, 물건과 카드가 이 각도보다 가까우면 헷갈린다
+RED = (0, 0, 255)
+ROBOT_NAME = {"idle": "기다리는 중", "working": "가져오는 중", "handover": "건네주는 중", "stopping": "멈추는 중",
+              "stopped": "멈춤", "error": "멈춤(오류)"}
+
+
+def say(text, wait=True):
+    """환자는 화면을 안 보므로 소리로 안내한다. wait면 말이 끝날 때까지 기다린다.
+    로봇이 움직이는 동안에는 wait=False로 불러 멈춤 키를 막지 않는다."""
+    print("[안내]", text, flush=True)
+    if shutil.which("spd-say"):
+        if not wait:
+            subprocess.Popen(["spd-say", "-l", "ko", text])
+            return
+        try:
+            subprocess.run(["spd-say", "-w", "-l", "ko", text], timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+class Table:
+    """책상 cm 좌표, C270 화면 좌표, 눈에서 본 각도를 서로 바꾼다."""
+
+    def __init__(self, grid, eye, corners):
+        self.grid, self.eye_arg, self.corners = grid, eye, corners
+        w, d = grid
+        self.points = [(x, y) for y in (d, d / 2, 0) for x in (0, w / 2, w)]
+        self.cards = [self.points[0], self.points[2]]          # 예, 아니오
+        self.eye = np.array([w / 2, -eye[0], eye[1]], float)   # 눈은 책상 가운데 앞
+        if corners:
+            cm = np.float32([self.points[i] for i in (0, 2, 8, 6)])
+            self.to_cm = cv2.getPerspectiveTransform(np.float32(corners), cm)
+            self.to_px = np.linalg.inv(self.to_cm)
+
+    def cm(self, u, v):
+        return cv2.perspectiveTransform(np.float32([[[u, v]]]), self.to_cm)[0, 0].tolist()
+
+    def px(self, x, y):
+        u, v = cv2.perspectiveTransform(np.float32([[[x, y]]]), self.to_px)[0, 0]
+        return int(np.clip(u, -9999, 9999)), int(np.clip(v, -9999, 9999))
+
+    def angle(self, x, y, z=0.0):
+        """눈에서 (x, y, z)를 보는 (좌우, 위아래) 각도."""
+        dx, dy, dz = np.array([x, y, z]) - self.eye
+        return np.degrees([np.arctan2(dx, dy), np.arctan2(dz, np.hypot(dx, dy))])
+
+    def hit(self, ang):
+        """그 각도로 볼 때 시선이 닿는 책상 위치(cm)."""
+        yaw, pitch = np.radians([ang[0], min(ang[1], -5)])
+        r = self.eye[2] / np.tan(-pitch)
+        return self.eye[0] + r * np.sin(yaw), self.eye[1] + r * np.cos(yaw)
+
+
+def apart(a, b):
+    """두 시선 방향 사이의 각도."""
+    (y1, p1), (y2, p2) = np.radians(a), np.radians(b)
+    c = np.sin(p1) * np.sin(p2) + np.cos(p1) * np.cos(p2) * np.cos(y1 - y2)
+    return float(np.degrees(np.arccos(np.clip(c, -1, 1))))
+
+
+class Gaze:
+    """얼굴 웹캠에서 시선 각도를 얻는다. read()는 (상태, 각도)."""
+
+    def __init__(self, cam):
+        from eyetrax import GazeEstimator
+        # 내려다보면 눈이 가늘어져 깜빡임으로 오해하므로 기준을 0.8에서 0.6으로 낮춘다
+        self.est = GazeEstimator(blink_threshold_ratio=0.6)
+        self.cap = open_cam(cam)
+        self.shift = np.zeros(2)
+        self.recent = deque()
+
+    def feature(self):
+        ok, frame = self.cap.read()
+        if not ok:
+            raise RuntimeError("얼굴 웹캠 영상을 읽지 못했어요")
+        return self.est.extract_features(frame)
+
+    def flush(self):
+        """안내 말이 나오는 동안 쌓인 옛날 장면을 버린다."""
+        for _ in range(5):
+            self.cap.read()
+        self.recent.clear()
+
+    def read(self):
+        feat, blink = self.feature()
+        if feat is None:
+            self.recent.clear()
+            return "noface", None
+        if blink:
+            return "blink", None
+        now = time.time()
+        self.recent.append((now, self.est.predict(np.array([feat]))[0]))
+        while now - self.recent[0][0] > 0.3:          # 0.3초 중앙값으로 떨림 줄이기
+            self.recent.popleft()
+        return "ok", np.median([a for _, a in self.recent], axis=0) + self.shift
+
+    def stare(self, sec=1.5):
+        """한 점을 보는 동안의 눈 모양을 모은다. 처음 0.7초는 눈이 옮겨 가는 시간."""
+        self.flush()
+        start, feats = time.time(), []
+        while time.time() - start < 0.7 + sec:
+            feat, blink = self.feature()
+            if feat is not None and not blink and time.time() - start > 0.7:
+                feats.append(feat)
+            if cv2.waitKey(1) & 0xFF == 27:
+                raise KeyboardInterrupt
+        return feats
+
+    def calibrate(self, table, show):
+        X, Y, group = [], [], []
+        say("고개는 그대로 두고 눈만 움직여, 말하는 번호의 점을 봐 주세요")
+        for i in (4, 0, 2, 6, 8, 1, 3, 5, 7):
+            for _ in range(3):
+                show(i)
+                say(f"{i + 1}번")
+                feats = self.stare()
+                if len(feats) >= 10:
+                    break
+                say("눈이 잘 안 보여요. 다시 할게요")
+            else:
+                sys.exit(f"{i + 1}번 점에서 눈을 찾지 못했어요. 웹캠을 더 낮추고 얼굴을 밝게 해 주세요")
+            X += feats
+            Y += [table.angle(*table.points[i])] * len(feats)
+            group += [i] * len(feats)
+        X, Y, group = np.array(X), np.array(Y), np.array(group)
+        # 점 하나씩 빼고 학습해서 그 점을 맞혀 보는 자체 점검
+        errs = []
+        for i in range(9):
+            self.est.train(X[group != i], Y[group != i])
+            guess = np.median(self.est.predict(X[group == i]), axis=0)
+            errs.append(apart(guess, Y[group == i][0]))
+        print("보정 점검(도):", " ".join(f"{i + 1}번 {e:.1f}" for i, e in enumerate(errs)),
+              f"/ 평균 {np.mean(errs):.1f}")
+        if np.mean(errs) > 6:
+            print("오차가 커요. 고개를 고정하고 조명을 밝게 한 뒤 다시 보정하는 게 좋아요")
+        self.est.train(X, Y)
+        self.est.save_model(MODEL)
+        self.shift[:] = 0
+        say("보정이 끝났어요")
+
+    def recenter(self, table):
+        """고개가 조금 움직였을 때 5번 점만 보고 어긋난 만큼 옮긴다."""
+        say("가운데 5번 점을 봐 주세요")
+        feats = self.stare()
+        if len(feats) < 10:
+            return say("눈이 잘 안 보여요")
+        now = np.median(self.est.predict(np.array(feats)), axis=0)
+        self.shift = table.angle(*table.points[4]) - now
+        print("바로잡은 각도(도):", self.shift.round(1))
+        say("맞췄어요")
+
+
+def click_corners(desk, grid, eye):
+    """C270 화면에서 1, 3, 9, 7번 점을 차례로 클릭해 책상 좌표를 맞춘다."""
+    clicks = []
+    cv2.setMouseCallback(WIN, lambda e, x, y, *_: e == cv2.EVENT_LBUTTONDOWN
+                         and len(clicks) < 4 and clicks.append((x, y)))
+    names = ["1번(먼 왼쪽)", "3번(먼 오른쪽)", "9번(환자 쪽 오른쪽)", "7번(환자 쪽 왼쪽)"]
+    base = desk.shoot()
+    drawn, img = None, None
+    while True:
+        if drawn != len(clicks):
+            drawn = len(clicks)
+            title = (f"{names[drawn]} 점을 클릭하세요. 왼쪽/오른쪽은 환자 기준" if drawn < 4 else
+                     "번호가 실제 점 위에 있으면 ENTER, 아니면 R")
+            texts = [(title, base.shape[1] // 2, 35, 32)]
+            if drawn == 4:
+                table = Table(grid, eye, list(clicks))
+                texts += [(str(i + 1), *table.px(*p), 30) for i, p in enumerate(table.points)]
+            img = write(base, texts)
+            for c in clicks:
+                cv2.circle(img, c, 5, GREEN, -1)
+        cv2.imshow(WIN, img)
+        key = cv2.waitKey(20) & 0xFF
+        if key == 27:
+            raise KeyboardInterrupt
+        if key in (ord("r"), ord("R")):
+            clicks.clear()
+            base, drawn = desk.shoot(), None
+        if key in (10, 13) and len(clicks) == 4:
+            cv2.setMouseCallback(WIN, lambda *_: None)
+            return table
+
+
+def look(desk, table):
+    """책상을 찍어 물건마다 책상 위치와 시선 각도를 붙인다. 환자 기준 왼쪽부터."""
+    frame = desk.shoot()
+    items, skipped = [], []
+    cards = [table.angle(*c, CARD_HEIGHT) for c in table.cards]
+    w, d = table.grid
+    for name, (a, b, c, e) in desk.find(frame):
+        # 상자 맨 아래에서 조금 올라간 곳이 물건이 책상에 닿은 자리의 가운데
+        x, y = table.cm((a + c) / 2, e - min((c - a) / 4, (e - b) / 2))
+        ang = table.angle(x, y, HEIGHT.get(name, 4))
+        ok = -10 < x < w + 10 and -10 < y < d + 10 and min(apart(ang, k) for k in cards) > APART
+        (items if ok else skipped).append(
+            {"name": name, "box": (a, b, c, e), "xy": (x, y), "angle": ang})
+    return frame, sorted(items, key=lambda i: i["xy"][0]), skipped
+
+
+def draw(frame, table, items, skipped, title, target=None):
+    """보호자가 보는 화면. 환자는 볼 필요가 없다."""
+    texts = [(title, frame.shape[1] // 2, 35, 32)]
+    img = frame.copy()
+    for n, it in enumerate(items):
+        a, b, c, d = it["box"]
+        cv2.rectangle(img, (a, b), (c, d), GREEN if n == target else WHITE, 3)
+        texts.append((f"{n + 1} {ITEMS[it['name']]}", (a + c) // 2, max(b - 20, 75), 26))
+    for it in skipped:
+        a, b, c, d = it["box"]
+        cv2.rectangle(img, (a, b), (c, d), RED, 2)
+        texts.append(("제외(범위 밖/카드 옆)", (a + c) // 2, max(b - 20, 75), 22))
+    for word, card in zip(("예", "아니오"), table.cards):
+        texts.append((word, *table.px(*card), 26))
+    close = [f"{i + 1}번과 {j + 1}번" for i in range(len(items)) for j in range(i)
+             if apart(items[i]["angle"], items[j]["angle"]) < APART]
+    if close:
+        texts.append((", ".join(close) + "이 너무 가까워요. 좌우로 더 띄워 주세요",
+                      frame.shape[1] // 2, frame.shape[0] - 30, 26))
+    return write(img, texts)
+
+
+def dwell(gaze, table, base, targets, hold, limit, timeout, keys=""):
+    """hold초 바라본 대상의 (번호, 시선 각도). 시간 초과는 (None, None), 키는 (글자, None)."""
+    gaze.flush()
+    score, seen = np.zeros(len(targets)), deque(maxlen=30)
+    start = last = time.time()
+    blink_from = None
+    while True:
+        state, ang = gaze.read()
+        now = time.time()
+        dt, last = min(now - last, 0.2), now
+        blink_from = (blink_from or now) if state == "blink" else None
+        cur = None
+        if state == "ok":
+            seen.append(ang)
+            far = [apart(ang, t) for t in targets]
+            if far and min(far) < limit:
+                cur = int(np.argmin(far))
+        if blink_from is None or now - blink_from > 0.5:     # 짧은 깜빡임은 봐준다
+            for i in range(len(targets)):                    # 보면 차오르고, 딴 데 보면 줄어든다
+                score[i] = max(0, score[i] + (dt if i == cur else -dt))
+        img = base.copy()
+        if state == "ok":
+            cv2.circle(img, table.px(*table.hit(ang)), 14, (255, 0, 255), 3)
+        if state == "noface":
+            cv2.rectangle(img, (0, 0), (img.shape[1] - 1, img.shape[0] - 1), RED, 12)
+        full = score.max(initial=0) / hold
+        cv2.rectangle(img, (0, 58), (int(img.shape[1] * min(full, 1)), 66), YELLOW, -1)
+        cv2.imshow(WIN, img)
+        key = chr(cv2.waitKey(1) & 0xFF).lower()
+        if key == "\x1b":
+            raise KeyboardInterrupt
+        if key in keys:
+            return key, None
+        if full >= 1:
+            return int(score.argmax()), np.median(seen, axis=0)
+        late = now - start                                   # 차오르는 중이면 최대 2배까지
+        if late > timeout * 2 or late > timeout and full < 0.3:
+            return None, None
+
+
+def confirm(gaze, table, base, item, hold=2.0):
+    """예 카드를 봤을 때만 True. 물건을 계속 보고 있거나 15초 답이 없으면 False."""
+    say(f"{ITEMS[item['name']]}, 이걸 가져다드릴까요? 예 카드나 아니오 카드를 봐 주세요")
+    # 고른 물건도 후보에 넣어, 물건을 계속 보는 것이 '예'로 잡히지 않게 한다
+    targets = [table.angle(*c, CARD_HEIGHT) for c in table.cards] + [item["angle"]]
+    end = time.time() + 15
+    while time.time() < end:
+        got, _ = dwell(gaze, table, base, targets, hold, LIMIT, max(end - time.time(), 0.1), "yn")
+        if got != 2:
+            return got in (0, "y")
+    return False
+
+
+def wait_start(desk, gaze, table):
+    """SPACE를 누를 때까지 책상을 보여 준다."""
+    while True:
+        base = write(desk.shoot(), [("SPACE 시작   C 어긋남 바로잡기   ESC 종료", 640, 35, 32)])
+        cv2.imshow(WIN, base)
+        key = cv2.waitKey(30) & 0xFF
+        if key == 27:
+            raise KeyboardInterrupt
+        if key in (ord("c"), ord("C")):
+            gaze.recenter(table)
+        if key == 32:
+            return
+
+
+# ───────── 로봇 (웹 화면의 "예"와 같은 경로: RobotLink → serve_robot.py) ─────────
+
+def robot_stop(robot, by):
+    """멈춤은 못 보내면 다시 보낸다. 그래도 안 되면 비상정지를 누르라고 한다."""
+    for _ in range(3):
+        d = robot.stop()
+        if d.get("ok", True) and "error" not in d:
+            print(f"⛔ 로봇 멈춤 ({by})", flush=True)
+            return True
+        time.sleep(0.2)
+    print("⛔ 멈춤을 보내지 못했어요. 비상정지 버튼을 누르세요", flush=True)
+    say("멈춤을 보내지 못했어요. 비상정지 버튼을 누르세요", wait=False)
+    return False
+
+
+def follow_robot(robot, desk, label):
+    """로봇이 끝날 때까지 상태를 보여 준다. S나 SPACE는 바로 멈춤, ESC는 멈추고 끝냄.
+    멈춤·오류로 끝나면 직원이 로봇 터미널에서 확인해 기다림 상태로 돌아올 때까지 기다린다."""
+    last, said, t_lost = None, set(), None
+    while True:
+        d = robot.state()
+        if not d.get("connected"):
+            t_lost = t_lost or time.time()
+            if time.time() - t_lost > 3:
+                say("로봇 서버와 연결이 끊겼어요. 직원을 불러 주세요", wait=False)
+                print("로봇 서버 연결 끊김:", d.get("error"), flush=True)
+                return
+        else:
+            t_lost = None
+        st = d.get("state")
+        if st != last:
+            last = st
+            print("로봇:", ROBOT_NAME.get(st, st), "·", d.get("message", ""), flush=True)
+            if st == "handover" and "handover" not in said:
+                said.add("handover")
+                say("살짝 위로 밀면 놓아요", wait=False)
+            if st in ("stopped", "error") and "halt" not in said:
+                said.add("halt")
+                say("놓았어요. 직원이 확인할 때까지 기다려 주세요" if d.get("result") == "released" else "멈췄어요. 직원이 확인할 때까지 기다려 주세요",
+                    wait=False)
+        if st == "idle":
+            res = d.get("result")
+            msg = {"picked": f"{label}를 뽑았어요", "handed": "건네드렸어요", "released": "다 됐어요", "recovered": "다시 고를 수 있어요",
+                   "missed": "잘 못 잡았어요. 다시 골라 주세요", "refused": "가져올 수 없어요", "cancelled": "취소했어요"}.get(res)
+            if msg:
+                say(msg, wait=False)
+            return
+        img = write(desk.shoot(), [(f"로봇 {ROBOT_NAME.get(st, st)} · {d.get('message', '')}", 320, 35, 24),
+                                   ("S / SPACE 멈춤   ESC 멈추고 끝냄", 320, 450, 22)])
+        cv2.imshow(WIN, img)
+        key = cv2.waitKey(100) & 0xFF
+        if key in (ord("s"), ord("S"), 32) and st in ("working", "handover"):
+            robot_stop(robot, "키")
+        if key == 27:
+            if st in ("working", "handover", "stopping"):
+                robot_stop(robot, "ESC")
+            raise KeyboardInterrupt
+
+
+def robot_send(robot, desk, it):
+    """'예'로 고른 물건을 로봇에 보낸다. 로봇 주소가 없으면 출력만."""
+    label = ITEMS[it["name"]]
+    if not robot.enabled:
+        print("선택(로봇 연결 안 함):", label, flush=True)
+        return
+    d = robot.fetch(label)
+    if not d.get("accepted"):
+        print("로봇이 받지 않았어요:", d.get("error") or d, flush=True)
+        say(d.get("error") or "로봇이 지금 받을 수 없어요")
+        return
+    say(f"{label}, 가져올게요", wait=False)
+    follow_robot(robot, desk, label)
+
+
+def check_robot(robot, desk):
+    """시작할 때 로봇 서버와 이름 맞는지 확인 (웹 대시보드의 로봇 표시와 같은 검사)."""
+    if not robot.enabled:
+        print("로봇: 연결 안 함 (고른 결과만 출력). 연결하려면 GAZE_ROBOT_URL", flush=True)
+        return
+    d = robot.state()
+    if not d.get("connected"):
+        print("로봇 서버에 연결이 안 돼요:", d.get("error"), "— 고르면 보낼 때 다시 시도해요", flush=True)
+        return
+    have = [n.replace(" ", "") for n in d.get("items", [])]
+    mine = [name for name, _ in desk.find(desk.shoot())]
+    missing = [n for n in mine if not any(k in n.replace(" ", "") for k in have)]
+    print("로봇:", ROBOT_NAME.get(d.get("state"), d.get("state")), "· 로봇이 아는 물건:", ", ".join(d.get("items", [])), flush=True)
+    if missing:
+        print("로봇에 없는 물건(고르면 거부됨):", ", ".join(missing), flush=True)
+
+
+def run(desk, gaze, table, hold=3.0, send=print):
+    """물건을 고르고 '예'를 받으면 send(물건, 내용)로 보낸다. 로봇 연결은 send만 바꾸면 된다."""
+    wait_start(desk, gaze, table)
+    while True:
+        frame, items, skipped = look(desk, table)
+        if not items:
+            say("물건을 찾지 못했어요")
+            wait_start(desk, gaze, table)
+            continue
+        base = draw(frame, table, items, skipped, "환자가 물건을 고르는 중")
+        say("필요한 물건을 바라봐 주세요")
+        pick, ang = dwell(gaze, table, base, [i["angle"] for i in items], hold, LIMIT, 20)
+        if pick is None:
+            continue                                         # 새로 찍어서 다시
+        it = items[pick]
+        base = draw(frame, table, items, skipped, f"{ITEMS[it['name']]}: 예/아니오 기다리는 중", pick)
+        if not confirm(gaze, table, base, it):
+            say("취소했어요")
+            continue
+        info = json.dumps({"command": "fetch", "name": it["name"], "label": ITEMS[it["name"]],
+                           "desk_cm": [round(float(v), 1) for v in it["xy"]],
+                           "gaze_cm": [round(float(v), 1) for v in table.hit(ang)] if ang is not None else None,
+                           "box": it["box"], "image_size": [frame.shape[1], frame.shape[0]]},
+                          ensure_ascii=False)
+        send(it, info)
+        wait_start(desk, gaze, table)
+
+
+def test(desk, gaze, table, hold=3.0, rounds=10):
+    """말한 물건을 보게 하고 맞게 골랐는지 센다."""
+    frame, items, skipped = look(desk, table)
+    if len(items) < 2:
+        sys.exit(f"쓸 수 있는 물건이 {len(items)}개예요(제외 {len(skipped)}개). 2개 이상 놓아 주세요")
+    order = [i % len(items) for i in range(rounds)]          # 물건마다 고르게
+    random.shuffle(order)
+    hit = miss = 0
+    errs = []
+    for n, t in enumerate(order):
+        base = draw(frame, table, items, skipped, f"시험 {n + 1}/{rounds}", t)
+        say(f"왼쪽에서 {t + 1}번째, {ITEMS[items[t]['name']]}")
+        got, ang = dwell(gaze, table, base, [i["angle"] for i in items], hold, LIMIT, 15)
+        hit += got == t
+        miss += got is None
+        if ang is not None:
+            errs.append(apart(ang, items[t]["angle"]))
+    print(f"물건 {len(items)}개, 맞음 {hit}/{rounds}, 못 고름 {miss}, 잘못 고름 {rounds - hit - miss}"
+          + (f", 평균 오차 {np.mean(errs):.1f}도" if errs else ""))
+    return hit
+
+
+def cam_arg(v):
+    return int(v) if str(v).isdigit() else v
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--face", type=cam_arg, default=FACE, help="얼굴 카메라 번호 (기본: GAZE_FACE_CAM 또는 노트북 내장)")
+    p.add_argument("--desk", type=cam_arg, default=DESK, help="책상 카메라 번호 (기본: GAZE_DESK_CAM 또는 C270)")
+    p.add_argument("--grid", type=float, nargs=2, default=[60, 30], metavar=("가로", "세로"),
+                   help="바깥쪽 점 사이 거리 cm (--setup 때 저장)")
+    p.add_argument("--eye", type=float, nargs=2, default=[60, 45], metavar=("거리", "높이"),
+                   help="7-8-9번 줄에서 눈까지 수평 거리와, 책상에서 눈까지 높이 cm (--setup 때 저장)")
+    p.add_argument("--hold", type=float, default=3.0, help="물건 응시 시간(초)")
+    p.add_argument("--conf", type=float, default=0.15, help="(검출 모델을 쓸 때만) 낮추면 물건을 더 많이 찾음")
+    p.add_argument("--setup", action="store_true", help="책상 점 클릭. C270을 움직였으면 다시")
+    p.add_argument("--calib", action="store_true", help="시선 보정. 사람이 바뀌거나 다시 앉으면 다시")
+    p.add_argument("--test", action="store_true")
+    p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
+                   help="로봇 서버 주소 (예: http://127.0.0.1:8765). 토큰은 GAZE_ROBOT_TOKEN")
+    a = p.parse_args()
+
+    robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", ""))
+    desk = Desk(a.desk, None, a.conf)
+    gaze = Gaze(a.face)
+    cv2.namedWindow(WIN, cv2.WINDOW_AUTOSIZE)
+    try:
+        if a.setup or not os.path.exists(SETUP):
+            table = click_corners(desk, a.grid, a.eye)
+            with open(SETUP, "w") as f:
+                json.dump({"grid": a.grid, "eye": a.eye, "corners": table.corners}, f)
+            a.calib = True                                   # 눈 위치가 바뀌면 보정도 다시
+        else:
+            with open(SETUP) as f:
+                table = Table(**json.load(f))
+        if a.calib or not os.path.exists(MODEL):
+            photo = desk.shoot()
+
+            def show(i):
+                img = photo.copy()
+                cv2.circle(img, table.px(*table.points[i]), 16, GREEN, -1)
+                cv2.imshow(WIN, img)
+                cv2.waitKey(1)
+            gaze.calibrate(table, show)
+        else:
+            gaze.est.load_model(MODEL)
+        if a.test:
+            wait_start(desk, gaze, table)                    # 물건을 놓고 SPACE
+            test(desk, gaze, table, a.hold)
+        else:
+            check_robot(robot, desk)
+            run(desk, gaze, table, a.hold, send=lambda it, info: (print("선택:", info, flush=True),
+                                                                   robot_send(robot, desk, it)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

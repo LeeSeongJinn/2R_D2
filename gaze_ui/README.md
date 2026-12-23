@@ -99,6 +99,7 @@ GazeTorch 체크포인트는 모델 객체를 통째로 저장한 파일이라, 
 ├── run_calib_test.sh      # 보정 + 정확도 20회
 ├── run_select.sh          # 4칸에서 고르기
 ├── run_desk.sh            # 책상 화면에서 고르기
+├── run_real.sh            # 실제 물건을 바라봐서 고르기 (gaze/gaze_real.py, gaze_desk.py)
 └── requirements.txt
 ```
 
@@ -138,6 +139,22 @@ python gaze/gaze_select.py
 
 로봇 PC에서 `python tools/serve_robot.py`가 켜져 있어야 합니다. 환자 화면에는 진행 상황과 빨간 **멈춤** 버튼
 (0.8초 바라보기 · 클릭 · Space)이 나옵니다. 자세한 순서와 안전 수칙: `../docs/GAZE_HANDOVER.md`
+
+## 실제 물건을 바라봐서 고르기 (화면 없이, 휴지 전달)
+
+환자가 화면 대신 **책상 위 실제 휴지**를 3초 바라보면 "휴지, 이걸 가져다드릴까요?"라고 묻고,
+책상에 세워 둔 **예 / 아니오 카드**를 바라봐서 답합니다. "예"면 웹 화면과 같은 로봇 서버로 "휴지"를 보냅니다.
+화면을 보고 고르는 웹 방식은 그대로 있습니다 (백업 브랜치 `backup/gaze-screen-20261223`).
+
+1. 웹 화면(`./run_web.sh`) → 물건 등록에서 C270 사진 위에 **휴지** 상자를 그려 등록하고 웹 화면을 끕니다 (카메라를 같이 못 씀).
+2. 책상에 점 9개를 붙이고 1번 자리에 "예", 3번 자리에 "아니오" 카드를 세웁니다 (기본 가로 60 × 세로 30cm, 번호는 [gaze/gaze_real.py](gaze/gaze_real.py) 맨 위).
+3. 처음: `./run_real.sh --setup --calib --test` (C270 화면에서 1·3·9·7번 점 클릭 → 9점 시선 보정 → 정확도)
+4. 로봇 PC에서 `python tools/serve_robot.py --pick-only`를 켭니다 (사람이 직접, 비상정지 옆에서).
+5. `GAZE_ROBOT_URL=http://127.0.0.1:8765 ./run_real.sh` → SPACE로 시작
+
+로봇이 움직이는 동안 **S 또는 SPACE = 바로 멈춤**, ESC = 멈추고 끝냄. 이 멈춤은 물리 비상정지를 대신하지 않습니다.
+뽑은 휴지는 그리퍼 끝을 아래에서 위로 살짝 밀면(약 3N) 놓고, 그 뒤 로봇 터미널에서 직원이 Enter를 눌러야 다음 선택을 받습니다.
+보정 파일은 `gaze/models/gaze_real_model.pkl`, `gaze_real_setup.json` (얼굴 영상은 저장하지 않음).
 
 ## 다음 단계
 
