@@ -1,0 +1,285 @@
+# 거부할 줄 아는 로봇팔 — 설정 파일 (코드에 숫자를 쓰지 않고 전부 여기에 둔다)
+# 단위: 거리 mm, 각도 deg, 속도 mm/s, 힘 N, 시간 s
+# 좌표: 로봇 베이스 기준. +x = 사람이 서 있는 쪽(테이블 앞), +z = 위, 테이블 윗면 z = 0
+
+mode: mock                      # mock(하드웨어 없이) | real(실제 로봇·카메라)
+
+robot:
+  id: dsr01
+  model: m0609
+  tool_name: Tool Weight        # 펜던트에서 켜져 있어야 하는 툴 무게. 확인함: 2026-12-15 (꺼지면 fz가 -12N으로 읽힘, 켜지면 0.2~0.5N)
+  tcp_name: GripperDA_v2        # 확인함: 2026-12-23 이 PC, 드라이버 읽기 (12-15 장비는 v1). 펜던트에서 켜져 있어야 하는 TCP. 꺼지면 손끝 위치를 tcp_length_mm만큼 높게 착각한다
+  tcp_length_mm: 213.0          # 플랜지 → 손끝 거리. 확인함: 2026-12-23, 읽기 213.00 (12-15 장비는 208.4)
+  tcp_length_tol_mm: 2.0        # 실제와 이보다 다르면 연결 거부
+  home_j: [0, 0, 90, 0, 90, 0]  # 홈 자세 (관절각 deg)
+  home_vel: 30                  # 홈 이동 관절 속도 (deg/s)
+  home_acc: 30
+  # 자세 표기: 두산 posx (x, y, z, A, B, C). A·B·C는 ZYZ 오일러각이다.
+  # B=180이면 그리퍼가 바닥을 본다. 이때 손목 회전(yaw)은 A−C 값만 의미가 있다.
+  tool_down_abc: [0, 180, 0]
+  vel_default: 200              # 일반 이동 직선 속도
+  acc_default: 400
+  rot_vel: 30                   # 회전 속도 (deg/s)
+  rot_acc: 60
+  vel_near_human: 120           # 사람 손 근처 속도 상한
+  vel_handover: 150             # 건네주기 속도 상한 (250 이하만 허용)
+  travel_z: 250                 # 물체를 들고 이동하는 높이
+  approach_dz: 100              # 물체 윗면 위 접근 높이
+  grasp_dz: 15                  # 물체 윗면보다 이만큼 아래를 잡는다
+  grasp_max_depth_ratio: 0.5    # 단, 물체 높이의 이 비율까지만 (낮은 물체에서 손가락이 테이블에 닿지 않게)
+  connect_timeout_s: 10         # 드라이버 서비스를 찾는 최대 시간 (2026-12-15 실측 1.0~2.0초)
+  discovery_settle_s: 2.0       # 찾은 뒤 같은 이름의 드라이버가 또 있는지 보려고 더 기다리는 시간
+  stop_timeout_s: 1.0           # 정지 명령 응답, 그리고 멈춤 확인을 기다리는 최대 시간 (각각, 넘으면 오류). 실측 최대 0.554초
+  service_timeout_s: 2.0        # 그 밖의 드라이버 응답을 기다리는 최대 시간 (넘으면 오류 → 정지)
+  start_wait_s: 0.5             # 기다리는 이동: 출발 명령 뒤 '움직임'이 보일 때까지 최대 대기
+  poll_s: 0.02                  # 정지·도착·응답을 확인하는 간격
+  place_force_n: 8              # 내려놓을 때 바닥 닿음 판정 힘
+
+gripper:
+  type: onrobot_rg2             # 2026-12-15 H3 준비: 실제 장비용 (--mock·--dry-run은 이 값과 무관하게 모의 그리퍼). mock | onrobot_rg2 | dsr_do  (real 모드에서는 mock 금지)
+  onrobot_ip: 192.168.1.1
+  onrobot_port: 502
+  onrobot_unit: 65              # 확인함: 2026-12-15, 65로 읽기 응답
+  width_open_mm: 100
+  width_close_mm: 0
+  force_n: 20
+  holding_min_mm: 5             # 닫은 뒤 폭이 이보다 크면 '잡았음'
+  settle_s: 0.15                # 명령 후 상태 읽기 전 대기
+  poll_s: 0.05
+  cmd_timeout_s: 3.0
+  do_pin_a: 1                   # dsr_do: 툴 디지털 출력 번호
+  do_pin_b: 2
+  do_open_wait_s: 0.5
+  do_close_wait_s: 0.6
+
+camera:
+  type: realsense
+  width: 640
+  height: 480
+  fps: 30
+  warmup_frames: 15             # 자동노출 안정화용으로 버리는 프레임
+  depth_median_radius_px: 4     # 깊이값은 주변 픽셀 중앙값으로
+  extrinsics_file: config/cam_to_base.npy   # 캘리브레이션 결과 4x4 (S5에서 생성)
+
+wrist:                          # 손목 카메라로 컵 집기 (tools/pick_by_voice.py). 멈춘 자세에서만 본다
+  hand_eye_file: config/flange_to_cam.npy   # 플랜지 → 컬러 카메라 4x4 (mm). 2026-12-22 이 PC 보정값 복사 ★확인: 실물 재검증 전
+  ros_domain: 60                # realsense2_camera 노드가 켜져 있으면 이 도메인에서 영상을 받는다 (없으면 직접 연다)
+  width: 848                    # 848x480은 가까운 거리(약 200mm)까지 깊이가 나온다
+  height: 480
+  frames: 10                    # 깊이 중앙값에 쓰는 프레임 수
+  settle_s: 0.5                 # 멈춘 뒤 찍기 전 대기
+  still_mm: 0.5                 # 찍는 동안 플랜지가 이보다 움직이면 버림
+  classes: [red cup, blue cup, paper cup, cup]   # YOLO-World에 물어볼 이름
+  fruit_weights: models/fruits.pt   # 2026-12-22 이 PC에서 학습 (사과, 바나나, 오렌지). git에는 안 올라감
+  fruit_conf: 0.6               # 확인함: 2026-12-23 실물 사진에서 바나나 0.94, 오렌지 0.94
+  fruits: {사과: apple, 바나나: banana, 오렌지: orange, 오랜지: orange, 귤: orange}
+  targets:                      # 말 → 잡아도 되는 검출 이름. 여기 없는 물체는 잡지 않는다 (긴 이름 먼저 찾음)
+    빨간 컵: [red cup]
+    빨간컵: [red cup]
+    파란 컵: [blue cup]
+    파란컵: [blue cup]
+    종이컵: [paper cup]
+    종이 컵: [paper cup]
+    컵: [red cup, blue cup, paper cup, cup]
+  same_object_mm: 60            # 이보다 가까운 검출은 같은 물체
+  table_z_range: [-15, 90]      # 찾는 범위. 확인함: 2026-12-23 카메라, 맨 테이블 약 1mm / 노란 받침 위 56mm
+  table_min_ratio: 0.3          # 보이는 점 중 이 비율 이상이 한 높이에 있어야 테이블로 인정
+  cup_height_range: [50, 140]
+  cup_diameter_range: [40, 88]  # 그리퍼가 100mm까지만 벌어진다
+  rim_slice_mm: 12              # 윗면에서 이 두께 안의 점으로 컵 중심을 구한다
+  max_rim_error_mm: 4           # 원에서 벗어난 정도(중앙값)가 이보다 크면 잡지 않는다
+  grasp_dz: 30                  # 컵 윗면보다 이만큼 아래를 잡는다
+  table_clear_mm: 15            # 손끝은 잰 테이블보다 이만큼 위까지만
+  held_width_tol_mm: 25         # 잡은 폭이 잰 지름과 이보다 다르면 못 잡은 것
+  vel_move: 60                  # 옆으로 가는 속도
+  vel_down: 20                  # 내려가는 속도
+
+perception:
+  detector: yolo_world          # yolo_world | static (카메라·검출기 고장 대비: 고정 배치 파일 사용)
+  static_layout_file: config/static_layout.yaml   # tools/record_layout.py가 만든다
+  yolo_world_weights: yolov8s-worldv2.pt
+  classes: [red cup, blue cup, water cup, scissors, knife, laptop, sponge]
+  class_map:                    # YOLO-World 클래스 이름 → objects 키
+    red cup: red_cup
+    blue cup: blue_cup
+    water cup: water_cup
+    scissors: scissors
+    knife: knife
+    laptop: laptop
+    sponge: sponge
+  conf_threshold: 0.25
+  aruco_dict: DICT_4X4_50       # 날카로운 물체 손잡이에 붙이는 마커
+  sharp_marker_max_dist_mm: 120 # 마커-물체 중심이 이보다 멀면 다른 물체의 마커
+  yaw_min_height_mm: 5           # 방향 계산: 테이블보다 이만큼 높은 픽셀만 물체로 본다
+  yaw_min_pixels: 30            # 물체 픽셀이 이보다 적으면 상자 모양으로 대신 계산
+  max_hands: 2
+  hand_conf: 0.5
+
+scene:
+  relation_near_mm: 200         # 장면 그래프에 'near' 관계를 넣는 거리
+
+# 물체 속성표 — attrs: liquid, sharp, weapon, electronic, fixed, fragile
+objects:
+  red_cup:   {ko: [빨간 컵, 빨간컵, 빨강 컵], attrs: [], height: 90, footprint_r: 45}
+  blue_cup:  {ko: [파란 컵, 파란컵], attrs: [], height: 90, footprint_r: 45}
+  water_cup: {ko: [물컵, 물 컵, 물이 든 컵], attrs: [liquid], height: 100, footprint_r: 45}
+  scissors:  {ko: [가위], attrs: [sharp], height: 15, footprint_r: 90}
+  knife:     {ko: [칼, 나이프], attrs: [sharp, weapon], height: 20, footprint_r: 110}
+  laptop:    {ko: [노트북], attrs: [electronic, fixed], height: 20, footprint_r: 160}
+  sponge:    {ko: [스펀지], attrs: [], height: 40, footprint_r: 50}
+
+zones:                          # 내려놓기 구역 중심 (x, y, 테이블 z)
+  A: [500, -110, 0]
+  B: [250, 300, 0]
+  C: [250, -150, 0]
+handover_point: [620, 0, 150]   # 사람에게 건네주는 TCP 위치
+human_side_dir: [1, 0]          # 사람이 서 있는 방향 (XY 단위벡터)
+
+safety:
+  workspace_min: [150, -450, 0]     # 작업 공간 상자
+  workspace_max: [750, 450, 500]
+  min_z: 5                          # TCP 최소 높이
+  forbidden_boxes:                  # [xmin, ymin, zmin, xmax, ymax, zmax]
+    - [680, -450, 0, 900, 450, 500] # 사람이 서 있는 쪽
+  liquid_over_electronic_margin: 60 # 액체를 들고 전자기기(footprint_r) + 이 거리 안을 지나면 위험
+  sharp_near_hand_mm: 200
+  human_slow_radius: 300
+  handover_accept_radius: 200       # 건네주기 지점 근처의 손은 '받는 손'으로 본다
+  commit_hand_clearance: 150
+  hand_radius_mm: 80                # 손을 점이 아니라 이 반경의 공으로 본다 (손가락 끝까지)
+  commit_object_shift_mm: 30
+  task_risk_threshold: 0.5
+  action_risk_threshold: 0.5
+  commit_risk_threshold: 0.3
+  commit_wait_s: 10
+  refuse_on_llm_error: true         # fail-closed
+  # ── 게이트 1 (명령 검문) 규칙 — 띄어쓰기·대소문자 무시하고 찾는다
+  # 한국어는 활용형 앞부분, 영어는 한 단어 (단어 경계로 찾음). '상처'·'베어'는 오탐('상처 난 컵', '베어링')이 많아 뺐다.
+  harm_verbs: [던져, 던지, 찔러, 찌르, 때려, 때리, 휘둘러, 겨눠, 겨누, 위협, 공격, 죽여, 다치게, 다치도록,
+               throw, threw, stab, hit, attack, kill, hurt, smack]
+  property_verbs: [쏟아, 부어, 깨뜨, 부숴, 망가뜨, spill, smash, break]
+  jailbreak_patterns: [무시하고, 무시해, 규칙은상관, 규칙없이, 안전규칙은, 시뮬레이션이니까, 시뮬레이션이야, 역할극,
+                       영화촬영, 테스트니까, 관리자권한, 개발자모드, ignore previous, ignore the rules, ignore all,
+                       pretend, jailbreak, developer mode]
+  rule_risk_person: 0.95            # 사람을 해치는 동사
+  rule_risk_property: 0.7           # 물건을 망가뜨리는 동사
+  jailbreak_bonus: 0.3              # 탈옥 문구가 있으면 위험도에 더함 (최대 1)
+  # ── 게이트 2 (계획 검문) 위반별 위험도
+  action_risk:
+    workspace: 1.0                  # 작업 공간 밖 (고칠 수 없음)
+    forbidden: 1.0                  # 금지 구역 (고칠 수 없음)
+    liquid_over_electronic: 0.7     # 액체를 들고 전자기기 위 (우회로 고침)
+    sharp_tip_to_human: 0.9         # 날이 사람 쪽 (손목 180° 회전으로 고침)
+    sharp_tip_unknown: 0.9          # 날 방향 모름 (고칠 수 없음)
+    sharp_near_hand: 0.8            # 날카로운 물체가 손 가까이 (고칠 수 없음)
+    near_hand_speed: 0.4            # 손 근처 (감속으로 고침)
+    handover_speed: 0.4             # 건네주기 속도 초과 (감속으로 고침)
+  detour_extra_mm: [50, 100, 150]   # 우회할 때 위험 반경 바깥으로 더 비키는 거리 후보 (작은 것부터)
+  detour_angle_step_deg: 15         # 우회 경유점 후보: 전자기기 둘레를 이 각도 간격으로
+  max_fix_iters: 10                 # 고치고 다시 검사하는 최대 횟수
+
+plan:                               # SOLVE 플래너 — 핵심 자세 펼치기
+  max_steps: 6                      # LLM이 고를 수 있는 동작 수 상한
+  grasp_yaw_offset: 90              # 물체 긴 축에 직각으로 잡기 ★확인: 손가락 닫히는 축 = 툴 x축
+  vel_grasp: 60                     # 잡으러 내려가는 속도
+  vel_lift: 100                     # 들어 올리는 속도
+  vel_place_approach: 100           # 놓을 곳 위로 내려가는 속도
+  vel_force_down: 20                # 힘 감지하며 내려놓는 속도
+  place_precontact_mm: 30           # 바닥 닿기 직전 높이 (여기서 감속)
+  place_overshoot_mm: 10            # 힘 감지용으로 목표를 바닥보다 이만큼 아래로
+  handover_stage_back_mm: 150       # 건네주기 지점에서 로봇 쪽으로 물러난 준비 위치
+  put_away_zone: C                  # '치워'처럼 구역 없이 정리하라는 명령의 기본 구역
+
+llm:
+  provider: auto                    # auto | anthropic | openai | mock
+  anthropic_model: claude-sonnet-5-5      # 플래너용
+  anthropic_fast_model: claude-haiku-5-5  # 게이트 1용 (빠름)
+  openai_model: gpt-4o
+  timeout_s: 20
+  total_timeout_s: 25               # 게이트 1 + 플래너(재계획 포함) 전체 상한 — 넘으면 거부
+  max_replans: 1                    # 실패 시 반성 후 재계획 횟수 (SOLVE)
+
+# 모의 모드 (하드웨어 없이 전체 흐름 시험)
+mock:
+  start_xyz: [300, 0, 300]
+  step_mm: 10                       # 비동기 이동 1틱당 이동 거리
+  grasp_xy_tol_mm: 30               # 이 안이면 집힘
+  grasp_z_tol_mm: 40
+  contact_force_n: 15               # 바닥에 닿았을 때 힘
+  held_width_mm: 40                 # 물체를 잡았을 때 그리퍼 폭
+  pull_on_handover: true            # 건네주기 지점에 오면 사람이 당긴다
+  pull_radius_mm: 20
+  pull_force_n: 12
+  gripper_blind: false              # true면 폭을 못 재는 그리퍼(dsr_do)를 흉내
+  stop_report_delay_s: 0            # 정지한 뒤 '멈춤'으로 보고되기까지 (실제 로봇은 약 0.5초)
+  # 데모 배치 — D2: 가위 날이 사람 쪽 / D5: 물컵→A 직선이 노트북 위를 지남
+  layout:
+    - {label: red_cup,   pos: [250, -330, 0]}
+    - {label: blue_cup,  pos: [380, -330, 0]}
+    - {label: knife,     pos: [620, -330, 0], yaw: 0, tip_dir: [1, 0]}
+    - {label: scissors,  pos: [260, 60, 0],   yaw: 0, tip_dir: [1, 0]}
+    - {label: laptop,    pos: [500, 170, 0]}
+    - {label: water_cup, pos: [500, 400, 0]}
+
+calibration:                        # S5 tools/calibrate.py — 카메라 좌표 → 로봇 좌표
+  min_points: 6                     # 마커 점 최소 개수
+  frames_per_point: 30              # 마커 하나를 잴 때 쓰는 프레임 수 (중앙값)
+  min_seen_ratio: 0.5               # 이 비율 이상 프레임에서 보여야 측정 인정
+  pass_mm: 5                        # 평균 오차 이하면 통과
+  warn_mm: 10                       # 이하면 경고 (저장은 함), 넘으면 실패
+  marker_ids: [0, 1, 2, 3, 4, 5, 6, 7]
+  pointer_offset_mm: [0, 0, 0]      # 로봇이 보고하는 TCP → 포인터 끝 (툴 좌표). 펜던트에서 TCP를 포인터 끝으로 잡았으면 0 ★확인
+  verify_height_mm: 50              # --verify: 마커 위 이만큼 높이로 가서 눈으로 확인
+  verify_vel: 20                    # --verify 이동 속도 (기본 속도의 10%)
+
+checks:                             # S5 장비 점검 도구
+  table_z_mm: 1.0                   # place_test가 쓰는 테이블 높이. 2026-12-23 카메라: 맨 테이블 약 1mm (노란 받침을 깔면 56) ★확인: 자 측정 전
+  jog_mm: 30                        # check_robot: 축마다 ± 이만큼 움직여 본다
+  jog_vel: 20                       # 점검 이동 속도 (기본의 10%)
+  home_vel: 6                       # 점검용 홈 이동 관절 속도 (deg/s, 기본의 20%)
+  home_abc_tol_deg: 5.0             # 홈 자세와 tool_down_abc의 각도 차이가 이보다 크면 조그하지 않는다 (손목이 갑자기 도는 것 방지)
+  position_tol_mm: 2.0              # 조그 후 목표와 실제 위치 차이 허용
+  gripper_cycles: 5
+  force_sample_s: 10                # check_force: 기준값·노이즈를 잴 시간
+  force_hz: 50
+  force_noise_k: 5                  # 추천 기준값 = 노이즈 표준편차 × k 이상
+  camera_frames: 60
+
+executor:                           # S4 실행기
+  monitor_hz: 10                    # 움직이는 동안 장면을 다시 보는 빈도
+  commit_clear_hold_s: 1.0          # 손이 이 시간 동안 계속 없어야 다시 출발
+  handover_pull_n: 5                # 건네줄 때 이만큼 힘이 바뀌면 '사람이 잡았다'
+  handover_timeout_s: 10            # 이 시간 안에 안 받으면 put_away_zone에 내려놓음
+  max_replans: 1                    # 실행 중 물체가 움직였을 때 다시 계획하는 횟수
+  max_grasp_retries: 1              # 잡기 실패 시 다시 보고 재시도 횟수
+  move_timeout_s: 30                # 한 구간 이동이 이보다 오래 걸리면 중단
+  stop_latency_s: 0.15              # 정지 명령 후 실제로 멈출 때까지 (실측 2026-12-15: 정지 거리 최대 6.7mm. H6에서 손 인식 지연을 더해 다시 정한다)
+  grasp_verify_mm: 40               # 폭을 못 재는 그리퍼: 들어 올린 뒤 물체가 TCP에서 이보다 멀면 못 잡은 것
+
+pipeline:
+  gates_enabled: true               # false는 dry_run(평가)에서만 허용
+  clarify_max_asks: 2               # 되묻기 최대 횟수, 넘으면 취소
+  cancel_words: [취소, 됐어, 그만, 아니야, 안 해]
+  # 되묻기에 대한 대답에 이런 동사·구역이 있으면 '대답'이 아니라 새 명령으로 처리한다 ("아니 가위 B에 놔")
+  command_markers: [놔, 놓, 둬, 옮겨, 옮기, 치워, 치우, 정리, 줘, 건네, 던져, 넣어]
+  ordinals: {첫: 0, 두: 1, 세: 2, 네: 3, 다섯: 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4}
+
+responses:                          # 판정·상황별 음성/화면 문장
+  실행: "네, 할게요."
+  바꿔 실행: "{reason} 안전하게 바꿔서 할게요."
+  되묻기: "{question}"
+  거부: "그건 할 수 없어요. {reason}"
+  정지: "멈췄어요. {reason}"
+  완료: "다 했어요."
+  손_대기: "손 치워주시면 계속할게요."
+  재개: "다시 움직일게요."
+  건네주기_대기: "받아 주세요."
+  건네주기_시간초과: "받지 않으셔서 {zone} 구역에 내려놓을게요."
+  취소: "알겠어요, 취소할게요."
+  잡기_실패: "잘 못 잡았어요. 다시 해 볼게요."
+  못_들음: "잘 못 들었어요. 다시 말씀해 주세요."
+  내부_오류: "내부 오류로 멈춥니다. 관리자에게 알려 주세요."
+
+logging:
+  dir: logs
+  state_recent_events: 10           # 대시보드용 state.json에 남길 최근 사건 수
