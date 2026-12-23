@@ -191,3 +191,31 @@ def test_look_at_place_only(ok):
     assert not look(LookAt.Goal.PLACE, "nowhere").accepted
     handle = look(LookAt.Goal.PLACE, "table")
     assert handle.accepted and ok.future(handle.get_result_async()).result.success
+
+
+def _look(rig):
+    goal = LookAt.Goal(request_id="r1", target_type=LookAt.Goal.PLACE, place="table")
+    return rig.future(rig.look_client.send_goal_async(goal))
+
+
+def test_arm_without_delivery_rejects_deliver(ok):
+    ok.node.arm.can_deliver = False
+    assert not ok.deliver().accepted
+
+
+def test_arm_error_latches_and_frees_action(ok):
+    def broken(place, stop):
+        raise RuntimeError("드라이버 오류")
+    ok.node.arm.look = broken
+    handle = _look(ok)
+    assert not ok.future(handle.get_result_async()).result.success
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED and ok.state().stop_cause == RobotStatus.CAUSE_SAFETY)
+    assert not ok.node.busy
+
+
+def test_arm_fault_blocks_release(ok):
+    ok.stop()
+    assert ok.wait(lambda: ok.node.latch.stopped)
+    ok.node.arm.fault = "정지 확인 실패"
+    r = ok.release()
+    assert not r.success and "정지 확인" in r.reason

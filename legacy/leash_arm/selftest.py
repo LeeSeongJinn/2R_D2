@@ -48,7 +48,6 @@ FALLBACKS = {
     "tts": ("화면 글자 (PrintTTS)", "자동 — 스피커가 안 되면 화면에 나옴"),
     "stt": ("키보드 텍스트 입력", "글자로 입력"),
     "internet": ("모의 LLM + pyttsx3", "config/config.yaml에서 llm.provider를 mock으로"),
-    "dashboard": ("터미널 출력만", "대시보드 없이 진행"),
 }
 CRITICAL = {"config", "baseline", "robot", "gripper", "logs", "pipeline", "features"}
 
@@ -344,15 +343,6 @@ def check_logs(cfg, ctx) -> Check:
     return Check("logs", "로그 폴더", OK, f"{d} (남은 공간 {free_mb / 1024:.1f}GB)", data={"free_mb": free_mb})
 
 
-def check_dashboard(cfg, ctx) -> Check:
-    try:
-        ver = ctx["import_version"]("streamlit")
-    except Exception as e:  # noqa: BLE001
-        return Check("dashboard", "대시보드 (Streamlit)", WARN, f"불러오기 실패: {type(e).__name__}",
-                     "pip install streamlit")
-    return Check("dashboard", "대시보드 (Streamlit)", OK, f"streamlit {ver}")
-
-
 def check_pipeline(cfg, ctx) -> Check:
     """소프트웨어 전체 사슬을 모의로 D1~D7 돌려 본다 (대체 모드가 실제로 작동하는지도 이걸로 확인)."""
     from .logger import EpisodeLogger
@@ -401,8 +391,7 @@ def check_features(cfg, ctx) -> Check:
 
 
 CHECKS = [check_baseline, check_features, check_pipeline, check_logs, check_robot, check_gripper, check_calibration,
-          check_static_layout, check_camera, check_hands, check_llm, check_internet, check_tts, check_stt,
-          check_dashboard]
+          check_static_layout, check_camera, check_hands, check_llm, check_internet, check_tts, check_stt]
 
 
 # ───────── 실제 장비 만들기 (기본값; 시험에서는 가짜로 바꿔 끼운다) ─────────
@@ -465,13 +454,13 @@ def verdict(checks: list) -> tuple[str, list]:
     fails = [c for c in checks if c.status == FAIL]
     todo = []
     if any(c.critical for c in fails):
-        return "NO-GO", [f"{c.name}: {c.fix}" for c in fails if c.critical] + ["→ 고칠 수 없으면 백업 영상 + 로그 재생"]
+        return "NO-GO", [f"{c.name}: {c.fix}" for c in fails if c.critical] + ["→ 고칠 수 없으면 백업 영상"]
     keys = {c.key for c in fails}
     if {"camera", "calibration"} & keys:
         sl = next((c for c in checks if c.key == "static_layout"), None)
         if sl is None or sl.status != OK:
             return "NO-GO", ["카메라를 못 쓰는데 고정 배치 파일도 없음: tools/record_layout.py",
-                             "→ 고칠 수 없으면 백업 영상 + 로그 재생"]
+                             "→ 고칠 수 없으면 백업 영상"]
     if not fails:
         return "GO", [f"{c.name}: {c.fix}" for c in checks if c.status == WARN and c.fix]
     seen = set()

@@ -210,18 +210,20 @@ items    N─1 places                   (마지막 위치)
 
 ## 10. 기존 코드 이전
 
-기존 파일은 `legacy/` 안에 있다.
+목표는 필요한 것을 새 패키지로 옮기고 `legacy/`를 없애는 것이다. 원본은 옮긴 것이 검증되고 쓰는 곳이 없어지면 지운다.
 
-| 기존 | 새 위치 |
-|---|---|
-| `patient.py`, `gates.py` | `bedside_core/safety` |
-| `pipeline.py` | `bedside_core/dialog`, `bedside_manager` |
-| `robot.py`, `executor.py` | `bedside_robot` |
-| `voice.py`, `hw/listen.py` | `bedside_voice` |
-| `perception.py`, `hw/wrist.py` | `bedside_perception`, `bedside_robot` |
-| `dashboard/` | `backend`, `frontend` |
-
-파일 안을 어떻게 나눌지는 옮길 때 정한다. 이전이 끝날 때까지 기존 코드는 지우지 않는다.
+| 기존 | 새 위치 / 처리 | 상태, 삭제를 막는 것 |
+|---|---|---|
+| `replay.py`, `dash.py`, `topdown.py`, `dashboard.yaml`, `demo_script.yaml` | 버림 | 삭제함 |
+| `robot.py` (두산·RG2) | `bedside_robot/real_arm.py`, `rg2.py`, `config/real.yaml` | 이동은 바라보기만, 실물 미검증. 원본은 `serve_robot.py`, `wrist.py`, `vision/`이 씀 |
+| `executor.py`, `planner.py`, `world.py` | `bedside_robot` | 안 옮김 (전달·실행 감시) |
+| `perception.py`, `hw/wrist.py` | `bedside_perception`, `bedside_robot` | 안 옮김. `gaze_ui`가 `tools/serve_robot.py`를 씀 |
+| `patient.py`, `gates.py` | `bedside_core/safety` | `patient.py`는 일부만, `gates.py`는 안 옮김 |
+| `pipeline.py` | `bedside_core/dialog`, `bedside_manager` | 일부만 |
+| `voice.py`, `hw/listen.py` | `bedside_voice` | 옮김. 원본은 `tools/pick_by_voice.py`가 씀 |
+| `config/flange_to_cam.npy`, `geom.py` | `config/`, `bedside_perception` | 안 옮김. `vision/`이 읽음 |
+| 보정·점검 도구 (`tools/`, `hw/checks.py`, `hw/calib.py`) | 미정 | 새 구조에 대응하는 도구가 없음 |
+| `liquid.py`, `action_judge.py` | 팀 결정 | 새 구조에 가져갈지 정해야 함 |
 
 ## 11. 만드는 순서
 

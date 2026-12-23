@@ -6,8 +6,8 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 침대에서 움직이기 어려운 환자가 말로 요청하면 물건을 가져다주고, 환자에게 해로운 요청은 거부하거나 바꿔서 하고 간호사를 부르는 로봇팔.
 
 ## 현재 상태 (2026-12-23)
-새 구조로 다시 만드는 중이다. voice, robot(가짜 팔), manager가 장비 없이 연결된다. **실제 로봇 연결, 진짜 LLM, DB, 시선, VLA는 없다.**
-이전 코드는 `legacy/`에 있으며, 새 패키지로 옮길 때까지 지우지 않는다.
+새 구조로 다시 만드는 중이다. voice, robot(가짜 팔), manager가 장비 없이 연결된다. 실제 팔(`arm:=real`)은 바라보기 코드만 있고 실물 미검증이다. GPT 연결은 선택 사항(`llm:=gpt`)이다. **전달하는 실제 로봇 동작, DB, 시선, VLA는 없다.**
+이전 코드는 `legacy/`에 있다. 없애는 것이 목표이며, 옮긴 것이 검증되고 쓰는 곳이 없어진 파일부터 지운다 (설계서 10장).
 
 ## 문서
 | 문서 | 내용 |
@@ -51,7 +51,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
-   - 새 코드: real launch, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 새 코드: real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.

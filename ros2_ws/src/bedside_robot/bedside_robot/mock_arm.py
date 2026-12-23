@@ -4,6 +4,17 @@ import time
 
 
 class MockArm:
+    can_deliver, fault = True, ""
+
+    def can_look(self, place: str) -> bool:
+        return True
+
+    def stop(self) -> None:
+        pass                        # 정지는 run_phase의 stop 이벤트로 끝난다
+
+    def look(self, place: str, stop: threading.Event) -> bool:
+        return self.run_phase("바라보기", stop)
+
     def __init__(self, phase_s: float):
         self.phase_s = phase_s
 

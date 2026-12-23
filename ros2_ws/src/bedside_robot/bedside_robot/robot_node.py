@@ -1,9 +1,10 @@
-"""robot 노드. 로봇·그리퍼 명령은 여기서만 낸다. 지금은 arm:=mock만 있다.
+"""robot 노드. 로봇·그리퍼 명령은 여기서만 낸다. arm:=mock | real (real은 바라보기만, 실물 미검증).
 
 "멈춰"·"아파"는 manager를 거치지 않고 여기서 직접 받는다. 이동은 별도 콜백 그룹이라 이동 중에도 정지를 받는다.
 """
 from __future__ import annotations
 
+import signal
 import threading
 import time
 from datetime import datetime
@@ -14,6 +15,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 
 from bedside_core.config import load_config
 from bedside_core.safety import stop as safety
@@ -61,6 +63,7 @@ class RobotNode(Node):
         with self.lock:
             self.latch.trip(cause, reason)
             self.halt.set()
+            self.arm.stop()
 
     def _on_emergency(self, m) -> None:
         if m.kind == Emergency.EMERGENCY:
@@ -96,7 +99,12 @@ class RobotNode(Node):
 
     def _on_release(self, request, response):
         with self.lock:
-            response.success, response.reason = self.latch.release(self.watch.faults(time.monotonic()))
+            faults = self.watch.faults(time.monotonic())
+            if self.arm.fault:
+                faults.append(self.arm.fault)
+            if self.busy:
+                faults.append("정지 확인 중")
+            response.success, response.reason = self.latch.release(faults)
         self.get_logger().info(f"정지 해제 요청({request.released_by}): {response.success} {response.reason}")
         return response
 
@@ -122,6 +130,8 @@ class RobotNode(Node):
                               self.cfg["card_max_age_h"]).reason
 
     def _deliver_refusal(self, goal) -> str:
+        if not self.arm.can_deliver:
+            return "실제 팔의 전달은 아직 없음"
         fresh = time.monotonic() - self.objects_at <= self.cfg["objects_stale_s"]
         ok, why = safety.precheck(goal.object_id, goal.label, goal.destination,
                                   self.objects if fresh else {}, self.frame, self.cfg)
@@ -146,10 +156,13 @@ class RobotNode(Node):
                 why = "시선 바라보기는 아직 없음"
             if not why and (self.cfg.get("places") or {}).get(goal.place) is None:
                 why = "모르는 자리"
+            if not why and not self.arm.can_look(goal.place):
+                why = "바라보기 자세가 없음"
             return self._take(why)
 
     def _on_cancel(self, handle):
         self.halt.set()
+        self.arm.stop()
         return CancelResponse.ACCEPT
 
     # ── 동작 ──
@@ -168,14 +181,19 @@ class RobotNode(Node):
         self._publish()
         return result
 
-    def _step(self, handle, feedback, name: str) -> bool:
+    def _step(self, handle, feedback, name: str, move) -> bool:
         with self.lock:
             if self.latch.stopped or self.halt.is_set():
                 return False
             self.phase = name
         feedback.phase = name
         handle.publish_feedback(feedback)
-        return self.arm.run_phase(name, self.halt)
+        try:
+            return move(self.halt)
+        except Exception as e:                  # 팔이 실패하면 정지 상태로 남긴다
+            self.get_logger().error(f"동작 실패: {e}")
+            self._trip(safety.SAFETY, str(e))
+            return False
 
     def _deliver(self, handle):
         goal, self.request_id = handle.request, handle.request.request_id
@@ -186,7 +204,7 @@ class RobotNode(Node):
             r.reason = why
             return r
         for name in PHASES:
-            if not self._step(handle, Deliver.Feedback(), name):
+            if not self._step(handle, Deliver.Feedback(), name, lambda halt, n=name: self.arm.run_phase(n, halt)):
                 return self._finish(handle, Deliver.Result(), False)
             if name == "잡기":
                 self.holding = goal.object_id
@@ -196,7 +214,9 @@ class RobotNode(Node):
 
     def _look(self, handle):
         self.request_id = handle.request.request_id
-        return self._finish(handle, LookAt.Result(), self._step(handle, LookAt.Feedback(), "바라보기"))
+        ok = self._step(handle, LookAt.Feedback(), "바라보기",
+                        lambda halt: self.arm.look(handle.request.place, halt))
+        return self._finish(handle, LookAt.Result(), ok)
 
     def _publish(self) -> None:
         m = RobotStatus()
@@ -209,24 +229,67 @@ class RobotNode(Node):
         self.pub_status.publish(m)
 
 
+def _real_arm(cfg: dict, node: Node):
+    """드라이버를 연결하고 시작 검사를 한다. 움직이지 않는다."""
+    from dsr_msgs2.srv import MoveStop
+
+    from . import real_arm
+    a = cfg["arm"]
+    client = node.create_client(MoveStop, f"/{a['id']}/dsr_controller2/motion/move_stop",
+                                callback_group=ReentrantCallbackGroup())
+    dr = real_arm.connect(a)
+    real_arm.check_startup(a, dr, client, node.count_services)
+    return real_arm.RealArm(a, dr, client, MoveStop.Request)
+
+
+def _shutdown(node: RobotNode, executor, timeout_s: float) -> None:
+    """종료 전에 정지를 보내고 동작 스레드가 멈춤을 확인할 때까지 기다린다."""
+    node._trip(safety.VOICE_STOP, "종료")
+    end = time.monotonic() + timeout_s
+    while node.busy and time.monotonic() < end:
+        executor.spin_once(timeout_sec=0.05)
+    if node.busy or node.arm.fault:
+        node.get_logger().error("정지를 확인하지 못했습니다. 로봇을 눈으로 확인하고 비상정지를 누르세요")
+
+
 def main() -> None:
-    rclpy.init()
+    # rclpy 기본 신호 처리는 Ctrl+C 때 ROS를 먼저 꺼서 정지 명령을 못 보낸다 (legacy에서 확인)
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+
+    signals = [signal.SIGINT, signal.SIGTERM]
+    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:      # nohup으로 일부러 무시한 경우는 그대로
+        signals.append(signal.SIGHUP)                              # 터미널 창 닫기
+
+    def interrupt(signum, frame):
+        for s in signals:                           # 정지하는 동안 다른 신호가 와도 끊기지 않게
+            signal.signal(s, signal.SIG_IGN)
+        raise KeyboardInterrupt
+
+    for s in signals:
+        signal.signal(s, interrupt)
     boot = rclpy.create_node("robot_params")
-    arm = boot.declare_parameter("arm", "mock").value
+    kind = boot.declare_parameter("arm", "mock").value
     root = Path(boot.declare_parameter("root", ".").value)
     boot.destroy_node()
-    if arm != "mock":
-        raise SystemExit("arm은 mock만 지원합니다. 실제 로봇 연결은 아직 없습니다")
-    cfg = load_config(root / "config" / "common.yaml", root / "config" / "mock.yaml")
-    m = cfg["mock"]
-    store = FileStore(root / m["card"], root / m["items"], root / m["intakes"])
-    node = RobotNode(cfg, store, MockArm(m["phase_s"]))
+    if kind not in ("mock", "real"):
+        raise SystemExit("arm은 mock 또는 real")
+    cfg = load_config(root / "config" / "common.yaml", root / "config" / f"{kind}.yaml")
+    if kind == "mock":
+        m = cfg["mock"]
+        node = RobotNode(cfg, FileStore(root / m["card"], root / m["items"], root / m["intakes"]),
+                         MockArm(m["phase_s"]))
+    else:
+        node = RobotNode(cfg, None, None)           # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
+        node.arm = _real_arm(cfg, node)
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     try:
         executor.spin()
     except KeyboardInterrupt:
-        pass
+        a = cfg.get("arm", {})
+        _shutdown(node, executor, a.get("start_wait_s", 0.5) + a.get("stop_timeout_s", 1.0) + 1.0)
+    finally:
+        rclpy.try_shutdown()
 
 
 if __name__ == "__main__":
