@@ -10,7 +10,7 @@ pytest.importorskip("bedside_interfaces")
 from rclpy.action import ActionServer                                    # noqa: E402
 from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
 
-from bedside_core.config import load_config                              # noqa: E402
+from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.llm.fake import FakeLLM                                # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
@@ -26,8 +26,8 @@ class Rig:
         card = tmp_path / "card.yaml"
         card.write_text("patient: P1\nnpo: false\nswallow: normal\nhead_up: true\nfluid_limit_ml: 1500\n"
                         f"allergies: []\nupdated_at: {datetime.now().isoformat()}\n", encoding="utf-8")
-        cfg = load_config(ROOT / "config" / "common.yaml", ROOT / "config" / "mock.yaml")
-        self.store = FileStore(card, ROOT / "config" / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
+        self.store = FileStore(card, config_path(ROOT, "mock.yaml").parent / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
         self.node = ManagerNode(cfg, self.store, FakeLLM())
         p = self.probe = rclpy.create_node("probe")
         self.prompts, self.calls, self.goals, self.looks = [], [], [], []

@@ -5,12 +5,14 @@
 마지막 갱신: 2026-12-23. 끝난 단계는 [x]로 바꾸고 날짜를 적는다.
 
 - [x] 0. 읽기 전용 RGB-D 수집 도구 (`tools/probe/capture.py`). 테스트 32개 통과. 2026-12-23 로봇 PC에서 시험 1장 저장 성공 (직접 열기, 드라이버 자세 읽기. ROS 카메라 노드 경로는 미확인)
-- [ ] 1. 로봇 PC에서 실물 수집 ← **지금 여기.** 2026-12-23 23/23장 찍고 확인함 (세션 20261223). 남은 것: 물체 크기 `size_mm` 적기, 개인 PC로 복사
-- [ ] 2. 검출기 비교 (YOLO11-seg COCO / YOLO-World / YOLOE): 클래스별 검출 수, 오인식표 (곽티슈가 cup으로 잡히는지)
-- [ ] 3. 필요하면 커스텀 분할 모델 학습 (로봇 PC GPU)
+- [x] 1. 로봇 PC에서 실물 수집 (2026-12-23, 23/23, 세션 20261223). 개인 PC로 복사·전수 검사 끝. 남은 것: 물체 크기 `size_mm` 적기 (4단계 전까지)
+- [x] 2. 검출기 비교 (2026-12-23, `tools/probe/compare_detectors.py`, 결과 `results/detect_eval/`). 선택: YOLOE-11m-seg + 설명형 프롬프트, 기준값 0.1 → 컵 15/15, 곽티슈 5/5, 세운 물통 7/7, 작업 구역 안 오검출 0. **누운 투명 물통은 모든 모델 0/5.** 같은 23장으로 기준값을 골라 따로 떼어 둔 검증 데이터는 없음
+- [ ] 3. 누운 투명 물통 대응 ← **지금 여기.** 2026-12-23 YOLOE 시각 프롬프트 시험(`tools/probe/visual_prompt_test.py`): 글자 + 누운 물통 예시 2장 평균을 추가 클래스로 쓰면 세운 7/7, 누운 3/3 (두 쌍), 엉뚱 0. 시험 장 수가 너무 적음 → 누운 물통을 다른 방향·위치로 약 10장 새로 찍어 검증. 안 되면 불투명 물통으로 4단계를 먼저, 학습은 충전기와 묶음
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
 - [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
-- [ ] 6. 장면 그래프(Neo4j): 관계, 치울 순서, 되돌리기용 장면 저장
+- [ ] 6. Neo4j
+  - [x] 6-1. 물건 지식 그래프: 용도 → 물체 → 속성·부위·상태 → 동작 이름 (2026-12-23, `scene_graph/`). 속성과 동작은 제안값, 실물 미확인. manager·로봇 연결 안 함
+  - [ ] 6-2. 지금 장면의 관계, 치울 순서, 되돌리기용 장면 저장 (4단계 뒤)
 - 통합 출력 형식은 새 구조의 `DetectedObjects`(m, rad). 연결은 통합 담당이 한다
 
 ### 이어받는 사람에게 (2026-12-23 수집분)
@@ -23,7 +25,7 @@
 - bottle_standing은 02, 03만 있다. 눕힌 두 장이 잘못 들어가 bottle_lying/01·02로 옮겼다 (meta의 `relabeled`)
 - 물통이 투명하다. 눕힌 장(bottle_lying/01)에서 몸통 깊이가 테이블 높이에 가깝게 나온다. 깊이가 물통을 뚫고 잰 것으로 추정. 4단계에서 주의
 - 깊이로 잰 컵 윗부분 높이가 자리에 따라 67~87mm로 다르다. 원인 미확인
-- 남은 일: 컵·물통·곽티슈를 줄자로 재서 `size_mm` 적기 → 2단계 검출기 비교 (로봇 없이 가능)
+- 남은 일: 컵·물통·곽티슈를 줄자로 재서 `size_mm` 적기. 2단계 검출기 비교는 끝남
 - 자세한 기록: `work_logs/2026-12-23_1720_KimSeonWoo_비전수집시작.md`
 
 ### 수집 순서 (로봇 PC)
@@ -54,7 +56,7 @@
    | cup_tissue | 3 | 컵 옆에 곽티슈 |
    | bottle_between | 2 | 컵과 곽티슈 사이에 물통 |
 
-5. 끝나면 `vision/datasets/raw/<날짜>/`를 개인 PC의 같은 위치로 복사한다. 데이터는 커밋하지 않는다 (`.gitignore`)
+5. 끝나면 `vision/datasets/raw/<날짜>/` 폴더를 통째로 받아 개인 PC의 `2R_D2/vision/datasets/raw/` 아래에 둔다 (예: 받아서 압축을 푼 `~/Downloads/.../20261223` → `vision/datasets/raw/20261223`). 위치는 `config/config.yaml`의 `capture.root`. 데이터는 커밋하지 않는다 (`.gitignore`)
 6. 수집 결과(찍은 수, 경고, 실패)를 `work_logs/`에 새 로그로 남긴다
 
 ---
@@ -122,11 +124,45 @@ python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_s
 - 저장 위치: `datasets/raw/<세션>/<장면>/<번호>/`의 color.png, depth.png(16bit 중앙값), frames.npz(원본 프레임), depth_view.jpg, meta.json. 불러오기와 점군 변환은 `dataset/scene_io.py`의 `load_capture`, `iter_captures`, `Capture.points(frame="base")`.
 - 장면과 물체를 늘리려면 `config/config.yaml`의 `capture.scenes`, `capture.objects`에 항목을 추가한다. 물체 실제 크기는 줄자로 재서 `size_mm`에 적는다.
 
+## 검출기 비교 (개인 PC)
+
+```bash
+cd vision && unset PYTHONPATH && source .venv/bin/activate
+python tools/probe/compare_detectors.py              # 모든 모델 × 프롬프트 (CPU 약 1분)
+python tools/probe/compare_detectors.py --from-cache # 추론 없이 지표만 다시
+```
+
+- `datasets/raw/<detect_eval.session>`의 장면으로 `detect_eval.models` × `detect_eval.prompts`를 모두 돌린다. 결과는 `results/detect_eval/<세션>/`의 summary.md, metrics.csv, detections/*.json, sheets/*.jpg
+- 가중치와 YOLOE 텍스트 인코더(`mobileclip_blt.ts`)는 `models/`, YOLO-World의 CLIP은 `~/.cache/clip` (git 제외). YOLO-World는 `pip install git+https://github.com/ultralytics/CLIP.git`가 필요하다
+- 정답은 장면별 물체 목록뿐이라 사진 단위로 센다. 깊이로 검출 위치를 베이스 좌표로 바꿔 작업 구역(`capture.table.area`) 밖의 검출(노트북, 사람)은 따로 센다
+- 한 물체에 이름이 바뀌어 붙는 경우는 숫자로 다 잡히지 않는다. `sheets/*.jpg`를 눈으로 확인한다
+
+## 물건 지식 그래프 (Neo4j)
+
+로봇을 움직이지 않는다. "마실 거" 같은 용도로 물체를 찾고, 어떤 동작이 필요하고 금지인지와 그 이유를 돌려준다. 동작은 이름뿐이며, 로봇 코드에 같은 동작이 없으면 실행할 수 없다. 환자 정보는 넣지 않고 안전 판단에도 쓰지 않는다.
+
+```bash
+cd vision && unset PYTHONPATH && source .venv/bin/activate
+pip install -r requirements.txt
+# 저장소 루트의 .env에 NEO4J_PASSWORD=<8자 이상> 을 적는다 (git 제외)
+docker compose --env-file ../.env -f scene_graph/compose.yaml up -d    # 끄기: 같은 명령에 stop
+python tools/knowledge_graph.py load                      # 처음과 knowledge.yaml을 고친 뒤
+python tools/knowledge_graph.py find "마실 거"
+python tools/knowledge_graph.py state 충전기 plug plugged   # 지금 상태 기록 (plugged | unplugged)
+python tools/knowledge_graph.py plan 충전기
+```
+
+- 그림으로 보기: http://localhost:7474, 사용자 `neo4j`, 비밀번호는 `.env`. 조회문 `MATCH p=(:Item)-[*1..3]->() RETURN p`
+- 원본은 `scene_graph/knowledge.yaml`이다. 고친 뒤 `load`하면 다시 만들어지고, 기록해 둔 지금 상태는 남는다. 브라우저에서 직접 고친 물건 지식은 `load` 때 사라진다
+- 결과: `ok`, `needs_check`(내용물이나 꽂힘 여부를 모르거나 오래됨), `conflict`(필요와 금지가 겹침), `unknown_item`, `unavailable`(Neo4j 꺼짐). `ok`가 아니면 동작을 고르지 않는다
+- 비밀번호는 처음 켤 때 데이터에 저장된다. 나중에 `.env`만 바꾸면 로그인되지 않는다
+- 팀과 공유할 때: `.env`의 `NEO4J_BIND`와 `NEO4J_ADVERTISED`를 그 PC의 내부망 IP로 바꾸고 다시 `up -d`. 다른 PC는 환경변수 `NEO4J_URI=bolt://<IP>:7687`. Docker가 연 포트는 ufw 규칙을 우회할 수 있고, 접속한 사람은 모두 수정할 수 있다
+
 ## 개인 개발 영역
 
 - `config/config.yaml`은 이 폴더의 실험 전용이다. 팀 설정과 로봇 제어 코드는 불러오지 않는다.
 - `datasets/`, `models/`, `results/`, `.venv/`는 로컬에만 둔다. 개인 데이터에는 식별 가능한 화면이나 환자 정보를 포함하지 않는다.
-- `calibration/`, `scene_graph/`, `experiments/`는 후속 작업용 빈 폴더다. 이 프로젝트의 작업 기록은 팀 저장소의 `work_logs/`에 남긴다.
+- `calibration/`, `experiments/`는 후속 작업용 빈 폴더다. 이 프로젝트의 작업 기록은 팀 저장소의 `work_logs/`에 남긴다.
 - 개인 테스트와 팀 테스트는 분리되어 있다. 팀 테스트는 `legacy/`에서 `env -u PYTHONPATH ../vision/.venv/bin/python -m pytest -q tests`로 실행한다 (팀 기준 환경은 venvs/bedside).
 
 ## 재현과 파일 위치

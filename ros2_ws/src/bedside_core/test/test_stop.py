@@ -1,7 +1,8 @@
 from bedside_core.safety.stop import StopLatch, Watch, precheck
 
 CFG = {"frames": {"base": "base_link"}, "places": {"delivery": [0.4, 0.3, 0.2]},
-       "workspace": {"min": [0, -0.8, 0], "max": [0.9, 0.8, 0.8]}, "forbidden_boxes": []}
+       "workspace": {"min": [0, -0.8, 0], "max": [0.9, 0.8, 0.8]}, "forbidden_boxes": [],
+       "motion": {"travel_z": 0.25, "approach_dz": 0.1}, "safety": {"min_z": 0.005}}
 OBJ = {"1": ("water", (0.5, -0.2, 0.1))}
 
 

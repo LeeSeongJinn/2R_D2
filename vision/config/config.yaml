@@ -72,3 +72,53 @@ capture:
     - {id: cup_bottle_near, shots: 2, objects: [cup, bottle], desc: 컵과 물통 가까이}
     - {id: cup_tissue, shots: 3, objects: [cup, tissue_box], desc: 컵 옆에 곽티슈}
     - {id: bottle_between, shots: 2, objects: [cup, bottle, tissue_box], desc: 컵과 곽티슈 사이에 물통}
+
+# 2단계: 사전학습 검출기 비교 (tools/probe/compare_detectors.py). 로봇을 움직이지 않는다.
+detect_eval:
+  session: "20261223"
+  output: results/detect_eval
+  image_size: 640
+  min_conf: 0.05                # 이 값 이상을 모두 저장하고, 기준값별 지표는 저장한 결과로 계산
+  thresholds: [0.1, 0.25, 0.5]
+  report_conf: 0.25             # 그림과 요약표의 기준값
+  above_table_mm: 10            # 테이블보다 이만큼 높은 점만 물체 위치 계산에 쓴다 (없으면 전체)
+  same_object_iou: 0.5          # 다른 이름의 두 상자가 이 이상 겹치면 한 물체를 두 이름으로 본 것
+  models:                       # kind: coco(고정 클래스) | yoloe(글자 프롬프트, 마스크) | world(글자 프롬프트, 상자만)
+    - {name: yolo11n-seg, kind: coco, weights: models/yolo11n-seg.pt, classes: {cup: cup, bottle: bottle}}
+    - {name: yoloe-11s-seg, kind: yoloe, weights: models/yoloe-11s-seg.pt}
+    - {name: yoloe-11m-seg, kind: yoloe, weights: models/yoloe-11m-seg.pt}
+    - {name: yolov8s-worldv2, kind: world, weights: models/yolov8s-worldv2.pt}   # 팀 명세(노션)의 모델
+  prompts:                      # 우리 클래스 → 글자 프롬프트. coco에는 쓰지 않는다
+    plain: {cup: cup, bottle: bottle, tissue_box: tissue box}
+    desc: {cup: red plastic cup, bottle: clear plastic water bottle, tissue_box: pink tissue box}
+  visual_prompt:                # 3단계 시험: 물통만 사진 예시(시각 프롬프트), 컵·곽티슈는 글자 (tools/probe/visual_prompt_test.py)
+    model: yoloe-11m-seg
+    text: desc                  # 컵·곽티슈에 쓰는 prompts 묶음
+    bottle_boxes:               # 물통 정답 상자 [x1, y1, x2, y2] 원본 픽셀, 물통 있는 12장 전부. 2026-12-23 격자 그림을 보고 눈으로 정함 (±5px)
+      bottle_standing/03: [422, 160, 490, 295]
+      cup_bottle_far/01: [400, 85, 460, 215]
+      cup_bottle_far/02: [155, 65, 230, 200]
+      cup_bottle_near/01: [312, 70, 362, 200]
+      cup_bottle_near/02: [293, 42, 352, 190]      # 아래쪽이 컵에 가려짐
+      bottle_between/01: [292, 122, 345, 245]
+      bottle_lying/01: [258, 207, 403, 270]
+      bottle_lying/02: [272, 185, 398, 297]
+      bottle_lying/03: [400, 105, 452, 228]
+      cup_bottle_far/03: [273, 128, 402, 187]
+      bottle_between/02: [305, 155, 356, 285]
+      bottle_standing/02: [310, 142, 366, 272]
+    lying: [bottle_lying/01, bottle_lying/02, bottle_lying/03, cup_bottle_far/03, bottle_between/02]   # 1720 로봇 PC 로그 기준
+    hit_iou: 0.3                # 물통 검출이 정답 상자와 이 이상 겹치거나 중심이 상자 안이면 맞음 (손으로 그린 상자라 느슨하게)
+    pairs:                      # 두 장의 벡터를 평균해 쓰는 시험 (방향이 다른 누운 물통끼리)
+      - [bottle_lying/01, bottle_lying/03]
+      - [bottle_lying/02, cup_bottle_far/03]
+
+# 물건 지식 그래프 (tools/knowledge_graph.py, Neo4j). 로봇을 움직이지 않는다. 비밀번호는 저장소 루트의 .env
+knowledge_graph:
+  file: scene_graph/knowledge.yaml
+  env_file: ../.env
+  uri: bolt://127.0.0.1:7687    # 다른 PC의 Neo4j를 쓸 때는 환경변수 NEO4J_URI
+  timeout_s: 3                  # 임시값
+  state_max_age_h:              # 이보다 오래된 상태는 모르는 것으로 본다. null은 제한 없음
+    contents: null              # 사람이 바꿀 때만 달라진다
+    plug: 1                     # 임시값

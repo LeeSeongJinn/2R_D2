@@ -1,0 +1,32 @@
+# 실제 M0609·RG2 전용 값. bedside_bringup/config/common.yaml을 덮어쓴다. 길이 m, 각도 rad.
+# 값은 legacy/config/config.yaml에서 옮김 (mm·도 → m·rad). 코드는 있으나 새 패키지로는 실물 미검증.
+arm:
+  id: dsr01
+  model: m0609
+  tool_name: Tool Weight       # 펜던트에서 켜져 있어야 하는 툴 무게. legacy에서 확인함: 2026-12-15
+  tcp_name: GripperDA_v2       # legacy에서 확인함: 2026-12-23, 드라이버 읽기
+  tcp_length: 0.213            # 플랜지 → 손끝. legacy에서 확인함: 2026-12-23
+  tcp_length_tol: 0.002
+  joint_vel: 0.1745            # 임시값(10도/s). 첫 시험용 느린 속도
+  joint_acc: 0.3491            # 임시값(20도/s^2)
+  arrive_tol: 0.0175           # 임시값(1도). 멈춘 자리가 목표와 이보다 다르면 실패
+  look_joints:                 # 바라보기 자세(관절각 6개). 실물에서 재기 전에는 null → 거부
+    table: null
+    delivery: null
+  connect_timeout_s: 10
+  discovery_settle_s: 2.0
+  stop_timeout_s: 1.0          # legacy 실측 최대 0.554초
+  service_timeout_s: 2.0
+  start_wait_s: 0.5
+  poll_s: 0.02
+gripper:                       # OnRobot RG2 (Compute Box Modbus TCP). 아직 노드가 쓰지 않는다
+  ip: 192.168.1.1
+  port: 502
+  unit: 65                     # legacy에서 확인함: 2026-12-15
+  width_open: 0.1
+  width_close: 0.0
+  force_n: 20
+  holding_min: 0.005
+  settle_s: 0.15
+  poll_s: 0.05
+  cmd_timeout_s: 3.0

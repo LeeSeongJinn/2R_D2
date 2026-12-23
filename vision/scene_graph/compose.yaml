@@ -1,0 +1,21 @@
+# 실행: vision/에서 docker compose --env-file ../.env -f scene_graph/compose.yaml up -d
+# 기본은 이 PC에서만 접속된다. 공유할 때만 .env의 NEO4J_BIND와 NEO4J_ADVERTISED를 내부망 IP로 바꾼다.
+name: bedside-knowledge
+services:
+  neo4j:
+    image: neo4j:5.26.35-community
+    ports:
+      - "${NEO4J_BIND:-127.0.0.1}:7474:7474"
+      - "${NEO4J_BIND:-127.0.0.1}:7687:7687"
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?.env에 NEO4J_PASSWORD를 적으세요}"
+      NEO4J_server_default__advertised__address: "${NEO4J_ADVERTISED:-localhost}"
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
+      NEO4J_dbms_usage__report_enabled: "false"
+    mem_limit: 1200m
+    volumes:
+      - data:/data
+volumes:
+  data:
