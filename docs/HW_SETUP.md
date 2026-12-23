@@ -13,7 +13,7 @@ python tools/probe/preflight.py   # 터미널 3: OK일 때만 로봇을 움직�
 
 드라이버를 켜면 툴 무게 `Tool Weight`, TCP `GripperDA_v1`이 풀려 있을 수 있다. `set_tool_tcp.py`로 켜고, 풀려 있으면 preflight가 STOP을 낸다.
 
-`robot_env.sh`는 ROS 도메인 61, 이 PC 안에서만 통신하게 한다. 다른 컴퓨터의 R_D2 백엔드·HMI(도메인 60)가 켜져 있어도 섞이지 않는다.
+`robot_env.sh`는 ROS 도메인 60(2026-12-23 팀 규칙), 이 PC 안에서만 통신하게 한다. 다른 컴퓨터의 R_D2 백엔드·HMI도 도메인 60이므로, 통신 범위를 밖으로 열 때는 그것들이 꺼져 있는지 확인한다.
 
 장비 앞에서 위에서부터 차례로 한다. 칸마다 체크하고 넘어간다. 실패하면 그 줄의 "안 되면"을 먼저 본다.
 
