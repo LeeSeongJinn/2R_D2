@@ -63,6 +63,7 @@ capture:
     cup: {desc: 빨간색 플라스틱 컵, size_mm: null}
     bottle: {desc: 물통, size_mm: null}
     tissue_box: {desc: 분홍색 곽티슈, size_mm: null}
+    charger: {desc: 흰색 어댑터에 검은 USB-C 선, size_mm: null}
   scenes:                       # 늘릴 때 항목만 추가. objects는 "이름" 또는 "이름:자세"(standing | lying)
     - {id: empty_table, shots: 3, objects: [], desc: 빈 책상}
     - {id: cup_single, shots: 5, objects: [cup], desc: 컵 단독}
@@ -72,6 +73,10 @@ capture:
     - {id: cup_bottle_near, shots: 2, objects: [cup, bottle], desc: 컵과 물통 가까이}
     - {id: cup_tissue, shots: 3, objects: [cup, tissue_box], desc: 컵 옆에 곽티슈}
     - {id: bottle_between, shots: 2, objects: [cup, bottle, tissue_box], desc: 컵과 곽티슈 사이에 물통}
+    # 시험 촬영 (2026-12-23): 투명 물통에 파란 자갈을 넣고, 책상 구멍은 투명 테이프로 막음. 위 장면과 섞지 않게 세션을 따로 쓴다
+    - {id: gravel_standing, shots: 3, objects: ["bottle:standing"], desc: 파란 자갈 물통 세움}
+    - {id: gravel_lying, shots: 4, objects: ["bottle:lying"], desc: 파란 자갈 물통 눕힘 (방향을 바꿔 가며)}
+    - {id: charger_single, shots: 3, objects: [charger], desc: 충전기 단독 (선 모양을 바꿔 가며)}
 
 # 2단계: 사전학습 검출기 비교 (tools/probe/compare_detectors.py). 로봇을 움직이지 않는다.
 detect_eval:
