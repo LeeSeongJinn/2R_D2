@@ -8,6 +8,8 @@ workspace:
 forbidden_boxes: []
 card_max_age_h: 12
 objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 않는다
+llm:
+  openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
 mock:
   phase_s: 0.5
   card_template: config/mock/card.yaml

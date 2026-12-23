@@ -118,3 +118,27 @@ def test_other_frame_ignored(rig):
     rig.say("물 줘")
     assert rig.wait(lambda: rig.looks) and rig.looks[0].place == "table"
     assert not rig.goals
+
+
+class SlowLLM:
+    def interpret(self, text, items):
+        from bedside_core.llm.fake import Intent
+        time.sleep(0.6)
+        return Intent("deliver", "water")
+
+
+def test_slow_llm_answer_is_used(rig):
+    rig.node.remote = SlowLLM()
+    rig.say("목말라")
+    assert rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+
+
+def test_emergency_is_handled_while_llm_is_thinking_and_drops_the_request(rig):
+    rig.node.remote = SlowLLM()
+    rig.say("목말라")
+    time.sleep(0.2)
+    t = time.monotonic()
+    rig.pub[Emergency].publish(Emergency(kind=Emergency.EMERGENCY, event_id="e1", text="아파"))
+    assert rig.wait(lambda: rig.calls) and time.monotonic() - t < 0.4
+    time.sleep(0.8)
+    assert rig.node.dialog.state == "STOPPED" and not any(p.object_id for p in rig.prompts)

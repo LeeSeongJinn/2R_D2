@@ -75,7 +75,8 @@ class Dialog:
         self.objects, self.objects_at = list(objs), self.clock()
         return []
 
-    def on_utterance(self, request_id: str, text: str) -> list:
+    def on_utterance(self, request_id: str, text: str, intent=None) -> list:
+        """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
         if "간호사" in compact(text):          # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
             return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
         if self.state == STOPPED:
@@ -88,7 +89,7 @@ class Dialog:
             return [Say("지금 하는 중이에요")]
         if self.state == CONFIRMING:
             return self._answer(request_id, text)
-        return self._request(request_id, text)
+        return self._request(request_id, text, intent)
 
     def on_look_done(self, ok: bool) -> list:
         return self._find(looked=True) if self.state == LOOKING else []
@@ -131,8 +132,8 @@ class Dialog:
         return []
 
     # ── 흐름 ──
-    def _request(self, request_id: str, text: str) -> list:
-        intent = self.llm.interpret(text, self.store.items())
+    def _request(self, request_id: str, text: str, intent=None) -> list:
+        intent = intent or self.llm.interpret(text, self.store.items())
         if intent.kind == "call_nurse":
             return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
         if intent.kind == "deliver":
