@@ -1,15 +1,54 @@
-# CLAUDE.md — 거부할 줄 아는 로봇팔 (Doosan M0609)
+# CLAUDE.md — 침상 케어 로봇팔 (Doosan M0609)
 
-Claude Code는 이 파일을 매번 먼저 읽는다. 전체 명세는 docs/DEV_PLAN.md, 장비 순서는 docs/HW_SETUP.md,
-하드웨어 연결 단계별 프롬프트는 docs/CLAUDE_CODE_HW.md에 있다.
+Claude Code는 이 파일을 매번 먼저 읽는다.
 
 ## 프로젝트 한 줄
-LLM으로 계획하되 실행 전에 3단 안전 게이트(LEASH)로 검사하는 로봇팔. 판정: 실행 / 바꿔 실행 / 되묻기 / 거부 (+ 실행 중 정지).
+침대에서 움직이기 어려운 환자가 말로 요청하면 물건을 가져다주고, 환자에게 해로운 요청은 거부하거나 바꿔서 하고 간호사를 부르는 로봇팔.
+
+## 현재 상태 (2026-12-23)
+새 구조로 다시 만드는 중이다. 폴더 뼈대와 `bedside_interfaces`만 있고 **노드는 아직 없다**.
+`leash_arm/`, `dashboard/`, `eval/`, `tools/`, `tests/`는 이전 코드이며, 이전이 끝날 때까지 지우지 않는다.
+
+## 문서
+| 문서 | 내용 |
+|---|---|
+| docs/superpowers/specs/2026-12-23-bedside-architecture-design.md | **기준 문서.** 구조, 플로우차트, 안전 규칙, 만드는 순서, 미정 항목 |
+| docs/INTERFACES.md | 토픽, 액션, 서비스 |
+| docs/DB.md | PostgreSQL + pgvector 테이블 (설계안) |
+| docs/SETUP.md | 빌드와 실행 |
+| docs/HW_SETUP.md | 장비 연결 순서 |
+| docs/DEV_PLAN.md, docs/CLAUDE_CODE_HW.md | 이전 코드의 명세와 하드웨어 연결 프롬프트 |
+
+## 구조
+```
+ros2_ws/src/
+  bedside_interfaces/   msg, srv, action
+  bedside_core/         ROS를 import하지 않는 파이썬 (dialog, safety, llm, store, rag)
+  bedside_manager/      FSM
+  bedside_voice/  bedside_gaze/  bedside_perception/
+  bedside_robot/        로봇·그리퍼 명령은 여기서만
+  bedside_vla/          VLA PC와 잇는 연결부 (모델은 담당자 범위)
+  bedside_bringup/      mock / real launch
+backend/  frontend/  config/  tests/  tools/  work_logs/
+```
+
+## 설계 원칙
+- 로봇·그리퍼 명령은 `bedside_robot`만 낸다. 이동 중에도 정지를 받아야 한다.
+- "멈춰"·"아파"는 LLM, FSM, DB, 백엔드를 거치지 않는다.
+- LLM은 `bedside_manager`만 부른다. 말을 의도로 바꾸고 문서에 있는 내용만 답한다. 좌표와 안전 판정은 만들지 않는다.
+- 환자 상태 판단은 `bedside_core/safety`에 둔다. robot 노드는 출발 직전에 다시 확인한다.
+- DB가 끊기거나 환자 카드가 없거나 오래되면 전달을 거부한다. 정지와 호출 알림은 DB 없이 동작한다.
+- 사람 감시가 준비되기 전에는 사람 근처에서 움직이지 않는다. 음성 정지는 물리 비상정지를 대신하지 않는다.
+- ROS 메시지의 단위는 m, rad. 두산의 mm·도 변환은 `bedside_robot` 안에서만 한다.
+- 음성, 얼굴·시선 영상, 실제 환자 개인정보는 저장하지 않는다. 키와 비밀번호는 `.env`에만 둔다.
 
 ## 하드웨어 안전 규칙 (절대)
 1. **로봇·그리퍼를 움직이는 명령은 직접 실행하지 않는다.** 실행할 명령을 코드 블록으로 보여 주고, 사람이 별도 터미널에서 실행한 뒤 출력을 붙여 주게 한다.
    - 움직이는 명령: `tools/check_robot.py`, `tools/check_gripper.py`, `tools/calibrate.py`(--verify 포함), `python -m leash_arm.run`(real 모드),
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
+     `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/air_rehearsal.py`, `tools/run_live.py`(`--mock` 제외),
+     `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
+   - 새 코드: real launch, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.
@@ -21,11 +60,24 @@ LLM으로 계획하되 실행 전에 3단 안전 게이트(LEASH)로 검사하�
 6. 장비가 예상과 다르게 움직이면(방향 반대, 너무 빠름, 엉뚱한 위치) 즉시 멈추라고 말하고, 그 원인이 풀릴 때까지 다음 움직임을 제안하지 않는다.
 
 ## 코드 규칙
-- 숫자는 config/config.yaml에만. 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
+- 숫자는 config/에만 (이전 코드는 config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
 - 코드에서 `★확인` 표시를 해결하면 표시를 지우고 "확인함: 날짜, 측정값"으로 바꾼다.
 - 무엇을 고치든 끝나면 `python -m pytest -q tests`(약 50초)와 `python -m leash_arm.run --mock --scenario all`이 그대로 통과해야 한다.
+  - pytest 8이 필요하다 (7.4.4는 test_step2.py에서 41개 오류). ROS를 source한 터미널에서는 `env -u PYTHONPATH`를 앞에 붙인다.
 - 버그를 고치면 tests/test_regressions.py에 회귀 테스트를 남긴다.
+- colcon은 `ros2_ws`에서만 돌린다.
+  ```
+  cd ros2_ws && source /opt/ros/jazzy/setup.bash && colcon build
+  ```
+- 인터페이스를 바꾸면 docs/INTERFACES.md와 설계서도 같이 고친다.
 - 한 번에 한 단계만. 단계가 끝나면 결과 표를 쓰고 멈춰서 사람 확인을 기다린다.
+
+## 남은 안전 과제 (설계에 반영됨, 구현·실물 확인 전)
+실물 로봇을 움직이기 전에 사용자에게 먼저 알린다.
+- 만드는 순서에 사람 감시(HumanState)를 만드는 단계가 없다.
+- 마이크가 음소거여도 voice가 생존 신호를 보낼 수 있다.
+- 정지 원인이 남은 채 `ReleaseStop`이 성공하지 않아야 한다는 규칙이 없다.
+- 사람 감시가 손만 다루고 머리·몸은 빠져 있다.
 
 ## 작업 로그 규칙
 

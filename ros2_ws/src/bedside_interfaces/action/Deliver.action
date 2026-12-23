@@ -1,0 +1,11 @@
+# 물건 집어 전달 (manager → robot). 실행 방식(rule/vla)은 robot이 설정에서 고른다
+# robot은 출발 전에 환자 상태를 다시 확인하고, object_id와 label이 어긋나면 거부한다
+string request_id
+string object_id           # DetectedObject.id
+string label
+string destination         # 설정에 등록한 놓을 자리 이름
+---
+bool success
+string reason
+---
+string phase
