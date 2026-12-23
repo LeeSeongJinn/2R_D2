@@ -1,0 +1,193 @@
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+rclpy = pytest.importorskip("rclpy")
+pytest.importorskip("bedside_interfaces")
+from rclpy.action import ActionClient                                    # noqa: E402
+from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
+
+from bedside_core.config import load_config                              # noqa: E402
+from bedside_core.store.file_store import FileStore                      # noqa: E402
+from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
+from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat,   # noqa: E402
+                                    HumanState, RobotStatus)
+from bedside_interfaces.srv import ReleaseStop                           # noqa: E402
+from bedside_robot.mock_arm import MockArm                               # noqa: E402
+from bedside_robot.robot_node import RobotNode                           # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[4]
+PHASE_S = 0.4
+
+
+class Rig:
+    def __init__(self, tmp_path):
+        self.card_path = tmp_path / "card.yaml"
+        self.write_card(npo="false")
+        cfg = load_config(ROOT / "config" / "common.yaml", ROOT / "config" / "mock.yaml")
+        store = FileStore(self.card_path, ROOT / "config" / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        self.node = RobotNode(cfg, store, MockArm(PHASE_S))
+        self.probe = rclpy.create_node("probe")
+        p = self.probe
+        self.pub = {t: p.create_publisher(m, t, 10) for m, t in (
+            (Heartbeat, "heartbeat"), (HumanState, "human_state"),
+            (DetectedObjects, "detected_objects"), (Emergency, "emergency"))}
+        self.states, self.phases = [], []
+        p.create_subscription(RobotStatus, "robot_status", self.states.append, 50)
+        self.client = ActionClient(p, Deliver, "deliver")
+        self.look_client = ActionClient(p, LookAt, "look_at")
+        self.release_client = p.create_client(ReleaseStop, "release_stop")
+        self.sources, self.human_valid = ["voice", "gaze"], True
+        p.create_timer(0.1, self.signals)
+        self.exe = MultiThreadedExecutor()
+        self.exe.add_node(self.node)
+        self.exe.add_node(p)
+        self.thread = threading.Thread(target=self.exe.spin, daemon=True)
+        self.thread.start()
+        assert self.client.wait_for_server(5) and self.release_client.wait_for_service(5)
+
+    def write_card(self, npo):
+        self.card_path.write_text(
+            f"patient: P1\nnpo: {npo}\nswallow: normal\nhead_up: true\nfluid_limit_ml: 1500\n"
+            f"allergies: []\nupdated_at: {datetime.now().isoformat()}\n", encoding="utf-8")
+
+    def signals(self):
+        for s in self.sources:
+            self.pub["heartbeat"].publish(Heartbeat(source=s))
+        if self.human_valid is not None:
+            self.pub["human_state"].publish(HumanState(valid=self.human_valid))
+            m = DetectedObjects()
+            m.header.frame_id = "base_link"
+            o = DetectedObject(id="1", label="water", confidence=0.9)
+            o.position.x, o.position.y, o.position.z = 0.5, -0.2, 0.1
+            m.objects = [o]
+            self.pub["detected_objects"].publish(m)
+
+    def wait(self, cond, sec=5.0):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def future(self, f, sec=5.0):
+        assert self.wait(f.done, sec)
+        return f.result()
+
+    def deliver(self, label="water"):
+        goal = Deliver.Goal(request_id="r1", object_id="1", label=label, destination="delivery")
+        return self.future(self.client.send_goal_async(goal, lambda m: self.phases.append(m.feedback.phase)))
+
+    def stop(self, kind=Emergency.STOP):
+        self.pub["emergency"].publish(Emergency(kind=kind, event_id="e1", source="test"))
+
+    def release(self):
+        return self.future(self.release_client.call_async(ReleaseStop.Request(released_by="test")))
+
+    def state(self):
+        return self.states[-1] if self.states else None
+
+    def ready(self):
+        assert self.wait(lambda: self.node.ready())
+
+    def close(self):
+        self.exe.shutdown()
+        self.node.destroy_node()
+        self.probe.destroy_node()
+
+
+@pytest.fixture
+def rig(tmp_path):
+    rclpy.init()
+    r = Rig(tmp_path)
+    yield r
+    r.close()
+    rclpy.shutdown()
+
+
+@pytest.fixture
+def ok(rig):
+    rig.ready()
+    return rig
+
+
+def test_rejects_before_signals(rig):
+    rig.sources, rig.human_valid = [], None
+    time.sleep(1.5)
+    assert not rig.deliver().accepted
+
+
+def test_delivers(ok):
+    handle = ok.deliver()
+    assert handle.accepted
+    assert ok.future(handle.get_result_async()).result.success
+    assert ok.phases == ["접근", "잡기", "이동", "놓기"]
+    assert ok.wait(lambda: ok.state().state == RobotStatus.IDLE and not ok.state().holding_object_id)
+
+
+def test_stop_during_motion(ok):
+    handle = ok.deliver()
+    result = handle.get_result_async()
+    assert ok.wait(lambda: "이동" in ok.phases)
+    t = time.monotonic()
+    ok.stop()
+    assert not ok.future(result).result.success
+    assert time.monotonic() - t < 1.0
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+    assert ok.state().stop_cause == RobotStatus.CAUSE_VOICE_STOP and ok.state().needs_release
+    assert ok.state().holding_object_id == "1"
+    assert ok.release().success
+    assert not ok.deliver().accepted          # 물건을 쥔 채로는 새 전달 거부
+
+
+def test_no_new_goal_while_stopped(ok):
+    ok.stop(Emergency.EMERGENCY)
+    assert ok.wait(lambda: ok.state() and ok.state().stop_cause == RobotStatus.CAUSE_EMERGENCY)
+    assert not ok.deliver().accepted
+
+
+def test_release_does_not_resume(ok):
+    handle = ok.deliver()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.stop()
+    ok.future(handle.get_result_async())
+    assert ok.release().success
+    ok.states.clear()
+    time.sleep(2 * PHASE_S)
+    assert ok.states and all(s.state == RobotStatus.IDLE for s in ok.states)
+    assert ok.deliver().accepted
+
+
+def test_heartbeat_loss_stops_and_blocks_release(ok):
+    ok.sources = ["gaze"]
+    assert ok.wait(lambda: ok.state() and ok.state().stop_cause == RobotStatus.CAUSE_LOST)
+    r = ok.release()
+    assert not r.success and "voice" in r.reason
+
+
+def test_human_invalid_stops(ok):
+    ok.human_valid = False
+    assert ok.wait(lambda: ok.state() and ok.state().state == RobotStatus.STOPPED)
+
+
+def test_card_turns_npo_before_start(ok):
+    ok.write_card(npo="true")
+    assert not ok.deliver().accepted
+
+
+def test_wrong_label_rejected(ok):
+    assert not ok.deliver("tissue").accepted
+
+
+def test_look_at_place_only(ok):
+    def look(target, place):
+        goal = LookAt.Goal(request_id="r1", target_type=target, place=place)
+        return ok.future(ok.look_client.send_goal_async(goal))
+    assert not look(LookAt.Goal.GAZE, "").accepted
+    assert not look(LookAt.Goal.PLACE, "nowhere").accepted
+    handle = look(LookAt.Goal.PLACE, "table")
+    assert handle.accepted and ok.future(handle.get_result_async()).result.success

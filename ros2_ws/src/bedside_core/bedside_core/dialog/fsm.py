@@ -1,0 +1,199 @@
+"""대화 흐름. 입력(on_*)마다 할 일 목록을 돌려준다. ROS를 모른다.
+
+Say 문구에는 정지어·긴급어를 넣지 않는다 (스피커 소리를 마이크가 듣는다).
+"""
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+
+from ..safety.patient import check_delivery
+from .emergency_words import compact
+
+IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
+# 답 전체가 이 가운데 하나일 때만 승낙한다
+YES = {"응", "네", "예", "어", "그래", "맞아", "맞아요", "응맞아", "네맞아요", "맞습니다", "좋아", "응줘", "네주세요"}
+NO = ("아니", "취소", "싫", "됐어", "말고", "안돼", "하지마")
+
+
+@dataclass(frozen=True)
+class Obj:
+    id: str
+    label: str
+    confidence: float
+
+
+@dataclass(frozen=True)
+class Say:
+    text: str
+    object_id: str = ""
+
+
+@dataclass(frozen=True)
+class Look:
+    place: str
+
+
+@dataclass(frozen=True)
+class Deliver:
+    request_id: str
+    object_id: str
+    label: str
+    destination: str
+
+
+@dataclass(frozen=True)
+class CallNurse:
+    call_id: str
+    urgent: bool
+    reason: str
+    said: str
+
+
+@dataclass(frozen=True)
+class Cancel:
+    pass
+
+
+class Dialog:
+    def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
+                 objects_stale_s: float = 2.0):
+        self.llm, self.store, self.clock = llm, store, clock
+        self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
+        self.state = IDLE
+        self.objects, self.objects_at = [], None
+        self.candidates: list = []
+        self.label = self.request_id = self.said = ""
+        self.deadline = 0.0
+        self.record_failed = False
+        self.pending = ""                    # 전달을 요청했고 결과가 아직 없는 물건
+        self.called: set = set()
+
+    # ── 입력 ──
+    def on_objects(self, objs: list) -> list:
+        self.objects, self.objects_at = list(objs), self.clock()
+        return []
+
+    def on_utterance(self, request_id: str, text: str) -> list:
+        if "간호사" in compact(text):          # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
+            return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
+        if self.state == STOPPED:
+            return [Say("해제를 기다리고 있어요")]
+        if self.state in (LOOKING, DELIVERING):
+            if self.llm.interpret(text, self.store.items()).kind == "cancel":
+                if self.state == LOOKING:
+                    self.state = IDLE
+                return [Cancel(), Say("취소할게요")]
+            return [Say("지금 하는 중이에요")]
+        if self.state == CONFIRMING:
+            return self._answer(request_id, text)
+        return self._request(request_id, text)
+
+    def on_look_done(self, ok: bool) -> list:
+        return self._find(looked=True) if self.state == LOOKING else []
+
+    def on_deliver_done(self, ok: bool, reason: str) -> list:
+        label, self.pending = self.pending, ""
+        if ok and label:                      # 정지 알림이 먼저 와도 전달된 것은 기록한다
+            item = self.store.items()[label]
+            if item.intake != "none":
+                try:
+                    self.store.record_intake(item.label, item.ml, datetime.now())
+                except Exception:
+                    self.record_failed = True
+        if self.state != DELIVERING:
+            return []
+        self.state = IDLE
+        return [Say("가져다 드렸어요" if ok else "가져다 드리지 못했어요")]
+
+    def on_emergency(self, kind: str, event_id: str, said: str) -> list:
+        out: list = []
+        if self.state in (LOOKING, DELIVERING):
+            out.append(Cancel())
+        self.state, self.candidates = STOPPED, []
+        if kind == "EMERGENCY" and event_id not in self.called:
+            self.called.add(event_id)
+            out += [CallNurse(event_id, True, "긴급 호출", said), Say("간호사를 부를게요")]
+        elif kind == "STOP":
+            out.append(Say("네, 알겠어요"))
+        return out
+
+    def on_released(self) -> list:
+        if self.state == STOPPED:
+            self.state = IDLE
+        return []
+
+    def tick(self) -> list:
+        if self.state == CONFIRMING and self.clock() > self.deadline:
+            self.state, self.candidates = IDLE, []
+            return [Say("대답이 없어서 취소할게요")]
+        return []
+
+    # ── 흐름 ──
+    def _request(self, request_id: str, text: str) -> list:
+        intent = self.llm.interpret(text, self.store.items())
+        if intent.kind == "call_nurse":
+            return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
+        if intent.kind == "deliver":
+            self.request_id, self.label, self.said = request_id, intent.label, text
+            return self._find(looked=False)
+        if intent.kind == "cancel":
+            return []
+        return [Say("다시 말씀해 주세요")]
+
+    def _fresh(self) -> list:
+        if self.objects_at is None or self.clock() - self.objects_at > self.stale_s:
+            return []
+        return sorted((o for o in self.objects if o.label == self.label), key=lambda o: -o.confidence)
+
+    def _find(self, looked: bool) -> list:
+        self.candidates = self._fresh()
+        if self.candidates:
+            return self._confirm()
+        if not looked:
+            self.state = LOOKING
+            return [Look("table")]
+        self.state = IDLE
+        return [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
+
+    def _confirm(self) -> list:
+        self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
+        name = self.store.items()[self.label].names[0]
+        return [Say(f"{name} 맞나요?", self.candidates[0].id)]
+
+    def _answer(self, request_id: str, text: str) -> list:
+        t = compact(text)
+        if "취소" in t:
+            self.state, self.candidates = IDLE, []
+            return [Say("취소할게요")]
+        if t in YES:
+            return self._deliver()
+        intent = self.llm.interpret(text, self.store.items())
+        if intent.kind == "deliver" and intent.label != self.label:
+            return self._request(request_id, text)
+        if any(w in t for w in NO):
+            self.candidates.pop(0)
+            if self.candidates:
+                return self._confirm()
+            self.state = IDLE
+            return [Say("알겠어요. 무엇을 드릴지 다시 말씀해 주세요")]
+        return [Say("응, 아니로 대답해 주세요")]
+
+    def _deliver(self) -> list:
+        obj = self.candidates[0]
+        if obj.id not in [o.id for o in self._fresh()]:
+            return self._find(looked=False)
+        item = self.store.items()[self.label]
+        now = datetime.now()
+        if self.record_failed and item.intake == "drink":
+            reason = "섭취 기록을 남길 수 없어 마실 것은 드릴 수 없어요"
+        else:
+            verdict = check_delivery(self.store.card(), item, self.store.used_ml(now), now, self.max_age_h)
+            reason = verdict.reason
+        self.candidates = []
+        if reason:
+            self.state = IDLE
+            return [Say(reason), CallNurse(uuid.uuid4().hex, False, reason, self.said)]
+        self.state, self.pending = DELIVERING, item.label
+        return [Say("가져다 드릴게요"), Deliver(self.request_id, obj.id, item.label, "delivery")]

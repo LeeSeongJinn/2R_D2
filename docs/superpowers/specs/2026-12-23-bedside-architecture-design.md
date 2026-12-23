@@ -48,7 +48,7 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부
   bedside_bringup/      mock / real launch
-backend/app/  frontend/  docs/  venvs/   (config/는 설정값이 생길 때 만든다)
+backend/app/  frontend/  config/  docs/  venvs/
 legacy/   이전 코드
 ```
 
@@ -67,9 +67,17 @@ colcon은 `ros2_ws`에서만 돌린다.
 | 정지 해제 | srv `ReleaseStop` | backend → robot |
 | 로봇 상태 | `RobotStatus` | robot → manager, backend |
 | 간호사 호출 | `NurseCall` | manager → backend |
-| 환자용 질문 | `PatientPrompt` | manager → backend |
+| 환자용 질문 | `PatientPrompt` | manager → backend, voice |
 
 ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 `bedside_robot` 안에서만 한다.
+
+### 좌표 기준 (제안, 실물 확인 전)
+
+- `GazeRay`, `HumanState`, `DetectedObjects`의 좌표는 모두 **로봇 베이스(`base_link`)** 기준이다. 보내는 쪽이 변환해서 보낸다. robot 노드는 다른 `frame_id`를 거부한다.
+- 고정 카메라 → 베이스: 고정값 TF. 보정과 발행은 gaze 담당. 카메라를 옮기면 다시 보정한다.
+- 손목 카메라 → 플랜지: 고정값 TF(손-눈 보정). 플랜지 자세는 촬영 시각의 로봇 자세를 쓴다. 변환은 perception 담당, 로봇 자세 발행은 robot 담당.
+- 프레임 이름은 `config/common.yaml`에만 적는다. 두산 드라이버의 실제 베이스 프레임 이름은 확인해야 한다.
+- 변환을 못 하면 좌표를 보내지 않는다(`HumanState`는 `valid=false`).
 
 ## 4. 플로우차트
 

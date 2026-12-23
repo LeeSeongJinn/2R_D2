@@ -1,0 +1,73 @@
+"""환자 상태에 따른 허용·거부. 모르면 거부한다. 문구는 legacy/leash_arm/patient.py에서 가져옴."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Optional
+
+
+@dataclass(frozen=True)
+class Card:
+    patient: str
+    npo: Optional[bool]
+    swallow: Optional[str]
+    head_up: Optional[bool]
+    fluid_limit_ml: object            # 숫자, "unlimited", None
+    allergies: Optional[tuple]
+    updated_at: Optional[datetime]
+
+
+@dataclass(frozen=True)
+class Item:
+    label: str
+    names: tuple
+    intake: str                       # drink | food | none
+    ml: float
+    ingredients: tuple
+
+
+@dataclass(frozen=True)
+class Verdict:
+    allowed: bool
+    reason: str = ""
+
+
+def _no(reason: str) -> Verdict:
+    return Verdict(False, reason)
+
+
+def check_delivery(card: Optional[Card], item: Item, used_ml: Optional[float], now: datetime,
+                   max_age_h: float = 12) -> Verdict:
+    if card is None:
+        return _no("환자 정보를 확인할 수 없어요")
+    if card.updated_at is None or not timedelta(minutes=-5) <= now - card.updated_at <= timedelta(hours=max_age_h):
+        return _no("환자 정보가 오래됐어요")
+    if item.ingredients:
+        if card.allergies is None:
+            return _no("알레르기 정보가 입력되지 않았어요")
+        if set(item.ingredients) & set(card.allergies):
+            return _no("알레르기가 있는 성분이 들어 있어요")
+    if item.intake == "none":
+        return Verdict(True)
+    if item.intake not in ("drink", "food"):
+        return _no("물건 정보가 잘못됐어요")
+    if card.npo is True:
+        return _no("지금은 금식 중이에요")
+    if card.npo is not False:
+        return _no("금식 여부가 입력되지 않았어요")
+    if card.swallow == "impaired":
+        return _no("삼키기 어려운 상태예요")
+    if card.swallow != "normal":
+        return _no("삼킴 상태가 입력되지 않았어요")
+    if item.intake == "food":
+        return Verdict(True) if card.head_up is True else _no("상체를 먼저 세워야 해요")
+    limit = card.fluid_limit_ml
+    if limit == "unlimited":
+        return Verdict(True)
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not limit >= 0:
+        return _no("하루 수분 한도가 입력되지 않았어요")
+    if used_ml is None:
+        return _no("오늘 마신 양을 확인할 수 없어요")
+    if used_ml + item.ml > limit:
+        return _no(f"오늘 {used_ml:.0f}ml를 드셔서 하루 한도 {limit:.0f}ml를 넘게 돼요")
+    return Verdict(True)

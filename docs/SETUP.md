@@ -18,6 +18,20 @@
 
 colcon은 저장소 최상위에서 돌리지 않는다.
 
+## 가짜 장비로 실행 (실제 로봇은 움직이지 않음)
+저장소 최상위에서 빌드한 뒤 터미널 두 개로 한다.
+
+    (cd ros2_ws && source /opt/ros/jazzy/setup.bash && colcon build)
+    source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+    ros2 launch bedside_bringup mock.launch.py          # 터미널 1
+    ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파
+
+## 테스트 (새 구조)
+위처럼 source한 터미널에서 실행한다. 코드를 고치면 먼저 다시 빌드한다.
+
+    venvs/bedside/bin/python -m pytest -q ros2_ws/src/bedside_core/test
+    venvs/bedside/bin/python -m pytest -q ros2_ws/src/bedside_{voice,robot,manager,bringup}/test
+
 ## 테스트 (이전 코드)
     cd legacy
     env -u PYTHONPATH ../venvs/bedside/bin/python -m pytest -q tests

@@ -1,0 +1,92 @@
+"""가짜 음성(글자 입력)·시선·카메라. mock 전용이라 ROS를 도메인 77, 이 PC 안으로 고정한다."""
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import uuid
+from pathlib import Path
+
+import rclpy
+from rclpy.node import Node
+
+from bedside_core.config import load_config
+from bedside_core.dialog.emergency_words import EMERGENCY, classify
+from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat, HumanState,
+                                    NurseCall, PatientPrompt, RobotStatus, Utterance)
+
+
+class FakeInputs(Node):
+    def __init__(self, cfg: dict):
+        super().__init__("fake_inputs")
+        self.cfg = cfg
+        self.voice_alive = self.declare_parameter("voice_alive", True).value
+        self.human_valid = self.declare_parameter("human_valid", True).value
+        self.pubs = {t: self.create_publisher(t, n, 10) for t, n in (
+            (Heartbeat, "heartbeat"), (HumanState, "human_state"), (DetectedObjects, "detected_objects"),
+            (Emergency, "emergency"), (Utterance, "utterance"))}
+        self.create_timer(0.2, self._beat)
+        self.create_timer(0.5, self._objects)
+        self.last_status = None
+        self.create_subscription(PatientPrompt, "patient_prompt", lambda m: print(f"  로봇: {m.question}"), 10)
+        self.create_subscription(
+            NurseCall, "nurse_call",
+            lambda m: print(f"  [간호사 호출{' 긴급' if m.urgent else ''}] {m.reason}"), 10)
+        self.create_subscription(RobotStatus, "robot_status", self._status, 10)
+
+    def _status(self, m) -> None:
+        now = (m.state, m.phase, m.reason)
+        if now != self.last_status:
+            self.last_status = now
+            name = {0: "대기", 1: "이동", 2: "정지", 3: "오류"}.get(m.state, "?")
+            print(f"  [robot] {name} {m.phase} {m.reason}".rstrip())
+
+    def _beat(self) -> None:
+        if self.voice_alive:
+            self.pubs[Heartbeat].publish(Heartbeat(source="voice"))
+        self.pubs[Heartbeat].publish(Heartbeat(source="gaze"))
+        self.pubs[HumanState].publish(HumanState(valid=bool(self.human_valid)))
+
+    def _objects(self) -> None:
+        m = DetectedObjects()
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.header.frame_id = self.cfg["frames"]["base"]
+        for o in self.cfg["mock"]["objects"]:
+            d = DetectedObject(id=o["id"], label=o["label"], confidence=0.9)
+            d.position.x, d.position.y, d.position.z = [float(v) for v in o["position"]]
+            m.objects.append(d)
+        self.pubs[DetectedObjects].publish(m)
+
+    def say(self, text: str) -> None:
+        kind = classify(text)
+        if kind:
+            m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
+                          event_id=uuid.uuid4().hex, source="fake", text=text)
+            self.pubs[Emergency].publish(m)
+        elif text:
+            self.pubs[Utterance].publish(Utterance(request_id=uuid.uuid4().hex, text=text, confidence=1.0))
+
+
+def main() -> None:
+    os.environ["ROS_DOMAIN_ID"] = "77"
+    os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "LOCALHOST"
+    rclpy.init()
+    boot = rclpy.create_node("fake_inputs_params")
+    root = Path(boot.declare_parameter("root", ".").value)
+    boot.destroy_node()
+    node = FakeInputs(load_config(root / "config" / "common.yaml", root / "config" / "mock.yaml"))
+
+    def read() -> None:
+        for line in sys.stdin:
+            node.say(line.strip())
+
+    threading.Thread(target=read, daemon=True).start()
+    print("글자로 말하세요 (예: 물 줘, 응, 멈춰, 아파). Ctrl+C로 끝냅니다.")
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

@@ -6,7 +6,7 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 침대에서 움직이기 어려운 환자가 말로 요청하면 물건을 가져다주고, 환자에게 해로운 요청은 거부하거나 바꿔서 하고 간호사를 부르는 로봇팔.
 
 ## 현재 상태 (2026-12-23)
-새 구조로 다시 만드는 중이다. 폴더 뼈대와 `bedside_interfaces`만 있고 **노드는 아직 없다**.
+새 구조로 다시 만드는 중이다. voice, robot(가짜 팔), manager가 장비 없이 연결된다. **실제 로봇 연결, 진짜 LLM, DB, 시선, VLA는 없다.**
 이전 코드는 `legacy/`에 있으며, 새 패키지로 옮길 때까지 지우지 않는다.
 
 ## 문서
@@ -29,7 +29,7 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부 (모델은 담당자 범위)
   bedside_bringup/      mock / real launch
-backend/  frontend/  docs/  venvs/  work_logs/
+backend/  frontend/  config/  docs/  venvs/  work_logs/
 legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 ```
 
@@ -63,7 +63,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 6. 장비가 예상과 다르게 움직이면(방향 반대, 너무 빠름, 엉뚱한 위치) 즉시 멈추라고 말하고, 그 원인이 풀릴 때까지 다음 움직임을 제안하지 않는다.
 
 ## 코드 규칙
-- 숫자는 config/에만 (새 구조의 `config/`는 설정값이 생길 때 만든다) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
+- 숫자는 config/에만 (새 구조는 `config/common.yaml`, `voice.yaml`, `mock.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
 - 코드에서 `★확인` 표시를 해결하면 표시를 지우고 "확인함: 날짜, 측정값"으로 바꾼다.
 - 무엇을 고치든 끝나면 `legacy/`에서 테스트(약 2분)와 모의 데모가 그대로 통과해야 한다.
   ```

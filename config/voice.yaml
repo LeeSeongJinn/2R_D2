@@ -1,0 +1,27 @@
+# bedside_voice 설정. 값은 legacy/config/voice.yaml에서 옮김. ★확인: 실제 목소리와 로봇 옆 소음에서
+mic:
+  stale_s: 0.5          # 임시값. 프레임이 이만큼 끊기면 고장
+  zero_s: 2.0           # 임시값. 값이 이만큼 계속 0이면 음소거
+  heartbeat_s: 0.2      # 임시값
+vad:
+  threshold: 0.5
+  pad_s: 0.3
+  end_silence_s: 0.7
+  min_speech_s: 0.25
+  max_s: 8
+stt:
+  model: small
+  language: ko
+  device: cpu
+  compute_type: int8
+  min_record_s: 0.4
+  silence_rms: 0.01
+  min_chars: 2
+  short_answers: [응, 네, 예, 어]   # 짧아도 버리지 않는 확인 대답
+  max_command_chars: 15   # 이보다 긴 말은 옆 대화로 보고 버림 (정지어·긴급어는 예외)
+  hallucinations: ["감사합니다", "시청해 주셔서 감사합니다", "구독과 좋아요", "MBC 뉴스", "자막 제공",
+                   "다음 영상에서 만나요", "Thank you", "thanks for watching", "아멘"]
+tts:
+  edge_voice: ko-KR-SunHiNeural
+  edge_rate: "+10%"
+  timeout_s: 8

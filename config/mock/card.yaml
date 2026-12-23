@@ -1,0 +1,7 @@
+# 시연용 가짜 환자. 실제 환자 정보를 넣지 않는다. updated_at은 실행할 때 채운다
+patient: demo-01
+npo: false
+swallow: normal
+head_up: true
+fluid_limit_ml: 1500
+allergies: []

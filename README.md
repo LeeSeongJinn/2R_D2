@@ -4,8 +4,8 @@
 "저거"라고 하면 시선으로 추정해 확인한 뒤 가져온다.
 
 ## 상태
-새 구조로 다시 만드는 중. 폴더 뼈대와 `bedside_interfaces`만 있고 **노드는 아직 없어 새 구조는 실행할 수 없다.**
-장비 없이 돌려 볼 수 있는 것은 이전 코드의 모의 데모다.
+새 구조로 다시 만드는 중. **가짜 장비로는 "물 줘 → 확인 → 전달"과 "멈춰"·"아파" 정지가 동작한다.** 실제 로봇 연결, 진짜 LLM, DB, 시선, VLA는 아직 없다.
+실행 방법은 [환경 설정](docs/SETUP.md)을 본다.
 
 ## 빠른 시작
     python3 -m venv --system-site-packages venvs/bedside
@@ -20,6 +20,7 @@
 ros2_ws/src/   ROS 2 패키지
 backend/       FastAPI
 frontend/      화면 (기술 미정)
+config/        설정값
 docs/          설계와 문서
 venvs/         가상환경별 requirements (환경 폴더는 git 제외)
 legacy/        이전 구조의 코드, 도구, 테스트

@@ -4,3 +4,8 @@ numpy==1.26.4          # mediapipe 때문에 2 미만
 PyYAML==6.0.1
 pytest==8.4.2          # 7.4.4는 이전 테스트에서 41개 오류
 pytest-timeout==2.4.0
+# 음성 노드 실행에 필요 (아직 설치 안 함. 설치하면 버전을 적고 주석을 푼다)
+# sounddevice
+# torch
+# faster-whisper
+# edge-tts
