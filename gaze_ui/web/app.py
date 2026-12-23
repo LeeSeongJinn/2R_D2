@@ -102,6 +102,7 @@ class FaceWorker(threading.Thread):
         self.recent = deque(maxlen=200)      # 최근 약 6초의 (시각, 특징, 자세): 확정 선택 때 씀
         self.pending = None                  # 물건을 다 바라본 순간의 데이터, "예"면 학습에 더함
         self.blink_until = 0.0
+        self.halt = threading.Event()        # 엔진을 바꿀 때 이 작업만 멈춤 (카메라를 놓음)
         self.mapper, self.range, self.data = None, None, None
         st = read_json(self.status_file, {})
         st["title"] = engine.title
@@ -129,7 +130,7 @@ class FaceWorker(threading.Thread):
 
     def run(self):
         cap, n, t0, every = None, 0, time.time(), 0
-        while not STOP.is_set():
+        while not (STOP.is_set() or self.halt.is_set()):
             if cap is None or not cap.isOpened():
                 cap = cv2.VideoCapture(FACE)
                 cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
@@ -271,15 +272,45 @@ def make_engine(args):
     if args.engine == "auto" and name == "kkrausse" and eng.xa.get_providers()[0] != "CUDAExecutionProvider":
         print("kkrausse가 GPU를 못 써서 eyetrax로 진행합니다 (CUDA 라이브러리를 확인하세요)", flush=True)
         eng = engines.ENGINES["eyetrax"](args)
+    eng.reg_name = "eyetrax" if eng.key == "eyetrax" else name
     DEVICE.update(info, label=device.label(info, eng.key))
     return eng
 
 
+ARGS = None                                     # 엔진을 다시 만들 때 쓰는 실행 옵션
+SWITCH = {"busy": None, "error": None}          # 엔진 바꾸는 중이면 그 이름, 실패하면 이유
+
+
 def setup(args):
-    global face
+    global face, ARGS
+    ARGS = args
     face = FaceWorker(make_engine(args))
     print(f"시선 엔진: {face.engine.title} · {DEVICE['label']}", flush=True)
     return face
+
+
+def switch_engine(name):
+    """웹에서 고른 엔진으로 바꾼다. 새 엔진을 다 만든 뒤에 옛 엔진을 멈춰서, 실패하면 옛 엔진을 그대로 쓴다.
+    보정은 엔진마다 따로 저장돼 있어서, 전에 보정한 엔진으로 돌아가면 그 보정을 그대로 쓴다."""
+    global face
+    try:
+        print(f"시선 엔진 바꾸는 중: {name}", flush=True)
+        eng = engines.ENGINES[name](ARGS)
+        eng.reg_name = name
+        new = FaceWorker(eng)
+        old = face
+        old.halt.set()
+        old.join(3)                                       # 카메라를 놓을 때까지
+        calib["groups"] = []
+        face = new
+        face.start()
+        DEVICE["label"] = device.label(DEVICE, eng.key)
+        print(f"시선 엔진: {eng.title} · {DEVICE['label']}", flush=True)
+    except Exception as e:
+        SWITCH["error"] = f"{engines.ENGINE_INFO[name]['title']}을(를) 못 켰어요: {e}"
+        print(SWITCH["error"], flush=True)
+    finally:
+        SWITCH["busy"] = None
 
 
 def status():
@@ -358,6 +389,37 @@ def compare():
                          "last_bench": st.get("last_bench"), "bench_runs": st.get("bench_runs", 0),
                          "fps": st.get("fps")})
     return jsonify(rows)
+
+
+@app.get("/api/engines")
+def engine_list():
+    """웹에서 고를 수 있는 엔진들: 쓸 수 있는지, 보정했는지, 지금 쓰는지."""
+    cuda = bool(DEVICE.get("cuda"))
+    rows = []
+    for name, info in engines.ENGINE_INFO.items():
+        ok, why = engines.engine_ok(name, cuda)
+        dirs = [d for d in os.listdir(MODELS) if d == name or d.startswith(name + "_")] if os.path.isdir(MODELS) else []
+        calibrated = any(os.path.exists(os.path.join(MODELS, d, "mapper.pkl")) for d in dirs)
+        rows.append(dict(name=name, title=info["title"], gpu=info["gpu"], desc=info["desc"], lic=info["lic"], ok=ok, why=why,
+                         calibrated=calibrated, current=getattr(face.engine, "reg_name", face.engine.key) == name))
+    return jsonify(engines=rows, busy=SWITCH["busy"], error=SWITCH["error"], device=DEVICE.get("label"))
+
+
+@app.post("/api/engine")
+def engine_switch():
+    name = (request.get_json(silent=True) or {}).get("name")
+    if name not in engines.ENGINE_INFO:
+        return jsonify(ok=False, msg="모르는 엔진이에요"), 400
+    if SWITCH["busy"]:
+        return jsonify(ok=False, msg=f"{SWITCH['busy']}(으)로 바꾸는 중이에요"), 409
+    if getattr(face.engine, "reg_name", None) == name:
+        return jsonify(ok=True, same=True)
+    ok, why = engines.engine_ok(name, bool(DEVICE.get("cuda")))
+    if not ok:
+        return jsonify(ok=False, msg=why), 400
+    SWITCH.update(busy=name, error=None)
+    threading.Thread(target=switch_engine, args=(name,), daemon=True).start()   # 모델을 받는 데 오래 걸릴 수 있음
+    return jsonify(ok=True)
 
 
 @app.post("/api/items")

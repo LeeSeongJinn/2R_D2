@@ -231,6 +231,38 @@ async function renderCompare() {
       <td><b>${fmt(r)}</b></td>${bench(r.last_bench)}<td>${r.fps ?? "–"}</td></tr>`).join("")
     : `<tr><td colspan="10" class="empty">아직 기록이 없어요</td></tr>`;
 }
+// 엔진 고르기: 서버가 엔진을 바꾸는 동안(모델 내려받기 포함) 1초마다 확인
+async function renderEngines() {
+  let d;
+  try { d = await api("/api/engines"); } catch { return; }
+  const busy = d.busy, was = renderEngines.busy;
+  renderEngines.busy = busy;
+  $("#engList").innerHTML = d.engines.map(e => `<li class="${e.current ? "cur" : ""} ${e.ok ? "" : "off"}">
+      <span><span class="nm">${esc(e.title)}</span><span class="kind ${e.gpu ? "gpu" : ""}">${e.gpu ? "GPU" : "CPU"}</span>
+        ${e.calibrated ? '<span class="tag yes">보정함</span>' : ""}</span>
+      ${e.current ? '<span class="tag yes">사용 중</span>'
+        : `<button class="btn small" data-engine="${e.name}" ${!e.ok || busy ? "disabled" : ""}>${busy === e.name ? "바꾸는 중…" : "이걸로 쓰기"}</button>`}
+      <span class="ds">${esc(e.desc)} · ${esc(e.lic)}</span>
+      ${e.why ? `<span class="why">${esc(e.why)}</span>` : ""}</li>`).join("");
+  clearTimeout(renderEngines.t);
+  if (busy) renderEngines.t = setTimeout(renderEngines, 1000);
+  else if (was) { if (d.error) toast(d.error); else engineChanged(); }
+}
+async function engineChanged() {
+  resetFilter();
+  await refreshState(); renderDash(); renderCompare().catch(() => { });
+  toast(`시선 엔진: ${state.engine}${state.calibrated ? "" : " · 보정을 해 주세요"}`);
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-engine]"); if (!b) return;
+  b.disabled = true; b.textContent = "바꾸는 중…";
+  try {
+    const r = await fetch("/api/engine", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: b.dataset.engine }) });
+    const j = await r.json();
+    if (!j.ok) toast(j.msg || "못 바꿨어요");
+  } catch { toast("서버와 연결이 안 돼요"); }
+  renderEngines();
+});
 async function renderLog() {
   const rows = await api("/api/log");
   $("#logList").innerHTML = rows.length ? rows.map(r =>
@@ -247,7 +279,7 @@ function startDash() {
   feed($("#dDesk"), "/api/desk.jpg"); applyFace();
   let robFeed = false;                               // 로봇 주소가 있을 때만 로봇 카메라 칸을 보여준다
   const robotCam = () => { if (state.robot && !robFeed) { robFeed = true; $("#robFig").hidden = false; feed($("#dRobot"), "/api/robot/camera.jpg"); } };
-  refreshState().then(renderDash).then(() => mode && robotCam()); renderLog().catch(() => { }); renderCompare().catch(() => { });
+  refreshState().then(renderDash).then(() => mode && robotCam()); renderLog().catch(() => { }); renderCompare().catch(() => { }); renderEngines();
   const timer = setInterval(() => { refreshState().then(renderDash); renderLog().catch(() => { }); renderCompare().catch(() => { }); }, 3000);
   const badge = $("#faceBadge"), pill = $("#pillFace");
   mode = {

@@ -76,6 +76,8 @@
 
     <div class="card compare">
       <h2>엔진 비교</h2>
+      <p class="hint">엔진을 골라 <b>보정 → 비교 테스트</b>를 하면 아래 표에 쌓여요. 보정은 엔진마다 따로 저장돼서, 바꿨다가 돌아와도 그대로예요.</p>
+      <ul class="eng-list" id="engList"><li class="empty">불러오는 중…</li></ul>
       <div class="tbl-wrap"><table>
         <thead><tr><th>시선 엔진</th><th title="보정 점에서 잰 오차">보정 오차</th><th title="4칸 × 20번">4칸 테스트</th>
           <th title="9점을 볼 때 시선 점과 목표의 거리 (화면 대각선 대비)">시선 오차</th><th title="한 점을 볼 때 시선 점이 떨리는 정도 (대각선 대비)">흔들림</th>
@@ -83,8 +85,8 @@
           <th title="환자 화면처럼 응시해서 맞게 고른 비율">응시 선택</th><th title="머리를 옮긴 뒤 5점 오차">자세 바꾼 뒤</th><th>속도</th></tr></thead>
         <tbody id="cmpBody"></tbody>
       </table></div>
-      <p class="hint">엔진을 바꾸려면 서버를 다시 켜세요: <code>./run_gpu.sh --engine unigaze</code> / <code>--engine kkrausse</code> / <code>--engine eyetrax</code>.
-        엔진마다 보정 → 비교 테스트를 같은 자리·같은 조명에서 하면 여기에 쌓여요. 마우스를 올리면 각 칸의 뜻이 보여요.</p>
+      <p class="hint">같은 자리·같은 조명·같은 설정에서 재야 비교가 돼요. 표 제목에 마우스를 올리면 각 칸의 뜻이 보여요.
+        처음 고른 엔진은 모델을 내려받느라 몇 분 걸릴 수 있어요. GPU 모델은 <code>./setup_gpu.sh</code>로 설치한 PC에서 쓰세요.</p>
     </div>
 
     <div class="card log">

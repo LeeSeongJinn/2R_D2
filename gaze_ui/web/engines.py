@@ -14,8 +14,11 @@
     unigaze   UniGaze (WACV 2026). 얼굴 영상 → 3D 시선 방향. GPU 권장
     kkrausse  kkrausse/gaze (Sapiens2 기반). 보정 점 9개를 함께 보고 화면 위치(mm)를 냄. GPU 권장
               모델 출력에 머리 자세를 붙여서, 고개를 조금 돌려도 Ridge가 어긋남을 바로잡게 함
+    gazetorch_mobilenet  GazeTorch MobileNet (2026). 정규화한 얼굴 → 시선 방향. 15MB라 CPU로 충분
+    gazetorch_vit        GazeTorch ViT-B/16 (2026). 같은 방식의 큰 모델. GPU 권장
+    gaze3d               Gaze3D GaT (CVPR 2025, Swin3D). 머리 영상 → 3D 시선. 고개를 많이 돌려도 강함. GPU 권장
 """
-import json, math, os, sys, time, urllib.request
+import json, math, os, pickle, sys, time, types, urllib.request, zipfile
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -464,7 +467,229 @@ class KKrausseEngine:
             os.remove(self.ctx_file)
 
 
-ENGINES = {"eyetrax": EyetraxEngine, "unigaze": UniGazeEngine, "kkrausse": KKrausseEngine}
+# ───────── 4~6. 시선 방향 모델 (GazeTorch, Gaze3D) ─────────
+# 얼굴(또는 머리) 영상 → 3D 시선 방향 → UniGaze와 같은 특징 → Ridge가 화면 좌표로.
+# 고개를 돌려도 맞도록 머리 자세(필터 거친 값)를 특징에 넣고, 보정에 고개 돌림 단계를 붙인다 (kkrausse와 같음).
+
+def github_code(repo, commit):
+    """연구 코드를 정해진 커밋으로 내려받아 풀고 그 폴더를 돌려준다 (모델 클래스를 불러오는 데 필요)."""
+    dest = os.path.join(HF_DIR, repo.replace("/", "__") + "_" + commit[:7])
+    if not os.path.isdir(dest):
+        zpath = download(f"https://codeload.github.com/{repo}/zip/{commit}", dest + ".zip")
+        tmp = dest + ".part"
+        with zipfile.ZipFile(zpath) as z:
+            z.extractall(tmp)
+        inner = os.path.join(tmp, os.listdir(tmp)[0])
+        os.replace(inner, dest)
+        os.rmdir(tmp)
+        os.remove(zpath)
+    return dest
+
+
+class _ModelOnlyUnpickler(pickle.Unpickler):
+    """GazeTorch 체크포인트는 모델 객체를 통째로 pickle 해 둔 것. 모델 클래스와 텐서 말고는 아무것도 못 만들게 막는다."""
+    PKGS = ("model", "config", "tools")
+    EXTRA = {("collections", "OrderedDict"), ("builtins", "set"), ("__builtin__", "set"),
+             ("torch", "Size"), ("torch", "device"), ("torch", "dtype")}
+
+    def find_class(self, mod, name):
+        top = mod.split(".")[0]
+        if (top in self.PKGS or mod.startswith("torch.nn") or mod == "torch._utils"
+                or (mod == "torch" and name.endswith("Storage")) or (mod, name) in self.EXTRA):
+            return super().find_class(mod, name)
+        raise pickle.UnpicklingError(f"체크포인트에 허용하지 않은 객체가 있어요: {mod}.{name}")
+
+
+SAFE_PICKLE = types.SimpleNamespace(Unpickler=_ModelOnlyUnpickler, load=lambda f, **kw: _ModelOnlyUnpickler(f, **kw).load(),
+                                    __name__="safe_pickle")
+
+
+def dir_feat(center, g, head):
+    """시선 방향 g(카메라 좌표, 단위 벡터)와 눈 중심(mm) → 특징. 시선 직선이 카메라 평면(z=0)과 만나는 점이 화면 좌표와 거의 1차."""
+    t = -center[2] / min(g[2], -1e-3)
+    ix, iy = center[0] + t * g[0], center[1] + t * g[1]
+    return np.array([ix / 100, iy / 100, g[0], g[1], g[2], center[0] / 1000, center[1] / 1000, center[2] / 1000, *head])
+
+
+class DirEngine:
+    """시선 방향을 내는 모델의 공통 부분: 얼굴 점, 머리 자세(필터), 깜빡임, 특징."""
+    cam_size, sample_every = (1280, 720), 1
+    calib_turns = True
+
+    def __init__(self, args):
+        import torch
+        self.torch = torch
+        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        self.focal = args.focal
+        self.lm, self.blink, self.fm = Landmarker(), Blink(), face_model6()
+        self.head_f = OneEuro1(HEAD_CUT, np.array(HEAD_BETA))
+        self.ready = True
+
+    def direction(self, frame, pts, hR, K, center):
+        raise NotImplementedError
+
+    def step(self, frame):
+        pts = self.lm(frame)                                       # 원본(좌우반전 안 한) 영상
+        if pts is None:
+            self.head_f.reset()
+            return Obs()
+        h, w = frame.shape[:2]
+        K = camera_matrix(w, h, self.focal)
+        hR, ht = head_pose(pts, K, self.fm)
+        head = self.head_f(pose_vec(pts, hR, w, h), time.time())
+        if self.blink(pts):
+            return Obs(True, True, head=head)
+        Fc = hR @ self.fm.T + ht.reshape(3, 1)
+        center = 0.5 * (Fc[:, :4].mean(axis=1) + Fc[:, 4:6].mean(axis=1))   # 두 눈과 코 사이 (mm)
+        g = self.direction(frame, pts, hR, K, center)
+        if g is None:
+            return Obs(True, False, head=head)
+        g = g / np.linalg.norm(g)
+        if g[2] > 0:
+            g = -g                                                  # 시선은 화면(카메라 쪽)을 향함
+        feat = dir_feat(center, g, head)
+        return Obs(True, False, feat, feat, head)
+
+    def weights(self, d):
+        return np.ones(d)
+
+    def features(self, samples):
+        return np.array(samples)
+
+    def fit_context(self, groups, view):
+        pass
+
+    def reset(self):
+        self.blink.reset()
+        self.head_f.reset()
+
+
+GT_CODE = ("liszth87/GazeTorch", "b60f4c6bfed6fe8b5b1649bc11dcff56c8c48192")
+GT_REPO = "7thChord/GazeTorch"                                      # 체크포인트 (CC BY-NC-ND 4.0)
+GT_CKPT = {"mobilenet": "GazeTorch_MobileNet.pkl", "vit": "GazeTorch_ViT_b16.pkl"}
+
+
+class GazeTorchEngine(DirEngine):
+    """GazeTorch (Li 외, 2026, arXiv 2603.26945). ETH-XGaze 방식으로 정규화한 224 얼굴 → (pitch, yaw) 라디안.
+    입력은 RGB 0~1을 영상마다 채널별 평균·표준편차로 맞춘 것 (학습 코드의 시험용 설정과 같음)."""
+    version = 1
+    variant = "mobilenet"
+
+    def __init__(self, args):
+        super().__init__(args)
+        code = github_code(*GT_CODE)
+        if code not in sys.path:
+            sys.path.insert(0, code)
+        path = hf_file(GT_REPO, GT_CKPT[self.variant])
+        self.model = self.torch.load(path, map_location=self.dev, weights_only=False, pickle_module=SAFE_PICKLE)
+        self.model.eval()
+        name = {"mobilenet": "MobileNet", "vit": "ViT-B/16"}[self.variant]
+        self.key, self.title = f"gazetorch_{self.variant}", f"GazeTorch {name} (2026)"
+        if self.dev == "cpu" and self.variant == "vit":
+            print("경고: GPU를 못 찾아 CPU로 돌려요. 느릴 수 있어요", flush=True)
+
+    def direction(self, frame, pts, hR, K, center):
+        img, R, hRn = eth_normalize(frame, center, hR, K)
+        if math.degrees(math.acos(min(1.0, abs(hRn[2, 2])))) > 80:          # 고개를 너무 돌림
+            return None
+        x = img[:, :, ::-1].astype(np.float32) / 255
+        sd = x.std(axis=(0, 1))
+        x = (x - x.mean(axis=(0, 1))) / np.where(sd == 0, 1, sd)
+        t = self.torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)[None])).to(self.dev)
+        with self.torch.no_grad():
+            p, y = self.model([t])["head"][0][0].float().cpu().numpy()[:2]
+        return np.linalg.inv(R) @ pitchyaw_to_vector(float(p), float(y))       # 정규화 공간 → 카메라 좌표
+
+
+class GazeTorchMobileNet(GazeTorchEngine):
+    variant = "mobilenet"
+
+
+class GazeTorchViT(GazeTorchEngine):
+    variant = "vit"
+
+
+G3D_CODE = ("idiap/gaze3d", "31342f166e7750c3a1c5d84d03bf2849c9320612")   # 코드·체크포인트 CC BY-NC 4.0
+G3D_CKPT = "gat_stwsge_gaze360_gf.ckpt"                                     # Gaze360 + GazeFollow 로 학습한 가장 좋은 판
+
+
+class Gaze3DEngine(DirEngine):
+    """Gaze3D GaT (Vuillecard·Odobez, CVPR 2025). 머리 영역 224 → 머리 기준 3D 시선 (Gaze360 방식).
+    머리 상자는 원래 YOLO 머리 검출기를 쓰지만, 여기서는 얼굴 점으로 비슷하게 만든다 (머리카락까지 조금 넓게)."""
+    version = 1
+    MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
+
+    def __init__(self, args):
+        super().__init__(args)
+        code = github_code(*G3D_CODE)
+        if code not in sys.path:
+            sys.path.insert(0, code)
+        from functools import partial
+        from src.models.gat_model import GaT, HeadDict, MLPHead, Swin3D
+        ckpt = download(f"https://media.githubusercontent.com/media/{G3D_CODE[0]}/{G3D_CODE[1]}/checkpoints/{G3D_CKPT}",
+                        os.path.join(HF_DIR, "gaze3d", G3D_CKPT))
+        self.model = GaT(encoder=Swin3D(pretrained=False),                  # 뼈대 코드는 torch.hub(omnivore)에서 받음
+                         head_dict=HeadDict(names=["gaze"], modules=[partial(MLPHead, hidden_dim=256, num_layers=1, out_features=3)]))
+        state = self.torch.load(ckpt, map_location="cpu", weights_only=True)["state_dict"]
+        self.model.load_state_dict(state, strict=True)
+        self.model.to(self.dev).eval()
+        self.key, self.title = "gaze3d", "Gaze3D GaT (CVPR 2025)"
+        if self.dev == "cpu":
+            print("경고: GPU를 못 찾아 CPU로 돌려요. 느릴 수 있어요", flush=True)
+
+    @staticmethod
+    def head_box(pts):
+        """얼굴 점 → 원본 데모의 머리 상자와 비슷한 정사각형 (x0, y0, 한 변)."""
+        x0, y0 = pts.min(axis=0)
+        x1, y1 = pts.max(axis=0)
+        w, h = x1 - x0, y1 - y0
+        top = y0 - 0.35 * h                                         # 얼굴 점은 이마 위까지만 있음
+        side = max(1.35 * w, y1 + 0.05 * h - top) * 0.9             # 데모: 정사각형으로 만든 뒤 10% 줄임
+        return (x0 + x1) / 2 - side / 2, top + 0.1 * side, side
+
+    def direction(self, frame, pts, hR, K, center):
+        bx, by, side = self.head_box(pts)
+        k = 224 / side
+        M = np.array([[k, 0, -bx * k], [0, k, -by * k]])
+        img = cv2.warpAffine(frame, M, (224, 224), flags=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR, borderValue=(0, 0, 0))
+        x = (img[:, :, ::-1].astype(np.float32) / 255 - self.MEAN) / self.STD
+        t = self.torch.from_numpy(np.ascontiguousarray(x.transpose(2, 0, 1)[None, None])).to(self.dev)   # B T C H W
+        with self.torch.no_grad():
+            g = self.model(t)["gaze"][0, 0].float().cpu().numpy()
+        u, v = bx + side / 2, by + side / 2                         # 머리 상자 가운데 → 머리 기준 좌표축 (README 식)
+        z = np.linalg.inv(K) @ [u, v, 1.0]
+        z /= np.linalg.norm(z)
+        a = np.array([0.0, -1.0, 0.0])
+        y = a - (a @ z) * z
+        y /= np.linalg.norm(y)
+        xh = np.cross(y, z)
+        return g[0] * xh + g[1] * y + g[2] * z
+
+
+ENGINES = {"eyetrax": EyetraxEngine, "unigaze": UniGazeEngine, "kkrausse": KKrausseEngine,
+           "gazetorch_mobilenet": GazeTorchMobileNet, "gazetorch_vit": GazeTorchViT, "gaze3d": Gaze3DEngine}
+
+# 웹에서 고를 때 보여 줄 정보. needs: 있어야 하는 파이썬 패키지. gpu: GPU가 있어야 쓸 만한 속도
+ENGINE_INFO = {
+    "eyetrax": dict(title="eyetrax", gpu=False, needs=["eyetrax"], desc="지금까지 쓰던 방식. 눈 주변 점 + 머리 자세", lic="MIT"),
+    "gazetorch_mobilenet": dict(title="GazeTorch MobileNet", gpu=False, needs=["torch", "torchvision"], desc="2026. 작은 모델(15MB)로 UniGaze-H에 가까운 범용 정확도", lic="비상업(CC BY-NC-ND)"),
+    "kkrausse": dict(title="kkrausse", gpu=True, needs=["onnxruntime"], desc="Sapiens2 기반. 보정 점을 직접 기억. 고개 돌림 보정 포함", lic="비상업"),
+    "unigaze": dict(title="UniGaze", gpu=True, needs=["torch", "unigaze"], desc="WACV 2026. 얼굴 → 3D 시선 (ViT-H)", lic="비상업"),
+    "gazetorch_vit": dict(title="GazeTorch ViT-B/16", gpu=True, needs=["torch", "torchvision", "timm"], desc="2026. GazeTorch의 큰 모델(344MB)", lic="비상업(CC BY-NC-ND)"),
+    "gaze3d": dict(title="Gaze3D GaT", gpu=True, needs=["torch", "einops"], desc="CVPR 2025. 머리 영상으로 보는 모델. 고개를 많이 돌려도 강함", lic="비상업(CC BY-NC)"),
+}
+
+
+def engine_ok(name, cuda):
+    """(쓸 수 있는지, 이유). 패키지가 없으면 못 씀. GPU 모델인데 GPU가 없으면 쓸 수는 있지만 느리다고 알림."""
+    import importlib.util
+    info = ENGINE_INFO[name]
+    miss = [m for m in info["needs"] if importlib.util.find_spec(m) is None]
+    if miss:
+        return False, "설치 안 됨: " + ", ".join(miss) + (" (./setup_gpu.sh)" if info["gpu"] else "")
+    if info["gpu"] and not cuda:
+        return True, "GPU가 없어 아주 느려요"
+    return True, ""
 
 
 def add_args(p):
