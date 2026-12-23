@@ -34,8 +34,8 @@ function feed(img, url) {                         // url 없이 부르면 멈춤
   if (!url) { img.removeAttribute("src"); return; }
   let on = true;
   const next = () => { if (on) img.src = url + "?t=" + Date.now(); };
-  img.onload = () => on && setTimeout(next, 40);
-  img.onerror = () => on && setTimeout(next, 800);
+  img.onload = () => { if (!on) return; img.dataset.ok = "1"; setTimeout(next, 40); };
+  img.onerror = () => { if (!on) return; img.dataset.ok = ""; setTimeout(next, 800); };
   feeds.set(img, () => { on = false; img.onload = img.onerror = null; });
   next();
 }
@@ -59,22 +59,22 @@ addEventListener("keydown", e => {                // 환자 화면 단축키
   if (k === "f") toggleFace();
   else if (k === "r") go("align");
   else if (k === "c") go("calib");
-  else if (k === " " && !$("#robot").hidden) { e.preventDefault(); robotStop(); }
+  else if (k === " " && !$("#robot").hidden) { e.preventDefault(); robotStop("Space"); }
 });
 
 // ───────── 로봇 ─────────
-const STOP_DWELL = 0.8;                            // 멈춤 버튼은 짧게 봐도 멈춘다 (초)
-const ROBOT_END = { handed: "건네드렸어요", returned: "받지 않으셔서 제자리에 돌려놨어요", missed: "잘 못 잡았어요. 다시 골라 주세요",
+const STOP_DWELL = 3;                              // 멈춤 버튼을 이만큼 보면 멈춘다 (초). 실험 동안만 3, 원래 0.8 (2026-12-23 사용자 결정). 클릭·Space는 바로 멈춘다
+const ROBOT_END = { picked: "뽑았어요. 직원이 받아 드릴게요", handed: "건네드렸어요", returned: "받지 않으셔서 제자리에 돌려놨어요", missed: "잘 못 잡았어요. 다시 골라 주세요",
   refused: "가져올 수 없어요", cancelled: "취소했어요", recovered: "다시 고를 수 있어요", stopped: "멈췄어요", error: "멈췄어요" };
 const ROBOT_NAME = { idle: "기다리는 중", working: "가져오는 중", handover: "건네주는 중", stopping: "멈추는 중", stopped: "멈춤", error: "멈춤(오류)" };
-async function robotStop() {
+async function robotStop(by) {
   toast("멈춤!");
   for (let i = 0; i < 3; i++) {                     // 못 보내면 다시
-    try { await api("/api/robot/stop", {}, 2500); return; } catch { await sleep(200); }
+    try { await api("/api/robot/stop", { by }, 2500); return; } catch { await sleep(200); }
   }
   toast("멈춤을 보내지 못했어요. 비상정지 버튼을 누르세요");
 }
-$("#rStop").addEventListener("click", robotStop);
+$("#rStop").addEventListener("click", () => robotStop("클릭"));
 
 // ───────── 시선 받기 (서버 → 브라우저) ─────────
 // 서버는 화면 비율(0~1) 좌표를 보냅니다. 브라우저에서
@@ -235,11 +235,14 @@ function startDash() {
   if (document.fullscreenElement) document.exitFullscreen();
   show("dash");
   feed($("#dDesk"), "/api/desk.jpg"); applyFace();
-  refreshState().then(renderDash); renderLog().catch(() => { }); renderCompare().catch(() => { });
+  let robFeed = false;                               // 로봇 주소가 있을 때만 로봇 카메라 칸을 보여준다
+  const robotCam = () => { if (state.robot && !robFeed) { robFeed = true; $("#robFig").hidden = false; feed($("#dRobot"), "/api/robot/camera.jpg"); } };
+  refreshState().then(renderDash).then(() => mode && robotCam()); renderLog().catch(() => { }); renderCompare().catch(() => { });
   const timer = setInterval(() => { refreshState().then(renderDash); renderLog().catch(() => { }); renderCompare().catch(() => { }); }, 3000);
   const badge = $("#faceBadge"), pill = $("#pillFace");
   mode = {
     tick() {
+      $("#robBadge").hidden = $("#dRobot").dataset.ok === "1";
       const [cls, txt] = !fresh() ? ["bad", "카메라 없음"] : !gaze.face ? ["bad", "얼굴 안 보임"]
         : gaze.blink ? ["", "눈 감음"] : ["ok", "얼굴 인식됨"];
       if (badge.textContent !== txt) {
@@ -247,7 +250,7 @@ function startDash() {
         pill.textContent = "얼굴 카메라 · " + txt; pill.classList.toggle("on", cls === "ok");
       }
     },
-    stop() { clearInterval(timer); feed($("#dDesk")); feed($("#dFace")); }
+    stop() { clearInterval(timer); feed($("#dDesk")); feed($("#dFace")); feed($("#dRobot")); }
   };
 }
 
@@ -486,12 +489,12 @@ async function startPatient() {
   $("#confirm").hidden = true; $("#done").hidden = true;
 
   let phase = "pick", dw = new Dwell(S.dwell), picked = null, rob = null, robSeq = -1, robEnd = 0;
-  const toPick = () => { phase = "pick"; $("#confirm").hidden = true; $("#done").hidden = true; $("#robot").hidden = true; dw = new Dwell(S.dwell); };
+  const toPick = () => { phase = "pick"; $("#confirm").hidden = true; $("#done").hidden = true; $("#robot").hidden = true; feed($("#rCam")); dw = new Dwell(S.dwell); };
   const stopBtn = [$("#rStop")];
   const toRobot = name => {                          // 로봇이 움직이는 동안: 새 선택은 받지 않고 멈춤만 받는다
     phase = "robot"; robEnd = 0; robSeq = rob?.seq ?? -1; $("#confirm").hidden = true; $("#done").hidden = true;
     $("#rItem").textContent = name ?? ""; $("#rMsg").textContent = "가져오는 중이에요"; $("#rSub").textContent = "";
-    $("#robot").classList.remove("halted"); $("#robot").hidden = false; dw = new Dwell(STOP_DWELL, 300);
+    $("#robot").classList.remove("halted"); $("#robot").hidden = false; feed($("#rCam"), "/api/robot/camera.jpg"); dw = new Dwell(STOP_DWELL, 300);
   };
   const poll = async () => {                         // 로봇 상태는 0.4초마다
     if (!state.robot) return;
@@ -539,7 +542,7 @@ async function startPatient() {
       if (phase === "robot") {
         robotTick();
         const hit = dw.update(hitTest(p, stopBtn), gaze.blink); paint(stopBtn, dw);
-        if (hit !== null && rob?.state !== "stopped" && rob?.state !== "error") { robotStop(); dw = new Dwell(STOP_DWELL, 1500); }
+        if (hit !== null && rob?.state !== "stopped" && rob?.state !== "error") { robotStop("시선"); dw = new Dwell(STOP_DWELL, 1500); }
         return;
       }
       if (phase === "pick") {
@@ -564,7 +567,7 @@ async function startPatient() {
         if (mode && phase === "done") toPick();
       }
     },
-    stop() { removeEventListener("resize", layout); feed(img); feed($("#pFaceImg")); clearInterval(pollT); $("#robot").hidden = true; }
+    stop() { removeEventListener("resize", layout); feed(img); feed($("#pFaceImg")); clearInterval(pollT); $("#robot").hidden = true; feed($("#rCam")); }
   };
 }
 

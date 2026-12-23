@@ -331,7 +331,9 @@ class WristPicker:
         return bool(np.linalg.norm(self.robot.current_xyz() - np.asarray(self.cfg["mock"]["start_xyz"], float)) < 1.0)
 
     def look_pose(self) -> None:
-        """낮으면 먼저 똑바로 올라간 뒤, (via가 있으면 거쳐서) 홈으로."""
+        """낮으면 먼저 똑바로 올라간 뒤 홈으로 바로 간다.
+        기울어진 홈(via가 있을 때)도 돌아갈 때는 via를 거치지 않는다. 확인함: 2026-12-23 계산, 손끝 z 250 이상 자세 5525개에서
+        가는 길이 출발 높이보다 내려가지 않고 팔과의 거리도 출발·도착 때보다 줄지 않음. 내려가기 전에는 down_pose()로 세운다."""
         if self.via and self.at_home():
             return
         cur, z = self.robot.current_xyz(), self.cfg["robot"]["travel_z"]
@@ -339,7 +341,6 @@ class WristPicker:
         if cur[2] < home_z - 5:
             if self._go([cur[0], cur[1], home_z], self.robot.current_abc(), self.cfg["wrist"]["vel_down"]):
                 raise PickError("올라가다가 무언가에 닿아 멈췄어요")
-        self.down_pose()
         self._ready()
         self.robot.move_home(vel=self.cfg["checks"]["home_vel"])
         self._ready()
