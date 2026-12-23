@@ -29,6 +29,7 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부 (모델은 담당자 범위)
   bedside_bringup/      mock / real launch
+docker/    DB PC 서버 (Neo4j, PostgreSQL, MLflow)
 backend/  frontend/  tools/  docs/  venvs/  work_logs/
 legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 ```
@@ -88,6 +89,19 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 - 작업 중에 내가 만들지 않은 변경이 생기면 코드 수정을 멈추고 알린다. 남의 변경은 되돌리거나 같이 커밋하지 않는다.
 - ROS 시험은 로봇 도메인(60, 예전 61)과 mock 도메인(77)을 피해 프로세스마다 다른 `ROS_DOMAIN_ID`를 쓴다 (각 패키지의 `test/conftest.py`).
 - 동시에 돌린 시험에서 난 실패는 원인 판단 근거로 쓰지 않는다. 혼자 다시 돌려 확인한다.
+
+## Docker 규칙
+- Docker 파일(compose, Dockerfile, .dockerignore)은 모두 `docker/`에 둔다. 다른 폴더에 만들지 않는다.
+- 서버는 `docker/compose.yaml` 하나에 서비스로 추가한다. 같은 서버를 다른 compose로 또 정의하지 않는다.
+- 이미지 버전을 고정한다 (`latest` 금지). 비밀번호는 `.env`에서만 읽는다.
+- `docker compose down -v`와 볼륨 삭제는 데이터가 지워지므로 사람이 요청할 때만 한다.
+- `up`·`down`은 `docker/`에서 한다. 다른 프로젝트의 컨테이너는 건드리지 않는다.
+
+## 모델 버전 규칙
+- 학습한 모델은 `tools/model_register.py add`로 올린다. **이전과 무엇이 달라졌는지(`--change`)와 학습 데이터(`--data`)를 적지 않으면 올리지 않는다.** AI가 올릴 때 내용을 모르면 지어내지 말고 사용자에게 묻는다.
+- 같은 버전을 덮어쓰지 않는다. 모델이 바뀌면 새 버전을 만든다.
+- 로봇은 실물 평가 뒤 `approve`한 버전만 쓴다. "최신" 버전을 자동으로 받지 않는다. `approve`는 사람이 평가 결과를 확인한 뒤 요청했을 때만 한다.
+- 변경 기록은 `docs/MODELS.md`에 남는다. 커밋한다.
 
 ## 남은 안전 과제 (설계에 반영됨, 구현·실물 확인 전)
 실물 로봇을 움직이기 전에 사용자에게 먼저 알린다.

@@ -59,3 +59,34 @@ ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
 
     python3 tools/eval_run.py --method rule      # q로 끝내고 다시 켜면 이어서
     python3 tools/eval_run.py --report
+
+## DB PC 서버 (Neo4j, PostgreSQL, MLflow)
+
+`docker/compose.yaml` 하나로 띄운다. 재부팅 뒤 자동으로 켜진다.
+
+```bash
+ln -s ../.env docker/.env  # 처음 한 번 (저장소 루트에서)
+cd docker
+docker compose up -d      # 켜기
+docker compose ps         # 상태
+docker compose down       # 끄기 (데이터는 남는다. -v를 붙이면 지워진다)
+```
+
+`.env`에 필요한 것 (git에 올리지 않는다):
+
+| 변수 | 뜻 |
+|---|---|
+| `NEO4J_PASSWORD` | 필수. `POSTGRES_PASSWORD`를 안 적으면 PostgreSQL도 이 값 |
+| `NEO4J_BIND`, `NEO4J_ADVERTISED` | 여는 주소, 다른 PC에 알려 줄 주소 |
+| `POSTGRES_BIND` | 여는 주소 (유선) |
+| `MLFLOW_BIND`, `MLFLOW_ALLOWED_HOSTS` | 여는 주소, 접속을 허용할 `주소:포트` 목록 |
+
+적지 않으면 이 PC에서만 접속된다. Wi-Fi 주소가 바뀌면 `NEO4J_ADVERTISED`, `MLFLOW_ALLOWED_HOSTS`를 고치고 `docker/`에서 `docker compose up -d`.
+
+| 서버 | 포트 |
+|---|---|
+| Neo4j | 7474 (화면), 7687 (bolt) |
+| PostgreSQL | 5434, DB `bedside`, 계정 `rokey` |
+| MLflow | 5500 |
+
+시연용 환자 데이터: `tools/seed/demo_patients.cypher` (가짜 데이터, 12시간 지나면 거부되므로 다시 넣는다).

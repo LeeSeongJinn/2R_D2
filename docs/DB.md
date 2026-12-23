@@ -5,7 +5,7 @@
 | 저장소 | 담는 것 | 두는 곳 |
 |---|---|---|
 | Neo4j | 환자 상태, 알레르기·질환·약과 금지 관계, 전달하는 물건의 섭취 정보, 물건 지식(vision) | DB PC |
-| PostgreSQL | 요청, 섭취, 간호사 호출 기록 | DB PC (PostgreSQL 16 설치돼 있음) |
+| PostgreSQL | 요청, 섭취, 간호사 호출 기록 | DB PC (`docker/compose.yaml`, 5434) |
 
 DB PC는 로봇 PC와 다른 컴퓨터다. 로봇 PC는 유선망으로 접속한다.
 

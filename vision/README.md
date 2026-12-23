@@ -145,7 +145,8 @@ python tools/probe/compare_detectors.py --from-cache # 추론 없이 지표만 �
 cd vision && unset PYTHONPATH && source .venv/bin/activate
 pip install -r requirements.txt
 # 저장소 루트의 .env에 NEO4J_PASSWORD=<8자 이상> 을 적는다 (git 제외)
-docker compose --env-file ../.env -f scene_graph/compose.yaml up -d    # 끄기: 같은 명령에 stop
+# 서버: 저장소의 docker/compose.yaml 하나를 쓴다 (docs/SETUP.md "DB PC 서버"). DB PC에서는 이미 켜져 있다
+(cd ../docker && docker compose up -d neo4j)               # 끄기: docker compose stop neo4j
 python tools/knowledge_graph.py load                      # 처음과 knowledge.yaml을 고친 뒤
 python tools/knowledge_graph.py find "마실 거"
 python tools/knowledge_graph.py state 충전기 plug plugged   # 지금 상태 기록 (plugged | unplugged)
