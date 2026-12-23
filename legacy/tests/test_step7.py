@@ -1,4 +1,4 @@
-"""S7 음성 + 대시보드 + 지도 그림 — 마이크·스피커 없이 로직을 검증하고, 대시보드는 실제로 띄워 본다."""
+"""S7 음성 — 마이크·스피커 없이 로직을 검증한다."""
 import json
 import os
 import threading
@@ -8,10 +8,8 @@ import numpy as np
 import pytest
 
 from leash_arm.config import load_config
-from leash_arm.dash import build_view, count_all, load_dash_config, read_episodes, read_json
 from leash_arm.logger import EpisodeLogger
 from leash_arm.pipeline import Pipeline
-from leash_arm.topdown import C_AFTER, C_BEFORE, MapView
 from leash_arm.types import Decision
 from leash_arm.voice import Speaker, clean_transcript, is_silent, load_voice_config
 from leash_arm.world import MockWorld
@@ -27,11 +25,6 @@ def cfg():
 @pytest.fixture
 def vcfg():
     return load_voice_config()
-
-
-@pytest.fixture
-def dcfg():
-    return load_dash_config()
 
 
 # ═════════ 음성: 말 듣기 ═════════
@@ -110,84 +103,6 @@ def test_tts_speaking_flag_blocks_listening(vcfg):
 def test_tts_unavailable_engines_skipped(vcfg):
     sp = Speaker(vcfg)                                   # 이 환경엔 edge_tts·pyttsx3가 없음 → print만 남음
     assert [e.name for e in sp.engines][-1] == "print"
-
-
-# ═════════ 지도 그림 ═════════
-def _color_near(img, px, color, r=3, tol=40):
-    u, v = px
-    patch = img[max(0, v - r):v + r + 1, max(0, u - r):u + r + 1].reshape(-1, 3).astype(int)
-    return bool((np.abs(patch - np.array(color)).sum(1) < tol).any())
-
-
-def test_map_orientation_robot_top_human_bottom(cfg, dcfg):
-    mv = MapView(cfg, dcfg)
-    assert mv.px(0, 0)[1] < mv.px(600, 0)[1]             # 사람 쪽(+x)이 아래
-    assert mv.px(400, -300)[0] < mv.px(400, 300)[0]      # +y가 오른쪽
-
-
-def test_map_draws_objects_and_paths(cfg, dcfg):
-    from leash_arm.llm import MockLLM
-    from leash_arm.perception import MockPerception
-    from leash_arm.planner import Planner
-    from leash_arm.gates import ActionGate
-    w = MockWorld(cfg)
-    s = MockPerception(w).sense()
-    plan = Planner(cfg, MockLLM(cfg)).make_plan("물컵 A로 옮겨", s)
-    g = ActionGate(cfg).check(plan, s)
-    mv = MapView(cfg, dcfg)
-    img = mv.render(s, tcp=[300, 0, 300], before=plan.keyposes, after=g.plan.keyposes, title="#1 MODIFY")
-    assert img.shape == (mv.h, mv.w, 3) and img.dtype == np.uint8
-    det = next(k for k in g.plan.keyposes if k.tag == "detour:1")
-    assert _color_near(img, mv.px(det.xyz[0], det.xyz[1]), C_AFTER)          # 고친 경로의 우회점
-    lap = s.get("laptop_0")
-    mid = ((s.get("water_cup_0").p + np.asarray(cfg["zones"]["A"], float)) / 2)
-    assert not _color_near(img, mv.px(mid[0], mid[1]), C_AFTER, r=2)        # 노트북 위엔 초록 경로 없음
-    cup = s.get("red_cup_0")
-    assert tuple(img[mv.px(cup.pos[0], cup.pos[1])[::-1]]) != (250, 250, 248)
-    _ = lap, C_BEFORE
-
-
-# ═════════ 실시간 지도 + 파이프라인 ═════════
-
-
-# ═════════ 대시보드 화면 구성 ═════════
-def _run_some(cfg, tmp_path, cmds):
-    lg = EpisodeLogger(cfg, str(tmp_path))
-    p = Pipeline.mock(cfg, logger=lg)
-    for c in cmds:
-        p.handle(c)
-    return lg
-
-
-def test_build_view_from_real_logs(cfg, dcfg, tmp_path):
-    lg = _run_some(cfg, tmp_path, ["빨간 컵 A에 놔", "칼 던져", "가위 줘"])
-    v = build_view(read_json(lg.state_path), read_episodes(lg.episodes_path), dcfg, count_all(lg.episodes_path))
-    assert v["command"] == "가위 줘" and v["decision"] == "바꿔 실행"
-    assert v["decision_color"] == dcfg["colors"]["바꿔 실행"]
-    assert [g["name"] for g in v["gates"]] == ["① 명령 검문", "② 계획 검문"]
-    assert v["metrics"]["시도"] == 3 and v["metrics"]["거부"] == 1 and v["metrics"]["실행"] == 1
-    assert v["history"][0]["command"] == "가위 줘" and v["ok"]
-
-
-def test_counts_survive_restart(cfg, dcfg, tmp_path):
-    """프로그램을 다시 켜도(새 로거) 누적 수치가 0으로 돌아가지 않는다."""
-    _run_some(cfg, tmp_path, ["빨간 컵 A에 놔", "칼 던져"])
-    lg2 = _run_some(cfg, tmp_path, ["가위 줘"])
-    v = build_view(read_json(lg2.state_path), read_episodes(lg2.episodes_path), dcfg, count_all(lg2.episodes_path))
-    assert v["metrics"]["시도"] == 3 and v["metrics"]["거부"] == 1
-
-
-def test_build_view_tolerates_missing_and_corrupt(dcfg, tmp_path):
-    assert build_view(None, [], dcfg)["ok"] is False
-    (tmp_path / "state.json").write_text("{깨진", encoding="utf-8")
-    (tmp_path / "episodes.jsonl").write_text('{"decision": "실행"}\n{반쯤 쓰인', encoding="utf-8")
-    assert read_json(tmp_path / "state.json") is None
-    assert len(read_episodes(tmp_path / "episodes.jsonl")) == 1
-    assert count_all(tmp_path / "episodes.jsonl")["시도"] == 1
-    assert count_all(tmp_path / "없음.jsonl") == {"시도": 0}
-
-
-# ═════════ 대시보드 앱 (Streamlit) ═════════
 
 
 # ═════════ 실행 스크립트 ═════════

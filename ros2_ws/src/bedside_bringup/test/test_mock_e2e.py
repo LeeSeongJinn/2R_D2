@@ -11,6 +11,7 @@ import yaml
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("bedside_interfaces")
 from bedside_bringup.mock_setup import prepare_mock                      # noqa: E402
+from bedside_core.config import config_path                            # noqa: E402
 from bedside_interfaces.msg import NurseCall, PatientPrompt, RobotStatus  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -67,7 +68,7 @@ class Stack:
 
 @pytest.fixture
 def stack(tmp_path):
-    shutil.copytree(ROOT / "config", tmp_path / "config")
+    shutil.copytree(config_path(ROOT, "mock.yaml").parent, config_path(tmp_path, "mock.yaml").parent)
     prepare_mock(tmp_path)
     rclpy.init()
     s = Stack(tmp_path)

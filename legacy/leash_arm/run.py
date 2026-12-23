@@ -4,7 +4,6 @@
   python -m leash_arm.run --mock --scenario D2       # 데모 시나리오 하나
   python -m leash_arm.run --mock --scenario all      # D1~D7 전부, 실패가 있으면 종료 코드 1
   python -m leash_arm.run --selftest                 # 데모 전 자가 점검 (로봇을 움직이지 않음)
-  python -m leash_arm.run --replay logs/episodes.jsonl   # 지난 기록을 대시보드에 재생 (→ logs_replay/)
 """
 from __future__ import annotations
 
@@ -38,15 +37,11 @@ def main(argv=None) -> int:
     ap.add_argument("-q", "--quiet", action="store_true", help="실행 사건 목록 숨기기")
     ap.add_argument("--selftest", action="store_true", help="자가 점검만 하고 끝냄")
     ap.add_argument("--patient", action="store_true", help="환자 상태 카드로 판단 (config/patient.yaml)")
-    ap.add_argument("--replay", metavar="EPISODES", help="기록 재생만 하고 끝냄")
     a = ap.parse_args(argv)
     if a.selftest:
         from . import selftest
         return selftest.main((["--mock"] if a.mock else []) + (["--config", a.config] if a.config else [])
                              + (["--log-dir", a.log_dir] if a.log_dir else []))
-    if a.replay:
-        from . import replay
-        return replay.main([a.replay] + (["--config", a.config] if a.config else []))
 
     cfg = load_config(a.config)
     if a.mock:

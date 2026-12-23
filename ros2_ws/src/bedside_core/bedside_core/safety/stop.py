@@ -1,6 +1,8 @@
 """정지 유지, 감시 끊김, 출발 전 검사. cause 값은 RobotStatus.CAUSE_*와 같다."""
 from __future__ import annotations
 
+from . import path
+
 VOICE_STOP, EMERGENCY, SAFETY, LOST = 1, 2, 3, 4
 
 
@@ -42,16 +44,12 @@ class Watch:
         return out
 
 
-def _inside(p, lo, hi) -> bool:
-    return all(a <= v <= b for v, a, b in zip(p, lo, hi))
-
-
-def precheck(object_id: str, label: str, destination: str, objects: dict, frame: str, cfg: dict) -> tuple:
-    """objects: id -> (label, (x, y, z)). 필요한 설정값이 없으면 거부한다."""
+def precheck(object_id: str, label: str, destination: str, objects: dict, frame: str, cfg: dict,
+             start=None) -> tuple:
+    """objects: id -> (label, (x, y, z)). start는 팔의 지금 위치. 필요한 설정값이 없으면 거부한다."""
     place = (cfg.get("places") or {}).get(destination)
-    ws = cfg.get("workspace") or {}
-    boxes = cfg.get("forbidden_boxes")
-    if place is None or ws.get("min") is None or ws.get("max") is None or boxes is None:
+    motion = cfg.get("motion") or {}
+    if place is None or motion.get("travel_z") is None or motion.get("approach_dz") is None:
         return False, "설정값이 없어요"
     if frame != cfg["frames"]["base"]:
         return False, f"좌표 기준이 달라요: {frame}"
@@ -60,9 +58,7 @@ def precheck(object_id: str, label: str, destination: str, objects: dict, frame:
     seen_label, position = objects[object_id]
     if seen_label != label:
         return False, "물체와 이름이 달라요"
-    for p in (position, place):
-        if not _inside(p, ws["min"], ws["max"]):
-            return False, "작업 영역 밖이에요"
-        if any(_inside(p, b["min"], b["max"]) for b in boxes):
-            return False, "금지 구역이에요"
-    return True, ""
+    route = [] if start is None else [tuple(start)]
+    for points in path.waypoints(position, place, motion).values():
+        route += points
+    return path.check_path(route, cfg)

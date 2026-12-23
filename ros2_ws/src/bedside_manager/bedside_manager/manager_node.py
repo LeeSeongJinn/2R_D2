@@ -10,7 +10,7 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
 
-from bedside_core.config import load_config
+from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import compact
 from bedside_core.env import load_env
@@ -134,7 +134,7 @@ def main() -> None:
     root = Path(boot.declare_parameter("root", ".").value)
     which = boot.declare_parameter("llm", "fake").value
     boot.destroy_node()
-    cfg = load_config(root / "config" / "common.yaml", root / "config" / "mock.yaml")
+    cfg = load_config(config_path(root, "common.yaml"), config_path(root, "mock.yaml"))
     m = cfg["mock"]
     store = FileStore(root / m["card"], root / m["items"], root / m["intakes"])
     remote = None
