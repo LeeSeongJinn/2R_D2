@@ -185,3 +185,20 @@ def test_ros_helpers():
     assert parse_posx("1, 2,3,4,5,6") == [1, 2, 3, 4, 5, 6]
     with pytest.raises(ValueError):
         parse_posx("1,2,3")
+
+
+def test_table_height_ignores_floor_and_neighbour_desk():
+    """2026-12-23 실물: 옆 책상·바닥이 같이 보여 전체 점의 5% 값이 -247mm로 나왔다. 테이블은 -1.2mm."""
+    from vision.dataset.scene_io import table_z
+    r = np.random.default_rng(0)
+    xy = lambda n, x, y: np.c_[r.uniform(*x, n), r.uniform(*y, n)]  # noqa: E731
+    table = np.c_[xy(6000, (150, 750), (-250, 350)), r.normal(-1.2, 1.5, 6000)]
+    box = np.c_[xy(1500, (350, 460), (0, 110)), np.full(1500, 118.0)]
+    desk = np.c_[xy(9000, (150, 750), (400, 900)), np.full(9000, -250.0)]
+    p = np.vstack([table, box, desk])
+    assert abs(table_z(p, [150, -250, 750, 350]) + 1.2) < 0.5 and np.percentile(p[:, 2], 5) < -200
+
+
+def test_table_height_is_none_without_points_in_the_area():
+    from vision.dataset.scene_io import table_z
+    assert table_z(np.zeros((1000, 3)), [150, -250, 750, 350]) is None
