@@ -659,7 +659,7 @@ def test_box_outside_the_table_area_is_ignored(shot):
 
 
 def test_tilted_home_goes_upright_before_descending(rig, monkeypatch):
-    """새 홈(2026-12-23)은 기울어져 있다. 똑바로 세운 뒤에만 내려가고, 돌아올 때도 그 자세를 거친다."""
+    """새 홈(2026-12-23)은 기울어져 있다. 똑바로 세운 뒤에만 내려가고, 돌아올 때는 바로 홈으로 간다 (사용자 요청)."""
     cfg, w, robot, p, cup, io, say = rig
     p.via, log, home = list(cfg["wrist"]["look_j"]), [], [True]
     monkeypatch.setattr(p, "at_home", lambda: home[0])
@@ -678,7 +678,7 @@ def test_tilted_home_goes_upright_before_descending(rig, monkeypatch):
     assert log[0] == "upright" and "home" not in log                    # 첫 움직임이 세우기
     home[0] = False
     assert say("내려놔", auto=True) == "released"
-    assert [v for v in log if isinstance(v, str)][-2:] == ["upright", "home"]
+    assert [v for v in log if isinstance(v, str)] == ["upright", "home"]
     monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: None)            # 세우지 못하면 내려가지 않는다
     robot.abc, n = [170, -141, -100], len(log)
     with pytest.raises(PickError, match="똑바로"):
@@ -702,3 +702,13 @@ def test_tissue_answer_no_returns_false(rig):
     p.confirm = lambda q: False
     kp = p.plan(cup).keyposes
     assert p._pull(dataclasses.replace(cup, name="tissue"), kp[1], kp[2], 1.0, 0.0) is False and p.held is None
+
+
+def test_low_arm_rises_to_travel_height_before_going_straight_home(rig, monkeypatch):
+    cfg, w, robot, p, cup, io, say = rig
+    p.via, at = list(cfg["wrist"]["look_j"]), []
+    robot.xyz = np.array([400.0, 0.0, 150.0])
+    move = robot.move_home
+    monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: (at.append((joints, robot.xyz[2])), move(vel)))
+    p.look_pose()
+    assert at == [(None, pytest.approx(cfg["robot"]["travel_z"]))]

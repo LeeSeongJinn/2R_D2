@@ -476,10 +476,17 @@ def robot_state():
     return jsonify(enabled=True, **robot.state())
 
 
+@app.get("/api/robot/camera.jpg")
+def robot_camera():
+    return jpeg(robot.camera(), "로봇")
+
+
 @app.post("/api/robot/stop")
 def robot_stop():
-    print("⛔ 환자 화면에서 멈춤", flush=True)
-    return jsonify(robot.stop())
+    out = robot.stop()                                   # 기록보다 멈춤이 먼저
+    by = (request.get_json(silent=True) or {}).get("by")
+    print(f"⛔ 환자 화면에서 멈춤 ({by if by in ('시선', '클릭', 'Space') else '모름'})", flush=True)
+    return jsonify(out)
 
 
 @app.get("/api/log")

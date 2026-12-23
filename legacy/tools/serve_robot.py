@@ -3,6 +3,7 @@
 
   python tools/serve_robot.py                  # 이 PC의 시선 웹만 받는다 (127.0.0.1:8765)
   ROBOT_TOKEN=아무글자 python tools/serve_robot.py --host 0.0.0.0   # 다른 PC(시선 PC)에서 받는다. 토큰 필수
+  python tools/serve_robot.py --pick-only      # 티슈만 뽑아 든 채 멈춘다. 사람 쪽으로 가지 않는다 (컵은 받지 않음)
   python tools/serve_robot.py --dry-run        # 모의 로봇·모의 카메라. 장비를 안 움직인다 (웹 연결 시험용)
 
 순서: 찾기 → 잡기 → 건네줄 곳(wrist.handover_xyz)으로 천천히 → 사람이 위로 3N 이상 들어 올리면 열기 → 홈.
@@ -12,6 +13,7 @@
 
 HTTP (JSON):
   GET  /state               → {"state": idle|working|handover|stopping|stopped|error, "item", "message", "seq", "items"}
+  GET  /camera.jpg          → 손목 카메라 최신 사진 (저장하지 않음)
   POST /fetch {"item": "컵"} → 202 시작 / 409 바쁨·멈춘 상태 / 400 등록 안 된 물건
   POST /stop                → 언제나 받는다. 움직이는 중이면 바로 멈춘다
 """
@@ -96,7 +98,8 @@ class Status:
 class RobotService:
     """웹 요청 → 작업 하나씩 (로봇은 작업 스레드 하나에서만 부른다). HTTP 없이도 시험할 수 있다."""
 
-    def __init__(self, cfg, robot, picker: WristPicker, look, log_dir=None, say=print):
+    def __init__(self, cfg, robot, picker: WristPicker, look, log_dir=None, say=print, pick_only=False):
+        self.pick_only = pick_only                        # 뽑아서 든 채로 끝낸다 (건네주지 않음)
         self.cfg, self.robot, self.picker, self.look = cfg, robot, picker, look
         self.ev = threading.Event()
         self.mv = make_stoppable(robot, self.ev)
@@ -124,6 +127,8 @@ class RobotService:
             s = self.status.get()["state"]
             if s != "idle":
                 return 409, {"ok": False, "error": "지금은 받을 수 없어요 (" + s + ")", "state": s}
+            if self.pick_only and self.picker.held is not None:
+                return 409, {"ok": False, "error": "이미 들고 있어요. 직원이 받을 때까지 기다려 주세요", "state": s}
             self.ev.clear()
             self.status.set(state="working", item=t[0], result=None, message=f"{t[0]} 찾는 중")
             self.jobs.put(("fetch", item))
@@ -144,6 +149,12 @@ class RobotService:
         self.status.set(state="working", message="조작자가 정리하는 중")
         self.jobs.put(("recover", None))
 
+    def release(self) -> None:
+        """든 티슈를 놓기만 한다 (움직이지 않음). 홈으로 가는 것은 손을 뺀 뒤 따로 확인받는다."""
+        self.ev.clear()
+        self.status.set(state="working", message="티슈를 놓는 중")
+        self.jobs.put(("release", None))
+
     # ── 작업 스레드 ──
     def run_forever(self, stop_flag: threading.Event) -> None:
         while not stop_flag.is_set():
@@ -156,8 +167,11 @@ class RobotService:
     def run_job(self, kind, arg) -> str:
         self.lines, self.mv["moved"], t0 = [], False, time.time()
         try:
-            out = self._fetch(arg) if kind == "fetch" else self._recover()
-            self.status.set(state="idle", result=out)
+            out = self._fetch(arg) if kind == "fetch" else self._release() if kind == "release" else self._recover()
+            if kind == "release":
+                self.status.set(state="stopped", result=out)
+            else:
+                self.status.set(state="idle", result=out)
         except Stopped:
             out = self._halt("stopped", "멈췄어요")
         except KeyboardInterrupt:                         # 이동 명령을 보내는 중에 누른 Ctrl+C는 이 스레드에서 난다
@@ -200,6 +214,8 @@ class RobotService:
         for b in bad:
             self._say(f"  (버림) {b}")
         cup = choose(cups, t[1], self.cfg["wrist"])
+        if self.pick_only:
+            return self._pick_only(t, cup)
         plan = self.picker.plan(cup)
         hp_check = self.cfg["wrist"]["handover_xyz"]      # 잡기 전에 건네줄 곳도 갈 수 있는지 미리 본다
         self.say(f"{t[0]} 가지러 가요 (x {cup.x:.0f}, y {cup.y:.0f} → 건네줄 곳 {hp_check})")
@@ -216,8 +232,34 @@ class RobotService:
         self.say("다 했어요" if took else "받지 않으셔서 제자리에 돌려놨어요")
         return "handed" if took else "returned"
 
+    def _pick_only(self, t, cup) -> str:
+        """홈에서 찾음 → 똑바로 세우기 → 다시 재기 → 뽑기 → 든 채로 멈춤 (pick_by_voice와 같은 순서)."""
+        p = self.picker
+        self.robot.spin_once(0.0)
+        self.say(f"{t[0]} 뽑으러 가요 (x {cup.x:.0f}, y {cup.y:.0f})")
+        p.down_pose()
+        cups, _, _ = self.look(t[1])
+        cup = p.closer_look(cup, cups)
+        plan = p.plan(cup)
+        self.robot.spin_once(0.0)
+        if not p.pick(cup, plan):
+            p.look_pose()
+            self.say("잘 못 잡았어요. 다시 골라 주세요")
+            return "missed"
+        self.say(f"{t[0]} 뽑았어요. 직원이 받아 드릴게요")
+        self._say("👉 티슈를 받을 준비가 되면 이 터미널에서 Enter를 누르세요")
+        return "picked"
+
+    def _release(self) -> str:
+        self.picker.put_back()
+        self.say("티슈를 놓았어요. 직원이 확인하는 중이에요")
+        self._say("👉 티슈를 치우고 손을 뺀 뒤 Enter를 누르세요 (홈으로 갑니다)")
+        return "released"
+
     def _recover(self) -> str:
         p, r = self.picker, self.cfg["robot"]
+        if p.held is not None and p.held.name == "tissue":   # 갑 위로 되돌아가지 않고 그 자리에서 놓는다
+            p.put_back()
         if p.held is not None:
             cur, g = self.robot.current_xyz(), p.grasp
             if cur[2] < r["travel_z"] - 5 and p._go([cur[0], cur[1], r["travel_z"]], self.robot.current_abc(),
@@ -236,6 +278,15 @@ class RobotService:
         with open(os.path.join(self.log_dir, "serve_robot.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%F %T"), "job": kind, "item": arg, "result": out, "s": round(s, 1),
                                 "lines": self.lines}, ensure_ascii=False) + "\n")
+
+
+def camera_jpg(max_age_s: float = 2.0):
+    """손목 카메라의 최신 사진 (leash_arm/hw/view.py가 초당 10장 갱신). 멈춘 옛 사진은 보여 주지 않는다."""
+    from leash_arm.hw.view import VIEW
+    try:
+        return VIEW.read_bytes() if time.time() - VIEW.stat().st_mtime < max_age_s else None
+    except OSError:
+        return None
 
 
 def make_handler(svc: RobotService, token: str):
@@ -259,6 +310,15 @@ def make_handler(svc: RobotService, token: str):
                 return
             if self.path.split("?")[0] == "/state":
                 return self._send(200, svc.status.get())
+            if self.path.split("?")[0] == "/camera.jpg":
+                jpg = camera_jpg()
+                if jpg is None:
+                    return self._send(503, {"ok": False, "error": "로봇 카메라 영상이 없어요"})
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(jpg)))
+                self.end_headers()
+                return self.wfile.write(jpg)
             self._send(404, {"ok": False})
 
         def do_POST(self):
@@ -290,6 +350,12 @@ def start_http(svc, host, port, token):
 
 
 # ───────── 모의 (--dry-run) ─────────
+def dry_tissue(want=None):
+    time.sleep(0.5)
+    ok = want == ["tissue"]
+    return ([Cup("tissue", 380.0, 0.0, 160.0, 118.0, 0.0, 1.0, 145.0, 90.0)] if ok else []), [], 0.0
+
+
 def dry_rig(cfg):
     """모의 로봇 + 모의 카메라 + 건네줄 곳에서 2초 뒤 위로 드는 사람. 실제 시간에 맞춰 천천히 움직인다."""
     import numpy as np
@@ -334,17 +400,22 @@ def main(argv=None) -> int:
     ap = parser(__doc__)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--pick-only", action="store_true")
     a = ap.parse_args(argv)
     token = os.environ.get("ROBOT_TOKEN", "")
     if a.host not in LOOPBACK and not token:
         print("다른 PC에서 받으려면 ROBOT_TOKEN을 정하세요 (시선 웹에도 같은 값을 GAZE_ROBOT_TOKEN으로)")
         return 2
     cfg, io = load(a), ConsoleIO()
+    if a.pick_only:                                       # 홈과 물건을 pick_by_voice와 같게 (컵은 옆에서 잡는 동작이 생길 때까지 제외)
+        cfg["robot"]["home_j"] = list(cfg["wrist"]["view_j"])
+        cfg["wrist"]["targets"] = {k: v for k, v in cfg["wrist"]["targets"].items() if v == ["tissue"]}
     log = resolve(cfg, cfg["logging"]["dir"])
     os.makedirs(log, exist_ok=True)
     cam = None
     if a.dry_run:
         robot, grip, look = dry_rig(cfg)
+        look = dry_tissue if a.pick_only else look
     else:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe"))
         from preflight import real_launches
@@ -352,9 +423,11 @@ def main(argv=None) -> int:
         if n != 1:
             print(f"STOP ❌ 실제 로봇 드라이버(mode:=real)가 {n}개 켜져 있습니다. 1개만 켜세요 (roboton과 같이 쓰면 안 됨)")
             return 1
+        from leash_arm.hw.view import stop_live
         from leash_arm.hw.wrist import WristCamera
         from leash_arm.robot import make_robot
         robot, grip = make_robot(cfg)
+        stop_live()                                       # 카메라만 띄운 창이 카메라를 쥐고 있으면 닫는다
         cam = WristCamera(cfg, robot.dr.get_current_tool_flange_posx, time.sleep)
 
         def look(want=None):
@@ -371,11 +444,13 @@ def main(argv=None) -> int:
         picker = WristPicker(cfg, robot, grip, ActionGate(cfg), print)
         if not a.dry_run and not yes(io.ask("보는 자세(홈)로 천천히 갑니다. 그리퍼가 비어 있고 길에 아무것도 없나요? (y/n)")):
             return 1
+        if a.pick_only:                                   # 기울어진 홈 → 내려가기 전에 똑바로 세우고 확인한다
+            picker.via = list(cfg["wrist"]["look_j"])
         picker.look_pose()
-        if tool_down_error_deg(cfg, robot.current_abc()) > cfg["checks"]["home_abc_tol_deg"]:
+        if not a.pick_only and tool_down_error_deg(cfg, robot.current_abc()) > cfg["checks"]["home_abc_tol_deg"]:
             print("홈 자세가 설정과 달라서 중단합니다")
             return 1
-        svc = RobotService(cfg, robot, picker, look, log)
+        svc = RobotService(cfg, robot, picker, look, log, pick_only=a.pick_only)
         srv = start_http(svc, a.host, a.port, token)
         worker = threading.Thread(target=svc.run_forever, args=(done,), daemon=True)
         worker.start()
@@ -390,7 +465,10 @@ def main(argv=None) -> int:
             if key == "q":
                 break
             s = svc.status.get()
-            if s["state"] in ("stopped", "error"):
+            if a.pick_only and picker.held is not None and s["state"] in ("idle", "stopped", "error"):
+                if yes(io.ask("그리퍼를 열어 티슈를 놓습니다. 로봇은 움직이지 않습니다 (y/n)")):
+                    svc.release()
+            elif s["state"] in ("stopped", "error"):
                 q = ("들고 있는 물체를 집었던 자리에 내려놓고 홈으로 천천히 갑니다" if picker.held is not None
                      else "홈으로 천천히 갑니다")
                 if yes(io.ask(f"{q}. 길에 사람과 물건이 없나요? (y/n)")):

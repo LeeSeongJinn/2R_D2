@@ -42,6 +42,17 @@ class RobotLink:
         d["connected"] = code == 200
         return d
 
+    def camera(self):
+        """로봇 손목 카메라의 최신 사진 (JPEG). 없으면 None."""
+        if not self.enabled:
+            return None
+        h = {"X-Robot-Token": self.token} if self.token else {}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(self.url + "/camera.jpg", headers=h), timeout=1.5) as r:
+                return r.read()
+        except (OSError, ValueError):
+            return None
+
     def fetch(self, item):
         code, d = self._call("/fetch", {"item": item})
         d["accepted"] = code == 202

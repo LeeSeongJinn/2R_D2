@@ -234,3 +234,59 @@ def test_lift_sign_probe_math():
     base = np.full(100, 0.8)
     assert m.sign_of(base, base + 4, 3.0)[0] == 1 and m.sign_of(base, base - 4, 3.0)[0] == -1
     assert m.sign_of(base, base + 1, 3.0)[0] == 0
+
+
+# ───────── 뽑기만 (--pick-only) ─────────
+@pytest.fixture
+def tissue(rig):
+    cfg, w, robot, grip, p, cup = rig
+    cfg["wrist"]["targets"] = {"티슈": ["tissue"]}
+    p.via, up, home = list(cfg["wrist"]["look_j"]), [], robot.move_home
+    robot.move_home = lambda vel=None, joints=None: (up.append(bool(joints)), home(vel))
+    s = SR.RobotService(cfg, robot, p, SR.dry_tissue, say=lambda m: None, pick_only=True)
+    return s, cfg, w, robot, p, up
+
+
+def test_pick_only_lifts_tissue_and_waits_without_going_to_the_person(tissue):
+    s, cfg, w, robot, p, up = tissue
+    assert s.fetch("컵")[0] == 400 and s.fetch("티슈")[0] == 202
+    assert s.run_job(*s.jobs.get_nowait()) == "picked" and p.held.name == "tissue" and up[0] is True
+    assert robot.current_xyz() == pytest.approx([380, 0, cfg["wrist"]["tissue"]["lift_z"]])
+    assert all(abs(q[1]) < 1 for q, _, _ in robot.trace)                    # 건네줄 곳(y 300)으로 가지 않는다
+    assert s.status.get()["state"] == "idle" and s.fetch("티슈")[0] == 409  # 직원이 받을 때까지 다음 요청 안 받음
+    n = len(robot.trace)
+    s.release()
+    assert s.run_job(*s.jobs.get_nowait()) == "released" and p.held is None and len(robot.trace) == n
+    assert s.status.get()["state"] == "stopped" and s.fetch("티슈")[0] == 409
+    s.recover()
+    assert s.run_job(*s.jobs.get_nowait()) == "recovered" and s.fetch("티슈")[0] == 202
+
+
+@pytest.mark.parametrize("ticks", [3, 40, 90])
+def test_pick_only_web_stop_halts(tissue, ticks):
+    s, cfg, w, robot, p, up = tissue
+    robot.xyz = np.array([500.0, 100.0, 300.0])                             # 세우러 가는 길부터 멈춤이 먹히는지
+    w.add_event(w.after_ticks(ticks), lambda _: s.stop(), "웹 멈춤")
+    s.fetch("티슈")
+    assert s.run_job(*s.jobs.get_nowait()) == "stopped" and not robot.is_moving()
+    assert s.status.get()["state"] == "stopped" and s.fetch("티슈")[0] == 409
+
+
+def test_camera_picture_needs_token_and_is_never_old(svc, monkeypatch, tmp_path):
+    import os
+
+    from leash_arm.hw import view
+    s, rig = svc
+    f = tmp_path / "v.jpg"
+    monkeypatch.setattr(view, "VIEW", f)
+    srv = SR.start_http(s, "127.0.0.1", 0, "abc")
+    u = f"http://127.0.0.1:{srv.server_address[1]}/camera.jpg"
+    try:
+        assert _req(u)[0] == 401 and _req(u, token="abc")[0] == 503                        # 토큰 없음 / 영상 없음
+        f.write_bytes(b"jpegdata")
+        with urllib.request.urlopen(urllib.request.Request(u, headers={"X-Robot-Token": "abc"}), timeout=5) as r:
+            assert r.read() == b"jpegdata" and r.headers["Content-Type"] == "image/jpeg"
+        os.utime(f, (1, 1))
+        assert _req(u, token="abc")[0] == 503                                              # 멈춘 옛 사진
+    finally:
+        srv.shutdown()

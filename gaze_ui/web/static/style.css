@@ -201,16 +201,21 @@ code { background: #f3f4f6; padding: 1px 6px; border-radius: 5px; font-size: 13p
 @media (max-width: 900px) { .compare { grid-column: auto; } }
 
 /* 로봇이 가져오는 동안 */
-#robot { position: absolute; inset: 0; z-index: 30; background: rgba(12,14,18,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+#robot { position: absolute; inset: 0; z-index: 30; background: rgba(12,14,18,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding-right: 36vw; }
 #robot[hidden] { display: none; }
 .r-item { font-size: 30px; color: var(--hi); font-weight: 700; }
-.r-msg { font-size: 64px; font-weight: 800; text-align: center; padding: 0 40px; }
+.r-msg { font-size: 48px; font-weight: 800; text-align: center; padding: 0 40px; }
 .r-sub { font-size: 24px; color: #9ca3af; min-height: 30px; text-align: center; }
 #robot.halted .r-msg { color: #fbbf24; }
-.stopbtn { --ring: #fff; position: relative; width: min(46vw, 520px); height: min(30vh, 300px); margin-top: 18px; border-radius: 32px; border: 6px solid #fecaca;
+/* 멈춤은 오른쪽 끝에 둔다. 가운데 있으면 "예"를 본 눈이나 안내 글을 읽는 눈이 그대로 걸려 출발하자마자 멈춘다 (2026-12-23 실물) */
+.stopbtn { --ring: #fff; position: absolute; right: 40px; top: 50%; transform: translateY(-50%); width: min(27vw, 520px); height: min(30vh, 300px); border-radius: 32px; border: 6px solid #fecaca;
   background: #dc2626; display: grid; place-items: center; cursor: pointer; user-select: none; }
 .stopbtn span { font-size: 110px; font-weight: 900; color: #fff; }
 .stopbtn.on { border-width: 16px; background: #b91c1c; }
 .stopbtn[hidden] { display: none; }
 .r-hint { font-size: 20px; color: #9ca3af; }
 .r-hint kbd { color: #e5e7eb; border-color: #6b7280; }
+.r-cam { width: min(48vw, 920px); aspect-ratio: 848/480; object-fit: contain; border-radius: 14px; background: #111; order: 1; }
+.r-cam:not([data-ok="1"]) { visibility: hidden; }
+.r-hint { order: 2; }
+.cam-row:has(#robFig:not([hidden])) { grid-template-columns: 1fr 1fr; }
