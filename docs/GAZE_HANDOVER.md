@@ -45,7 +45,7 @@ ROBOT_TOKEN=정한글자 python tools/serve_robot.py --host 0.0.0.0   # 시선 P
 GAZE_ROBOT_URL=http://127.0.0.1:8765 ./gaze_ui/run_gpu.sh --engine kkrausse
 GAZE_ROBOT_URL=http://로봇PC:8765 GAZE_ROBOT_TOKEN=정한글자 ./gaze_ui/run_gpu.sh --engine kkrausse
 ```
-웹 물건 이름은 로봇에 등록된 이름(`wrist.targets`, `wrist.fruits`)을 포함해야 한다. 대시보드의 로봇 표시에 "로봇에 없는 물건"이 나오면 맞춘다.
+웹 물건 이름은 로봇에 등록된 이름(`wrist.targets`)을 포함해야 한다. 대시보드의 로봇 표시에 "로봇에 없는 물건"이 나오면 맞춘다.
 
 장비 없이 연결만 시험 (모의 로봇, 직접 실행해도 됨):
 ```bash

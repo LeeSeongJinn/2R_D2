@@ -35,8 +35,8 @@ class RobotIF(ABC):
     poll_s = 0.02
 
     @abstractmethod
-    def move_home(self, vel: Optional[float] = None) -> None:
-        """홈 자세로 (vel: 관절 속도 deg/s, 없으면 robot.home_vel)."""
+    def move_home(self, vel: Optional[float] = None, joints=None) -> None:
+        """홈 자세로. joints를 주면 그 관절 자세로 (vel: 관절 속도 deg/s, 없으면 robot.home_vel)."""
 
     @abstractmethod
     def movel(self, xyz, abc, vel: float, acc: float) -> None:
@@ -204,9 +204,9 @@ class DsrRobot(RobotIF):
         self.dr.set_velx(self.r["vel_default"], self.r["rot_vel"])
         self.dr.set_accx(self.r["acc_default"], self.r["rot_acc"])
 
-    def move_home(self, vel=None):
+    def move_home(self, vel=None, joints=None):
         v = vel or self.r["home_vel"]
-        self._blocking(lambda: self._send(self.dr.amovej, self.dr.posj(*self.r["home_j"]), v, min(v, self.r["home_acc"])))
+        self._blocking(lambda: self._send(self.dr.amovej, self.dr.posj(*(joints or self.r["home_j"])), v, min(v, self.r["home_acc"])))
 
     def movel(self, xyz, abc, vel, acc):
         self._blocking(lambda: self.movel_async(xyz, abc, vel, acc))
@@ -372,7 +372,7 @@ class MockRobot(RobotIF):
         self.verbose = verbose
         self.world.tcp = self.xyz.copy()
 
-    def move_home(self, vel=None):
+    def move_home(self, vel=None, joints=None):
         self.movel(self.cfg["mock"]["start_xyz"], self.cfg["robot"]["tool_down_abc"],
                    self.cfg["robot"]["vel_default"], self.cfg["robot"]["acc_default"])
 

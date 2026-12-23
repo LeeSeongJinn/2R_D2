@@ -101,7 +101,7 @@ class RobotService:
         self.ev = threading.Event()
         self.mv = make_stoppable(robot, self.ev)
         w = cfg["wrist"]
-        self.status = Status(sorted({*w["fruits"], *w["targets"]}))
+        self.status = Status(sorted(w["targets"]))
         self.gate = TaskGate(cfg, MockLLM(cfg))           # 규칙만 쓴다: 인터넷 없이 되고 말이 밖으로 나가지 않는다
         self.jobs: queue.Queue = queue.Queue()
         self.lock = threading.Lock()

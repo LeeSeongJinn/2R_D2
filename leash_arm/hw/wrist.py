@@ -12,6 +12,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from ..geom import abc_to_yaw, wrap180, yaw_to_abc, zyz_to_R
+from ..robot import RobotError
 from ..signals import hold_signals
 from ..types import Decision, Keypose, Plan, Scene, SceneObject, Step
 
@@ -29,8 +30,8 @@ class Cup:
     table_z: float
     diameter: float
     conf: float = 1.0
-    tip_z: Optional[float] = None        # 과일: 계산된 손끝 높이
-    angle: Optional[float] = None        # 과일: 손가락이 벌어지는 방향 (로봇 좌표, 도)
+    tip_z: Optional[float] = None        # 티슈: 계산된 손끝 높이
+    angle: Optional[float] = None        # 티슈: 손가락이 벌어지는 방향 (로봇 좌표, 도)
 
     @property
     def height(self) -> float:
@@ -110,12 +111,106 @@ def measure_cup(pts: np.ndarray, table_z: float, w: dict, name: str = "cup", con
     return cup
 
 
+def find_red_cup(color, depth, K, T, table_z, w) -> Optional[Cup]:
+    """빨간 컵은 색으로 찾는다. 2026-12-23 실물: YOLO-World는 위에서 본 빨간 컵 대신 바닥 구멍을 '종이컵'으로 봤다."""
+    import cv2
+    h, s, v = cv2.split(cv2.cvtColor(color, cv2.COLOR_BGR2HSV))
+    lo, hi, smin, vmin = w["red_hsv"]
+    m = (((h <= lo) | (h >= hi)) & (s >= smin) & (v >= vmin)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+    big = [i for i in range(1, n) if st[i][4] >= w["red_min_px"]]
+    if not big:
+        return None
+    if len(big) > 1:
+        raise PickError(f"빨간 물체가 {len(big)}개예요")
+    x, y, bw, bh = (int(q) for q in st[big[0]][:4])
+    if min(x, y, m.shape[1] - x - bw, m.shape[0] - y - bh) < 4:
+        raise PickError("화면 끝에 걸려 있어요")
+    return measure_cup(cloud(np.where(lab == big[0], depth, 0), K, T), table_z, w, "red cup", 1.0)
+
+
+def crowded(scene: np.ndarray, cup: Cup, w: dict) -> bool:
+    """컵 둘레(손가락이 내려갈 자리)에 손끝보다 높은 다른 물건이 있는지."""
+    d = np.hypot(scene[:, 0] - cup.x, scene[:, 1] - cup.y)
+    tip = max(cup.top_z - w["grasp_dz"], cup.table_z + w["table_clear_mm"])
+    return int(((d > cup.diameter / 2 + 12) & (d < w["cup_clear_mm"]) & (scene[:, 2] > tip - 5)).sum()) > 15
+
+
+def find_tissue(depth, K, T, table_z, w) -> Cup:
+    """곽티슈에서 나온 티슈의 가장 솟은 모서리 → 집을 곳, 손끝 높이, 손가락 방향 (모서리에 직각). 갑은 잡지 않는다."""
+    from scipy import ndimage
+    t = w["tissue"]
+    v, u = np.mgrid[0:depth.shape[0], 0:depth.shape[1]]
+    P = np.stack([(u - K[0, 2]) * depth / K[0, 0], (v - K[1, 2]) * depth / K[1, 1], depth], -1) @ T[:3, :3].T + T[:3, 3]
+    z = np.where(depth > 0, P[..., 2], -1e3)
+    x1, y1, x2, y2 = t["area"]
+    z = np.where((P[..., 0] > x1) & (P[..., 0] < x2) & (P[..., 1] > y1) & (P[..., 1] < y2), z, -1e3)
+    lab, n = ndimage.label(ndimage.binary_opening(z > table_z + t["box_height_range"][0], iterations=2))
+    boxes, cut = [], False
+    for i in range(1, n + 1):
+        m = lab == i
+        if m.sum() < 3000:
+            continue
+        xy = P[m][:, :2]
+        if min(np.ptp(xy, axis=0)) >= t["box_min_side_mm"]:
+            boxes.append(m)
+        elif max(np.ptp(xy, axis=0)) >= t["box_min_side_mm"] * 0.8 and (m[:4].any() or m[-4:].any() or m[:, :4].any() or m[:, -4:].any()):
+            cut = True
+    if not boxes:
+        raise PickError("티슈 갑이 화면 끝에서 잘렸어요. 카메라 창을 보고 갑 전체가 들어오게 옮겨 주세요" if cut else "티슈 갑이 안 보여요")
+    if len(boxes) > 1:
+        raise PickError(f"티슈 갑처럼 보이는 것이 {len(boxes)}개예요")
+    m = boxes[0]
+    y, x = np.where(m)
+    if min(x.min(), y.min(), m.shape[1] - 1 - x.max(), m.shape[0] - 1 - y.max()) < 4:
+        raise PickError("티슈 갑이 화면 끝에 걸려 있어요")
+    h, e = np.histogram(z[m], bins=np.arange(z[m].min(), z[m].max() + 2, 2.0))
+    c = e[int(np.argmax(h))] + 1.0
+    flat = z[m][np.abs(z[m] - c) <= 4]
+    top = float(np.median(flat))
+    if flat.size < 0.15 * m.sum() or not t["box_height_range"][0] <= top - table_z <= t["box_height_range"][1]:
+        raise PickError("티슈 갑 윗면을 찾지 못했어요")
+    lab, n = ndimage.label(ndimage.binary_opening(m & (z > top + 8), iterations=2))
+    if not n:
+        raise PickError("갑 위로 나온 티슈가 안 보여요")
+    q = lab == 1 + int(np.argmax(ndimage.sum(m, lab, range(1, n + 1))))
+    peak = float(np.percentile(z[q], 98))
+    if peak - top < t["min_rise_mm"]:
+        raise PickError(f"티슈가 갑 위로 {peak - top:.0f}mm만 나와 있어요. {t['min_rise_mm']}mm 넘게 세워 주세요")
+    edge = P[q & (z > peak - 5)][:, :2]
+    if len(edge) < 40:
+        raise PickError("티슈의 솟은 부분이 너무 작게 보여요")
+    mid = edge.mean(0)
+    along = np.linalg.eigh(np.cov((edge - mid).T))[1][:, 1]
+    across = np.array([-along[1], along[0]])
+    side = np.sign((np.median(P[q][:, :2], 0) - mid) @ across) or 1.0
+    xy = mid + across * side * t["inset_mm"]
+    return Cup("tissue", float(xy[0]), float(xy[1]), peak, top, 0.0, 1.0, top + float(np.clip(peak - top - t["bite_mm"], *t["tip_clear_mm"])),
+               float(np.degrees(np.arctan2(across[1], across[0])) % 180))
+
+
+def draw(img, cup: Cup, K, T) -> None:
+    """확인용 그림에 집을 곳(점)과 벌린 두 손가락의 자리(선)를 그린다."""
+    import cv2
+    I = np.linalg.inv(T)
+    a = np.radians(cup.angle or 0.0)
+    f = np.array([np.cos(a), np.sin(a), 0.0]) * 50
+
+    def px(p):
+        c = I[:3, :3] @ p + I[:3, 3]
+        return int(K[0, 0] * c[0] / c[2] + K[0, 2]), int(K[1, 1] * c[1] / c[2] + K[1, 2])
+    c = np.array([cup.x, cup.y, cup.top_z])
+    cv2.line(img, px(c - f), px(c + f), (0, 255, 0), 2)
+    for p in (c - f, c + f):
+        cv2.circle(img, px(p), 7, (0, 255, 0), -1)
+    cv2.circle(img, px(c), 5, (255, 0, 255), -1)
+
+
 def find_target(text: str, w: dict) -> Optional[tuple]:
     """말에서 잡을 물체 찾기 → (이름, 검출 이름들). 띄어쓰기는 무시, 긴 이름 먼저."""
     t = "".join(text.split())
-    for k in sorted(w["fruits"], key=len, reverse=True):
-        if k in t:
-            return k, [w["fruits"][k]]
+    if "물티슈" in t:
+        return None
     for k in sorted(w["targets"], key=len, reverse=True):
         if "".join(k.split()) in t:
             return k, w["targets"][k]
@@ -144,7 +239,7 @@ def choose(cups: list, want: list, w: dict) -> Cup:
         raise PickError("찾는 물체가 안 보여요" + (f" (보이는 것: {', '.join(c.name for c in kept)})" if kept else ""))
     if len(hit) > 1:
         raise PickError(f"{len(hit)}개가 보여요. 하나만 두거나 색을 말해 주세요")
-    if len(kept) > 1 and hit[0].tip_z is None:        # 과일은 grasp_plan이 손가락 자리를 따로 본다
+    if len(kept) > 1:
         gap = min(np.hypot(hit[0].x - k.x, hit[0].y - k.y) for k in kept if k is not hit[0])
         if gap < 150:
             raise PickError(f"옆 물체가 {gap:.0f}mm로 가까워서 손가락이 닿을 수 있어요")
@@ -152,7 +247,7 @@ def choose(cups: list, want: list, w: dict) -> Cup:
 
 
 def make_plan(cfg: dict, cup: Cup, abc) -> tuple:
-    """(계획, 장면). 컵은 둥글어서 지금 손목 방향 그대로, 과일은 계산된 방향으로 손목을 돌려 내려간다."""
+    """(계획, 장면). 컵은 둥글어서 지금 손목 방향 그대로, 티슈는 솟은 모서리에 직각으로 손목을 돌려 내려간다."""
     w, r = cfg["wrist"], cfg["robot"]
     z = max(cup.top_z - w["grasp_dz"], cup.table_z + w["table_clear_mm"])
     now = yaw = wrap180(abc_to_yaw([abc[0], 180.0, abc[2]]))
@@ -165,7 +260,7 @@ def make_plan(cfg: dict, cup: Cup, abc) -> tuple:
     o = SceneObject("cup_0", "red_cup", [cup.x, cup.y, cup.table_z], [], cup.height, cup.diameter / 2)
     kp = [Keypose([cup.x, cup.y, r["travel_z"]], down, grip="open", vel=w["vel_move"], tag="pick:above"),
           Keypose([cup.x, cup.y, z], down, grip="close", vel=w["vel_down"], tag="pick:grasp"),
-          Keypose([cup.x, cup.y, r["travel_z"]], down, vel=w["vel_move"], tag="pick:lift", holding=o.id)]
+          Keypose([cup.x, cup.y, w["tissue"]["lift_z"] if cup.name == "tissue" else r["travel_z"]], down, vel=w["vel_move"], tag="pick:lift", holding=o.id)]
     return Plan(steps=[Step("pick", {"object": o.id})], keyposes=kp), Scene(objects=[o])
 
 
@@ -175,43 +270,104 @@ class WristPicker:
                  confirm: Optional[Callable[[str], bool]] = None):
         self.cfg, self.robot, self.g, self.gate, self.say = cfg, robot, gripper, gate, say
         self.confirm = confirm
+        self.rec, self.rec_task, self.width = None, "", None             # --record일 때만 Recorder
+        self.via: Optional[list] = None                    # 홈이 기울어진 자세일 때 거쳐 가는, 똑바로 아래를 보는 관절 자세
         self.held: Optional[Cup] = None
         self.grasp: Optional[Keypose] = None
 
-    def _go(self, xyz, abc, vel, stop_on_force: bool = True) -> bool:
-        """힘을 보며 이동. 무언가에 닿아 멈췄으면 True. 도착하지 못하면 예외."""
+    def _ready(self) -> None:
+        """로봇이 충돌 감지 등으로 스스로 멈춘 상태면 어떤 명령도 더 보내지 않는다 (두산: 1 = 대기, 2 = 이동 중)."""
+        read = getattr(getattr(self.robot, "dr", None), "get_robot_state", None)
+        st = read() if read else 1
+        if st not in (1, 2):
+            raise RobotError(f"로봇이 스스로 멈췄습니다 (상태 {st}). 더 움직이지 않습니다. 주변을 확인하고 펜던트에서 풀어 주세요")
+
+    def _go(self, xyz, abc, vel, stop_on_force: bool = True, limit: Optional[float] = None,
+            pull_from: Optional[float] = None, floor: Optional[float] = None) -> bool:
+        """힘을 보며 이동. 무언가에 닿아 멈췄으면 True. 도착하지 못하면 예외.
+        pull_from: 공중에서 잰 위아래 힘. 주면 '아래로 당겨지는 힘'만 본다 (눌렸던 힘이 풀리는 것은 걸린 것이 아니다).
+        floor: 주면 가는 동안 바닥(테이블·갑 윗면)까지 남은 거리를 화면에 보여 준다."""
         rb, r = self.robot, self.cfg["robot"]
         rb.spin_once(self.cfg["wrist"]["settle_s"])
-        base = rb.tool_force()[:3]
-        t0 = rb.now()
+        limit = r["place_force_n"] if limit is None else limit
+        base, self.peak = rb.tool_force()[:3], 0.0
+        self._ready()
+        t0 = shown = rb.now()
         try:
-            rb.movel_async(xyz, abc, vel, r["acc_default"])
+            rb.movel_async(xyz, abc, vel, self.cfg["wrist"]["acc"])
             while not rb.is_moving() and rb.now() - t0 < r["start_wait_s"]:
                 rb.spin_once(r["poll_s"])
             while rb.is_moving():
-                rb.spin_once(1.0 / self.cfg["executor"]["monitor_hz"])
-                if stop_on_force and float(np.linalg.norm(rb.tool_force()[:3] - base)) > r["place_force_n"]:
+                rb.spin_once(1.0 / (self.cfg["wrist"]["record"]["state_hz"] if self.rec else self.cfg["executor"]["monitor_hz"]))
+                ft = rb.tool_force()
+                force = float(np.linalg.norm(ft[:3] - base)) if pull_from is None else max(0.0, pull_from - float(ft[2]))
+                if floor is not None and rb.now() - shown >= 0.5:
+                    shown = rb.now()
+                    z = float(rb.current_xyz()[2])
+                    print(f"  ↓ 잡을 높이까지 {max(z - xyz[2], 0) / 10:.1f}cm / 바닥면까지 {(z - floor) / 10:.1f}cm")
+                self.peak = max(self.peak, force)
+                if stop_on_force and force > limit:
                     with hold_signals():
                         rb.stop_and_wait()
                     return True
+                if self.rec:                               # 멈춤 판단을 먼저 하고 적는다
+                    self.rec.state(rb, ft)
                 if rb.now() - t0 > self.cfg["executor"]["move_timeout_s"]:
                     raise PickError("이동이 너무 오래 걸려 멈췄어요")
         except BaseException:
             rb.stop_and_wait()
             raise
+        self._ready()
         off = float(np.linalg.norm(rb.current_xyz() - np.asarray(xyz, float)))
         if off > self.cfg["checks"]["position_tol_mm"]:
             raise PickError(f"목표에서 {off:.1f}mm 떨어진 곳에 멈췄어요. 펜던트 오류를 확인하세요")
         return False
 
+    def at_home(self) -> bool:
+        dr = getattr(self.robot, "dr", None)
+        if dr is not None and hasattr(dr, "get_current_posj"):
+            off = np.abs(np.asarray(dr.get_current_posj(), float) - np.asarray(self.cfg["robot"]["home_j"], float))
+            return bool(off.max() <= self.cfg["wrist"]["home_tol_deg"])
+        return bool(np.linalg.norm(self.robot.current_xyz() - np.asarray(self.cfg["mock"]["start_xyz"], float)) < 1.0)
+
     def look_pose(self) -> None:
-        """낮으면 먼저 똑바로 올라간 뒤 홈으로."""
+        """낮으면 먼저 똑바로 올라간 뒤, (via가 있으면 거쳐서) 홈으로."""
+        if self.via and self.at_home():
+            return
         cur, z = self.robot.current_xyz(), self.cfg["robot"]["travel_z"]
-        home_z = min(z, 200.0)
+        home_z = z if self.via else min(z, 200.0)
         if cur[2] < home_z - 5:
             if self._go([cur[0], cur[1], home_z], self.robot.current_abc(), self.cfg["wrist"]["vel_down"]):
                 raise PickError("올라가다가 무언가에 닿아 멈췄어요")
+        self.down_pose()
+        self._ready()
         self.robot.move_home(vel=self.cfg["checks"]["home_vel"])
+        self._ready()
+        if self.via and not self.at_home():
+            raise PickError("홈까지 가지 못했어요. 펜던트를 확인하세요")
+
+    def down_pose(self) -> None:
+        """기울어진 홈에서 바로 내려가지 않게, 높은 곳에서 그리퍼를 똑바로 세운다. 똑바르지 않으면 예외."""
+        from .checks import tool_down_error_deg
+        if not self.via:
+            return
+        self._ready()
+        self.robot.move_home(vel=self.cfg["checks"]["home_vel"], joints=self.via)
+        self._ready()
+        off = tool_down_error_deg(self.cfg, self.robot.current_abc())
+        if off > self.cfg["checks"]["home_abc_tol_deg"]:
+            raise PickError(f"그리퍼가 똑바로 아래를 보지 않아요 ({off:.0f}도). 내려가지 않습니다")
+
+    def closer_look(self, first: Cup, cups: list) -> Cup:
+        """똑바로 위에서 다시 잰 값이 있으면 그것을 쓴다. 많이 다르면 물체가 움직인 것이니 그만둔다."""
+        same = [c for c in cups if c.name == first.name]
+        if len(same) != 1:
+            return first                                   # 화면 밖이거나 헷갈리면 홈에서 잰 값
+        d = float(np.hypot(same[0].x - first.x, same[0].y - first.y))
+        if d > self.cfg["wrist"]["relook_mm"]:
+            raise PickError(f"두 번 잰 위치가 {d:.0f}mm 달라요. 물체가 움직였나요?")
+        self.say(f"가까이서 다시 재니 {d:.0f}mm 차이예요")
+        return same[0]
 
     def plan(self, cup: Cup) -> Plan:
         plan, scene = make_plan(self.cfg, cup, self.robot.current_abc())
@@ -220,20 +376,59 @@ class WristPicker:
             raise PickError("; ".join(res.reasons))
         return res.plan
 
+    def _grip(self, cmd: str) -> bool:
+        if self.rec:
+            self.rec.grip = cmd
+            self.rec.event(cmd)
+        ok = self.g.open() if cmd == "open" else self.g.close()
+        self._ready()                                      # 조이다가 충돌로 멈췄으면 들어 올리지 않는다
+        if self.rec:
+            self.rec.event(cmd + "_done", width=round(float(self.g.width()), 1))
+        return bool(ok)
+
     def pick(self, cup: Cup, plan: Plan) -> bool:
+        if self.rec is None:
+            return self._pick(cup, plan)
+        self.width = None
+        self.rec.begin(task=self.rec_task, object=cup.name, xy=[round(cup.x, 1), round(cup.y, 1)], top_z=round(cup.top_z, 1),
+                       tip_z=round(plan.keyposes[1].xyz[2], 1), angle=cup.angle)
+        res = "error"
+        try:
+            ok = self._pick(cup, plan)
+            if cup.name == "tissue" and self.confirm is None:                # 얇은 티슈는 폭으로 어림한다. 사람이 "실패"로 고칠 수 있다
+                ok_w = self.width is not None and self.width > self.cfg["wrist"]["tissue"]["held_width_mm"]
+                res = "success" if ok and ok_w else "fail"
+            else:
+                res = "success" if ok else "fail"
+            return ok
+        finally:
+            self.rec.meta["width_mm"] = self.width
+            self.rec.end(res)
+
+    def _pick(self, cup: Cup, plan: Plan) -> bool:
         above, grasp, lift = plan.keyposes
-        self.g.open()
-        if self._go(above.xyz, above.abc, above.vel):
-            raise PickError("물체 위로 가다가 무언가에 닿아 멈췄어요")
+        self.sure = True
+        self._grip("open")
+        if self._go(above.xyz, above.abc, above.vel, limit=self.cfg["wrist"]["travel_force_n"]):
+            raise PickError(f"물체 위로 가다가 무언가에 닿아 멈췄어요 (힘 변화 {self.peak:.1f}N)")
+        air = self.peak
         if self.confirm and not self.confirm("물체 바로 위인가요? 물체가 두 손가락 사이로 들어갈 방향인가요? 내려가서 잡습니다 (y/n)"):
             raise PickError("내려가지 않았어요. 어느 쪽으로 어긋났는지 알려 주세요")
-        if self._go(grasp.xyz, grasp.abc, grasp.vel):
+        air_z = float(self.robot.tool_force()[2])
+        if self._go(grasp.xyz, grasp.abc, grasp.vel, floor=cup.table_z):
+            z = float(self.robot.current_xyz()[2])
             self._go(above.xyz, above.abc, grasp.vel, stop_on_force=False)
-            raise PickError("잡기 전에 닿아서 멈추고 올라왔어요. 컵 위치가 어긋난 것 같아요")
-        ok = self.g.close()
-        width = self.g.width()
+            raise PickError(f"잡기 전에 닿아서 멈추고 올라왔어요 (z {z:.0f}mm). 위치가 어긋난 것 같아요")
+        self.say(f"힘 변화 최대: 옆으로 {air:.1f}N, 내려가며 {self.peak:.1f}N")
+        ok = self._grip("close")
+        width = self.width = round(float(self.g.width()), 1)
+        if cup.name == "tissue":
+            press = float(self.robot.tool_force()[2]) - air_z
+            if press > self.cfg["robot"]["place_force_n"]:
+                self.say(f"⚠ 닫을 때 갑을 {press:.0f}N으로 눌렀어요. 더 위에서 잡아야 해요 (config wrist.tissue.tip_clear_mm)")
+            return self._pull(cup, grasp, lift, width, air_z)
         if not ok or (width >= 0 and abs(width - cup.diameter) > self.cfg["wrist"]["held_width_tol_mm"]):
-            self.g.open()
+            self._grip("open")
             self._go(above.xyz, above.abc, grasp.vel, stop_on_force=False)
             self.say(f"못 잡았어요 (폭 {width:.0f}mm)")
             return False
@@ -246,6 +441,23 @@ class WristPicker:
             return False
         self.say(f"잡았어요 (폭 {width:.0f}mm)")
         return True
+
+    def _pull(self, cup: Cup, grasp, lift, width: float, air_z: float) -> bool:
+        """티슈를 위로 뽑는다. 얇아서 폭으로는 잡았는지 모른다 → 사람에게 묻거나, 못 물으면 '확인 안 됨'으로 남긴다."""
+        self.held, self.grasp = cup, grasp
+        if self._go(lift.xyz, lift.abc, lift.vel, limit=self.cfg["wrist"]["travel_force_n"], pull_from=air_z):
+            self._grip("open")
+            self.held = self.grasp = None
+            raise PickError(f"뽑다가 걸려서 놓았어요 (아래로 당기는 힘 {self.peak:.1f}N). 갑이 딸려 왔는지 보세요")
+        self.say(f"뽑아 올렸어요 (폭 {width:.1f}mm, 당기는 힘 {self.peak:.1f}N). 티슈는 얇아서 잡았는지 폭으로는 알 수 없어요")
+        if self.confirm is None:
+            self.sure = False
+            return True
+        if self.confirm("티슈만 뽑혔나요? 갑은 그대로인가요? (y/n)"):
+            return True
+        self._grip("open")
+        self.held = self.grasp = None
+        return False
 
     # ───────── 손에 건네주기 ─────────
     def handover_plan(self) -> Plan:
@@ -311,7 +523,13 @@ class WristPicker:
     def put_back(self) -> None:
         """잡았던 자리에 내려놓는다. 멈춘 것을 확인한 뒤에만 연다."""
         if self.held is None:
-            raise PickError("들고 있는 컵이 없어요")
+            raise PickError("들고 있는 물체가 없어요")
+        if self.held.name == "tissue":                     # 갑에 도로 넣지 않는다
+            self.g.open()
+            self.held = self.grasp = None
+            self.say("티슈를 놓았어요")
+            return
+        self._ready()
         g, r = self.grasp, self.cfg["robot"]
         hit = self._go(g.xyz, g.abc, self.cfg["wrist"]["vel_down"])
         z = float(self.robot.current_xyz()[2])
@@ -427,39 +645,12 @@ class WristCamera:
         self.conf = cfg["perception"]["conf_threshold"]
         self.det = YOLOWorld(resolve(cfg, cfg["perception"]["yolo_world_weights"]))
         self.det.set_classes(self.w["classes"])
-        from ultralytics import YOLO
-        self.fruit = YOLO(resolve(cfg, self.w["fruit_weights"]))
-        self.cam = open_camera(c)
+        from .view import SharedCamera
+        self.cam = SharedCamera(open_camera(c))
         self.last = None                                  # 마지막 컬러 그림 (상자 그림 포함)
 
-    def _fruits(self, color, depth, T, table, want) -> tuple:
-        from .grasp_plan import NoGrasp, plan
-        res = self.fruit.predict(color, conf=self.w["fruit_conf"], verbose=False)[0]
-        self.last = res.plot()
-        found = [(res.names[int(c)], float(p), [float(v) for v in b]) for c, p, b in zip(
-            res.boxes.cls, res.boxes.conf, res.boxes.xyxy, strict=True)]
-        out, bad = [], []
-        h, wd = depth.shape
-        for i, (name, conf, b) in enumerate(found):
-            if want is not None and name not in want:
-                continue
-            if min(b[0], b[1], wd - b[2], h - b[3]) < 4:
-                bad.append(f"{name} {conf:.2f}: 화면 끝에 걸려 있어요")
-                continue
-            try:
-                g = plan(depth, self.cam.K.ravel(), T, b, [q[2] for j, q in enumerate(found) if j != i])
-            except NoGrasp as e:
-                bad.append(f"{name} {conf:.2f}: {e}")
-                continue
-            if abs(g["surf"] - table) > 10:
-                bad.append(f"{name} {conf:.2f}: 물체 옆 바닥({g['surf']:.0f}mm)이 테이블({table:.0f}mm)과 달라요")
-                continue
-            out.append(Cup(name, float(g["xy"][0]), float(g["xy"][1]), g["top"], table, g["width"], conf,
-                           g["tip"], g["angle"]))
-        return out, bad, table
-
     def look(self, want=None) -> tuple:
-        """(찾은 물체 목록, 버린 이유 목록, 테이블 높이). want가 과일이면 과일 모델, 아니면 컵."""
+        """(찾은 물체 목록, 버린 이유 목록, 테이블 높이). want가 ["tissue"]면 티슈, 아니면 컵."""
         self.sleep(self.w["settle_s"])
         p0 = np.asarray(self.flange(), float)
         for _ in range(5):                                # 움직일 때 쌓인 프레임을 버린다
@@ -478,10 +669,21 @@ class WristCamera:
                 depth = np.nan_to_num(np.nanmedian(d, axis=0))
         T = pose_to_T(p1) @ self.X
         table = table_height(cloud(depth, self.cam.K, T, step=4), self.w["table_z_range"], self.w["table_min_ratio"])
-        if want and set(want) <= set(self.w["fruits"].values()):
-            return self._fruits(color, depth, T, table, want)
+        if want == ["tissue"]:
+            self.last = color
+            try:
+                t = find_tissue(depth, self.cam.K, T, table, self.w)
+            except PickError as e:
+                return [], [str(e)], table
+            draw(self.last, t, self.cam.K, T)
+            return [t], [], table
         res = self.det.predict(color, conf=self.conf, verbose=False)[0]
         cups, bad = [], []
+        try:
+            c = find_red_cup(color, depth, self.cam.K, T, table, self.w)
+            cups += [c] if c else []
+        except PickError as e:
+            bad.append(f"빨간 컵: {e}")
         for box, cls, conf in zip(res.boxes.xyxy.cpu().numpy(), res.boxes.cls.cpu().numpy(),
                                   res.boxes.conf.cpu().numpy(), strict=True):
             name = self.w["classes"][int(cls)]
@@ -490,6 +692,14 @@ class WristCamera:
             except PickError as e:
                 bad.append(f"{name} {conf:.2f}: {e}")
         self.last = res.plot()
+        scene, ok = cloud(depth, self.cam.K, T, step=3), []
+        for c in cups:
+            if crowded(scene, c, self.w):
+                bad.append(f"{c.name}: 옆에 높은 물건이 가까워서 손가락이 닿을 수 있어요")
+            else:
+                ok.append(c)
+                draw(self.last, c, self.cam.K, T)
+        cups = ok
         return cups, bad, table
 
     def close(self) -> None:
