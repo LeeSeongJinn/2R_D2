@@ -33,7 +33,7 @@
    python3 tools/probe/lift_sign.py
    ```
    결과대로 `wrist.handover_up_sign`을 1 또는 -1로
-2. `wrist.handover_xyz`: 환자 손이 닿는 곳. 금지 구역(x ≥ 680)과 작업 공간 안이어야 설정 검사를 통과한다
+2. `wrist.handover_xyz`: 환자 손이 닿는 곳. 금지 구역(x ≥ 920)과 작업 공간 안이어야 설정 검사를 통과한다
 3. 노이즈: `tools/check_force.py`의 표준편차보다 3N이 충분히 큰지
 
 ## 실행

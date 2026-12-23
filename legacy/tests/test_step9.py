@@ -178,7 +178,7 @@ def test_real_robot_factory_skips_software_limits(monkeypatch):
 @pytest.mark.parametrize("kw,status,word", [
     ({"moving": True}, stt.FAIL, "움직이는 중"),
     ({"force": (0, 0, 40, 0, 0, 0)}, stt.WARN, "힘"),
-    ({"xyz": (900, 0, 300)}, stt.WARN, "작업 공간 밖"),
+    ({"xyz": (1000, 0, 300)}, stt.WARN, "작업 공간 밖"),
 ])
 def test_robot_states(all_ok, kw, status, word):
     c = by(stt.run_selftest(all_ok, ctx(make_robot=lambda cfg: (fake_robot(**kw), None))), "robot")

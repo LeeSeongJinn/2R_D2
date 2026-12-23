@@ -236,13 +236,13 @@ class RobotService:
         return "handed" if took else "returned"
 
     def _pick_only(self, t, cup) -> str:
-        """홈에서 찾음 → 똑바로 세우기 → 다시 재기 → 뽑기 → 든 채로 멈춤 (pick_by_voice와 같은 순서)."""
+        """홈에서 찾음 → 바로 티슈 위로 → 다시 재기 → 뽑기 → 든 채로 멈춤 (pick_by_voice와 같은 순서)."""
         p = self.picker
         self.robot.spin_once(0.0)
         self.say(f"{t[0]} 뽑으러 가요 (x {cup.x:.0f}, y {cup.y:.0f})")
-        p.down_pose()
-        cups, _, _ = self.look(t[1])
-        cup = p.closer_look(cup, cups)
+        p.approach(cup)
+        cups, bad, _ = self.look(t[1])
+        cup = p.closer_look(cup, cups, bad)
         plan = p.plan(cup)
         self.robot.spin_once(0.0)
         if not p.pick(cup, plan):
@@ -390,7 +390,7 @@ def dry_rig(cfg, pick_only=False):
 
     def person(*_):
         f = force()
-        at = (abs(robot.current_xyz()[2] - cfg["wrist"]["tissue"]["lift_z"]) < 2 if pick_only
+        at = (abs(robot.current_xyz()[2] - cfg["wrist"]["tissue"]["lift_z"]) < 2 and grip.width() < cfg["gripper"]["width_open_mm"] - 1 if pick_only
               else world.held is not None and np.linalg.norm(robot.current_xyz() - hx) < 2)
         if at and not robot.is_moving():
             arrive["t"] = arrive["t"] or robot.now()
@@ -478,9 +478,14 @@ def main(argv=None) -> int:
             except EOFError:                              # 터미널 입력이 닫히면 사람이 없는 것 → 끝낸다
                 print("입력이 닫혀서 끝냅니다")
                 break
-            if key == "q":
-                break
             s = svc.status.get()
+            if key == "q":
+                if s["state"] in ("idle", "stopped", "error") and not (picker.held is None and picker.at_home()) \
+                        and yes(io.ask("홈으로 간 뒤 끝냅니다 (들고 있는 티슈는 놓습니다). 길에 사람과 물건이 없나요? (y/n)")):
+                    svc.recover()
+                    while svc.status.get()["state"] == "working":
+                        time.sleep(0.1)
+                break
             if a.pick_only and picker.held is not None and s["state"] in ("idle", "handover", "stopped", "error"):
                 if yes(io.ask("그리퍼를 열어 티슈를 놓습니다. 로봇은 움직이지 않습니다 (y/n)")):
                     svc.release()

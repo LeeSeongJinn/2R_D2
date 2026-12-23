@@ -141,7 +141,7 @@ def test_answer_no_means_no_motion(rig):
 def test_cup_outside_workspace_is_refused_before_motion(rig):
     robot, say = rig[2], rig[-1]
     with pytest.raises(PickError):
-        say("컵 잡아", cups=[Cup("red cup", 800, 0, 90, 0, 76)])
+        say("컵 잡아", cups=[Cup("red cup", 950, 0, 90, 0, 76)])
     assert robot.trace == []
 
 
@@ -359,7 +359,7 @@ def test_auto_asks_nothing_but_keeps_gate_and_force_stop(rig, monkeypatch):
     assert say("컵 잡지 마", auto=True) == "ignored" and say("컵 던져", auto=True) == "refused"
     n = len(robot.trace)
     with pytest.raises(PickError):
-        say("컵 잡아", cups=[Cup("red cup", 800, 0, 90, 0, 76)], auto=True)      # 작업 범위 밖
+        say("컵 잡아", cups=[Cup("red cup", 950, 0, 90, 0, 76)], auto=True)      # 작업 범위 밖
     assert len(robot.trace) == n
     assert say("컵 잡아", auto=True) == "picked" and say("내려놔", auto=True) == "released"
     assert io.asked == []
@@ -697,32 +697,69 @@ def test_box_outside_the_table_area_is_ignored(shot):
         find_tissue(depth, K, T, 1.0, w)
 
 
-def test_tilted_home_goes_upright_before_descending(rig, monkeypatch):
-    """새 홈(2026-12-23)은 기울어져 있다. 똑바로 세운 뒤에만 내려가고, 돌아올 때는 바로 홈으로 간다 (사용자 요청)."""
+def test_from_home_goes_straight_above_the_object(rig, monkeypatch):
+    """2026-12-23 사용자: 홈에서 인식하면 중간 자세 없이 바로 물체 위로. 돌아올 때도 바로 홈으로."""
     cfg, w, robot, p, cup, io, say = rig
     p.via, log, home = list(cfg["wrist"]["look_j"]), [], [True]
     monkeypatch.setattr(p, "at_home", lambda: home[0])
-    move = robot.move_home
-
-    def move_home(vel=None, joints=None):
-        log.append("upright" if joints else "home")
-        move(vel)
-        home[0] = not joints
-        robot.abc = [0, 180, 0] if joints else [170, -141, -100]
-    monkeypatch.setattr(robot, "move_home", move_home)
-    go = robot.movel_async
-    monkeypatch.setattr(robot, "movel_async", lambda xyz, abc, *a: (log.append(round(xyz[2])), go(xyz, abc, *a)))
+    move, go = robot.move_home, robot.movel_async
+    monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: (log.append("home"), move(vel), home.__setitem__(0, True)))
+    monkeypatch.setattr(robot, "movel_async", lambda xyz, abc, *a: (log.append([round(v) for v in xyz]), go(xyz, abc, *a)))
     robot.abc = [170, -141, -100]
     assert say("컵 잡아", auto=True) == "picked"
-    assert log[0] == "upright" and "home" not in log                    # 첫 움직임이 세우기
+    assert log[0] == [380, 0, cfg["wrist"]["hover_z"]] and "home" not in log
     home[0] = False
-    assert say("내려놔", auto=True) == "released"
-    assert [v for v in log if isinstance(v, str)] == ["upright", "home"]
-    monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: None)            # 세우지 못하면 내려가지 않는다
-    robot.abc, n = [170, -141, -100], len(log)
+    assert say("내려놔", auto=True) == "released" and log.count("home") == 1
+
+
+class FakeDr:
+    """관절값 = 손끝 자세인 가짜 제어기. 48cm보다 멀면 진짜처럼 엉뚱한 답을 준다."""
+    def __init__(self, dip=0.0):
+        self.q, self.dip = [28.0, -90.0, 498.0, 170.0, -141.0, -100.0], dip
+    posx = staticmethod(lambda *v: list(v))
+    get_robot_state = staticmethod(lambda: 1)
+    def get_current_posj(self): return self.q  # noqa: E704
+    def get_current_posx(self): return self.q, 2  # noqa: E704
+    def get_current_tool_flange_posx(self): return [self.q[0], self.q[1], self.q[2] + 213, *self.q[3:]]  # noqa: E704
+    def ikin(self, p, sol, ref): return np.array(p if np.hypot(p[0], p[1]) < 480 else [9e4] * 6, float)  # noqa: E704
+
+    def fkin(self, q, ref):
+        mid = abs(q[2] - 440) < 20                                         # dip: 가는 길 중간에서 내려가는 팔
+        return [q[0], q[1], q[2] - (self.dip if mid else 0), *q[3:]]
+
+
+@pytest.mark.parametrize("x,y,dip,why", [(360, 60, 0, None), (460, 200, 0, "닿지"), (940, 60, 0, "금지 구역|작업 공간"), (360, 60, 200, "내려가서")])
+def test_unreachable_or_unsafe_spot_is_refused_before_moving(rig, tmp_path, monkeypatch, x, y, dip, why):
+    """2026-12-23 실물: 금지 구역인 것을 중간 자세로 간 뒤에야 알았다."""
+    cfg, w, robot, p, cup, io, say = rig
+    p.via, robot.dr, sent = list(cfg["wrist"]["look_j"]), FakeDr(dip), []
+    p.rec, robot.abc = _recorder(tmp_path, stream=FakeStream()), robot.abc
+    monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: sent.append(joints))
+    c = Cup("tissue", x, y, 151, 118, 0, 1.0, 143, 40.0)
+    if why is None:
+        p.approach(c)
+        assert len(sent) == 1 and sent[0][2] == pytest.approx(cfg["wrist"]["hover_z"]) and np.hypot(sent[0][0] - x, sent[0][1] - y) < 120
+        assert p.rec.dir is not None                                        # 홈에서 떠날 때부터 녹화
+        p.drop_recording()
+        import json
+        assert json.loads((p.rec.last / "meta.json").read_text())["result"] == "error"
+    else:
+        with pytest.raises(PickError, match=why):
+            p.approach(c)
+        assert sent == [] and p.rec.dir is None
+
+
+def test_not_upright_never_descends(rig, monkeypatch):
+    cfg, w, robot, p, cup, io, say = rig
+    p.via, n = list(cfg["wrist"]["look_j"]), len(robot.trace)
+    monkeypatch.setattr(robot, "move_home", lambda vel=None, joints=None: None)
+    robot.abc = [170, -141, -100]
     with pytest.raises(PickError, match="똑바로"):
         p.down_pose()
-    assert len(log) == n
+    robot.dr = FakeDr()
+    with pytest.raises(PickError, match="똑바로"):
+        p.approach(Cup("tissue", 360, 60, 151, 118, 0, 1.0, 143, 40.0))
+    assert len(robot.trace) == n
 
 
 def test_second_look_replaces_or_refuses(rig):
@@ -761,3 +798,153 @@ def test_enter_only_mode_picks_then_releases(rig):
     assert say(PV.go_key("", p.held is not None, "티슈"), cups=box, auto=True) in ("picked", "unsure") and p.held is not None
     assert say(PV.go_key("", p.held is not None, "티슈"), cups=box, auto=True) == "released" and p.held is None
     assert PV.go_key("실패", False, "티슈") == "실패" and PV.go_key("q", True, "티슈") == "q"
+
+
+def test_quit_drops_tissue_and_goes_home(rig):
+    """2026-12-23 사용자: q로 끝낼 때도 홈으로. 컵을 들고 있으면 움직이지 않는다."""
+    cfg, w, robot, p, cup, io, say = rig
+    say("티슈 뽑아", cups=[Cup("tissue", 380, 0, 151, 118, 0, 1.0, 133, 40.0)], auto=True)
+    assert p.held is not None
+    p.finish()
+    assert p.held is None and robot.current_xyz() == pytest.approx(cfg["mock"]["start_xyz"])
+    assert say("컵 잡아", auto=True) == "picked"
+    at = robot.current_xyz().copy()
+    with pytest.raises(PickError, match="들고 있어서"):
+        p.finish()
+    assert robot.current_xyz() == pytest.approx(at) and p.held is not None
+
+
+def test_from_home_only_the_box_is_located(shot):
+    """2026-12-23 실물: 홈에서는 티슈 높이가 21~32mm로 흔들려 잡을 수 있는 것도 거절했다 → 갑 위치만 찾고 위에서 다시 잰다."""
+    from leash_arm.hw.wrist import find_tissue
+    color, depth, K, T = shot
+    w = load_config()["wrist"]
+    flat = json_like(w, 60)                                                 # 솟음 60mm를 요구해 정밀 측정은 거절되게
+    with pytest.raises(PickError, match="세워"):
+        find_tissue(depth, K, T, 1.0, flat)
+    c, fine = find_tissue(depth, K, T, 1.0, flat, rough=True), find_tissue(depth, K, T, 1.0, w)
+    assert c.conf == 0.5 and np.hypot(c.x - fine.x, c.y - fine.y) < 80 and abs(c.table_z - fine.table_z) < 1
+
+
+def json_like(w, rise):
+    import copy
+    w = copy.deepcopy(w)
+    w["tissue"]["min_rise_mm"] = w["side"]["min_rise_mm"] = rise
+    return w
+
+
+def test_never_descends_on_a_rough_position(rig):
+    """위에서 다시 재지 못하면 어림한 자리로 내려가지 않고 이유를 말하며 홈으로 간다."""
+    cfg, w, robot, p, cup, io, say = rig
+    p.via, rough = list(cfg["wrist"]["look_j"]), Cup("tissue", 380, 0, 150, 118, 0, 0.5, 143, None)
+    with pytest.raises(PickError, match="25mm만"):
+        p.closer_look(rough, [], ["티슈가 갑 위로 25mm만 나와 있어요"])
+    fine = Cup("tissue", 440, 60, 152, 118, 0, 1.0, 143, 40.0)
+    assert p.closer_look(rough, [fine]) is fine                             # 갑 가운데에서 85mm: 티슈 모서리까지는 허용
+    with pytest.raises(PickError, match="달라요"):
+        p.closer_look(rough, [Cup("tissue", 380, 130, 152, 118, 0, 1.0, 143, 40.0)])
+
+
+def test_table_is_found_when_the_floor_fills_the_view():
+    from leash_arm.hw.wrist import on_table, table_height
+    w, r = load_config()["wrist"], np.random.default_rng(0)
+    table = np.c_[r.uniform(160, 740, 2500), r.uniform(-240, 340, 2500), r.normal(-3, 1, 2500)]
+    floor = np.c_[r.uniform(800, 2000, 7500), r.uniform(-900, 900, 7500), r.normal(-900, 5, 7500)]
+    pts = np.r_[table, floor]
+    with pytest.raises(PickError):
+        table_height(pts, w["table_z_range"], w["table_min_ratio"])
+    assert abs(table_height(on_table(pts, w), w["table_z_range"], w["table_min_ratio"]) + 3) < 1
+
+
+@pytest.mark.parametrize("x,y,steps", [(414, 124, 3), (578, 80, 4), (573, 212, 4)])
+def test_far_tissue_is_lifted_toward_the_robot(rig, x, y, steps):
+    """2026-12-23 실물: 58cm 자리를 '닿지 않아요'로 거절했다. 똑바로 38cm까지는 못 올려도, 올리며 당기면 뽑을 수 있다."""
+    from leash_arm.hw.wrist import make_plan, top_reach
+    cfg, w, robot, p, cup, io, say = rig
+    c = Cup("tissue", x, y, 152, 118, 0, 1.0, 143, 40.0)
+    k = make_plan(cfg, c, [0, 180, 0])[0].keyposes
+    assert len(k) == steps and k[-1].xyz[2] == cfg["wrist"]["tissue"]["lift_z"]
+    assert all(v.xyz[2] <= top_reach(cfg, np.hypot(*v.xyz[:2])) + 1 for v in k)        # 모든 자세에 팔이 닿는다
+    assert k[0].xyz[2] >= 152 + cfg["wrist"]["above_clear_mm"] and k[2].xyz[:2] == k[1].xyz[:2]   # 티슈에 안 닿게 위에서, 먼저 똑바로 위로
+    assert say("티슈 뽑아", cups=[c], auto=True) in ("picked", "unsure") and robot.current_xyz() == pytest.approx(k[-1].xyz)
+
+
+def test_wrist_turn_is_not_tilt():
+    """제어기 계산으로 찾음 (2026-12-23): 손목만 90도 돌아 있어도 '똑바로 아래가 아니다'라고 거절할 뻔했다."""
+    from leash_arm.hw.wrist import tilt_deg
+    assert tilt_deg([0, 180, 90]) < 0.1 and tilt_deg([30, 180, -100]) < 0.1 and abs(tilt_deg([170, -141, -100]) - 39) < 0.5
+
+
+@pytest.mark.parametrize("x,y,lo,hi", [(414, 124, 0, 0), (578, 80, 0, 0), (657, -71, 5, 15), (600, 300, 5, 20), (640, 220, 5, 20)])
+def test_far_tissue_is_pinched_with_the_smallest_tilt(rig, x, y, lo, hi):
+    """2026-12-23 사용자: 먼 것은 기울여서라도. 수직으로 닿으면 수직, 아니면 바깥으로 필요한 만큼만 기울인다. (657, -71)은 실물에서 거절된 자리."""
+    from leash_arm.geom import zyz_to_R
+    from leash_arm.hw.wrist import make_plan, tilt_deg, top_reach
+    cfg, w, robot, p, cup, io, say = rig
+    c = Cup("tissue", x, y, 152, 118, 0, 1.0, 143, 40.0)
+    k = make_plan(cfg, c, [0, 180, 0])[0].keyposes
+    t = tilt_deg(k[0].abc)
+    assert lo <= round(t) <= hi
+    R = zyz_to_R(k[1].abc)
+    if t:
+        assert R[:2, 2] @ [x, y] > 0                                       # 손끝이 바깥, 몸통은 로봇 쪽 (사람 쪽으로 넘어가지 않는다)
+        assert abs(R[2, 0]) < 1e-3                                         # 두 손가락 끝(툴 x축) 높이가 같다
+    for v in k:
+        assert v.abc == k[0].abc and np.hypot(*v.xyz[:2]) <= np.hypot(x, y) + 1   # 움직이는 동안 기울기를 바꾸지 않고 더 바깥으로 안 간다
+        assert v.xyz[2] <= top_reach(cfg, np.hypot(*v.xyz[:2]), t) + 1
+    assert say("티슈 뽑아", cups=[c], auto=True) in ("picked", "unsure")
+
+
+def test_tilt_never_opens_the_keep_out_zone_or_tilts_a_cup(rig):
+    from leash_arm.hw.wrist import need_tilt
+    cfg, w, robot, p, cup, io, say = rig
+    with pytest.raises(PickError, match="금지 구역|작업 공간"):
+        say("티슈 뽑아", cups=[Cup("tissue", 940, 0, 152, 118, 0, 1.0, 143, 40.0)], auto=True)
+    assert robot.trace == [] and need_tilt(cfg, Cup("red cup", 660, 0, 90, 0, 76)) == 0
+
+
+def test_going_up_from_a_far_spot_pulls_toward_the_robot(rig):
+    from leash_arm.hw.wrist import top_reach
+    cfg, w, robot, p, cup, io, say = rig
+    p.via = list(cfg["wrist"]["look_j"])
+    robot.movel([640, 0, 207], [0, 180, 0], 100, 100)
+    p.go_up(250)
+    x, y, z = robot.current_xyz()
+    assert z == pytest.approx(250) and x < 640 and top_reach(cfg, x) >= 250
+
+
+def _low(x, y, rise=20, box=None):
+    return Cup("tissue", x, y, 118 + rise, 118, 0, 1.0, 143, 40.0, (x, y), box or (x, y))
+
+
+def test_lying_gripper_matches_the_pose_the_user_showed(rig):
+    """2026-12-23 19:03 사용자가 손으로 놓은 자세: 손끝 (696, 51, 147), 수평, 카메라가 위쪽."""
+    from leash_arm.geom import zyz_to_R
+    from leash_arm.hw.wrist import make_plan, side_grasp
+    cfg, w, robot, p, cup, io, say = rig
+    c = _low(696, 51, rise=40)
+    k = make_plan(cfg, c, [0, 180, 0])[0].keyposes
+    R, U = zyz_to_R(k[1].abc), zyz_to_R([173, -91, -95])
+    assert side_grasp(cfg, c) and abs(k[1].xyz[2] - 147) < 1 and np.hypot(k[1].xyz[0] - 696, k[1].xyz[1] - 51) < 11
+    assert np.degrees(np.arccos(R[:, 2] @ U[:, 2])) < 15 and R[2, 1] > 0.99 and abs(R[2, 0]) < 1e-6   # 바깥으로, 카메라 위, 두 손가락 같은 높이
+    assert k[0].xyz[:2] == k[1].xyz[:2] == k[2].xyz[:2]                     # 똑바로 내려가고 똑바로 올라온다
+
+
+def test_only_the_far_end_uses_the_lying_grasp_and_far_edge_is_capped(rig):
+    from leash_arm.hw.wrist import make_plan, side_grasp
+    cfg, w, robot, p, cup, io, say = rig
+    assert not side_grasp(cfg, _low(500, 0)) and not side_grasp(cfg, _low(590, 0)) and side_grasp(cfg, _low(680, 0))   # 사용자: 맨 끝자리만
+    far = make_plan(cfg, _low(700, 0, box=(650, 0)), [0, 180, 0])[0].keyposes[1]
+    assert far.xyz[0] == pytest.approx(650 + cfg["wrist"]["side"]["max_out_mm"])                   # 몸통이 갑에 닿지 않게
+    assert say("티슈 뽑아", cups=[_low(700, 56)], auto=True) in ("picked", "unsure")
+
+
+def test_swing_never_uses_the_elbow_down_shape(rig, monkeypatch):
+    """2026-12-23 제어기 계산: (600, 0)에서 팔꿈치가 테이블로 내려가는 모양이 '덜 도는' 답으로 뽑혔다."""
+    from leash_arm.hw import wrist as W
+    cfg, w, robot, p, cup, io, say = rig
+    plan = W.side_plan(cfg, _low(600, 0))[0]
+    monkeypatch.setattr(W, "reach", lambda dr, sol, xyz, abc: np.array([0, 124, -134, 0, 100, 90.0]))
+    dr = FakeDr()
+    with pytest.raises(W.TooFar):
+        W.swing_joints(cfg, dr, plan)

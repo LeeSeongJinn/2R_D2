@@ -6,6 +6,7 @@
   python tools/pick_by_voice.py --text        # 마이크 대신 글로
   python tools/pick_by_voice.py --go --record # 말 없이 Enter로만: Enter → 티슈 뽑기, Enter → 놓고 홈으로 (데이터 모으기용)
   python tools/pick_by_voice.py --record      # VLA 학습 데이터 녹화 (data/vla). 성공은 자동으로 판정해 저장한다. 틀렸을 때만 "실패" 또는 "성공"이라고 말해 고친다
+  python tools/pick_by_voice.py --slow        # 천천히 (새 동작을 처음 해 볼 때)
   python tools/pick_by_voice.py --no-view     # 카메라 창을 띄우지 않는다
   python tools/pick_by_voice.py --look        # 로봇을 움직이지 않는다: 지금 자세에서 컵 위치만 재기 (사진 logs/wrist_look.jpg)
   python tools/pick_by_voice.py --ask         # 움직이기 전마다 y를 묻는다 (기본은 묻지 않고 바로 움직인다, 2026-12-23 사용자 결정)
@@ -150,12 +151,13 @@ def handle(text, cfg, picker, look, task_gate, io, auto=False) -> str:
     for b in bad:
         io.say(f"  (버림) {b}")
     cup = choose(cups, t[1], cfg["wrist"])
-    if picker.via:                                         # 홈은 기울어져 있다 → 세우고 다시 재고 내려간다
-        if not auto and not yes(io.ask("물체를 찾았어요. 위쪽에서 그리퍼를 세웁니다. 길에 아무것도 없나요? (y/n)")):
+    if picker.via:                                         # 홈은 기울어져 있다 → 가면서 세우고, 위에서 다시 재고 내려간다
+        if not auto and not yes(io.ask("물체를 찾았어요. 바로 그 위로 갑니다. 길에 아무것도 없나요? (y/n)")):
             return "cancelled"
-        picker.down_pose()
-        cups, _, table = look(t[1])
-        cup = picker.closer_look(cup, cups)
+        io.say(f"{t[0]} 찾음 (x {cup.x:.0f}, y {cup.y:.0f}) → 바로 갑니다")
+        picker.approach(cup)
+        cups, bad, table = look(t[1])
+        cup = picker.closer_look(cup, cups, bad)
     plan = picker.plan(cup)
     io.say(f"{t[0]}: 중심 x {cup.x:.0f}, y {cup.y:.0f} / 높이 {cup.height:.0f} / 폭 {cup.diameter:.0f} / 테이블 z {table:.1f}"
            f" → 손끝 z {plan.keyposes[1].xyz[2]:.0f}mm에서 잡음")
@@ -176,6 +178,7 @@ def main(argv=None) -> int:
     ap.add_argument("--record", action="store_true")
     ap.add_argument("--go", nargs="?", const="티슈")
     ap.add_argument("--no-view", action="store_true")
+    ap.add_argument("--slow", action="store_true")
     ap.add_argument("--free", action="store_true")
     ap.add_argument("--mic", action="store_true")
     a = ap.parse_args(argv)
@@ -186,7 +189,9 @@ def main(argv=None) -> int:
     if a.free and a.auto and not a.mic:                 # 옆 사람 말만으로 로봇이 움직이면 안 된다
         print("--free는 옆 사람 말에도 움직일 수 있어서 --ask와 함께만 쓸 수 있습니다")
         return 2
-    cfg, io, stream = load(a), LogIO(), None
+    cfg, io, stream, picker = load(a), LogIO(), None, None
+    if a.slow:
+        cfg["wrist"].update(cfg["wrist"]["slow"])
     cfg["robot"]["home_j"] = list(cfg["wrist"]["view_j"])   # 이 프로그램의 홈은 테이블 전체를 비스듬히 보는 자세
     if not a.look and not a.mic:                           # 컵은 옆에서 잡는 동작이 생길 때까지 위에서 잡지 않는다 (2026-12-23 충돌)
         cfg["wrist"]["targets"] = {k: v for k, v in cfg["wrist"]["targets"].items() if v == ["tissue"]}
@@ -276,8 +281,8 @@ def main(argv=None) -> int:
         while True:
             if a.go:
                 held = picker.held is not None
-                key = go_key(io.ask("\n▶ Enter → 티슈를 놓고 바로 홈으로 갑니다 (손을 빼세요)" if held else
-                                       f"\n▶ 갑을 놓고 손을 뺐으면 Enter → {a.go} 잡으러 갑니다 (실패: 방금 것 빼기, q: 종료)"), held, a.go)
+                key = go_key(io.ask("\n▶ Enter → 티슈를 놓고 바로 홈으로 갑니다 (손을 빼세요, q: 놓고 홈으로 가서 끝내기)" if held else
+                                       f"\n▶ 갑을 놓고 손을 뺐으면 Enter → {a.go} 잡으러 갑니다 (실패: 방금 것 빼기, q: 홈으로 가서 끝내기)"), held, a.go)
             else:
                 key = ear() if ear else io.ask("\n🎤 Enter 누르고 말하기 (q: 종료)" if stt else "\n명령 (q: 종료):")
             if key is None:
@@ -301,6 +306,7 @@ def main(argv=None) -> int:
             try:
                 out = handle(text, cfg, picker, look, gate, io, a.auto)
             except PickError as e:
+                picker.drop_recording()
                 out = "error"
                 io.say(f"안 할게요: {e}")
                 if picker.held is None:
@@ -316,10 +322,16 @@ def main(argv=None) -> int:
                 print(f"⏺ 저장함 {picker.rec.last.name}: " + ("성공 ✅" if r == "success" else f"{r} (학습에 안 씀)")
                       + (f" ⚠ 학습에 못 씀: {'; '.join(bad)}" if bad else "") + f"  /  모은 성공 {good}/{goal}회")
             print(f"결과 {out} / 성공 {n['picked']}, 놓침 {n['missed']}, 중단 {n['error']}")
-        if picker.held is not None:
-            print("물체를 아직 잡고 있습니다. 그리퍼는 닫힌 채로 끝냅니다")
+        if a.auto or yes(io.ask("홈으로 간 뒤 끝냅니다. 길에 아무것도 없나요? (y/n)")):   # q로 끝낼 때만. Ctrl+C나 오류에서는 움직이지 않는다
+            try:
+                print("홈으로 간 뒤 끝냅니다")
+                picker.finish()
+            except PickError as e:
+                print(e)
         return 0
     finally:
+        if picker is not None:
+            picker.drop_recording()
         if stream is not None:
             stream.close()
         cam.close()
