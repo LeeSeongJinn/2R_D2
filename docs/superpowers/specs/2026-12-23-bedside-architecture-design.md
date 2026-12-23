@@ -48,7 +48,7 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부
   bedside_bringup/      mock / real launch
-backend/app/  frontend/  config/  docs/  venvs/
+backend/app/  frontend/  docs/  venvs/   (config/는 설정값이 생길 때 만든다)
 legacy/   이전 코드
 ```
 
