@@ -1,0 +1,234 @@
+from datetime import datetime
+
+import pytest
+
+from bedside_core.dialog.emergency_words import classify
+from bedside_core.dialog.fsm import (CallNurse, Cancel, Deliver, Dialog, Look, Obj, Say)
+from bedside_core.llm.fake import FakeLLM
+from bedside_core.safety.patient import Card, Item
+
+WATER1, WATER2 = Obj("1", "water", 0.9), Obj("2", "water", 0.6)
+ITEMS = {"water": Item("water", ("물", "물통"), "drink", 200, ()),
+         "tissue": Item("tissue", ("휴지",), "none", 0, ())}
+SPOKEN = []
+
+
+class Store:
+    def __init__(self, **card):
+        base = dict(patient="P1", npo=False, swallow="normal", head_up=True, fluid_limit_ml=1500,
+                    allergies=(), updated_at=datetime.now())
+        self._card = Card(**{**base, **card})
+        self.intakes, self.fail = [], False
+
+    def card(self):
+        return self._card
+
+    def items(self):
+        return ITEMS
+
+    def used_ml(self, now):
+        return sum(m for _, m in self.intakes)
+
+    def record_intake(self, label, ml, now):
+        if self.fail:
+            raise OSError("disk")
+        self.intakes.append((label, ml))
+
+
+class Dlg(Dialog):
+    """말한 문구를 모은다."""
+
+    def __getattribute__(self, name):
+        attr = super().__getattribute__(name)
+        if name.startswith("on_") or name == "tick":
+            def wrapped(*a):
+                out = attr(*a)
+                SPOKEN.extend(x.text for x in out if isinstance(x, Say))
+                return out
+            return wrapped
+        return attr
+
+
+def dialog(objs=(WATER1,), card=None, clock=None):
+    now = {"t": 0.0}
+    d = Dlg(FakeLLM(), Store(**(card or {})), 10, clock or (lambda: now["t"]))
+    d.on_objects(list(objs))
+    d.now = now
+    return d
+
+
+def of(actions, typ):
+    return [a for a in actions if isinstance(a, typ)]
+
+
+def ask(d, text="물 줘"):
+    return d.on_utterance("r1", text)
+
+
+def test_water_flow():
+    d = dialog()
+    assert of(ask(d), Say)[0].object_id == "1" and d.state == "CONFIRMING"
+    out = d.on_utterance("r2", "응")
+    assert of(out, Deliver)[0] == Deliver("r1", "1", "water", "delivery") and d.state == "DELIVERING"
+    assert not of(d.on_deliver_done(True, ""), CallNurse) and d.state == "IDLE"
+    assert d.store.intakes == [("water", 200)]
+
+
+@pytest.mark.parametrize("answer", ["싫어", "됐어", "아니", "아니 됐어", "어제 말한 거", "응 말고", "글쎄"])
+def test_only_exact_yes_delivers(answer):
+    d = dialog()
+    ask(d)
+    assert not of(d.on_utterance("r2", answer), Deliver)
+
+
+@pytest.mark.parametrize("answer", ["응", "네", "예", "어", "맞아", "네 맞아요", "그래"])
+def test_yes(answer):
+    d = dialog()
+    ask(d)
+    assert of(d.on_utterance("r2", answer), Deliver)
+
+
+def test_npo_calls_nurse():
+    d = dialog(card=dict(npo=True))
+    ask(d)
+    out = d.on_utterance("r2", "응")
+    assert not of(out, Deliver) and of(out, CallNurse)[0].urgent is False and d.state == "IDLE"
+
+
+def test_not_found_looks_then_asks():
+    d = dialog(objs=[])
+    assert of(ask(d), Look)[0].place == "table"
+    assert of(d.on_look_done(True), Say) and d.state == "IDLE"
+
+
+def test_found_after_look():
+    d = dialog(objs=[])
+    ask(d)
+    d.on_objects([WATER1])
+    assert of(d.on_look_done(True), Say)[0].object_id == "1"
+
+
+def test_stale_objects_are_not_used():
+    d = dialog()
+    d.now["t"] = 3.0
+    assert of(ask(d), Look)
+
+
+def test_yes_without_question():
+    d = dialog()
+    assert not of(d.on_utterance("r1", "응"), Deliver) and d.state == "IDLE"
+
+
+def test_yes_after_timeout():
+    d = dialog()
+    ask(d)
+    d.now["t"] = 11.0
+    assert of(d.tick(), Say) and d.state == "IDLE"
+    d.on_objects([WATER1])
+    assert not of(d.on_utterance("r2", "응"), Deliver)
+
+
+def test_second_request_while_delivering():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    out = d.on_utterance("r3", "물 줘")
+    assert not of(out, Deliver) and of(out, Say)
+    assert of(d.on_utterance("r4", "취소"), Cancel)
+
+
+def test_next_candidate_on_no():
+    d = dialog(objs=[WATER2, WATER1])
+    assert of(ask(d), Say)[0].object_id == "1"
+    assert of(d.on_utterance("r2", "아니"), Say)[0].object_id == "2"
+    d.on_utterance("r3", "아니")
+    assert d.state == "IDLE"
+
+
+def test_other_item_while_confirming():
+    d = dialog(objs=[WATER1, Obj("3", "tissue", 0.8)])
+    ask(d)
+    assert of(d.on_utterance("r2", "휴지 줘"), Say)[0].object_id == "3"
+
+
+def test_call_nurse_and_unknown():
+    d = dialog()
+    assert of(d.on_utterance("r1", "간호사 불러"), CallNurse)
+    assert of(d.on_utterance("r2", "날씨 좋다"), Say) and d.state == "IDLE"
+
+
+def test_emergency_calls_once():
+    d = dialog()
+    d.on_emergency("STOP", "e1", "멈춰")
+    assert d.state == "STOPPED"
+    assert len(of(d.on_emergency("EMERGENCY", "e2", "아파"), CallNurse)) == 1
+    assert not of(d.on_emergency("EMERGENCY", "e2", "아파"), CallNurse)
+    assert not of(d.on_utterance("r9", "물 줘"), Deliver)
+
+
+def test_release_goes_idle_without_resume():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    assert of(d.on_emergency("STOP", "e1", "멈춰"), Cancel)
+    assert d.on_deliver_done(False, "정지") == [] and d.state == "STOPPED"
+    assert d.on_released() == [] and d.state == "IDLE"
+
+
+def test_record_failure_blocks_next_drink():
+    d = dialog()
+    d.store.fail = True
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.on_deliver_done(True, "")
+    d.on_objects([WATER1])
+    ask(d)
+    assert not of(d.on_utterance("r3", "응"), Deliver)
+
+
+def test_zz_spoken_texts_have_no_trigger_words():
+    assert SPOKEN
+    assert [t for t in SPOKEN if classify(t)] == []
+
+
+@pytest.mark.parametrize("state", ["IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"])
+def test_nurse_can_be_called_in_every_state_without_items(state):
+    d = dialog(objs=[] if state == "LOOKING" else [WATER1])
+    if state in ("LOOKING", "CONFIRMING", "DELIVERING"):
+        ask(d)
+    if state == "DELIVERING":
+        d.on_utterance("r2", "응")
+    if state == "STOPPED":
+        d.on_emergency("STOP", "e1", "멈춰")
+
+    def boom():
+        raise OSError("db")
+    d.store.items = boom
+    out = d.on_utterance("r3", "간호사 불러")
+    assert of(out, CallNurse) and d.state == state
+
+
+def test_cancel_while_confirming_does_not_ask_next():
+    d = dialog(objs=[WATER1, WATER2])
+    ask(d)
+    out = d.on_utterance("r2", "취소")
+    assert d.state == "IDLE" and not any(x.object_id for x in of(out, Say))
+
+
+def test_cancel_while_looking_stays_cancelled():
+    d = dialog(objs=[])
+    ask(d)
+    assert of(d.on_utterance("r2", "취소"), Cancel) and d.state == "IDLE"
+    d.on_objects([WATER1])
+    assert d.on_look_done(False) == [] and d.state == "IDLE"
+
+
+def test_intake_recorded_even_if_stop_arrives_before_the_result():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.on_emergency("STOP", "e1", "멈춰")
+    assert d.on_deliver_done(True, "") == [] and d.state == "STOPPED"
+    assert d.store.intakes == [("water", 200)]
+    d.on_deliver_done(True, "")
+    assert len(d.store.intakes) == 1

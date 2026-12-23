@@ -1,0 +1,10 @@
+# CPU 사진 분석 전용. torch/torchvision은 setup.sh에서 설치.
+pyyaml
+pytest-timeout
+ruff
+pytest==8.4.2
+numpy==1.26.4
+scipy>=1.11,<1.16
+opencv-python==4.11.0.86
+ultralytics==8.4.254
+matplotlib>=3.8,<3.11  # eval/run_eval.py의 팀 평가 그래프

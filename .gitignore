@@ -5,10 +5,12 @@ logs/
 logs_replay/
 *.pt
 models/
+!ros2_ws/src/bedside_voice/bedside_voice/models/
 /data/
-!tests/data/
+/legacy/data/
+!legacy/tests/data/
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
 .env
-venvs/
+venvs/*/

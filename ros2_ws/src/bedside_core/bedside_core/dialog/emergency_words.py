@@ -1,0 +1,25 @@
+"""정지어·긴급어 판정. LLM을 거치지 않는다. 헷갈리면 멈추는 쪽으로 본다("안 아파"도 긴급)."""
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+STOP, EMERGENCY = "STOP", "EMERGENCY"
+# 긴급어는 legacy/config/patient.yaml에서 가져옴
+EMERGENCY_WORDS = ("아파", "아프", "아퍼", "숨차", "숨이차", "숨막", "숨이막", "숨을못", "숨못",
+                   "숨쉬기힘", "숨이안", "가슴이답답", "살려")
+STOP_WORDS = ("멈춰", "멈추", "멈쳐", "정지", "그만", "스톱", "스탑")
+IGNORE = ("아파트",)
+
+
+def compact(text: Optional[str]) -> str:
+    return re.sub(r"[^0-9a-z가-힣]", "", (text or "").lower())
+
+
+def classify(text: Optional[str]) -> Optional[str]:
+    t = compact(text)
+    for w in IGNORE:
+        t = t.replace(w, "")
+    if any(w in t for w in EMERGENCY_WORDS):
+        return EMERGENCY
+    return STOP if any(w in t for w in STOP_WORDS) else None

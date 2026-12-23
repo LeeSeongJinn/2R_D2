@@ -3,6 +3,8 @@
 정의 파일: `ros2_ws/src/bedside_interfaces/`. 길이 m, 각도 rad.
 
 ## 메시지
+토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
+
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
@@ -13,7 +15,9 @@
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
 | `RobotStatus` | robot → manager, backend | state, phase, reason, stop_cause, needs_release, holding_object_id |
 | `NurseCall` | manager → backend | call_id, urgent, reason, said |
-| `PatientPrompt` | manager → backend | question, object_id |
+| `PatientPrompt` | manager → backend, voice | question, object_id |
+
+좌표: `GazeRay`, `HumanState`, `DetectedObjects`의 `header.frame_id`는 로봇 베이스(`config/common.yaml`의 `frames.base`)다. 보내는 쪽이 변환한다. 설계서 3장 '좌표 기준' 참고.
 
 ## 액션, 서비스
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |

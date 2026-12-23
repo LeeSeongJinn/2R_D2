@@ -1,0 +1,120 @@
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+rclpy = pytest.importorskip("rclpy")
+pytest.importorskip("bedside_interfaces")
+from rclpy.action import ActionServer                                    # noqa: E402
+from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
+
+from bedside_core.config import load_config                              # noqa: E402
+from bedside_core.llm.fake import FakeLLM                                # noqa: E402
+from bedside_core.store.file_store import FileStore                      # noqa: E402
+from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
+from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, NurseCall,   # noqa: E402
+                                    PatientPrompt, RobotStatus, Utterance)
+from bedside_manager.manager_node import ManagerNode                     # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+class Rig:
+    def __init__(self, tmp_path):
+        card = tmp_path / "card.yaml"
+        card.write_text("patient: P1\nnpo: false\nswallow: normal\nhead_up: true\nfluid_limit_ml: 1500\n"
+                        f"allergies: []\nupdated_at: {datetime.now().isoformat()}\n", encoding="utf-8")
+        cfg = load_config(ROOT / "config" / "common.yaml", ROOT / "config" / "mock.yaml")
+        self.store = FileStore(card, ROOT / "config" / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        self.node = ManagerNode(cfg, self.store, FakeLLM())
+        p = self.probe = rclpy.create_node("probe")
+        self.prompts, self.calls, self.goals, self.looks = [], [], [], []
+        p.create_subscription(PatientPrompt, "patient_prompt", self.prompts.append, 50)
+        p.create_subscription(NurseCall, "nurse_call", self.calls.append, 50)
+        self.pub = {t: p.create_publisher(t, n, 10) for t, n in (
+            (Utterance, "utterance"), (Emergency, "emergency"),
+            (DetectedObjects, "detected_objects"), (RobotStatus, "robot_status"))}
+        self.servers_ = [ActionServer(p, Deliver, "deliver", self.on_deliver),
+                         ActionServer(p, LookAt, "look_at", self.on_look)]
+        self.frame = "base_link"
+        p.create_timer(0.2, self.objects)
+        self.exe = MultiThreadedExecutor()
+        self.exe.add_node(self.node)
+        self.exe.add_node(p)
+        self.thread = threading.Thread(target=self.exe.spin, daemon=True)
+        self.thread.start()
+        time.sleep(1.0)
+
+    def on_deliver(self, handle):
+        self.goals.append(handle.request)
+        handle.succeed()
+        return Deliver.Result(success=True)
+
+    def on_look(self, handle):
+        self.looks.append(handle.request)
+        handle.succeed()
+        return LookAt.Result(success=True)
+
+    def objects(self):
+        m = DetectedObjects()
+        m.header.frame_id = self.frame
+        m.objects = [DetectedObject(id="1", label="water", confidence=0.9)]
+        self.pub[DetectedObjects].publish(m)
+
+    def say(self, text):
+        self.pub[Utterance].publish(Utterance(request_id="r-" + text, text=text))
+
+    def wait(self, cond, sec=5.0):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if cond():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def close(self):
+        self.exe.shutdown()
+        self.node.destroy_node()
+        self.probe.destroy_node()
+
+
+@pytest.fixture
+def rig(tmp_path):
+    rclpy.init()
+    r = Rig(tmp_path)
+    yield r
+    r.close()
+    rclpy.shutdown()
+
+
+def test_utterance_to_goal(rig):
+    rig.say("물 줘")
+    assert rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+    rig.say("응")
+    assert rig.wait(lambda: rig.goals) and rig.goals[0].label == "water"
+    assert rig.wait(lambda: rig.store.used_ml(datetime.now()) == 200)
+
+
+def test_emergency_nurse_call(rig):
+    rig.pub[Emergency].publish(Emergency(kind=Emergency.EMERGENCY, event_id="e1", text="아파"))
+    assert rig.wait(lambda: rig.calls)
+    assert rig.calls[0].call_id == "e1" and rig.calls[0].urgent
+
+
+def test_release_returns_to_idle(rig):
+    rig.pub[Emergency].publish(Emergency(kind=Emergency.STOP, event_id="e1", text="멈춰"))
+    assert rig.wait(lambda: rig.node.dialog.state == "STOPPED")
+    rig.pub[RobotStatus].publish(RobotStatus(needs_release=True))
+    time.sleep(0.2)
+    rig.pub[RobotStatus].publish(RobotStatus(needs_release=False))
+    assert rig.wait(lambda: rig.node.dialog.state == "IDLE")
+
+
+def test_other_frame_ignored(rig):
+    rig.frame = "camera"
+    time.sleep(2.5)
+    rig.say("물 줘")
+    assert rig.wait(lambda: rig.looks) and rig.looks[0].place == "table"
+    assert not rig.goals

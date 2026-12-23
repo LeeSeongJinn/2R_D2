@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>bedside_bringup</name>
+  <version>0.0.1</version>
+  <description>mock 실행과 가짜 입력</description>
+  <maintainer email="noreply@example.com">2R_D2</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>bedside_interfaces</exec_depend>
+  <exec_depend>bedside_core</exec_depend>
+  <exec_depend>bedside_robot</exec_depend>
+  <exec_depend>bedside_manager</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
