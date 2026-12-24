@@ -24,6 +24,7 @@
 | 시선 | `gaze_ui/gaze` | `bedside_gaze` | LeeSeongJinn | 안 옮김 |
 | 환자 화면 | `gaze_ui/web` | `backend`, `frontend` | LeeSeongJinn, Kim Seon Woo | 안 옮김 |
 | VLA(ACT) 녹화 | `hw/record.py`, `hw/stream.py`, `tools/vla_data.py`, `tools/probe/record_check.py` | `bedside_vla` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
+| VLA(ACT) 변환·학습·채점 | `tools/act/`, `config/act.yaml` | `tools/act/`, `tools/config/act.yaml` | Kim Seon Woo | 옮김 (2026-12-24). 녹화와 학습 결과 파일은 아직 `legacy/data`에 있다. 녹화 점검 기준은 녹화 도구를 옮길 때까지 두 곳에 있다 |
 | 장비 점검 도구 | `tools/check_*.py`, `tools/probe/`, `calibrate.py` | `tools/` | - | 안 옮김 |
 | 옮기지 않고 버릴 후보 | `pipeline.py`, `planner.py`, `run.py`, `scenarios.py`, `selftest.py`, `replay.py`, `topdown.py`, `dash.py`, `liquid.py`, `action_judge.py` | - | - | 쓰는 기능이 새 구조에 생긴 뒤 팀 확인 |
 
