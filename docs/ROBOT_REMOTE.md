@@ -20,7 +20,7 @@ roboton
 2026-12-24 11:29에는 `lo`와 `192.168.1.2`를 함께 넣은 `~/.config/cyclonedds/cyclonedds_subnet.xml`로 켠 드라이버가 노트북에서 보였다.
 
 - 유선망 설정으로 켜면 로봇 PC에서 드라이버를 쓰는 **다른 터미널도 모두** 같은 유선망 설정(저장소 폴더의 direnv)이어야 드라이버가 보인다 (`robot_env.sh`는 루프백만 쓴다).
-- `roboton`은 그리퍼 드라이버(OnRobot, 192.168.1.1:502)도 켠다. `tools/act/real_trial.py`는 그리퍼에 직접 접속하므로 **같이 쓰지 않는다.** ACT 시험 때는 팔만 켜는 `ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:=real host:=192.168.1.100 port:=12345 model:=m0609`를 쓴다.
+- `tools/robot/arm_driver.sh`(로봇 PC)는 팔 드라이버와 그리퍼 서버(OnRobot, `/onrobot/sendCommand`)를 같이 켠다 (2026-12-24부터). 다른 PC가 이미 로봇을 쓰고 있으면 켜지 않는다. 유선에 공개되므로 같은 유선의 도메인 60 PC는 **팔과 그리퍼에 명령할 수 있다.** `real_trial.py`, `fetch_server.py`, `pick.py`는 그리퍼에 직접 접속한다. 서버와 같이 떠 있어도 되지만 **그리퍼에 명령하는 것은 한 번에 한 프로그램만** 한다. 그리퍼 폭(m)은 `/dsr01/gripper/joint_states`로도 나온다. `roboton`과 같이 켜지 않는다. handover의 프로그램은 그리퍼 서버 노드가 보이면 실행을 거부할 수 있으니 그때는 드라이버를 그쪽 방식으로 켠다.
 
 ## 2. 조작 PC: 연결 확인 (안 움직임)
 저장소 최상위에서 (direnv가 설정을 넣는다):
