@@ -17,6 +17,8 @@
 | `NurseCall` | manager → backend | call_id, urgent, reason, said |
 | `PatientPrompt` | manager → backend, voice | question, object_id |
 
+`DetectedObject`: `position`은 물체를 감싸는 상자의 한가운데(윗면 = z + size.z/2), `size`는 긴 쪽·짧은 쪽·높이, `yaw`는 긴 쪽이 베이스 x축에서 돌아간 각도 [0, pi). 컵과 세운 물통은 yaw 0이고, 세운 물통의 긴 쪽·짧은 쪽은 뚜껑 지름이다(몸통은 약 62mm로 더 굵다).
+
 좌표: `GazeRay`, `HumanState`, `DetectedObjects`의 `header.frame_id`는 로봇 베이스(`ros2_ws/src/bedside_bringup/config/common.yaml`의 `frames.base`)다. 보내는 쪽이 변환한다. 설계서 3장 '좌표 기준' 참고.
 
 ## 액션, 서비스

@@ -41,6 +41,17 @@ def summarize(results, classes, conf: float, iou_min=0.5) -> dict:
     return {"conf": conf, "iou_min": iou_min, "classes": out, "bad": bad}
 
 
+def unfair(model_ds: dict, data_ds: dict) -> str | None:
+    """모델을 학습한 데이터셋과 채점할 데이터셋(info.json)을 보고, 채점하면 안 되는 이유를 돌려준다."""
+    if model_ds["classes"] != data_ds["classes"]:
+        return "물건 목록이 다름"
+    if (model_ds["keep_px"], model_ds["mask_gray"]) != (data_ds["keep_px"], data_ds["mask_gray"]):
+        return "사진을 회색으로 가린 영역이 다름"
+    held = set(model_ds["val_names"])
+    seen = [n for n in data_ds["val_names"] if n.split("__")[0] in model_ds["train_sessions"] and n not in held]
+    return f"학습에 쓴 사진 {len(seen)}장이 확인용에 있음 ({seen[0]} 등)" if seen else None
+
+
 def table(s: dict) -> str:
     rows = [f"기준값 {s['conf']}, 윤곽 겹침 {s['iou_min']} 이상이면 찾은 것으로 셈", f"{'물건':<12} 찾음/전체  엉뚱함  평균 겹침"]
     rows += [f"{n:<12} {r['found']:>4}/{r['total']:<5} {r['wrong']:>5}   {r['iou'] if r['iou'] is not None else '-'}"
