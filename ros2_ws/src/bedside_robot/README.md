@@ -1,5 +1,7 @@
 # bedside_robot
 
+`handover/`는 이전 집기·건네주기 프로그램을 그대로 옮긴 것이다 (`handover/README.md`).
+
 로봇·그리퍼 명령은 여기서만 낸다.
 "멈춰"·"아파", 생존 신호 끊김, 사람 감시 끊김에 정지한다. 해제는 `release_stop` 서비스.
 
@@ -10,3 +12,4 @@
 - `arm:=real`: M0609. **바라보기(LookAt)만** 있고 전달은 거부한다. **실물 미검증.** 값은 이 패키지의 `config/real.yaml`.
   바라보기 자세가 `null`이고 사람 감시가 아직 없으므로 지금은 모든 이동을 거부하는 것이 정상이다.
 - `rg2.py`: 그리퍼 드라이버. 아직 노드가 쓰지 않는다. `pymodbus`가 필요하다.
+- `act_run.py`: 학습한 모델의 제안을 검사하며 티슈를 뽑는 반복문. robot 노드에는 아직 연결하지 않았다. 실물은 사람이 옆에서 `tools/act/real_trial.py`로만 시험한다(`act_arm.py`, 실물 이동 미확인). 값은 `config/act.yaml`.

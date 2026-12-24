@@ -31,3 +31,9 @@ timeouts:                # 모두 임시값, 측정 전
   monitor_stale_s: 0.5
   confirm_answer_s: 10
   llm_s: 5
+db:                      # store:=neo4j일 때. 비밀번호는 .env (NEO4J_PASSWORD, POSTGRES_PASSWORD)
+  patient_id: demo-01
+  timeout_s: 1.0         # 마지막으로 성공한 조회가 이보다 오래되면 전달 거부
+  refresh_s: 0.3         # 다시 읽는 간격. 카드 변경은 최대 timeout_s 늦게 반영된다
+  neo4j_uri: bolt://192.168.1.4:7687      # 환경변수 NEO4J_URI가 앞선다
+  postgres: {host: 192.168.1.4, port: 5434, dbname: bedside, user: rokey}   # POSTGRES_HOST 등이 앞선다

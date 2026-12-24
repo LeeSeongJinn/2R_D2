@@ -21,7 +21,7 @@ from bedside_core.config import config_path, load_config
 from bedside_core.safety import path
 from bedside_core.safety import stop as safety
 from bedside_core.safety.patient import check_delivery
-from bedside_core.store.file_store import FileStore
+from bedside_core.store import make_store
 from bedside_interfaces.action import Deliver, LookAt
 from bedside_interfaces.msg import DetectedObjects, Emergency, Heartbeat, HumanState, RobotStatus
 from bedside_interfaces.srv import ReleaseStop
@@ -341,16 +341,18 @@ def main() -> None:
     boot = rclpy.create_node("robot_params")
     kind = boot.declare_parameter("arm", "mock").value
     root = Path(boot.declare_parameter("root", ".").value)
+    store_kind = boot.declare_parameter("store", "file").value
+    patient_id = boot.declare_parameter("patient_id", "").value
     boot.destroy_node()
     if kind not in ("mock", "real"):
         raise SystemExit("arm은 mock 또는 real")
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, f"{kind}.yaml"))
     if kind == "mock":
-        m = cfg["mock"]
-        node = RobotNode(cfg, FileStore(root / m["card"], root / m["items"], root / m["intakes"]),
-                         MockArm(m["phase_s"], m["start"]))
+        node = RobotNode(cfg, make_store(cfg, root, store_kind, patient_id),
+                         MockArm(cfg["mock"]["phase_s"], cfg["mock"]["start"]))
     else:
-        node = RobotNode(cfg, None, None)           # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
+        store = None if store_kind == "file" else make_store(cfg, root, store_kind, patient_id)
+        node = RobotNode(cfg, store, None)          # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
         node.arm = _real_arm(cfg, node)
     executor = MultiThreadedExecutor()
     executor.add_node(node)

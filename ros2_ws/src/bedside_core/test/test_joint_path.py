@@ -1,0 +1,115 @@
+import copy
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bedside_core.config import config_path, load_config
+from bedside_core.safety import joint_path as jp
+
+CFG = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))
+C, HOME = CFG["limits"], CFG["start_joints"]
+DOWN = np.radians([0, 2.83, 68.06, 0, 109.11, 90])         # 똑바로 아래를 보는 자세
+
+
+def test_pose_matches_the_recorded_home():
+    p, tilt = jp.pose(HOME, C["links"])
+    assert np.allclose(p, [0.02775, -0.09045, 0.49796], atol=0.001) and math.degrees(tilt) == pytest.approx(39.05, abs=0.2)
+
+
+def test_small_moves_from_home_and_over_the_table_pass():
+    assert jp.check(HOME, [np.add(HOME, 0.02)], C) == ""
+    assert jp.check(DOWN, [DOWN + [0.05, 0, 0, 0, 0, 0]], C) == ""
+
+
+@pytest.mark.parametrize("points,word", [
+    ([[math.nan] * 6], "숫자"), ([[0.0] * 5], "모양"), ([], "모양"), (["a"], "읽을"), ([np.add(HOME, 0.4)], "첫 움직임"),
+    ([np.add(HOME, 0.02), np.add(HOME, 0.6)], "튀어요"), ([np.add(HOME, [0, 0, 0, 0, 0, 0.3 * k]) for k in range(1, 8)], "6번 관절")])
+def test_broken_answers_are_refused(points, word):
+    assert word in jp.check(HOME, points, C)
+
+
+def test_low_tilt_low_height_and_forbidden_box_are_refused():
+    tilted = DOWN + [0, 0, 0, 0, math.radians(9), 0]
+    assert "기울어요" in jp.check(DOWN, [tilted], C)
+    q, down = DOWN.copy(), []
+    while jp.pose(q, C["links"])[0][2] > 0.12:                # 손목을 세운 채 바닥으로
+        q = q + np.radians([0, 1, 0, 0, -1, 0])
+        down.append(q)
+    assert "허용 범위" in jp.check(DOWN, down, C)
+    c = copy.deepcopy(C)
+    p = jp.pose(DOWN, C["links"])[0]
+    c["forbidden_boxes"] = [{"min": (p - 0.01).tolist(), "max": (p + 0.01).tolist()}]
+    assert "금지 구역" in jp.check(DOWN, [DOWN + 0.001], c)
+
+
+def test_a_bad_middle_is_found_even_if_both_ends_are_fine():
+    c, a, b = copy.deepcopy(C), DOWN - [0.08, 0, 0, 0, 0, 0], DOWN + [0.08, 0, 0, 0, 0, 0]
+    m = jp.pose(DOWN, C["links"])[0]
+    c["forbidden_boxes"] = [{"min": (m - 0.006).tolist(), "max": (m + 0.006).tolist()}]
+    assert jp.check(a, [a], c) == jp.check(b, [b], c) == "" and "금지" in jp.check(a, [a + 0.0, b], c)
+
+
+def test_duration_keeps_both_speed_limits():
+    s, pts = CFG["speed"], [np.add(HOME, 0.1)]
+    t, q = jp.duration(HOME, pts, C, s), jp.split(HOME, pts, C["check_step"])
+    tips = np.array([jp.pose(x, C["links"])[0] for x in q])
+    assert 0.1 / t <= s["joint"] and np.linalg.norm(np.diff(tips, axis=0), axis=1).sum() / t <= s["tip"]
+    assert jp.duration(HOME, [HOME], C, s) == s["min_s"]
+
+
+def test_line_goes_straight_and_keeps_direction():
+    q = DOWN + np.radians([10, 12, 0, 0, -12, 5])
+    p, r = jp.frame(q, C["links"])
+    up = jp.line(q, [p[0], p[1], 0.375], C["links"])
+    ps = [jp.frame(x, C["links"]) for x in up]
+    assert ps[-1][0][2] == pytest.approx(0.375, abs=1e-4) and all(np.linalg.norm(a[:2] - p[:2]) < 1e-3 and np.abs(b - r).max() < 1e-3 for a, b in ps)
+    assert np.all(np.diff([a[2] for a, _ in ps]) > 0) and jp.line(q, [p[0], p[1], 1.5], C["links"]) is None
+
+
+def test_low_segments_use_the_slow_speed():
+    sp = {"joint": 9.0, "tip": 0.1, "min_s": 0.0, "margin": 1.0, "low": {"below": 0.24, "tip": 0.05}}
+    p = jp.frame(DOWN, C["links"])[0]
+    line = lambda a, z: jp.line(a, [p[0], p[1], z], C["links"])  # noqa: E731
+    top = line(DOWN, 0.40)[-1]
+    mid, low = line(top, 0.30), line(top, 0.20)
+    assert jp.duration(top, mid, C, sp) == pytest.approx(1.0, rel=0.03) and jp.duration(top, low, C, sp) == pytest.approx(4.0, rel=0.03)
+
+
+def test_follow_turns_hand_moves_back_into_the_same_joints():
+    q = np.radians(np.linspace([0, 5, 70, 0, 105, 90], [8, 15, 75, 2, 95, 80], 30))
+    f = [jp.frame(x, C["links"]) for x in q]
+    moves = []
+    for (p, r), (p2, r2) in zip(f, f[1:]):
+        d = r.T @ r2
+        moves.append(np.r_[r.T @ (p2 - p), 0.5 * np.array([d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1]])])
+    assert np.abs(jp.follow(q[0], moves, C["links"]) - q[1:]).max() < np.radians(0.05)
+    far = jp.follow(q[0], [[0, 0, -0.05, 0, 0, 0]] * 40, C["links"])
+    assert np.isnan(far[-1]).all() and jp.check(q[0], far, C)
+
+
+def test_even_spreads_uneven_points_without_changing_the_end():
+    """2026-12-24 실물: 점 간격이 들쭉날쭉한 길에서 손끝이 튀었다."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from bedside_core.config import config_path, load_config
+    from bedside_core.safety import joint_path as jp
+    cfg = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))
+    c = cfg["limits"]
+    now = np.radians([21.1, 24.4, 32.6, -0.2, 123.0, 171.5])
+    p = jp.pose(now, c["links"])[0]
+    line = np.array(jp.line(now, p + [-0.08, 0, 0.02], c["links"]))
+    at = lambda x: np.array([np.interp(x * (len(line) - 1), range(len(line)), line[:, k]) for k in range(6)])        # noqa: E731
+    pts = [at(x) for x in (0.01, 0.02, 0.03, 0.04, 0.05, 0.9, 1.0)]
+
+    def worst(points):
+        tips = np.array([jp.pose(q, c["links"])[0] for q in [now, *points]])
+        s = np.linalg.norm(np.diff(tips, axis=0), axis=1)
+        return s.max() / s.mean()
+    out = jp.even(now, pts, c, cfg["speed"])
+    assert worst(pts) > 3 and worst(out) < 1.5
+    assert np.allclose(out[-1], pts[-1]) and not jp.check(now, out, c)
+    assert jp.duration(now, out, c, cfg["speed"]) <= jp.duration(now, pts, c, cfg["speed"]) * 1.01

@@ -18,12 +18,13 @@
 | 긴급·정지, 대화 | `llm.py`, `patient.py` | `bedside_core`, `bedside_manager` | choongman.choi | 일부. `patient.py` 규칙은 일부만 |
 | 경로·사람 거리 검사 | `gates.py`, `executor.py` | `bedside_core/safety`, `bedside_robot` | choongman.choi | 일부 (가짜 팔). 잡기 확인, 손 근처 감속은 안 옮김 |
 | 팔·그리퍼 | `robot.py` | `bedside_robot/real_arm.py`, `rg2.py` | choongman.choi | 바라보기만. 실물 미확인 |
-| 집기·건네주기 | `hw/wrist.py`, `tools/serve_robot.py`, `tools/pick_by_voice.py` | `bedside_robot` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
-| 물체 인식 | `perception.py`, `vision/` | `bedside_perception` | WooSeung00 | 안 옮김 |
+| 집기·건네주기 | `hw/wrist.py`, `tools/serve_robot.py`, `tools/pick_by_voice.py` | `bedside_robot` | Kim Seon Woo | `bedside_robot/handover/`로 코드 그대로 복사 (2026-12-24, 모의 시험만). 실물 확인 뒤 `legacy` 원본 삭제 |
+| 물체 인식 | `perception.py`, `vision/` | `bedside_perception` | WooSeung00 | 손목 카메라의 컵 위치 계산만 옮김(`locate.py`, choongman.choi). 노드·검출 모델은 안 옮김 |
 | 보정값 | `config/flange_to_cam.npy`, `geom.py` | `bedside_perception/config` | - | 안 옮김. `vision/`이 읽음 |
 | 시선 | `gaze_ui/gaze` | `bedside_gaze` | LeeSeongJinn | 안 옮김 |
 | 환자 화면 | `gaze_ui/web` | `backend`, `frontend` | LeeSeongJinn, Kim Seon Woo | 안 옮김 |
 | VLA(ACT) 녹화 | `hw/record.py`, `hw/stream.py`, `tools/vla_data.py`, `tools/probe/record_check.py` | `bedside_vla` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
+| VLA(ACT) 변환·학습·채점 | `tools/act/`, `config/act.yaml` | `tools/act/`, `tools/config/act.yaml` | Kim Seon Woo | 옮김 (2026-12-24). 녹화와 학습 결과 파일은 아직 `legacy/data`에 있다. 녹화 점검 기준은 녹화 도구를 옮길 때까지 두 곳에 있다 |
 | 장비 점검 도구 | `tools/check_*.py`, `tools/probe/`, `calibrate.py` | `tools/` | - | 안 옮김 |
 | 옮기지 않고 버릴 후보 | `pipeline.py`, `planner.py`, `run.py`, `scenarios.py`, `selftest.py`, `replay.py`, `topdown.py`, `dash.py`, `liquid.py`, `action_judge.py` | - | - | 쓰는 기능이 새 구조에 생긴 뒤 팀 확인 |
 
@@ -33,7 +34,7 @@
 |---|---|---|
 | 0 | 로컬 `main` 푸시, `leash-arm` 합치기 | 모두 같은 커밋에서 시작 |
 | 1 | 팀에 규칙과 담당 공유 | 담당자 확정 |
-| 2 | 시선 웹 경로(`serve_robot.py`)에 환자 카드 검사를 넣음 (임시). 새 robot은 아직 집지 못해 manager로 보낼 수 없다 | 금식일 때 화면에서 마실 것을 골라도 거부됨 |
+| 2 | 시선 웹 경로(`serve_robot.py`)에 환자 카드 검사를 넣음 (임시). 새 robot은 아직 집지 못해 manager로 보낼 수 없다 | 금식일 때 화면에서 마실 것을 골라도 거부됨 (2026-12-24 구현, 실물 미확인) |
 | 3 | 집기·건네주기를 `bedside_robot`으로, 시선 웹의 요청은 manager를 거치게 함 (명령 경로 하나) | 가짜 팔 시험과 실물 확인, `serve_robot.py`를 안 씀 |
 | 4 | 물체 인식, 보정값 | `vision`이 `legacy`를 읽지 않음 |
 | 5 | 시선, 화면 | `gaze_ui`가 `legacy`를 부르지 않음 |

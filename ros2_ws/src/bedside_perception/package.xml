@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>bedside_perception</name>
+  <version>0.0.1</version>
+  <description>물체 검출과 3D 위치</description>
+  <maintainer email="noreply@example.com">2R_D2</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>bedside_core</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

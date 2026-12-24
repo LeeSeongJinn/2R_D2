@@ -44,9 +44,11 @@ class FakePose:
 
 
 def test_configured_scenes_match_the_plan():
-    """사용자 계획: 8종 23세트. 물체는 모두 목록에 있다."""
-    assert len(SPECS) == 8
-    assert sum(s["shots"] for s in SPECS.values()) == 23
+    """사용자 계획: 본 수집 8종 23세트 + 시험 촬영(자갈 물통, 충전기) 3종 10세트. 물체는 모두 목록에 있다."""
+    trial = {"gravel_standing": 3, "gravel_lying": 4, "charger_single": 3}
+    assert {k: SPECS[k]["shots"] for k in trial} == trial
+    assert len(SPECS) - len(trial) == 8
+    assert sum(s["shots"] for k, s in SPECS.items() if k not in trial) == 23
     assert SPECS["bottle_lying"]["objects"] == [{"name": "bottle", "posture": "lying"}]
 
 

@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>bedside_vla</name>
+  <version>0.0.1</version>
+  <description>학습한 모델과 잇는 연결부. 로봇에 직접 명령하지 않는다</description>
+  <maintainer email="noreply@example.com">2R_D2</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>bedside_core</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

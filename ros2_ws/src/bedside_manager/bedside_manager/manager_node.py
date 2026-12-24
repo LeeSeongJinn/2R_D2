@@ -15,7 +15,7 @@ from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import compact
 from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
-from bedside_core.store.file_store import FileStore
+from bedside_core.store import make_store
 from bedside_interfaces.action import Deliver, LookAt
 from bedside_interfaces.msg import (DetectedObjects, Emergency, NurseCall, PatientPrompt, RobotStatus,
                                     Utterance)
@@ -133,10 +133,11 @@ def main() -> None:
     boot = rclpy.create_node("manager_params")
     root = Path(boot.declare_parameter("root", ".").value)
     which = boot.declare_parameter("llm", "fake").value
+    kind = boot.declare_parameter("store", "file").value
+    patient_id = boot.declare_parameter("patient_id", "").value
     boot.destroy_node()
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, "mock.yaml"))
-    m = cfg["mock"]
-    store = FileStore(root / m["card"], root / m["items"], root / m["intakes"])
+    store = make_store(cfg, root, kind, patient_id)
     remote = None
     if which == "gpt":
         load_env(root / ".env")

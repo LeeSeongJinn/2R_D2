@@ -39,6 +39,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 - 새 기능, 개선, 리팩터링, 새 파일은 모두 새 구조(`ros2_ws/src/`, `backend/`, `frontend/`, `tools/`, `vision/`)에 만든다. 옮길 위치는 docs/INTEGRATION.md.
 - `legacy/`의 코드를 새 코드에서 import하거나 새로 참조하지 않는다. 필요하면 새 구조로 옮겨 온다.
 - `legacy/`를 고칠 수 있는 경우는 둘뿐이다: 안전 문제 수정, 새 구조로 옮긴 뒤의 삭제. 안전 문제를 고치면 회귀 테스트를 남긴다.
+- 집기·건네주기는 `ros2_ws/src/bedside_robot/handover/`로 복사했다 (2026-12-24). 고칠 것은 그쪽에서 고친다. 원본은 실물 확인 뒤 지운다.
 - 사용자가 `legacy/` 작업을 요청하면 이 규칙을 알리고 새 구조에서 할 방법을 먼저 제안한다.
 
 ## 설계 원칙
@@ -59,7 +60,8 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
-   - 새 코드: real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 옮긴 집기 프로그램: `ros2_ws/src/bedside_robot/handover/tools/`의 `serve_robot.py`(`--dry-run` 제외), `pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외)
+   - 새 코드: `tools/act/real_trial.py`(`--check` 제외), real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.
@@ -72,7 +74,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 
 ## 코드 규칙
 - 로봇 쪽 `ROS_DOMAIN_ID`는 **60**이다 (2026-12-23 결정, 전에는 61). 로봇 PC와 로봇 토픽을 받는 PC는 60을 쓴다. mock은 77 그대로.
-- 숫자는 각 기능 폴더의 config/에만 (새 구조는 `ros2_ws/src/bedside_bringup/config/common.yaml`·`mock.yaml`, `bedside_robot/config/real.yaml`, `bedside_voice/config/voice.yaml`, `tools/config/eval.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
+- 숫자는 각 기능 폴더의 config/에만 (새 구조는 `ros2_ws/src/bedside_bringup/config/common.yaml`·`mock.yaml`, `bedside_robot/config/real.yaml`, `bedside_voice/config/voice.yaml`, `bedside_perception/config/perception.yaml`, `tools/config/eval.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
 - 코드에서 `★확인` 표시를 해결하면 표시를 지우고 "확인함: 날짜, 측정값"으로 바꾼다.
 - 무엇을 고치든 끝나면 `legacy/`에서 테스트(약 2분)와 모의 데모가 그대로 통과해야 한다.
   ```
@@ -117,6 +119,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 - 마이크가 음소거여도 voice가 생존 신호를 보낼 수 있다.
 - 정지 원인이 남은 채 `ReleaseStop`이 성공하지 않아야 한다는 규칙이 없다.
 - 사람 감시가 손만 다루고 머리·몸은 빠져 있다.
+- robot 노드가 배달 중 감시 신호를 늦게 처리한다 (간격 최대 0.9~1.6초, 한도 0.5초). `EventsExecutor`로 바꾸면 안 된다 (배달 중 정지를 못 받음). work_logs/2026-12-24_1020 참고.
 
 ## 작업 로그 규칙
 

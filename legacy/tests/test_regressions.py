@@ -1202,3 +1202,12 @@ def test_place_test_heights_are_above_the_real_table():
         io = ScriptIO(["y"] * 20)
         rep = m.place_test(c, r, g, io, h, 56.0)
         assert rep["held"] and min(t[0][2] for t in r.trace) >= 56 + c["safety"]["min_z"]
+
+
+def test_web_robot_server_checks_patient_before_a_cup():
+    """2026-12-24: 웹·시선 로봇 서버(serve_robot.py)가 환자 카드를 보지 않아 금식 환자에게도 컵을 건넸다."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "tools" / "serve_robot.py").read_text(encoding="utf-8")
+    body = src[src.index("    def _fetch(self"):]
+    assert body.index("self._check_patient(") < body.index("self.look(")     # 찾기·이동보다 먼저

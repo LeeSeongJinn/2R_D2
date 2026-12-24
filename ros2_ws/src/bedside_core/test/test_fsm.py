@@ -239,3 +239,43 @@ def test_precomputed_intent_is_used_instead_of_rules():
     d = dialog()
     out = d.on_utterance("r1", "목말라", Intent("deliver", "water"))
     assert of(out, Say)[0].object_id == "1" and d.state == "CONFIRMING"
+
+
+def test_delivery_is_recorded_even_if_items_disappear_before_the_result():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.store.items = lambda: {}
+    d.on_deliver_done(True, "")
+    assert d.state == "IDLE" and d.store.intakes == [("water", 200)]
+
+
+def test_no_item_catalog_refuses_and_calls_nurse():
+    d = dialog()
+    d.store.items = lambda: {}
+    out = d.on_utterance("r1", "물 줘")
+    assert of(out, CallNurse) and of(out, Say) and d.state == "IDLE"
+
+
+def test_cancel_while_delivering_works_without_item_catalog():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.store.items = lambda: {}
+    assert of(d.on_utterance("r3", "취소"), Cancel)
+
+
+@pytest.mark.parametrize("answer", ["응", "아니"])
+def test_item_removed_while_confirming(answer):
+    d = dialog(objs=[WATER1, WATER2])
+    ask(d)
+    d.store.items = lambda: {}
+    out = d.on_utterance("r2", answer)
+    assert not of(out, Deliver) and of(out, CallNurse) and d.state == "IDLE"
+
+
+def test_store_write_failure_blocks_next_drink():
+    d = dialog()
+    d.store.record_failed = True
+    ask(d)
+    assert not of(d.on_utterance("r2", "응"), Deliver)

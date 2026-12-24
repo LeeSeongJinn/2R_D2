@@ -5,7 +5,7 @@ python gaze_real.py --setup --calib --test   처음: 책상 점 클릭, 시선 �
 python gaze_real.py --calib --test           C270은 그대로, 사람만 다시 앉았을 때
 python gaze_real.py                          실제 선택 (로봇 없이 고른 결과만 출력)
 GAZE_ROBOT_URL=http://로봇PC:8765 GAZE_ROBOT_TOKEN=... python gaze_real.py
-                                             "예"면 로봇 서버(legacy/tools/serve_robot.py --pick-only)에 보냄
+                                             "예"면 로봇 서버(bedside_robot/handover/tools/serve_robot.py --pick-only)에 보냄
 
 책상에 붙일 점 9개 (환자가 앉은 자리에서 본 모습, 기본 가로 60cm x 세로 30cm)
     1(예 카드)   2   3(아니오 카드)    <- 먼 쪽

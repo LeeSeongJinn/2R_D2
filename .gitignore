@@ -14,3 +14,4 @@ ros2_ws/install/
 ros2_ws/log/
 .env
 venvs/*/
+/ros2_ws/src/bedside_robot/handover/data/

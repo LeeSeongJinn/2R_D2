@@ -1,0 +1,36 @@
+# 환자 판단 설정 — config.yaml과 분리 (기존 파일을 건드리지 않기 위해)
+card_file: config/patient_card.yaml     # 간호사가 입력, 로봇은 읽기만
+card_max_age_h: 12                      # 이보다 오래된 카드는 믿지 않는다 (임시값: 간호사와 정할 것)
+fluid_log: logs/fluid.jsonl             # 오늘 준 물의 양
+nurse_log: logs/nurse_calls.jsonl       # 간호사 호출 기록 (간호사 화면이 읽는다)
+
+# 전달 트레이 (x, y, 테이블 z). ★확인: 임시값. 침상 모형을 놓은 뒤 실측값으로 바꾼다. 왼쪽·오른쪽은 '환자 기준'
+trays:
+  left:  {zone: 왼쪽트레이, pos: [600, -150, 0]}
+  right: {zone: 오른쪽트레이, pos: [600, 150, 0]}
+default_hand: right                     # 양손을 다 쓸 수 있을 때
+
+# 물체별 섭취 정보 — config.yaml objects의 모든 물체가 있어야 한다. 없으면 환자에게 전달하지 않는다
+items:
+  water_cup: {intake: drink, ml: 100, allergens: []}   # ml: 컵에 담는 양 ★확인
+  red_cup:   {intake: none, allergens: []}             # 빈 컵으로 본다
+  blue_cup:  {intake: none, allergens: []}
+  scissors:  {intake: none, allergens: []}
+  knife:     {intake: none, allergens: []}
+  laptop:    {intake: none, allergens: []}
+  sponge:    {intake: none, allergens: []}
+
+# 공백을 지우고 부분 일치로 찾는다
+emergency_words: [아파, 아프, 아퍼, 숨차, 숨이차, 숨막, 숨이막, 숨을못, 숨못, 숨쉬기힘, 숨이안, 가슴이답답, 살려]
+emergency_ignore: [아파트]
+drink_words: [마실, 마시, 목말, 목마르, 목이마, 목이말, 목이타, 한모금, 음료, 주스, 커피, 우유]
+water_not_before: [건, 티슈, 품, 체, 론, 수건, 리치료, 감]   # '물' 뒤에 오면 마시는 물이 아님 (물건, 물티슈…)
+water_not_after: [선, 건, 약, 동, 식, 사, 인, 우, 그, 나]     # '물' 앞에 오면 마시는 물이 아님 (선물, 약물…)
+food_words: [밥, 먹, 식사, 간식, 배고, 죽줘, 과자, 과일]
+tidy_words: [치워, 치우, 정리, 버려]
+
+# 모의 모드(--mock --patient)의 물건 배치
+mock_layout:
+  - {label: water_cup, pos: [300, 250, 0]}
+  - {label: red_cup, pos: [300, -300, 0]}
+  - {label: sponge, pos: [450, 320, 0]}

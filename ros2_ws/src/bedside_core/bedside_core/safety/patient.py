@@ -15,6 +15,7 @@ class Card:
     fluid_limit_ml: object            # 숫자, "unlimited", None
     allergies: Optional[tuple]
     updated_at: Optional[datetime]
+    forbidden: tuple = ()             # 질환·약 때문에 금지된 성분
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class Item:
     names: tuple
     intake: str                       # drink | food | none
     ml: float
-    ingredients: tuple
+    ingredients: Optional[tuple]      # None: 성분을 확인하지 않음
 
 
 @dataclass(frozen=True)
@@ -42,9 +43,13 @@ def check_delivery(card: Optional[Card], item: Item, used_ml: Optional[float], n
         return _no("환자 정보를 확인할 수 없어요")
     if card.updated_at is None or not timedelta(minutes=-5) <= now - card.updated_at <= timedelta(hours=max_age_h):
         return _no("환자 정보가 오래됐어요")
+    if item.intake != "none" and item.ingredients is None:
+        return _no("물건의 성분이 확인되지 않았어요")
+    if (item.intake != "none" or item.ingredients) and card.allergies is None:
+        return _no("알레르기 정보가 입력되지 않았어요")
     if item.ingredients:
-        if card.allergies is None:
-            return _no("알레르기 정보가 입력되지 않았어요")
+        if set(item.ingredients) & set(card.forbidden):
+            return _no("질환이나 약 때문에 드시면 안 되는 성분이 들어 있어요")
         if set(item.ingredients) & set(card.allergies):
             return _no("알레르기가 있는 성분이 들어 있어요")
     if item.intake == "none":

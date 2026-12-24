@@ -4,14 +4,17 @@ import json
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pytest
+import yaml
 
 from leash_arm.config import ConfigError, load_config, validate_config
 from leash_arm.gates import ActionGate
 from leash_arm.hw.wrist import Cup, PickError, WristPicker
+from leash_arm.patient import PatientGuard
 from leash_arm.robot import make_robot
 from leash_arm.world import MockWorld
 
@@ -122,11 +125,72 @@ def test_config_rejects_unsafe_handover_settings(key, val):
 
 
 # ───────── 웹 요청 → 작업 ─────────
+def _guard(cfg, tmp_path, **card):
+    """방금 입력한 환자 카드. card로 항목을 바꾼다. card=None인 항목은 뺀다."""
+    base = {"patient": "마네킹-1", "updated_at": datetime.now().astimezone().isoformat(), "npo": False,
+            "fluid_limit_ml": 500, "swallow": "normal", "head_up": True, "allergies": []}
+    base.update(card)
+    path = tmp_path / "card.yaml"
+    path.write_text(yaml.safe_dump({k: v for k, v in base.items() if v is not None}, allow_unicode=True), encoding="utf-8")
+    return PatientGuard(cfg, card_file=path, fluid_log=tmp_path / "fluid.jsonl", nurse_log=tmp_path / "nurse.jsonl")
+
+
 @pytest.fixture
-def svc(rig):
+def svc(rig, tmp_path):
     cfg, w, robot, grip, p, cup = rig
-    s = SR.RobotService(cfg, robot, p, lambda want=None: ([cup], [], 0.0), say=lambda m: None)
+    s = SR.RobotService(cfg, robot, p, lambda want=None: ([cup], [], 0.0), say=lambda m: None,
+                        guard=_guard(cfg, tmp_path))
     return s, rig
+
+
+def _fetch_cup(s):
+    assert s.fetch("컵")[0] == 202
+    return s.run_job(*s.jobs.get_nowait())
+
+
+@pytest.mark.parametrize("card,why", [({"npo": True}, "금식"), ({"npo": None}, "금식 여부"),
+                                      ({"swallow": "impaired"}, "삼키기"), ({"fluid_limit_ml": 50}, "한도"),
+                                      ({"updated_at": "2020-01-01T00:00:00+09:00"}, "오래"),
+                                      ({"patient": None}, "이름"), ({"allergies": None}, "알레르기")])
+def test_cup_is_refused_by_patient_card_without_moving_and_calls_nurse(svc, tmp_path, card, why):
+    s, (cfg, w, robot, grip, p, cup) = svc
+    s.guard = _guard(cfg, tmp_path, **card)
+    assert _fetch_cup(s) == "refused" and robot.trace == []
+    assert why in s.status.get()["message"] and s.status.get()["state"] == "idle"
+    assert len(s.guard.calls) == 1 and why in s.guard.calls[0]["reason"]
+
+
+def test_cup_is_refused_when_there_is_no_card(svc, tmp_path):
+    s, (cfg, w, robot, grip, p, cup) = svc
+    s.guard.card_path = tmp_path / "none.yaml"
+    assert _fetch_cup(s) == "refused" and robot.trace == [] and len(s.guard.calls) == 1
+
+
+def test_handed_cup_counts_toward_fluid_limit(svc):
+    s, (cfg, w, robot, grip, p, cup) = svc
+    lift_after(robot, cfg)
+    assert _fetch_cup(s) == "handed"
+    assert s.guard.fluid.today("마네킹-1") == 100
+
+
+def test_cup_counts_even_if_stopped_while_backing_off(svc):
+    s, (cfg, w, robot, grip, p, cup) = svc
+    lift_after(robot, cfg)
+    let_go = p.let_go
+
+    def open_then_stop(up):
+        let_go(up)
+        s.ev.set()                                        # 손을 연 직후의 멈춤
+    p.let_go = open_then_stop
+    assert _fetch_cup(s) != "handed" and p.held is None
+    assert s.guard.fluid.today("마네킹-1") == 100
+
+
+def test_tissue_needs_no_patient_card(svc, tmp_path):
+    s, _ = svc
+    s.guard.card_path = tmp_path / "none.yaml"
+    s._check_patient("티슈", ["tissue"])
+    assert s.guard.calls == []
 
 
 def test_fetch_hands_over_and_goes_home(svc):
