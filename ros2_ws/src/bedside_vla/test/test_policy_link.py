@@ -69,3 +69,23 @@ def test_model_error_is_reported_not_hidden(link):
     f.shape = "bad"
     with pytest.raises(PolicyError, match="답하지 못"):
         PolicyClient(m).ask(np.zeros((4, 4, 3), np.uint8), [0] * 6, 0.1)
+
+
+def test_model_that_answers_hand_moves(link):
+    from pathlib import Path
+
+    from bedside_core.config import config_path, load_config
+    from bedside_core.safety import joint_path
+    links = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))["limits"]["links"]
+    f, m = link
+    m = {**m, "answer": "moves", "timeout_s": 2.0}
+    with pytest.raises(PolicyError, match="links"):
+        PolicyClient(m)
+    f.__class__ = type("Down", (Fake,), {"__call__": lambda s, img, state: setattr(s, "got", (img, state)) or np.tile([0, 0, 0.002, 0, 0, 0, 1.0], (50, 1))})
+    q, c = np.radians([0, 2.83, 68.06, 0, 109.11, 90]), PolicyClient(m, links)
+    path, grip = c.ask(np.zeros((4, 4, 3), np.uint8), q, 0.1)
+    assert f.got[1] == [0.0, 1.0] and (grip == 1).all()
+    a, b = joint_path.frame(q, links), joint_path.frame(path[-1], links)
+    assert np.allclose(b[0], a[0] + a[1] @ [0, 0, 0.1], atol=1e-4) and np.allclose(a[1], b[1], atol=1e-4)      # 손끝이 보는 쪽으로 10cm
+    c.ask(np.zeros((4, 4, 3), np.uint8), q, 0.001)
+    assert f.got[1] == [1.0, 0.0]

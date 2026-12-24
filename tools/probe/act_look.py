@@ -17,7 +17,7 @@ for p in ("bedside_core", "bedside_robot", "bedside_vla"):
     sys.path.insert(0, str(ROOT / "ros2_ws/src" / p))
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
-from bedside_robot.act_run import choose  # noqa: E402
+from bedside_robot.act_run import plan  # noqa: E402
 from bedside_vla.client import PolicyClient  # noqa: E402
 
 SIZE, WARMUP = (848, 480, 30), 15        # 녹화 때와 같은 크기와 장수
@@ -83,7 +83,7 @@ def open_detector():
 def describe(now, path, grip, width: float, cfg: dict) -> str:
     c = cfg["limits"]
     mm = lambda q: "{:.0f}, {:.0f}, {:.0f}".format(*(joint_path.pose(q, c["links"])[0] * 1000))  # noqa: E731
-    points, shut = choose(path, grip, now, width < 0.05, cfg["loop"])
+    points, shut = plan(path, grip, now, width < 0.05, cfg)
     why = joint_path.check(now, points, c) if points else ""
     close = np.flatnonzero(grip < 0.5)
     return (f"손끝 {mm(now)} → 1.5초 분량 뒤 {mm(points[-1]) if points else '그대로'} → 5초 분량 뒤 {mm(path[-1])}"
@@ -115,7 +115,7 @@ def main() -> int:
     ap.add_argument("--count", type=int, default=0, help="이만큼만 보고 끝낸다")
     a = ap.parse_args()
     cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
-    policy = PolicyClient(cfg["model"])
+    policy = PolicyClient(cfg["model"], cfg["limits"]["links"])
     if a.home:
         read = lambda: (np.array(cfg["start_joints"]), 0.1)  # noqa: E731
         print("로봇을 읽지 않습니다. 홈 자세라고 치고 봅니다")
@@ -133,7 +133,7 @@ def main() -> int:
             path, grip = policy.ask(newest(pipe), now, width)
             n += 1
             tip = lambda q: joint_path.pose(q, cfg["limits"]["links"])[0] * 1000  # noqa: E731
-            points = choose(path, grip, now, width < 0.05, cfg["loop"])[0]
+            points = plan(path, grip, now, width < 0.05, cfg)[0]
             stop = joint_path.check(now, points, cfg["limits"]) if points else ""
             print(f"{n}: 폭 {width * 1000:.0f} | " + describe(now, path, grip, width, cfg), flush=True)
             end = time.monotonic() + 1.0

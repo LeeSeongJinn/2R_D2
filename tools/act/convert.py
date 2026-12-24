@@ -1,5 +1,7 @@
 """녹화를 LeRobot 형식으로 바꾼다. 이 스크립트는 로봇을 움직이지 않는다. 원본은 고치지 않는다.
-  venvs/act/bin/python tools/act/convert.py
+  venvs/act/bin/python tools/act/convert.py          관절각을 보고 관절각을 답한다
+  venvs/act/bin/python tools/act/convert.py --view   관절각을 주지 않는다. 사진만 보고 '손끝에서 본 방향'으로 얼마나 옮길지 답한다
+--view를 만든 이유: 2026-12-24 실물에서 갑이 옆에 보이는데도 외운 자리로 내려가 약 15cm 빗나갔다 (사진을 따르는 정도가 출발 때 95%, 5초 뒤 25%).
 입력: 손목 컬러 그림, 관절 6개(도)와 그리퍼 폭(0~1).  답: 다음 장의 관절 6개(도)와 그리퍼 명령(1 = 열기, 0 = 닫기).
 """
 import json
@@ -13,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from episodes import usable  # noqa: E402
 
 NAMES = [f"joint{i}" for i in range(1, 7)]
+MOVES = ["x", "y", "z", "rx", "ry", "rz"]          # 한 장 사이에 손끝이 옮긴 거리(m)와 돈 각도(rad), 앞 장의 손끝 기준
 
 
 def settings() -> dict:
@@ -39,6 +42,43 @@ def vectors(rows: list, c: dict) -> tuple:
     return s, np.array([[*r["joint"], float(r["grip_cmd"] != "close")] for r in nxt], np.float32)
 
 
+def moves(q) -> np.ndarray:
+    """관절각(rad) 여러 줄 → 줄마다 다음 줄까지의 손끝 움직임 6개. 마지막 줄은 0."""
+    return frame_moves([_frame(x) for x in q])
+
+
+def frame_moves(f) -> np.ndarray:
+    """손끝 (위치, 방향) 여러 개 → 다음 것까지의 움직임."""
+    import cv2
+    out = [np.r_[a[1].T @ (b[0] - a[0]), cv2.Rodrigues(a[1].T @ b[1])[0][:, 0]] for a, b in zip(f, f[1:])]
+    return np.array(out + [np.zeros(6)], np.float32)
+
+
+def _frame(q):
+    from bedside_core.safety.joint_path import frame
+    return frame(q, _links())
+
+
+def _links():
+    global _LINKS
+    if _LINKS is None:
+        from bedside_core.config import config_path, load_config
+        _LINKS = load_config(config_path(ROOT, "act.yaml"))["limits"]["links"]
+    return _LINKS
+
+
+_LINKS = None
+sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
+
+
+def view_vectors(rows: list) -> tuple:
+    """(상태, 답). 상태는 그리퍼를 (닫았는지, 열었는지)뿐이다: 어디 있는지는 사진으로만 알게 한다.
+    한 칸이면 LeRobot이 묶음 모양을 잘못 읽어 두 칸으로 쓴다."""
+    s = np.array([[float(r["grip_cmd"] == "close"), float(r["grip_cmd"] != "close")] for r in rows], np.float32)
+    nxt = rows[1:] + rows[-1:]
+    return s, np.c_[moves(np.radians([r["joint"] for r in rows])), [float(r["grip_cmd"] != "close") for r in nxt]].astype(np.float32)
+
+
 def episodes(c: dict) -> list:
     return [d for d in usable(ROOT / c["raw"]) if d.name >= c["since"]]
 
@@ -50,37 +90,50 @@ def held_out(eps: list, c: dict) -> list:
     return sorted(order[c["val_every"] // 2::c["val_every"]])
 
 
-def main() -> int:
+def main(view: bool = False, fix: bool = False) -> int:
     import cv2
     from lerobot.datasets import LeRobotDataset
     c, out = settings(), None
-    out = ROOT / c["out"]
+    view = view or fix
+    out = ROOT / c["out_fix" if fix else "out_view" if view else "out"]
     if out.exists():
         print(f"이미 있습니다: {out}\n다시 만들려면 이 폴더를 다른 이름으로 옮기세요")
         return 1
     w, h = c["image_wh"]
     vec = {"dtype": "float32", "shape": (7,)}
-    ds = LeRobotDataset.create(repo_id="local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, features={
+    ds = LeRobotDataset.create(repo_id="local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, image_writer_threads=4, features={
         "observation.images.wrist": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channels"]},
-        "observation.state": {**vec, "names": [*NAMES, "width"]}, "action": {**vec, "names": [*NAMES, "open"]}})
+        "observation.state": {**vec, "names": [*NAMES, "width"]} if not view else {"dtype": "float32", "shape": (2,), "names": ["closed", "open"]},
+        "action": {**vec, "names": [*(MOVES if view else NAMES), "open"]}})
     eps, src, n0 = episodes(c), [], 0
     for d in eps:
         rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
         files, n0 = sorted((d / "frames").glob("*.jpg")), n0 + len(rows)
         img = {r["i"]: f for r, f in zip(rows, files)}
         rows = moving_rows(rows, c)
-        for r, s, a in zip(rows, *vectors(rows, c)):
+        for r, s, a in zip(rows, *(view_vectors(rows) if view else vectors(rows, c))):
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
             ds.add_frame({"observation.images.wrist": im, "observation.state": s, "action": a, "task": c["task"]})
         ds.save_episode()
         src.append({"name": d.name, "frames": [r["i"] for r in rows]})
         print(f"{len(src)}/{len(eps)} {d.name} {len(rows)}장", flush=True)
+    val, made = held_out(eps, c), []
+    if fix:
+        from offsets import make
+        for i, d in enumerate(eps):
+            if i in val:
+                continue
+            for ims, s, a in make(d, c, seed=i):
+                for x, y, z in zip(ims, s, a):
+                    ds.add_frame({"observation.images.wrist": x, "observation.state": y, "action": z, "task": c["task"]})
+                ds.save_episode()
+                made.append(len(eps) + len(made))
+            print(f"벗어난 장면 {len(made)}개 ({d.name})", flush=True)
     ds.finalize()
-    val = held_out(eps, c)
-    (out / "split.json").write_text(json.dumps({"train": [i for i in range(len(eps)) if i not in val], "val": val, "source": src}), encoding="utf-8")
+    (out / "split.json").write_text(json.dumps({"train": [i for i in range(len(eps)) if i not in val] + made, "val": val, "source": src}), encoding="utf-8")
     print(f"끝: {len(eps)}회, 그림 {n0} → {ds.num_frames}장, 확인용 {val}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main("--view" in sys.argv, "--fix" in sys.argv))

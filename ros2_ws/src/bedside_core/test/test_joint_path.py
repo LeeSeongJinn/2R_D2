@@ -57,3 +57,59 @@ def test_duration_keeps_both_speed_limits():
     tips = np.array([jp.pose(x, C["links"])[0] for x in q])
     assert 0.1 / t <= s["joint"] and np.linalg.norm(np.diff(tips, axis=0), axis=1).sum() / t <= s["tip"]
     assert jp.duration(HOME, [HOME], C, s) == s["min_s"]
+
+
+def test_line_goes_straight_and_keeps_direction():
+    q = DOWN + np.radians([10, 12, 0, 0, -12, 5])
+    p, r = jp.frame(q, C["links"])
+    up = jp.line(q, [p[0], p[1], 0.375], C["links"])
+    ps = [jp.frame(x, C["links"]) for x in up]
+    assert ps[-1][0][2] == pytest.approx(0.375, abs=1e-4) and all(np.linalg.norm(a[:2] - p[:2]) < 1e-3 and np.abs(b - r).max() < 1e-3 for a, b in ps)
+    assert np.all(np.diff([a[2] for a, _ in ps]) > 0) and jp.line(q, [p[0], p[1], 1.5], C["links"]) is None
+
+
+def test_low_segments_use_the_slow_speed():
+    sp = {"joint": 9.0, "tip": 0.1, "min_s": 0.0, "margin": 1.0, "low": {"below": 0.24, "tip": 0.05}}
+    p = jp.frame(DOWN, C["links"])[0]
+    line = lambda a, z: jp.line(a, [p[0], p[1], z], C["links"])  # noqa: E731
+    top = line(DOWN, 0.40)[-1]
+    mid, low = line(top, 0.30), line(top, 0.20)
+    assert jp.duration(top, mid, C, sp) == pytest.approx(1.0, rel=0.03) and jp.duration(top, low, C, sp) == pytest.approx(4.0, rel=0.03)
+
+
+def test_follow_turns_hand_moves_back_into_the_same_joints():
+    q = np.radians(np.linspace([0, 5, 70, 0, 105, 90], [8, 15, 75, 2, 95, 80], 30))
+    f = [jp.frame(x, C["links"]) for x in q]
+    moves = []
+    for (p, r), (p2, r2) in zip(f, f[1:]):
+        d = r.T @ r2
+        moves.append(np.r_[r.T @ (p2 - p), 0.5 * np.array([d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1]])])
+    assert np.abs(jp.follow(q[0], moves, C["links"]) - q[1:]).max() < np.radians(0.05)
+    far = jp.follow(q[0], [[0, 0, -0.05, 0, 0, 0]] * 40, C["links"])
+    assert np.isnan(far[-1]).all() and jp.check(q[0], far, C)
+
+
+def test_even_spreads_uneven_points_without_changing_the_end():
+    """2026-12-24 실물: 점 간격이 들쭉날쭉한 길에서 손끝이 튀었다."""
+    from pathlib import Path
+
+    import numpy as np
+
+    from bedside_core.config import config_path, load_config
+    from bedside_core.safety import joint_path as jp
+    cfg = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))
+    c = cfg["limits"]
+    now = np.radians([21.1, 24.4, 32.6, -0.2, 123.0, 171.5])
+    p = jp.pose(now, c["links"])[0]
+    line = np.array(jp.line(now, p + [-0.08, 0, 0.02], c["links"]))
+    at = lambda x: np.array([np.interp(x * (len(line) - 1), range(len(line)), line[:, k]) for k in range(6)])        # noqa: E731
+    pts = [at(x) for x in (0.01, 0.02, 0.03, 0.04, 0.05, 0.9, 1.0)]
+
+    def worst(points):
+        tips = np.array([jp.pose(q, c["links"])[0] for q in [now, *points]])
+        s = np.linalg.norm(np.diff(tips, axis=0), axis=1)
+        return s.max() / s.mean()
+    out = jp.even(now, pts, c, cfg["speed"])
+    assert worst(pts) > 3 and worst(out) < 1.5
+    assert np.allclose(out[-1], pts[-1]) and not jp.check(now, out, c)
+    assert jp.duration(now, out, c, cfg["speed"]) <= jp.duration(now, pts, c, cfg["speed"]) * 1.01

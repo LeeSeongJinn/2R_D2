@@ -9,9 +9,13 @@ import time
 
 import numpy as np
 
+from bedside_core.safety import joint_path
+
 from . import wire
 
 WIDTH_MAX = 0.1          # 학습 때 폭을 나눈 값 (m). tools/config/act.yaml의 width_max_mm과 같아야 한다
+
+CLOSED = 0.05            # 폭이 이보다 좁으면 닫은 것 (m). 열면 0.100, 티슈를 잡으면 0.001
 
 
 class PolicyError(RuntimeError):
@@ -19,8 +23,11 @@ class PolicyError(RuntimeError):
 
 
 class PolicyClient:
-    def __init__(self, m: dict):
-        self.m, self.n = m, 0
+    def __init__(self, m: dict, links=None):
+        """m["answer"]가 moves면 손끝 움직임으로 답하는 모델이라, 관절 길로 바꾸는 데 links(act.yaml limits.links)가 필요하다."""
+        self.m, self.n, self.links, self.moves = m, 0, links, m.get("answer", "joints") == "moves"
+        if self.moves and links is None:
+            raise PolicyError("손끝 움직임으로 답하는 모델은 links가 필요합니다")
         try:
             self.sock = socket.create_connection((m["host"], m["port"]), timeout=m["timeout_s"])
             wire.send(self.sock, {"hello": 1})
@@ -37,7 +44,8 @@ class PolicyClient:
         try:
             end = time.monotonic() + self.m["timeout_s"]
             self.sock.settimeout(self.m["timeout_s"])
-            state = [*np.degrees(joints).tolist(), min(float(width) / WIDTH_MAX, 1.0)]
+            shut = float(width) < CLOSED
+            state = [float(shut), float(not shut)] if self.moves else [*np.degrees(joints).tolist(), min(float(width) / WIDTH_MAX, 1.0)]
             wire.send(self.sock, {"n": self.n, "shape": list(image_bgr.shape), "state": state}, np.ascontiguousarray(image_bgr).tobytes())
             head, _ = wire.recv(self.sock)
             if time.monotonic() > end:
@@ -50,6 +58,8 @@ class PolicyClient:
             raise PolicyError(f"모델의 답을 받지 못했습니다: {e}") from e
         if a.shape != (self.m["chunk"], 7) or not np.isfinite(a).all():
             raise PolicyError(f"모델의 답 모양이 이상합니다: {a.shape}")
+        if self.moves:
+            return joint_path.follow(joints, a[:, :6], self.links), a[:, 6]
         return np.radians(a[:, :6]), a[:, 6]
 
     def close(self) -> None:
