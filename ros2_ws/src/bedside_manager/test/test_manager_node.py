@@ -28,7 +28,7 @@ class Rig:
         card.write_text("patient: P1\nnpo: false\nswallow: normal\nhead_up: true\nfluid_limit_ml: 1500\n"
                         f"allergies: []\nupdated_at: {datetime.now().isoformat()}\n", encoding="utf-8")
         cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
-        self.store = FileStore(card, config_path(ROOT, "mock.yaml").parent / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        self.store = FileStore(card, config_path(ROOT, "mock.yaml").parent / "items.yaml", tmp_path / "intakes.jsonl")
         self.node = ManagerNode(cfg, self.store, FakeLLM())
         p = self.probe = rclpy.create_node("probe")
         self.prompts, self.calls, self.goals, self.looks = [], [], [], []

@@ -58,6 +58,8 @@ class RobotNode(Node):
         self.ears.create_service(ReleaseStop, "release_stop", self._on_release)
         self.ears.create_timer(0.05, self._check)
         self.ears.create_timer(0.1, self._publish)
+        self.giving = ""                      # 환자에게 가져다주는 중인 물건 (되돌리기는 아님)
+        self.create_timer(cfg["card_recheck_s"], self._recheck_card, callback_group=g)
         self.servers_ = [
             ActionServer(self, Deliver, "deliver", self._deliver, goal_callback=self._accept_deliver,
                          cancel_callback=self._on_cancel, callback_group=g),
@@ -136,6 +138,15 @@ class RobotNode(Node):
                 why = self._violation()
                 if why:
                     self._trip(safety.SAFETY, why)
+
+    def _recheck_card(self) -> None:
+        """가는 동안 간호사가 금식 등으로 바꾸면 정지. 카드를 못 읽은 것은 출발할 때 이미 확인했으므로 여기서는 멈추지 않는다."""
+        label = self.giving
+        if label and self.store.card() is not None:
+            why = self._card_refusal(label)
+            with self.lock:
+                if why and self.giving == label and not self.latch.stopped:
+                    self._trip(safety.SAFETY, f"환자 상태가 바뀌었어요: {why}")
 
     # ── 감시 ──
     def _people_check(self, points) -> str:
@@ -301,7 +312,7 @@ class RobotNode(Node):
     # ── 동작 ──
     def _finish(self, handle, result, ok: bool):
         with self.lock:
-            self.busy, self.phase, self.grasp = False, "", None
+            self.busy, self.phase, self.grasp, self.giving = False, "", None, ""
             stopped, reason = self.latch.stopped, self.latch.reason
         result.success = ok
         result.reason = "" if ok else (reason if stopped else "취소")
@@ -344,6 +355,7 @@ class RobotNode(Node):
             r = self._finish(handle, Deliver.Result(), False)
             r.reason = why
             return r
+        self.giving = "" if goal.destination == self.cfg["fetch_link"]["origin"] else goal.label
         if fetches:
             return self._fetch(handle, goal)
         for name in path.PHASES:

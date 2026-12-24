@@ -6,8 +6,8 @@ def make_store(cfg: dict, root, kind: str = "file", patient_id: str = ""):
     root = Path(root)
     if kind == "file":
         from .file_store import FileStore
-        m = cfg["mock"]
-        return FileStore(root / m["card"], root / m["items"], root / m["intakes"])
+        f = cfg["files"]
+        return FileStore(root / f["card"], root / f["items"], root / f["intakes"])
     if kind != "neo4j":
         raise SystemExit("store는 file 또는 neo4j")
     from ..env import load_env

@@ -60,3 +60,20 @@ db:                      # store:=neo4j일 때. 비밀번호는 .env (NEO4J_PASS
   refresh_s: 0.3         # 다시 읽는 간격. 카드 변경은 최대 timeout_s 늦게 반영된다
   neo4j_uri: bolt://192.168.1.5:7687      # 환경변수 NEO4J_URI가 앞선다
   postgres: {host: 192.168.1.5, port: 5434, dbname: bedside, user: rokey}   # POSTGRES_HOST 등이 앞선다
+card_max_age_h: 12
+objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 않는다
+llm:
+  claude_model: claude-opus-5-6 # 2026-12-24에 가장 새 Opus. ★확인: 키로 호출해 5초 안에 답하는지 재고, 늦으면 더 빠른 모델로
+  openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
+card_recheck_s: 0.5         # 가져다주는 동안 환자 카드를 다시 보는 간격. 그 사이 금식 등으로 바뀌면 정지
+files:                      # store:=file일 때. data/는 git에 올리지 않는다. 환자는 가명만 적는다
+  card: data/patient/card.yaml          # 간호사 화면이 만든다. 없으면 전달을 모두 거부
+  items: ros2_ws/src/bedside_bringup/config/items.yaml
+  intakes: data/patient/intakes.jsonl
+  history: data/patient/card_history.jsonl    # 누가 언제 무엇을 바꿨는지
+  calls: data/patient/calls.jsonl             # 간호사 호출과 확인 시각 (환자가 한 말은 적지 않는다)
+backend:                    # 간호사 화면(frontend/nurse.py)과 표정 프로그램이 부른다. 비밀번호는 .env의 NURSE_PASSWORD
+  host: 127.0.0.1           # 다른 PC에서 보려면 0.0.0.0
+  port: 8770
+  stale_s: 2.0              # 로봇·마이크·감시 신호가 이보다 오래되면 화면에 "끊김"
+  calls_keep: 200

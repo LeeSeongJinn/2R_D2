@@ -15,12 +15,29 @@ CFG["give"].update(after_open_s=0.01)
 CFG["loop"].update(start_wait_s=0.02)
 
 
+class Gate:
+    """카드가 늘 허락하는 문. 진짜 카드로는 아래 '환자 카드' 시험에서 본다."""
+    def __init__(self):
+        self.given = []
+
+    def refuse(self, task):
+        return ""
+
+    changed = refuse
+
+    def handed(self, task):
+        self.given.append(task)
+
+    def tell(self, reason):
+        return False
+
+
 def service(**kw):
     c = copy.deepcopy(CFG)
     for k, v in kw.items():
         c["fetch"][k] = v
     b = fs.MockBackend(c)
-    return fs.FetchService(c, b), b
+    return fs.FetchService(c, b, gate=Gate()), b
 
 
 def b_status(b):
@@ -237,3 +254,78 @@ def test_scene_that_cannot_be_saved_does_not_block_the_delivery(monkeypatch):
         raise OSError("디스크가 가득 참")
     monkeypatch.setattr(svc.past, "begin", full)
     assert do(svc, lambda: svc.fetch("충전기"))["result"] == "handed" and svc.status.get()["undo"] is None
+
+
+# ───────── 환자 카드 (게이트 1) ─────────
+
+@pytest.fixture
+def ward(tmp_path):
+    """진짜 카드 파일을 읽는 서버."""
+    import shutil
+
+    import card_gate
+    from bedside_core.store.card_book import CardBook
+    shutil.copytree(fs.config_path(fs.ROOT, "mock.yaml").parent, fs.config_path(tmp_path, "mock.yaml").parent)
+    svc, b = service()
+    svc.gate = card_gate.make_gate(tmp_path, "mock", CFG)
+    svc.gate.every_s, svc.told = 0.0, []
+    svc.gate.tell = lambda reason: svc.told.append(reason) or True
+    book = CardBook(tmp_path / "logs/mock/card.yaml", tmp_path / "logs/mock/history.jsonl")
+    form = {"patient": "demo-01", "npo": False, "swallow": "normal", "head_up": True, "fluid_limit_ml": 300, "allergies": []}
+    return svc, b, book, form
+
+
+def test_every_item_of_the_server_is_known_to_the_patient_rules(ward):
+    svc, _, book, form = ward
+    book.save(form, "A", "")
+    assert {t: svc.gate.refuse(t) for t in set(CFG["fetch"]["items"].values())} == dict.fromkeys(set(CFG["fetch"]["items"].values()), "")
+
+
+def test_no_card_or_fasting_is_refused_and_the_nurse_is_told(ward):
+    svc, b, book, form = ward
+    assert svc.fetch("물통")[0] == 403 and b.commands() == 0
+    book.save({**form, "npo": True}, "A", "")
+    code, body = svc.fetch("물통")
+    assert code == 403 and "금식" in body["error"] and "알렸어요" in body["error"] and "금식" in svc.told[-1]
+    assert b.commands() == 0 and svc.status.get()["state"] == "idle"
+    assert do(svc, lambda: svc.fetch("휴지"))["result"] == "handed"                  # 마실 것이 아니면 된다
+
+
+def test_without_a_gate_only_the_robot_node_is_served():
+    svc, b = service()
+    svc.gate = None
+    assert svc.fetch("휴지")[0] == 403 and b.commands() == 0
+    done = threading.Event()
+    threading.Thread(target=lambda: [svc.poll("robot") or time.sleep(0.05) for _ in iter(done.is_set, True)], daemon=True).start()
+    assert svc.fetch("휴지", "robot")[0] == 202
+    assert wait_idle(svc)["result"] == "handed"
+    done.set()
+
+
+def test_drinks_add_up_to_the_limit(ward):
+    svc, _, book, form = ward
+    book.save(form, "A", "")                                                        # 한도 300, 한 번에 200
+    svc.gate.handed("bottle")
+    svc.gate.handed("charger")
+    assert "한도" in svc.gate.refuse("bottle") and svc.gate.refuse("charger") == ""
+
+
+def test_fasting_set_on_the_way_stops_the_arm(ward):
+    svc, b, book, form = ward
+    book.save(form, "A", "")
+    book.clock = lambda: fs_later()
+    say = svc._say
+    svc._say = lambda s: (say(s), book.save({**form, "npo": True}, "B", book.read()["updated_at"]) if "당겨" in s or "건네줄" in s else None)
+    b.cfg["fetch"]["mock"]["lift_s"] = 30.0
+    done = threading.Event()
+    keep_polling(svc, done)
+    assert svc.fetch("컵")[0] == 202
+    st = wait_idle(svc, 40)
+    done.set()
+    assert st["result"] == "recovered" and "금식" in svc.status.get()["done"]["message"], (svc.status.get(), book.history())
+    assert not (book.card_path.parent / "intakes.jsonl").exists()                    # 안 준 것은 마신 양에 넣지 않는다
+
+
+def fs_later():
+    from datetime import datetime, timedelta
+    return datetime.now() + timedelta(seconds=2)

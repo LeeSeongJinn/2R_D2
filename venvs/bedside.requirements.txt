@@ -18,5 +18,9 @@ torch==2.16.0+cpu
 # 글자 변환을 GPU로 (voice.yaml stt.device: cuda). 없으면 CPU로 동작
 nvidia-cublas-cu12==12.9.3.13
 nvidia-cudnn-cu12==9.29.0.40
+# 간호사 화면 서버 (backend)
+fastapi==0.168.4
+uvicorn==0.58.0
+httpx==0.29.0          # 시험(TestClient)에만
 # DB (store:=neo4j). psycopg2는 시스템 패키지(python3-psycopg2)를 쓴다
 neo4j==6.4.1

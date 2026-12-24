@@ -48,7 +48,7 @@ def test_signals_are_handled_on_time_while_delivering(tmp_path):
     sender = subprocess.Popen([sys.executable, "-c", SENDER])
     rclpy.init()
     cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
-    node = RobotNode(cfg, FileStore(tmp_path / "card.yaml", config_path(ROOT, "mock.yaml").parent / "mock/items.yaml", tmp_path / "in.jsonl"), MockArm(0.4, cfg["mock"]["start"]))
+    node = RobotNode(cfg, FileStore(tmp_path / "card.yaml", config_path(ROOT, "mock.yaml").parent / "items.yaml", tmp_path / "in.jsonl"), MockArm(0.4, cfg["mock"]["start"]))
     node.start()
     got, real = [], node.watch.human
     node.watch.human = lambda valid, now: (got.append(now), real(valid, now))

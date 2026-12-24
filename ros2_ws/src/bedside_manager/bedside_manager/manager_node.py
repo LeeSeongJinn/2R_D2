@@ -9,6 +9,7 @@ from pathlib import Path
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
@@ -34,7 +35,8 @@ class ManagerNode(Node):
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
                                  cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
-        self.pub_call = self.create_publisher(NurseCall, "nurse_call", 10)
+        # 간호사 화면(backend)이 잠깐 꺼져 있어도 다시 켜지면 받도록 최근 호출을 들고 있는다
+        self.pub_call = self.create_publisher(NurseCall, "nurse_call", QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.deliver = ActionClient(self, Deliver, "deliver")
         self.look = ActionClient(self, LookAt, "look_at")
         self.create_subscription(Utterance, "utterance", self._on_utterance, 10)
@@ -152,8 +154,11 @@ def main() -> None:
     which = boot.declare_parameter("llm", "fake").value
     kind = boot.declare_parameter("store", "file").value
     patient_id = boot.declare_parameter("patient_id", "").value
+    mode = boot.declare_parameter("mode", "mock").value
     boot.destroy_node()
-    cfg = load_config(config_path(root, "common.yaml"), config_path(root, "mock.yaml"))
+    if mode not in ("mock", "real"):
+        raise SystemExit("mode는 mock 또는 real")
+    cfg = load_config(config_path(root, "common.yaml"), config_path(root, f"{mode}.yaml"))
     store = make_store(cfg, root, kind, patient_id)
     remote = None
     if which == "gpt":

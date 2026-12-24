@@ -163,7 +163,7 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tm
     f = config_path(tmp_path, "common.yaml")
     f.write_text(f.read_text(encoding="utf-8").replace("http://127.0.0.1:8765", f"http://127.0.0.1:{port}"), encoding="utf-8")
     prepare_mock(tmp_path)
-    server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--log-dir", str(tmp_path / "server")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--root", str(tmp_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
     stack = Stack(tmp_path, "fetch")
     try:
@@ -179,9 +179,9 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tm
         stack.say("응")
         assert stack.wait(lambda: any(p.question == "제자리에 돌려놓았어요" for p in stack.prompts), 60), [p.question for p in stack.prompts]
         assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE and not stack.states[-1].undo_id) and not stack.calls
-        lines = [json.loads(x) for x in (tmp_path / "server/mock/episodes.jsonl").read_text(encoding="utf-8").splitlines()]
+        lines = [json.loads(x) for x in (tmp_path / "logs/mock/episodes.jsonl").read_text(encoding="utf-8").splitlines()]
         assert [e["result"] for e in lines] == ["handed", "returned"] and lines[1]["undo_of"] == lines[0]["id"]
-        assert (tmp_path / "server/mock" / lines[0]["scene"]).exists()
+        assert (tmp_path / "logs/mock" / lines[0]["scene"]).exists()
         stack.say("되돌려줘")
         assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
     finally:
@@ -189,3 +189,61 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tm
         server.kill()
         server.wait()
         rclpy.shutdown()
+
+
+def test_nurse_screen_gets_the_call_changes_the_card_and_releases_the_stop(stack, monkeypatch):
+    """간호사 화면 서버(backend)까지. 금식 → 거부와 호출 → 간호사가 카드를 고침 → 전달 → 긴급 → 해제."""
+    pytest.importorskip("fastapi")
+    import os
+    import socket
+    import urllib.request
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    def ask(method, path, body=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(), method=method,
+                                     headers={"X-Nurse-Password": "pw", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return json.load(r)
+
+    def state():
+        try:
+            return ask("GET", "/state")
+        except OSError:
+            return {"calls": [], "robot": None}
+
+    def edit(**kw):
+        c = state()["card"]
+        seen = c.pop("updated_at")
+        c.pop("updated_by")
+        ask("PUT", "/card", {"form": {**c, **kw}, "by": "간호사A", "seen": seen})
+    waiting = lambda: [c for c in state()["calls"] if not c["acked"]]      # noqa: E731
+    start = lambda: stack.procs.__setitem__("backend", subprocess.Popen(   # noqa: E731
+        [sys.executable, "-m", "backend.app.main", "--root", str(stack.root), "--port", str(port)], cwd=ROOT,
+        env={**os.environ, "NURSE_PASSWORD": "pw"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    start()
+    assert stack.wait(lambda: state()["robot"], 20)
+    edit(npo=True)
+    stack.request_water()
+    assert stack.wait(lambda: waiting()), stack.prompts
+    call, = waiting()
+    assert "금식" in call["reason"] and call["said"] and not stack.saw(RobotStatus.MOVING)
+    ask("POST", f"/calls/{call['id']}/ack", {"by": "간호사A"})
+
+    stack.procs["backend"].kill()                        # 껐다 켜도 확인한 호출이 다시 울리지 않는다
+    stack.procs["backend"].wait()
+    start()
+    assert stack.wait(lambda: state()["robot"], 20)
+    stack.spin(1.0)
+    assert not waiting()
+    time.sleep(1.0)
+    edit(npo=False)
+    stack.prompts.clear()
+    stack.request_water()
+    assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts), 20)
+
+    stack.say("아파")
+    assert stack.wait(lambda: any(c["urgent"] for c in waiting())) and stack.wait(lambda: state()["robot"]["needs_release"])
+    assert len(waiting()) == 1                           # voice와 manager에서 온 같은 긴급은 하나
+    assert ask("POST", "/release", {"by": "간호사A"})["ok"] and stack.wait(lambda: not state()["robot"]["needs_release"])

@@ -253,6 +253,8 @@ class EngineEstimator:
 class Gaze:
     """얼굴 웹캠에서 시선 각도를 얻는다. read()는 (상태, 각도)."""
 
+    expression = None                                  # 표정 알림 (--expression)
+
     def __init__(self, cam, engine="eyetrax"):
         self.engine = engine
         if engine == "eyetrax":
@@ -277,6 +279,8 @@ class Gaze:
         if not ok:
             raise RuntimeError("얼굴 웹캠 영상을 읽지 못했어요")
         self.last = frame                              # 화면에 같이 띄우기만 한다 (저장 안 함)
+        if self.expression:
+            self.expression.feed(frame)
         feat, blink = self.est.extract_features(frame)
         self.state = "noface" if feat is None else "blink" if blink else "ok"
         return feat, blink
@@ -819,6 +823,7 @@ def main():
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (예: http://127.0.0.1:8765). 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--publish", default="", metavar="URL", help="보는 물건을 로봇 쪽 gaze 노드로 계속 보낸다 (예: http://127.0.0.1:8766). 로봇을 부르지 않는다")
+    p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8770). expression.py")
     a = p.parse_args()
 
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", ""))
@@ -859,6 +864,9 @@ def main():
                 show(img)
                 cv2.waitKey(1)
             gaze.calibrate(table, show_point)
+        if a.expression:                                 # 보정이 끝난 뒤, 평소처럼 앉아 있을 때부터 본다
+            import expression
+            gaze.expression = expression.Runner(a.expression)
         if a.publish:
             publish_loop(desk, gaze, table, a.publish)
         elif a.dots or a.view:                                 # 물건 없이 시선만 확인

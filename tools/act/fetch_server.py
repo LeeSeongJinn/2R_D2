@@ -7,6 +7,7 @@
   ROBOT_TOKEN=아무글자 python tools/act/fetch_server.py --host 0.0.0.0    # 다른 PC(시선 PC)에서 받는다. 토큰 필수
   python tools/act/fetch_server.py --real                           # 실제 팔. 먼저 브링업과 모델 서버(bedside_vla/policy_server.py)
 
+환자 카드: 화면에서 온 요청은 여기서 검사한다 (card_gate.py. 금식이면 마실 것을 거부하고 간호사 화면에 알린다). robot 노드가 보낸 것은 그 노드가 이미 검사했다.
 순서: 이름 → 배운 모델 찾기 (act.yaml fetch.items. 없으면 거부하고 명령을 하나도 안 낸다) → 건네줄 곳에 팔이 닿는지 미리 검사
      → 홈 자세·그리퍼 열림 확인 → 손목 카메라로 갑 확인 (학습한 RF-DETR, fetch.detector. 못 찾으면 출발 안 함) → ACT로 뽑기 (bedside_robot/act_run.py, real_trial.py와 같은 검사)
      → 건네줄 곳(give.xyz)으로 천천히 → 위로 3N 당기면 열기 → 홈 (bedside_robot/give.py)
@@ -21,7 +22,7 @@ HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 �
                         "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지}
   GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
       일을 맡긴 쪽(who)이 link_timeout_s 넘게 안 물으면 멈춘다. 다른 쪽이 묻는 것은 치지 않는다
-  POST /fetch {"item": "휴지", "who": ""} → 202 시작 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
+  POST /fetch {"item": "휴지", "who": ""} → 202 시작 / 403 환자 상태 때문에 안 됨 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
   POST /undo {"id": "", "who": ""} → 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. id를 주면 그것이 마지막 일일 때만.
       202 시작 / 409 바쁨·멈춘 상태·그 사이 다른 일을 함 / 400 되돌릴 것이 없음. 티슈는 되돌리지 않는다 (목록에 없다)
   POST /stop         → 200 (언제나 받는다)
@@ -48,7 +49,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for p in ("ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla"):
+for p in ("ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla", "ros2_ws/src/bedside_bringup"):
     sys.path.insert(0, str(ROOT / p))
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
@@ -444,7 +445,8 @@ class _Watch:
 # ───────── 일 하나를 맡아 하는 곳 ─────────
 
 class FetchService:
-    def __init__(self, cfg: dict, backend, human=None, ask=None, log_dir: Path | None = None):
+    def __init__(self, cfg: dict, backend, human=None, ask=None, log_dir: Path | None = None, gate=None):
+        """gate: 환자 카드 검사 (card_gate.py). 없으면 robot 노드가 보낸 것만 받는다."""
         self.cfg, self.backend, self.human = cfg, backend, human or HumanGuard()
         self.items = cfg["fetch"]["items"]
         self.status = Status(sorted(k for k in self.items if not k.isascii()), backend.mode)
@@ -455,6 +457,7 @@ class FetchService:
         self.tmp = None if log_dir else tempfile.TemporaryDirectory()          # 기록할 곳을 안 정했으면(시험) 끝날 때 지운다
         self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"])       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
         self._tell_undo()
+        self.gate, self.giving = gate, ""                # giving: 화면이 시켜 환자에게 가져다주는 중인 물건
         self.who, self.near = "", False                  # 일을 맡긴 쪽, 그쪽이 본 '손이 가까이 있음'
 
     def poll(self, who: str = "", near: bool = False, where: bool = False) -> dict:
@@ -468,6 +471,10 @@ class FetchService:
             return "중지 버튼을 눌렀어요"
         if time.monotonic() - self.last_poll > self.cfg["fetch"]["link_timeout_s"]:
             return "화면과 연결이 끊겼어요"
+        if self.giving:
+            why = self.gate.changed(self.giving)
+            if why:
+                return why
         return self.human()
 
     def _stopped(self) -> str:
@@ -486,7 +493,11 @@ class FetchService:
             why = reachable(self.cfg) if task == TISSUE else ""      # 다른 물건은 잡을 자세를 잰 뒤에 본다 (fetch_thing.py)
             if why:
                 return 400, {"ok": False, "error": why}
-            return self._begin(name, who, f"{name} 가지러 가요", lambda note: self._fetch(name, task, note))
+            why = "" if who == "robot" else self.gate.refuse(task) if self.gate else "환자 정보를 확인할 수 없어요"
+            if not why:
+                return self._begin(name, who, f"{name} 가지러 가요", lambda note: self._fetch(name, task, note), "" if who == "robot" else task)
+        told = bool(self.gate) and self.gate.tell(f"{name}: {why}")          # 로봇을 잡아 두지 않게 lock 밖에서
+        return 403, {"ok": False, "error": why + (". 간호사에게 알렸어요" if told else ". 직원을 불러 주세요")}
 
     def undo(self, i: str = "", who: str = "") -> tuple:
         """마지막으로 건넨 것을 원래 자리로. i: 물어볼 때의 id. 그 사이 다른 일을 했으면 거부한다. (HTTP 코드, 몸)."""
@@ -500,10 +511,10 @@ class FetchService:
                 return 409, {"ok": False, "error": "그 사이 다른 일을 했어요. 다시 말씀해 주세요"}
             return self._begin(e["name"], who, f"{josa(e['name'], '을를')} 원래 자리로 돌려놓을게요", lambda note: self._undo(e, note))
 
-    def _begin(self, name: str, who: str, message: str, todo) -> tuple:
+    def _begin(self, name: str, who: str, message: str, todo, giving: str = "") -> tuple:
         """lock을 잡고 부른다."""
         self.stop_ev.clear()
-        self.last_poll, self.who, self.near = time.monotonic(), who, False
+        self.last_poll, self.who, self.near, self.giving = time.monotonic(), who, False, giving
         job = self.status.get()["job"] + 1
         self.status.set(state="working", item=name, message=message, result="", job=job, waiting=False)
         self.thread = threading.Thread(target=self._job, args=(name, todo), daemon=True)
@@ -522,6 +533,8 @@ class FetchService:
             except OSError as e:                         # 저장하지 못하면 이 일은 되돌릴 수 없다. 가져다주는 것은 막지 않는다
                 self._say(f"되돌리기용 기록을 남기지 못했어요 ({e})")
         res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near), first)
+        if res == "handed" and self.giving:
+            self.gate.handed(self.giving)
         return res, msg, "patient" if res == "handed" else None
 
     def _undo(self, e: dict, note) -> tuple:
@@ -659,7 +672,9 @@ def main() -> int:
     ap.add_argument("--real", action="store_true", help="실제 팔을 쓴다 (없으면 모의)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--log-dir", type=Path, default=ROOT / "logs", help="일 기록과 되돌리기용 테이블 기록을 남길 폴더")
+    ap.add_argument("--root", type=Path, default=ROOT, help="환자 카드와 기록(logs/)을 둔 저장소 최상위")
+    ap.add_argument("--store", choices=["file", "neo4j"], default="file", help="환자 카드를 읽는 곳")
+    ap.add_argument("--patient", default="", help="neo4j의 환자. 비우면 설정값")
     ap.add_argument("--smolvla", action="store_true", help="티슈를 ACT 대신 SmolVLA로 뽑는다 (모델 서버 8790)")
     a = ap.parse_args()
     token = os.environ.get("ROBOT_TOKEN", "")
@@ -683,7 +698,12 @@ def main() -> int:
         backend = RealBackend(cfg)
     else:
         backend = MockBackend(cfg)
-    svc = FetchService(cfg, backend, log_dir=a.log_dir)
+    from card_gate import make_gate
+    gate = make_gate(a.root, backend.mode, cfg, a.store, a.patient)
+    if backend.mode == "mock" and a.store == "file" and (gate.store.card() is None or "오래" in gate.refuse("tissue")):
+        from bedside_bringup.mock_setup import prepare_mock
+        prepare_mock(a.root)                             # 모의 카드가 없거나 오래됐으면 새로 만든다 (실제 카드는 간호사 화면에서만)
+    svc = FetchService(cfg, backend, log_dir=a.root / "logs", gate=gate)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(svc, token))
     print(f"{'실제 팔' if a.real else '모의 (장비 안 움직임)'} · http://{a.host}:{a.port} · 물건: {', '.join(svc.status.get()['items'])}", flush=True)
     try:

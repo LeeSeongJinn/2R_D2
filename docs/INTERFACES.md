@@ -38,8 +38,14 @@
 `bedside_gaze`가 `127.0.0.1:8766`에서 받는다. `POST /gaze` `{"name": "물통", "eye": [x, y, z], "to": [x, y, z]}`. `eye`와 `to`는 책상 좌표(m, 7번 점이 0, 오른쪽 x, 먼 쪽 y, 위 z)이고 없어도 된다.
 200 내보냄 / 400 형식이 틀림 / 404 다른 주소 / 503 물건 정보를 읽지 못함.
 
+`nurse_call`은 TRANSIENT_LOCAL(최근 10개)이라 늦게 켜진 backend도 받는다.
+
+## 간호사 화면 서버 (HTTP)
+`backend/app/main.py`가 `127.0.0.1:8770`에서 받는다. `GET /state`, `PUT /card`, `POST /calls/{id}/ack`, `POST /release`는 머리글 `X-Nurse-Password`가 있어야 한다. `POST /alerts {"kind", "reason"}`은 표정 프로그램(`gaze_ui/gaze/expression.py`)과 로봇 서버가 부른다 (다른 PC면 `X-Alert-Token`).
+
 ## 로봇 서버 (HTTP)
 `tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
+화면에서 온 `POST /fetch`는 서버가 환자 카드를 검사하고 안 되면 403을 준다 (`tools/act/card_gate.py`). `who=robot`이면 robot 노드가 이미 검사했으므로 다시 보지 않는다.
 `POST /undo`는 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. 움직이기 전의 테이블과 한 일은 `logs/<mock|real>/scenes/*.json`, `episodes.jsonl`에 남는다 (사진과 환자 정보는 넣지 않는다).
 일을 맡긴 쪽(`who`)이 2초 넘게 `/state`를 묻지 않으면 서버가 스스로 멈춘다. 다른 쪽이 묻는 것은 치지 않는다.
 `GET /state?who=robot&near=0|1&where=1`: 손끝(`tip`)과 남은 길(`ahead`, 로봇 베이스 기준 m)을 함께 준다. `near=1`이면 물건을 놓은 뒤에도 물러나지 않고 기다린다.

@@ -1,6 +1,6 @@
 # DB — Neo4j + PostgreSQL
 
-2026-12-23 결정. manager와 robot은 `store:=neo4j`일 때 읽는다 (`bedside_core/store/neo4j_store.py`, 기본은 파일). 간호사 화면의 입력은 아직 없고, `requests`와 `nurse_calls`는 테이블만 있고 아직 쓰지 않는다.
+2026-12-23 결정. manager와 robot은 `store:=neo4j`일 때 읽는다 (`bedside_core/store/neo4j_store.py`, 기본은 파일). 간호사 화면(`frontend/nurse.py`)은 파일 카드만 고치고 Neo4j의 카드는 아직 못 고친다. `requests`와 `nurse_calls`는 테이블만 있고 아직 쓰지 않는다.
 
 | 저장소 | 담는 것 | 두는 곳 |
 |---|---|---|

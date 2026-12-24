@@ -30,7 +30,7 @@ class Rig:
         self.card_path = tmp_path / "card.yaml"
         self.write_card(npo="false")
         cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
-        store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "items.yaml", tmp_path / "intakes.jsonl")
         self.node = RobotNode(cfg, store, MockArm(PHASE_S, cfg["mock"]["start"]))
         self.node.start()
         self.probe = rclpy.create_node("probe")
@@ -337,3 +337,20 @@ def test_hung_db_refuses_delivery_and_does_not_delay_stop(rig):
     finally:
         rig.node.store.close()
         db.release.set()
+
+
+def test_card_changed_on_the_way_stops_the_robot(ok):
+    handle = ok.deliver()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.write_card(npo="true")
+    r = ok.future(handle.get_result_async()).result
+    assert not r.success and "금식" in r.reason and "놓기" not in ok.phases
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+
+
+def test_unreadable_card_on_the_way_does_not_stop_what_was_allowed(ok):
+    handle = ok.deliver()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.card_path.unlink()
+    assert ok.future(handle.get_result_async()).result.success
+    assert not ok.deliver().accepted                       # 다음 것은 거부

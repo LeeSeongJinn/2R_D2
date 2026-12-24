@@ -1,3 +1,4 @@
 # frontend
 
-기술 미정. 화면: 간호사 호출 알림, 환자 상태 입력, 로봇 상태 모니터, 환자용 화면.
+`nurse.py`: 간호사 화면 (Streamlit). `./run_nurse.sh`로 켠다. backend만 부르고 ROS를 모른다.
+환자가 보는 화면은 아직 `gaze_ui/web`에 있다.

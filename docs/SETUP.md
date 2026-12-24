@@ -50,13 +50,31 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 시연 데이터는 12시간이 지나면 거부되므로 `tools/seed/demo_patients.cypher`를 다시 넣는다.
 
 ## Claude로 해석하기
-`.env`의 `ANTHROPIC_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`). 모델은 `mock.yaml`의 `llm.claude_model`.
+`.env`의 `ANTHROPIC_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`). 모델은 `common.yaml`의 `llm.claude_model`.
 
     ros2 launch bedside_bringup mock.launch.py llm:=claude
 
 대기 중에 들은 문장과 물건 이름이 Anthropic으로 전송된다. 환자 정보는 보내지 않는다. 기본 모델은 요청을 30일 동안 보관하는 조건으로 쓸 수 있다.
 "저거 줘", "되돌려줘", 간호사 호출은 규칙으로 처리해 보내지 않는다. 답이 5초 안에 안 오거나 인터넷이 끊기면 "물통 줘" 같은 짧은 말만 알아듣고 나머지는 되묻는다.
 **키가 없어 진짜 호출은 확인하지 못했다** (2026-12-24, 가짜 응답으로만 시험).
+
+## 간호사 화면
+환자 카드를 고치고 호출을 받는 화면이다. 처음 한 번: `.env`에 `NURSE_PASSWORD=비밀번호`를 적고 화면용 가상환경을 만든다.
+
+    python3 -m venv venvs/nurse
+    env -u PYTHONPATH venvs/nurse/bin/pip install -r venvs/nurse.requirements.txt
+
+mock launch를 켠 채로 터미널 두 개를 더 연다. 실제 로봇이면 첫 줄에 `--mode real`을 붙인다 (카드는 `data/patient/`, git에 안 올라간다).
+
+    venvs/bedside/bin/python -m backend.app.main     # 서버
+    ./frontend/run_nurse.sh                          # http://localhost:8501
+
+- 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다. 바뀐 것이 없어도 [저장]을 누르면 지금 확인한 것이 된다
+- 가져다주는 동안 금식으로 바꾸면 로봇이 그 자리에 선다 (0.5초마다 다시 본다)
+- `store:=neo4j`의 카드는 이 화면에서 못 고친다. 지금은 파일 카드만 된다
+- 화면을 연 뒤 브라우저에서 아무 곳이나 한 번 눌러야 호출 소리가 난다 (브라우저의 자동 재생 제한)
+
+표정 알림: 시선 프로그램에 `--expression http://127.0.0.1:8770`을 붙이면 표정이 평소와 다를 때 화면에 "확인 요청"이 뜬다. 처음 20초의 얼굴을 평소로 본다. **기준값은 실제 얼굴로 재지 않은 임시값이다** (`gaze_ui/gaze/expression.py`).
 
 ## 시선 ("저거 줘")
 mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 붙이려면 다른 터미널에서:
