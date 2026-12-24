@@ -37,3 +37,8 @@ train:                          # tools/act/train.py 가 읽는다
   tune_steps: 10000             # 배운 모델에서 이어 배울 때 (--from). 저장할 때마다 재서 좋으면 일찍 멈춘다
   tune_save_every: 2500
   save_every: 10000
+smolvla:                        # tools/act/train_smolvla.py 가 읽는다. 데이터·나누기·50장·그림 변형은 위 ACT와 같다. 학습률은 SmolVLA 기본값 그대로
+  base: lerobot/smolvla_base    # 다른 로봇 데이터로 미리 배운 공개 모델
+  batch: 16
+  steps: 10000
+  save_every: 2500
