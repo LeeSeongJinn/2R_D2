@@ -1,0 +1,56 @@
+"""눕힌 그리퍼가 테이블이나 물건에 닿는 길을 막는지."""
+import numpy as np
+import pytest
+
+from bedside_core.safety import body
+from bedside_core.safety.joint_path import frame
+
+LINKS = [[0, 0, 0.068], [0, 0, 0.068], [0, 0, 0.410], [0, 0, 0.184], [0, 0, 0.184], [0, 0, 0.1675], [0, 0, 0.1675]]
+BOX = [[-0.04, -0.04, -0.21], [0.04, 0.04, -0.06]]
+BODY = {"손바닥": [BOX]}
+Q = np.radians([0, 10, 110, 0, 0, 90])
+
+
+def test_distance_outside_inside_and_turned():
+    post = body.Post("병", 0.5, 0.0, 0.03, 0.0, 0.2)
+    pts = np.array([[0.4, 0.0, 0.1], [0.5, 0.0, 0.1], [0.5, 0.0, 0.25], [0.44, 0.04, 0.1]])
+    assert body.distance(pts, post) == pytest.approx([0.07, -0.03, 0.05, np.hypot(0.03, 0.01)])
+    turned = body.Post("병", 0.5, 0.0, 0.03, np.pi / 4, 0.2)          # 모서리가 앞을 보면 더 가깝다
+    assert body.distance(pts[:1], turned)[0] == pytest.approx(0.1 - 0.03 * 2 ** 0.5)
+
+
+def test_skin_covers_the_box_without_big_holes():
+    p = body.skin(BOX, 0.012)
+    assert p.min(0) == pytest.approx([-0.04, -0.04, -0.21]) and p.max(0) == pytest.approx([0.04, 0.04, -0.06])
+    rng = np.random.default_rng(0)
+    on = rng.uniform([-0.04, -0.04, -0.21], [0.04, 0.04, -0.06], (200, 3))
+    on[:, 0] = 0.04
+    assert max(np.linalg.norm(p - q, axis=1).min() for q in on) < 0.009
+
+
+def test_low_palm_and_near_thing_are_refused_with_the_reason():
+    p, r = frame(Q, LINKS)
+    low = min((p + r @ c)[2] for c in body.skin(BOX))
+    assert body.check(Q, [Q], LINKS, BODY, low - 0.001) == ""
+    assert "테이블에 너무 가까워요 (손바닥" in body.check(Q, [Q], LINKS, BODY, low + 0.001)
+    palm = p + r @ [0, 0, -0.06]
+    near = body.Post("병", palm[0] + 0.03, palm[1], 0.031, 0.0, palm[2] + 0.1)
+    assert "병에 너무 가까워요 (손바닥" in body.check(Q, [Q], LINKS, BODY, -1.0, near, 0.008)
+    far = body.Post("병", palm[0] + 0.3, palm[1], 0.031, 0.0, palm[2] + 0.1)
+    assert body.check(Q, [Q], LINKS, BODY, -1.0, far, 0.008) == ""
+
+
+def test_every_box_of_a_part_counts():
+    p, r = frame(Q, LINKS)
+    tip = [[-0.01, -0.01, -0.02], [0.01, 0.01, 0.0]]
+    low = min((p + r @ c)[2] for c in body.skin(tip))
+    assert "손바닥" in body.check(Q, [Q], LINKS, {"손바닥": [BOX, tip]}, low + 0.001) and body.check(Q, [Q], LINKS, {"손바닥": [BOX]}, low + 0.001) == ""
+
+
+def test_the_middle_of_the_way_is_looked_at_too():
+    """양 끝은 괜찮고 지나가는 길에만 물건이 있는 경우."""
+    a, b = Q + [-0.6, 0, 0, 0, 0, 0], Q + [0.6, 0, 0, 0, 0, 0]
+    p = frame(Q, LINKS)[0]
+    post = body.Post("병", p[0] - 0.1, 0.0, 0.031, 0.0, p[2] + 0.2)
+    assert body.check(a, [a], LINKS, BODY, -1.0, post, 0.008) == "" and body.check(b, [b], LINKS, BODY, -1.0, post, 0.008) == ""
+    assert "병" in body.check(a, [b], LINKS, BODY, -1.0, post, 0.008)

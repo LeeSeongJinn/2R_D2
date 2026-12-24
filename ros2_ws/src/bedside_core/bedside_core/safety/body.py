@@ -1,0 +1,59 @@
+"""그리퍼·카메라·손목이 테이블이나 잡을 물건에 닿는지, 움직이기 전에 길 전체를 본다. ROS 없음, 길이 m, 각도 rad.
+
+joint_path.check는 손끝 한 점만 본다. 그리퍼를 옆으로 눕히면 손바닥과 손목이 물건 쪽으로 내려오므로, 부품을 상자로 놓고 따로 본다.
+상자는 손끝 좌표계(x 손가락이 벌어지는 쪽, y 카메라 쪽, z 앞)의 [최소, 최대]이고, 부품 하나가 상자 여러 개일 수 있다.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .joint_path import frame, split
+
+
+@dataclass
+class Post:
+    """테이블에 세워진 네모난 물건 (위아래로 굵기가 같다고 본다)."""
+    name: str
+    x: float
+    y: float
+    half: float       # 한 변의 절반
+    yaw: float        # 옆면이 베이스 x축에서 돌아간 각도
+    top: float        # 꼭대기 높이
+
+
+def skin(box, step: float = 0.010) -> np.ndarray:
+    """상자 하나의 겉면을 step보다 촘촘히 덮는 점들 (N, 3)."""
+    lo, hi = np.asarray(box, float)
+    ax = [np.linspace(a, b, int(np.ceil((b - a) / step)) + 1) for a, b in zip(lo, hi)]
+    faces = [np.meshgrid(*[[lo[k], hi[k]] if k == f else ax[k] for k in range(3)], indexing="ij") for f in range(3)]
+    return np.concatenate([np.stack(g, -1).reshape(-1, 3) for g in faces])
+
+
+def distance(pts: np.ndarray, post: Post) -> np.ndarray:
+    """점마다 물건까지의 거리 (안으로 들어가면 음수)."""
+    c, s = np.cos(post.yaw), np.sin(post.yaw)
+    d = pts[..., :2] - [post.x, post.y]
+    e = np.stack([np.abs(d @ [c, s]) - post.half, np.abs(d @ [-s, c]) - post.half, pts[..., 2] - post.top], -1)
+    return np.linalg.norm(np.maximum(e, 0), axis=-1) + np.minimum(e.max(-1), 0)
+
+
+def room(now, points, links, body: dict, post: Post | None = None, step: float = 0.0175) -> dict:
+    """길을 가는 동안 부품마다 (가장 낮은 높이, 물건과 가장 가까운 거리). 물건이 없으면 거리는 inf."""
+    fr = [frame(q, links) for q in split(now, points, step)]
+    p, r, out = np.array([f[0] for f in fr]), np.array([f[1] for f in fr]), {}
+    for name, boxes in body.items():
+        pts = p[:, None] + np.einsum("nij,mj->nmi", r, np.concatenate([skin(b) for b in boxes]))
+        out[name] = float(pts[..., 2].min()), float(distance(pts, post).min()) if post else float("inf")
+    return out
+
+
+def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0) -> str:
+    """안전하면 "", 아니면 이유. floor보다 낮아지거나 물건과 gap보다 가까워지면 안 된다."""
+    for name, (low, near) in room(now, points, links, body, post).items():
+        if not low >= floor:
+            return f"테이블에 너무 가까워요 ({name}, 높이 {low * 1000:.0f}mm)"
+        if not near >= gap:
+            return f"{post.name}에 너무 가까워요 ({name}, 틈 {near * 1000:.0f}mm)"
+    return ""
