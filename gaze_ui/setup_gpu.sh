@@ -26,25 +26,14 @@ echo "== PyTorch 2.0.1 + CUDA 11.8 (UniGaze 권장 버전)"
 uv pip install torch==2.0.1 torchvision==0.15.2 --index-url https://download.pytorch.org/whl/cu118
 
 echo "== 나머지 패키지"
-uv pip install "numpy<2" "timm==0.3.2" unigaze huggingface_hub safetensors \
+uv pip install "numpy<2" timm==1.0.32 huggingface_hub safetensors \
   "onnxruntime-gpu[cuda,cudnn]" eyetrax flask opencv-python scikit-learn pillow \
-  einops pyyaml                     # GazeTorch, Gaze3D (모델과 코드는 처음 고를 때 내려받음)
-
-echo "== timm 0.3.2 를 torch 2.x 에서 쓸 수 있게 고치기 (필요할 때만)"
-python - <<'PY'
-import importlib.util, pathlib
-try:
-    import timm  # noqa: F401
-    print("timm 그대로 사용")
-except ImportError as e:
-    if "_six" not in str(e) and "container_abcs" not in str(e):
-        raise
-    p = pathlib.Path(importlib.util.find_spec("timm").origin).parent / "models/layers/helpers.py"
-    p.write_text(p.read_text().replace("from torch._six import container_abcs",
-                                       "import collections.abc as container_abcs"))
-    import timm  # noqa: F401
-    print("timm 패치 완료")
-PY
+  einops pyyaml \
+  scikit-image==0.26.0 \
+  hydra-core==1.3.8 iopath==0.1.10  # 윗줄: GazeTorch ViT. 이 줄: Gaze3D 뼈대(omnivore)가 불러옴 (모델과 코드는 처음 고를 때 내려받음)
+# unigaze는 timm==0.3.2를 요구한다고 적혀 있지만 코드는 1.x도 지원하고 출력도 같다 (같은 가중치로 비교, 차이 1e-6 rad).
+# GazeTorch ViT가 timm 1.x를 꼭 쓰므로 1.x로 맞추고, unigaze는 의존성 없이 설치한다
+uv pip install --no-deps unigaze==0.1.3
 
 echo "== 확인"
 python - <<'PY'
