@@ -12,12 +12,13 @@ from rclpy.node import Node
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
+from bedside_core.dialog.commands import points_at, wants_undo
 from bedside_core.dialog.emergency_words import compact, wants_help
 from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
 from bedside_core.store import make_store
 from bedside_interfaces.action import Deliver, LookAt
-from bedside_interfaces.msg import (DetectedObjects, Emergency, NurseCall, PatientPrompt, RobotStatus,
+from bedside_interfaces.msg import (DetectedObjects, Emergency, GazeTarget, NurseCall, PatientPrompt, RobotStatus,
                                     Utterance)
 
 
@@ -30,13 +31,14 @@ class ManagerNode(Node):
         self.asked = 0                  # 늦게 온 이전 해석은 버린다
         self.create_timer(0.05, self._take_reply)
         self.dialog = fsm.Dialog(llm, store, cfg["timeouts"]["confirm_answer_s"], time.monotonic,
-                                 cfg["card_max_age_h"], cfg["objects_stale_s"])
+                                 cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", 10)
         self.deliver = ActionClient(self, Deliver, "deliver")
         self.look = ActionClient(self, LookAt, "look_at")
         self.create_subscription(Utterance, "utterance", self._on_utterance, 10)
         self.create_subscription(Emergency, "emergency", self._on_emergency, 10)
+        self.create_subscription(GazeTarget, "gaze_target", lambda m: self.dialog.on_gaze(m.label), 10)
         self.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10)
         self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)
         self.create_timer(0.2, lambda: self._run(self.dialog.tick()))
@@ -48,8 +50,11 @@ class ManagerNode(Node):
 
     def _on_utterance(self, m) -> None:
         self.request_id = m.request_id
-        if self.remote and self.dialog.state == fsm.IDLE and "간호사" not in compact(m.text) and not wants_help(m.text):
-            self.asked += 1
+        if self.remote and self.dialog.state == fsm.IDLE and not (wants_help(m.text) or "간호사" in compact(m.text)):
+            self.asked += 1             # 새 요청이 오면 앞말의 늦은 해석은 버린다
+            if points_at(m.text) or wants_undo(m.text):        # 규칙으로 아는 말은 LLM에 묻지 않는다
+                self._run(self.dialog.on_utterance(m.request_id, m.text))
+                return
             no, items = self.asked, self.store.items()
             threading.Thread(target=lambda: self.replies.put(
                 (no, m.request_id, m.text, self.remote.interpret(m.text, items))), daemon=True).start()
@@ -144,8 +149,12 @@ def main() -> None:
         from bedside_core.llm.chat import openai_llm
         remote = openai_llm(cfg["llm"]["openai_model"], cfg["timeouts"]["llm_s"],
                             rclpy.logging.get_logger("llm").warn)
+    elif which == "claude":
+        load_env(root / ".env")
+        from bedside_core.llm.claude import claude_llm
+        remote = claude_llm(cfg["llm"]["claude_model"], cfg["timeouts"]["llm_s"], rclpy.logging.get_logger("llm").warn)
     elif which != "fake":
-        raise SystemExit("llm은 fake 또는 gpt")
+        raise SystemExit("llm은 fake, claude, gpt 중 하나")
     try:
         rclpy.spin(ManagerNode(cfg, store, FakeLLM(), remote))
     except KeyboardInterrupt:

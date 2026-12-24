@@ -22,6 +22,7 @@ def node():
     said = {"text": ""}
     n = VoiceNode(CFG, prob=lambda c: 0.0, transcribe=lambda a: (said["text"], 0.9), speak=lambda t: None)
     n.said, n.got = said, []
+    n.gate.until = float("inf")                         # 호출어는 아래에서 따로 시험한다
     probe = rclpy.create_node("probe")
     for typ, topic in ((Emergency, "emergency"), (Utterance, "utterance"), (Heartbeat, "heartbeat")):
         probe.create_subscription(typ, topic, n.got.append, 50)
@@ -115,3 +116,59 @@ def test_one_syllable_answers_get_through(node, word):
     node.process(AUDIO, speaking=False)
     node.spin()
     assert [m.text for m in of(node, Utterance)] == [word]
+
+
+def hear(node, text, **kw):
+    node.said["text"] = text
+    node.process(AUDIO, speaking=False, **kw)
+    node.spin()
+    return [m.text for m in of(node, Utterance)]
+
+
+def test_talk_without_the_name_is_dropped(node):
+    node.gate.until = float("-inf")
+    assert hear(node, "물 갖다줘") == []
+    assert hear(node, "로봇아, 물 갖다줘") == ["물 갖다줘"]             # 이름과 함께
+    assert hear(node, "휴지도 줘") == ["물 갖다줘", "휴지도 줘"]          # 부른 뒤 잠깐은 이름 없이
+
+
+@pytest.mark.parametrize("text", ["멈춰", "아파"])
+def test_stop_and_emergency_need_no_name(node, text):
+    node.gate.until = float("-inf")
+    hear(node, text)
+    assert len(of(node, Emergency)) == 1
+
+
+@pytest.mark.parametrize("text", ["도와줘", "간호사 불러줘", "어지러워"])
+def test_help_needs_no_name(node, text):
+    node.gate.until = float("-inf")
+    assert hear(node, text) == [text]
+
+
+def test_only_the_name_is_answered_and_the_answer_window_opens(node):
+    node.gate.until = float("-inf")
+    said = []
+    node.speak = said.append
+    assert hear(node, "로봇아!") == [] and said == [CFG["wake"]["reply"]]
+    node.gate.until = float("-inf")
+    node.says.put("물 맞나요?")
+    node.spin()
+    assert hear(node, "응") == ["응"]                                  # 로봇이 물은 뒤에는 이름 없이 대답
+
+
+def test_sound_detector_opens_the_gate_and_its_death_does_not_stop_listening(node):
+    node.gate.until = float("-inf")
+    node.detect = lambda c: True
+    node.on_chunk(np.zeros(CHUNK, np.float32))
+    assert hear(node, "물 줘") == ["물 줘"]
+
+    def boom(c):
+        raise RuntimeError("limit")
+    node.detect = boom
+    node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+    assert node.detect is None and node.health.last_sound is not None
+
+
+def test_long_sentence_is_measured_after_the_name(node):
+    node.gate.until = float("-inf")
+    assert hear(node, "로봇아 저기 있는 충전기 좀 갖다줘") == ["저기 있는 충전기 좀 갖다줘"]

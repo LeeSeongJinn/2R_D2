@@ -3,7 +3,7 @@
 정의 파일: `ros2_ws/src/bedside_interfaces/`. 길이 m, 각도 rad.
 
 ## 메시지
-토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
+토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `gaze_target`, `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
 
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
@@ -11,6 +11,7 @@
 | `Emergency` | voice → robot, manager, backend | kind(STOP/EMERGENCY), event_id, text |
 | `Heartbeat` | voice, gaze → robot | source |
 | `GazeRay` | gaze → manager | origin, direction, confidence |
+| `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
 | `HumanState` | gaze → robot | valid, heads[], bodies[], hands[] |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
 | `RobotStatus` | robot → manager, backend | state, phase, reason, stop_cause, needs_release, holding_object_id |

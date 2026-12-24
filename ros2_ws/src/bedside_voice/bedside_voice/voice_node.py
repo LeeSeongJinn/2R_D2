@@ -9,25 +9,30 @@ import queue
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import rclpy
 import yaml
 from rclpy.node import Node
 
-from bedside_core.dialog.emergency_words import EMERGENCY, classify, compact
+from bedside_core.dialog.emergency_words import EMERGENCY, classify, compact, wants_help
+from bedside_core.env import load_env
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, Utterance
 
 from .mic import MicHealth
 from .stt import clean_transcript
 from .vad import CHUNK, SR, Endpointer
+from .wake import Gate
 
 
 class VoiceNode(Node):
-    def __init__(self, cfg: dict, prob, transcribe, speak):
+    def __init__(self, cfg: dict, prob, transcribe, speak, detect=None):
+        """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다)."""
         super().__init__("voice")
         self.cfg, self.transcribe, self.speak = cfg, transcribe, speak
         self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"])
         self.endpointer = Endpointer(prob, cfg["vad"])
+        self.gate, self.detect = Gate(cfg["wake"]), detect
         self.speaking = False
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
@@ -46,10 +51,17 @@ class VoiceNode(Node):
     def on_chunk(self, chunk) -> None:
         """마이크 조각 하나. 글자 변환은 다른 스레드에서 해서 듣기가 멈추지 않는다."""
         self.health.feed(chunk, time.monotonic())
+        if self.detect:
+            try:
+                if self.detect(chunk):
+                    self.gate.wake(time.monotonic())
+            except Exception as e:              # 호출어 찾기가 죽어도 "멈춰"는 계속 들어야 한다
+                self.detect = None
+                self.get_logger().error(f"소리로 호출어를 찾지 못합니다. 글자로만 찾습니다: {e}")
         audio = self.endpointer.feed(chunk)
         self.overlap |= self.speaking
         if audio is not None:
-            self.jobs.put((audio, self.overlap))
+            self.jobs.put((audio, self.overlap, time.monotonic() - len(audio) / SR))
         if self.endpointer.buf is None:
             self.overlap = self.speaking
 
@@ -57,8 +69,10 @@ class VoiceNode(Node):
         """터미널에만 찍는다. ROS 로그는 파일로 남아서 환자가 한 말을 넣지 않는다."""
         print(f"[voice] {line}", flush=True)
 
-    def process(self, audio, speaking: bool) -> None:
+    def process(self, audio, speaking: bool, began: float | None = None) -> None:
+        """began: 말을 시작한 시각."""
         started = time.monotonic()
+        began = started if began is None else began
         try:
             text, confidence = self.transcribe(audio)
         except Exception as e:
@@ -78,6 +92,16 @@ class VoiceNode(Node):
         if speaking:                            # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
+        if not (wants_help(text) or "간호사" in compact(text)):      # 도와달라는 말은 부르지 않아도 받는다
+            said = self.gate.take(text, began, time.monotonic())
+            if said is None:
+                self.show(f"{heard} → 버림: 부르지 않음")
+                return
+            if not said:
+                self.show(f"{heard} → 부름")
+                self.says.put(self.cfg["wake"]["reply"])
+                return
+            text = said
         stt = self.cfg["stt"]
         text = clean_transcript(text, stt["min_chars"], stt["hallucinations"], stt["short_answers"])
         if not text or len(compact(text)) > stt["max_command_chars"]:
@@ -106,6 +130,7 @@ class VoiceNode(Node):
                 self.speak(text)
             finally:
                 self.speaking = False
+                self.gate.asked(time.monotonic())
 
     def close(self) -> None:
         self.jobs.put(None)
@@ -121,14 +146,16 @@ def main() -> None:
     from . import tts
     from .stt import WhisperSTT
     from .vad import SileroVAD
+    from .wake import make_detector
 
     torch.set_num_threads(1)    # 말소리 감지는 작아서 1개면 된다. 여러 개면 쉬지 않고 돌며 CPU를 쓴다
     rclpy.init()
     path = rclpy.create_node("voice_config").declare_parameter("config", "ros2_ws/src/bedside_voice/config/voice.yaml").value
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    load_env(Path(".env"))                          # 호출어를 소리로 찾을 때의 키
     stt = WhisperSTT(cfg["stt"])
-    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]))
+    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]))
     chunks: queue.Queue = queue.Queue()
 
     def listen() -> None:

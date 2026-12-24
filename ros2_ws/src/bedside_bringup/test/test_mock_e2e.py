@@ -107,3 +107,13 @@ def test_emergency_while_moving(stack):
     stack.say("아파")
     assert stack.wait(lambda: stack.states[-1].state == RobotStatus.STOPPED, 5)
     assert stack.wait(lambda: any(c.urgent for c in stack.calls), 5)
+
+
+def test_pointing_at_the_charger_delivers_it(stack):
+    stack.say("보기 charger")
+    stack.spin(2.0)
+    stack.say("저거 줘")
+    assert stack.wait(lambda: any(p.object_id == "3" for p in stack.prompts))
+    stack.say("응")
+    assert stack.wait(lambda: any(s.holding_object_id == "3" for s in stack.states))
+    assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts))

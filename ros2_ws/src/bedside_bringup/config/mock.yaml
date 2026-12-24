@@ -11,6 +11,7 @@ safety: {head_radius: 0.12, body_radius: 0.2}     # 가짜 값
 card_max_age_h: 12
 objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 않는다
 llm:
+  claude_model: claude-opus-5-6 # 2026-12-24에 가장 새 Opus. ★확인: 키로 호출해 5초 안에 답하는지 재고, 늦으면 더 빠른 모델로
   openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
 mock:
   phase_s: 0.5
@@ -22,3 +23,4 @@ mock:
   objects:
     - {id: "1", label: water, position: [0.5, -0.2, 0.1]}
     - {id: "2", label: tissue, position: [0.5, 0.2, 0.1]}
+    - {id: "3", label: charger, position: [0.6, 0.0, 0.1]}

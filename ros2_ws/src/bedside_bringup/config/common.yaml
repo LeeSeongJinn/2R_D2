@@ -26,6 +26,11 @@ safety:                  # 거리 값은 legacy/config/config.yaml에서 옮김 
   monitor_period_s: 0.1  # legacy 감시 주기(10Hz). 실제 감시는 더 자주 하지만 여유는 줄이지 않는다
   object_shift: 0.03     # 잡기 전에 물체가 이보다 움직이면 정지
   position_stale_s: 0.5  # 임시값. 팔 위치가 이보다 오래되면 정지
+gaze:                    # "저거"가 무엇인지 고르는 규칙 (모두 임시값, 실제 시선으로 재기 전)
+  window_s: 4.0          # 말이 도착하기 전 이만큼을 본다 (글자로 바꾸는 시간이 있어 넉넉히)
+  min_dwell_s: 1.0       # 가장 오래 본 물건이 이만큼은 되어야 한다
+  ratio: 2.0             # 2등의 이 배수 이상
+  max_gap_s: 0.5         # 시선 한 건을 이만큼까지만 센다 (시선이 끊기면 멈춤)
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5

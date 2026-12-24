@@ -9,6 +9,15 @@ vad:
   end_silence_s: 0.7
   min_speech_s: 0.25
   max_s: 8
+wake:                   # 호출어. 정지어·긴급어·"도와줘"·"간호사"는 부르지 않아도 받는다
+  engine: text          # text: 글자로 바꾼 말 맨 앞에서 찾음 | porcupine: 소리에서 바로 찾음(글자로도 찾음) | off: 모든 말을 받음
+  names: [로봇아, 로봇 야, 로보트야, 로봇, 로보다, 로보사]   # 뒤의 둘은 잘못 받아 적은 경우를 짐작한 것. ★확인: 실제 목소리로 받아 적힌 글을 보고 고친다
+  reply: "네"            # 이름만 불렀을 때
+  open_s: 8             # 임시값. 부른 뒤 이만큼 안에 시작한 말을 받음
+  answer_s: 10          # 로봇이 말을 마친 뒤 이만큼. manager가 대답을 기다리는 시간(confirm_answer_s)과 같게
+  keyword_file: ""      # Picovoice Console에서 만든 한국어 호출어 .ppn
+  model_file: ""        # porcupine_params_ko.pv
+  sensitivity: 0.6      # 임시값
 stt:
   model: small
   language: ko

@@ -10,6 +10,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Utterance.msg"
   "msg/Emergency.msg"
   "msg/GazeRay.msg"
+  "msg/GazeTarget.msg"
   "msg/DetectedObject.msg"
   "msg/DetectedObjects.msg"
   "msg/RobotStatus.msg"

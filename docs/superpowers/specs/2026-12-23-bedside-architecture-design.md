@@ -93,7 +93,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
  ├─ "저거 줘" ───→ 시선 → 바라보기 → 검출 → 확인
  └─ "물통 줘" ───→ 검출 (안 보이면 협탁 보기) → 확인
 확인 ("이거 맞나요?")
- ├─ 아니 → 다음 후보 또는 이름 되묻기
+ ├─ 아니 → 다음 후보. 두 번이면 이름을 묻는다
  ├─ 취소, 응답 없음 → 대기
  └─ 응 → 환자 상태 판단
 환자 상태 판단
@@ -152,7 +152,10 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 ## 7. LLM
 
 - manager만 `bedside_core/llm`을 부른다. LangChain으로 Claude와 GPT를 설정에서 바꾼다. 에이전트와 LangGraph는 쓰지 않는다.
-- 의도: deliver, repeat_last, look_at, ask_info, call_nurse, cancel, unknown (tidy는 이후).
+- 의도: deliver, choose, that, undo, call_nurse, cancel, unknown (2026-12-24 구현). repeat_last, look_at, ask_info, tidy는 이후.
+- "저거", "되돌려줘", 간호사 호출은 규칙으로 처리한다. LLM이 끊겨도 "물통 줘"처럼 이름과 달라는 말뿐인 문장은 알아듣는다.
+- choose: 맞는 물건이 둘 이상이면 "물, 휴지 중에 어느 것을 드릴까요?"라고 되묻는다.
+- Claude는 공식 anthropic SDK, GPT는 LangChain으로 부른다. 보내는 글과 형식은 `llm/schema.py` 하나를 같이 쓴다.
 - 출력은 JSON 스키마 방식의 구조화 출력. 좌표와 안전 판정은 만들지 않는다. 환자 카드는 보내지 않는다.
 - 정지어, 긴급어, 확인 대답은 규칙으로 처리한다.
 - 안내 질문: PostgreSQL pgvector 검색(RAG) 후 **문서에 있는 내용만** 답한다. 없거나 진료·약·식이 질문이면 간호사에게 넘긴다. 임베딩 모델은 미정.

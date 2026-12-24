@@ -24,7 +24,8 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     (cd ros2_ws && source /opt/ros/jazzy/setup.bash && colcon build)
     source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
     ros2 launch bedside_bringup mock.launch.py          # 터미널 1
-    ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파
+    ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파, 되돌려줘
+                                                        # 시선: "보기 water"를 치고 2초 뒤 "저거 줘"
 
 ## DB의 환자 상태로 실행 (팔은 가짜)
 `.env`에 `NEO4J_PASSWORD`가 있어야 하고 `neo4j` 드라이버가 필요하다 (`venvs/bedside.requirements.txt`).
@@ -34,6 +35,20 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 주소는 `bedside_bringup/config/common.yaml`의 `db`, 바꾸려면 `.env`의 `NEO4J_URI`, `POSTGRES_HOST`.
 시연 데이터는 12시간이 지나면 거부되므로 `tools/seed/demo_patients.cypher`를 다시 넣는다.
+
+## Claude로 해석하기
+`.env`의 `ANTHROPIC_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`). 모델은 `mock.yaml`의 `llm.claude_model`.
+
+    ros2 launch bedside_bringup mock.launch.py llm:=claude
+
+대기 중에 들은 문장과 물건 이름이 Anthropic으로 전송된다. 환자 정보는 보내지 않는다. 기본 모델은 요청을 30일 동안 보관하는 조건으로 쓸 수 있다.
+"저거 줘", "되돌려줘", 간호사 호출은 규칙으로 처리해 보내지 않는다. 답이 5초 안에 안 오거나 인터넷이 끊기면 "물통 줘" 같은 짧은 말만 알아듣고 나머지는 되묻는다.
+**키가 없어 진짜 호출은 확인하지 못했다** (2026-12-24, 가짜 응답으로만 시험).
+
+## 호출어
+음성 노드는 "로봇아"라고 부른 뒤 8초, 로봇이 말을 마친 뒤 10초 동안만 명령을 받는다 (`bedside_voice/config/voice.yaml`의 `wake`).
+"멈춰", "아파", "도와줘", "간호사"는 부르지 않아도 받는다. 모든 말을 받으려면 `engine: off`.
+소리에서 바로 찾으려면(`engine: porcupine`) Picovoice Console에서 한국어 호출어 `.ppn`을 만들어 `keyword_file`, `porcupine_params_ko.pv`를 `model_file`에 적고, `.env`에 `PICOVOICE_ACCESS_KEY`를 넣는다. 없으면 글자로만 찾는다.
 
 ## GPT로 해석하기
 `.env`의 `OPENAI_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`).

@@ -4,12 +4,15 @@ numpy==1.26.4          # mediapipe 때문에 2 미만
 PyYAML==6.0.1
 pytest==8.4.2          # 7.4.4는 이전 테스트에서 41개 오류
 pytest-timeout==2.4.0
+# Claude 연결 (llm:=claude). 키는 .env의 ANTHROPIC_API_KEY
+anthropic==2.25.0
 # GPT 연결 (llm:=gpt)
 langchain-openai==1.8.11
 brotli==1.2.1          # 시스템 brotli 1.1은 응답을 못 풀어 TypeError가 난다
 # 음성 노드 실행에 필요 (2026-12-24 설치). torch는 CPU용: --index-url https://download.pytorch.org/whl/cpu
 edge-tts==7.4.2
 faster-whisper==1.2.1
+pvporcupine==4.0.3     # 호출어를 소리로 찾을 때만 (voice.yaml wake.engine: porcupine)
 sounddevice==0.5.6
 torch==2.16.0+cpu
 # 글자 변환을 GPU로 (voice.yaml stt.device: cuda). 없으면 CPU로 동작

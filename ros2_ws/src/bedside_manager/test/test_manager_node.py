@@ -15,7 +15,7 @@ from bedside_core.llm.fake import FakeLLM                                # noqa:
 from bedside_core.store.file_store import FileStore                      # noqa: E402
 from bedside_core.store.neo4j_store import Neo4jStore                    # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
-from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, NurseCall,   # noqa: E402
+from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, GazeTarget, NurseCall,   # noqa: E402
                                     PatientPrompt, RobotStatus, Utterance)
 from bedside_manager.manager_node import ManagerNode                     # noqa: E402
 
@@ -36,7 +36,7 @@ class Rig:
         p.create_subscription(NurseCall, "nurse_call", self.calls.append, 50)
         self.pub = {t: p.create_publisher(t, n, 10) for t, n in (
             (Utterance, "utterance"), (Emergency, "emergency"),
-            (DetectedObjects, "detected_objects"), (RobotStatus, "robot_status"))}
+            (DetectedObjects, "detected_objects"), (GazeTarget, "gaze_target"), (RobotStatus, "robot_status"))}
         self.servers_ = [ActionServer(p, Deliver, "deliver", self.on_deliver),
                          ActionServer(p, LookAt, "look_at", self.on_look)]
         self.frame = "base_link"
@@ -169,3 +169,41 @@ def test_hung_db_does_not_delay_emergency_call_and_refuses(rig):
     finally:
         store.close()
         release.set()
+
+
+def look_at_water(rig):
+    for _ in range(8):
+        rig.pub[GazeTarget].publish(GazeTarget(label="water"))
+        time.sleep(0.2)
+
+
+def test_pointing_delivers(rig):
+    look_at_water(rig)
+    rig.say("저거 줘")
+    assert rig.wait(lambda: any(p.question == "물 맞나요?" for p in rig.prompts))
+    rig.say("응")
+    assert rig.wait(lambda: rig.goals) and rig.goals[-1].label == "water"
+
+
+def test_pointing_does_not_ask_the_llm_and_drops_an_old_answer(rig):
+    asked = []
+
+    class LLM(SlowLLM):
+        def interpret(self, text, items):
+            asked.append(text)
+            return super().interpret(text, items)
+    rig.node.remote = LLM()
+    rig.say("목말라")
+    time.sleep(0.2)
+    rig.say("저거 줘")                                      # 본 것이 없으니 이름을 묻는다
+    assert rig.wait(lambda: any("이름을" in p.question for p in rig.prompts))
+    time.sleep(0.8)
+    assert asked == ["목말라"] and not any(p.object_id for p in rig.prompts)
+
+
+def test_calling_the_nurse_keeps_the_request_being_understood(rig):
+    rig.node.remote = SlowLLM()
+    rig.say("목말라")
+    time.sleep(0.2)
+    rig.say("간호사 불러줘")
+    assert rig.wait(lambda: rig.calls) and rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))

@@ -8,13 +8,18 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..llm.fake import Intent
 from ..safety.patient import check_delivery
+from .commands import NO, asked_item
 from .emergency_words import compact, wants_help
+from .gaze_pick import GazeHistory
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
+CHOOSING = "CHOOSING"            # "물통, 주스 중에 어느 것을 드릴까요?"의 답을 기다림
+ASK_NAME = "어느 것인지 이름을 말씀해 주세요"
+MAX_NO = 2                       # "아니"를 이만큼 들으면 다음 후보를 대지 않고 이름을 묻는다
 # 답 전체가 이 가운데 하나일 때만 승낙한다
 YES = {"응", "네", "예", "어", "그래", "맞아", "맞아요", "응맞아", "네맞아요", "맞습니다", "좋아", "응줘", "네주세요"}
-NO = ("아니", "취소", "싫", "됐어", "말고", "안돼", "하지마")
 
 
 @dataclass(frozen=True)
@@ -58,13 +63,17 @@ class Cancel:
 
 class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
-                 objects_stale_s: float = 2.0):
+                 objects_stale_s: float = 2.0, gaze: dict | None = None):
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
         self.objects, self.objects_at = [], None
         self.candidates: list = []
         self.label = self.request_id = self.said = ""
+        self.wanted: list = []               # 찾는 물건의 label (물어볼 순서대로). "저거"면 여럿일 수 있다
+        self.options: tuple = ()
+        self.said_no = 0
+        self.gaze = GazeHistory(**gaze) if gaze else None
         self.deadline = 0.0
         self.record_failed = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
@@ -73,6 +82,12 @@ class Dialog:
     # ── 입력 ──
     def on_objects(self, objs: list) -> list:
         self.objects, self.objects_at = list(objs), self.clock()
+        return []
+
+    def on_gaze(self, label: str) -> list:
+        """지금 보고 있는 물건 (없으면 빈 값)."""
+        if self.gaze:
+            self.gaze.add(label, self.clock())
         return []
 
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
@@ -91,6 +106,8 @@ class Dialog:
             return [Say("지금 하는 중이에요")]
         if self.state == CONFIRMING:
             return self._answer(request_id, text)
+        if self.state == CHOOSING:
+            return self._chosen(request_id, text)
         return self._request(request_id, text, intent)
 
     def on_look_done(self, ok: bool) -> list:
@@ -127,7 +144,7 @@ class Dialog:
         return []
 
     def tick(self) -> list:
-        if self.state == CONFIRMING and self.clock() > self.deadline:
+        if self.state in (CONFIRMING, CHOOSING) and self.clock() > self.deadline:
             self.state, self.candidates = IDLE, []
             return [Say("대답이 없어서 취소할게요")]
         return []
@@ -136,21 +153,50 @@ class Dialog:
     def _request(self, request_id: str, text: str, intent=None) -> list:
         items = self.store.items()
         intent = intent or self.llm.interpret(text, items)
-        if not items and intent.kind in ("deliver", "unknown"):
+        if intent.kind == "unknown" and asked_item(text, items):         # LLM이 끊겨도 "물통 줘"는 알아듣는다
+            intent = Intent("deliver", asked_item(text, items))
+        if not items and intent.kind in ("deliver", "choose", "that", "unknown"):
             return self._refuse("물건 정보를 확인할 수 없어요", text)
         if intent.kind == "call_nurse":
             return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
         if intent.kind == "deliver":
-            self.request_id, self.label, self.said = request_id, intent.label, text
-            return self._find(looked=False)
+            return self._seek(request_id, text, [intent.label])
+        if intent.kind == "that":
+            seen = [n for n in (self.gaze.rank(self.clock()) if self.gaze else []) if n in items]
+            return self._seek(request_id, text, seen) if seen else [Say(ASK_NAME)]
+        if intent.kind == "choose":
+            self.state, self.options, self.deadline = CHOOSING, intent.options, self.clock() + self.confirm_answer_s
+            return [Say(self._which(items))]
+        if intent.kind == "undo":
+            return [Say("되돌릴 것이 없어요")]
         if intent.kind == "cancel":
             return []
         return [Say("다시 말씀해 주세요")]
 
+    def _seek(self, request_id: str, text: str, labels: list) -> list:
+        self.request_id, self.said, self.wanted, self.said_no = request_id, text, labels, 0
+        return self._find(looked=False)
+
+    def _which(self, items: dict) -> str:
+        return ", ".join(items[o].names[0] for o in self.options if o in items) + " 중에 어느 것을 드릴까요?"
+
+    def _chosen(self, request_id: str, text: str) -> list:
+        items, t = self.store.items(), compact(text)
+        named = [o for o in self.options if o in items and any(compact(n) in t for n in items[o].names)]
+        if len(named) == 1 and not any(w in t for w in NO):
+            return self._seek(request_id, text, named)
+        if any(w in t for w in NO):
+            self.state = IDLE
+            return [Say("취소할게요")]
+        if t in YES or len(named) > 1 or not self.options:
+            return [Say(self._which(items))]
+        self.state = IDLE                                       # 다른 말이면 새 요청으로 본다
+        return self._request(request_id, text)
+
     def _fresh(self) -> list:
         if self.objects_at is None or self.clock() - self.objects_at > self.stale_s:
             return []
-        return sorted((o for o in self.objects if o.label == self.label), key=lambda o: -o.confidence)
+        return sorted((o for o in self.objects if o.label in self.wanted), key=lambda o: (self.wanted.index(o.label), -o.confidence))
 
     def _find(self, looked: bool) -> list:
         self.candidates = self._fresh()
@@ -163,6 +209,7 @@ class Dialog:
         return [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
 
     def _confirm(self) -> list:
+        self.label = self.candidates[0].label
         item = self.store.items().get(self.label)
         if item is None:
             return self._refuse("물건 정보를 확인할 수 없어요", self.said)
@@ -185,10 +232,11 @@ class Dialog:
             return self._request(request_id, text)
         if any(w in t for w in NO):
             self.candidates.pop(0)
-            if self.candidates:
+            self.said_no += 1
+            if self.candidates and self.said_no < MAX_NO:
                 return self._confirm()
-            self.state = IDLE
-            return [Say("알겠어요. 무엇을 드릴지 다시 말씀해 주세요")]
+            self.state, self.candidates = IDLE, []
+            return [Say(f"알겠어요. {ASK_NAME}")]
         return [Say("응, 아니로 대답해 주세요")]
 
     def _deliver(self) -> list:

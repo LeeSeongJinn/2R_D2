@@ -12,7 +12,7 @@ from rclpy.node import Node
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog.emergency_words import EMERGENCY, classify
-from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat, HumanState,
+from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, GazeTarget, Heartbeat, HumanState,
                                     NurseCall, PatientPrompt, RobotStatus, Utterance)
 
 
@@ -25,7 +25,8 @@ class FakeInputs(Node):
         objects = self.declare_parameter("objects", True).value     # perception 노드를 쓸 때는 false
         self.pubs = {t: self.create_publisher(t, n, 10) for t, n in (
             (Heartbeat, "heartbeat"), (HumanState, "human_state"),
-            (Emergency, "emergency"), (Utterance, "utterance"))}
+            (Emergency, "emergency"), (Utterance, "utterance"), (GazeTarget, "gaze_target"))}
+        self.looking = None                    # "보기 water"를 친 뒤에만 보낸다 (실제 시선과 섞이지 않게)
         if objects:
             self.pubs[DetectedObjects] = self.create_publisher(DetectedObjects, "detected_objects", 10)
         self.create_timer(0.2, self._beat)
@@ -51,6 +52,9 @@ class FakeInputs(Node):
         self.pubs[Heartbeat].publish(Heartbeat(source="gaze"))
         self.pubs[HumanState].publish(HumanState(valid=bool(self.human_valid)))
 
+        if self.looking:
+            self.pubs[GazeTarget].publish(GazeTarget(label=self.looking))
+
     def _objects(self) -> None:
         m = DetectedObjects()
         m.header.stamp = self.get_clock().now().to_msg()
@@ -62,6 +66,11 @@ class FakeInputs(Node):
         self.pubs[DetectedObjects].publish(m)
 
     def say(self, text: str) -> None:
+        if text.split()[:1] == ["보기"]:
+            self.looking = text[2:].strip()
+            if not self.looking:
+                self.pubs[GazeTarget].publish(GazeTarget(label=""))
+            return
         kind = classify(text)
         if kind:
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
@@ -85,7 +94,7 @@ def main() -> None:
             node.say(line.strip())
 
     threading.Thread(target=read, daemon=True).start()
-    print("글자로 말하세요 (예: 물 줘, 응, 멈춰, 아파). Ctrl+C로 끝냅니다.")
+    print("글자로 말하세요 (예: 물 줘, 응, 멈춰, 아파, 되돌려줘). 시선은 '보기 water' 뒤에 '저거 줘', 그만 보기는 '보기'. Ctrl+C로 끝냅니다.")
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
