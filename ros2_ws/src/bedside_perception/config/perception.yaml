@@ -39,6 +39,7 @@ objects:
       lying: {length: [0.175, 0.218], width: [0.050, 0.085], height: [0.048, 0.072]}
     tissue_box: {length: [0.098, 0.128], width: [0.086, 0.120], height: [0.098, 0.130]}
     charger: {length: [0.055, 0.092], width: [0.028, 0.055], height: [0.010, 0.040]}   # 어댑터와 핀. 선은 뺀다
+    airpods: {length: [0.050, 0.070], width: [0.036, 0.054], height: [0.012, 0.032]}   # 케이스를 눕혀 놓은 것. 제품 치수에서 정함, 실물 미확인
 
 # perception 노드 (손목 D435 → detected_objects). conf 0.5는 채점 기준, 나머지는 임시값
 node:

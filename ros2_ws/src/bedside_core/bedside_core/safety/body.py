@@ -14,13 +14,15 @@ from .joint_path import frame, split
 
 @dataclass
 class Post:
-    """테이블에 세워진 네모난 물건 (위아래로 굵기가 같다고 본다)."""
+    """테이블에 놓인 네모나거나 둥근 물건 (위아래로 굵기가 같다고 본다)."""
     name: str
     x: float
     y: float
     half: float       # 한 변의 절반
     yaw: float        # 옆면이 베이스 x축에서 돌아간 각도
     top: float        # 꼭대기 높이
+    half2: float = 0.0     # 다른 쪽 변의 절반. 0이면 정사각형
+    round: bool = False    # 둥근 물건 (half가 반지름). yaw는 쓰지 않는다
 
 
 def skin(box, step: float = 0.010) -> np.ndarray:
@@ -33,9 +35,12 @@ def skin(box, step: float = 0.010) -> np.ndarray:
 
 def distance(pts: np.ndarray, post: Post) -> np.ndarray:
     """점마다 물건까지의 거리 (안으로 들어가면 음수)."""
-    c, s = np.cos(post.yaw), np.sin(post.yaw)
     d = pts[..., :2] - [post.x, post.y]
-    e = np.stack([np.abs(d @ [c, s]) - post.half, np.abs(d @ [-s, c]) - post.half, pts[..., 2] - post.top], -1)
+    if post.round:
+        e = np.stack([np.linalg.norm(d, axis=-1) - post.half, pts[..., 2] - post.top], -1)
+    else:
+        c, s = np.cos(post.yaw), np.sin(post.yaw)
+        e = np.stack([np.abs(d @ [c, s]) - post.half, np.abs(d @ [-s, c]) - (post.half2 or post.half), pts[..., 2] - post.top], -1)
     return np.linalg.norm(np.maximum(e, 0), axis=-1) + np.minimum(e.max(-1), 0)
 
 

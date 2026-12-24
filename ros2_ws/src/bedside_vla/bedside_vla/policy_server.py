@@ -26,8 +26,11 @@ class Policy:
         if self.kind not in ("act", "smolvla"):
             raise SystemExit(f"이 프로그램이 모르는 모델입니다: {self.kind}")
         self.torch, self.sha256 = torch, hashlib.sha256((Path(path) / "model.safetensors").read_bytes()).hexdigest()
-        self.net = get_policy_class(self.kind).from_pretrained(path).eval().cuda()
-        self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=path)
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        if self.device == "cpu":
+            print("주의: 그래픽카드가 없어 CPU로 답합니다. 느려서 로봇에는 쓸 수 없습니다 (늦은 답은 로봇 쪽이 거부합니다)", flush=True)
+        self.net = get_policy_class(self.kind).from_pretrained(path).eval().to(self.device)
+        self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=path, preprocessor_overrides={"device_processor": {"device": self.device}})
         self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.net.config.input_features["observation.state"].shape[0], "warm up")       # 첫 답은 느리다
 
     def __call__(self, image_bgr, state, task: str = "") -> np.ndarray:
@@ -43,7 +46,7 @@ class Policy:
                 raise ValueError("SmolVLA에는 할 일 글(task)이 있어야 합니다")
             x["task"] = [task]
             c = self.net.config                  # 무작위 대신 늘 0에서 시작한다: 같은 사진이면 같은 답 (2026-12-24 비교에서 정함)
-            more["noise"] = t.zeros((1, c.chunk_size, c.max_action_dim), device="cuda")
+            more["noise"] = t.zeros((1, c.chunk_size, c.max_action_dim), device=self.device)
         with t.inference_mode():
             return self.post(self.net.predict_action_chunk(self.pre(x), **more)).float().cpu().numpy()[0]
 

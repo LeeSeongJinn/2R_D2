@@ -153,7 +153,10 @@ class Recorder:
 
 
 def check_episode(d, max_gap_s: float = 0.4) -> list:
-    """녹화 하나의 문제 목록 (비었으면 학습에 쓸 수 있음)."""
+    """녹화 하나의 문제 목록 (비었으면 학습에 쓸 수 있음).
+
+    힘과 토크가 빈 그림은 문제로 치지 않는다: 모델이 받는 것은 사진, 관절, 폭뿐이다. 출발 명령을 보내는 약 1초 동안
+    드라이버가 힘을 답하지 않아 (2026-12-24 병 시험, 19장) 그것까지 막으면 쓸 수 있는 녹화가 하나도 없다. 빈 값은 그대로 None으로 남는다."""
     d = Path(d)
     if not (d / "meta.json").exists():
         return ["중간에 끊긴 녹화"]
@@ -170,7 +173,7 @@ def check_episode(d, max_gap_s: float = 0.4) -> list:
     sy = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
     if [r["i"] for r in sy] != [f["i"] for f in fr]:
         bad.append("그림과 로봇 값의 수가 다름")
-    empty = sum(any(r[k] is None for k in ("joint", "tcp", "force", "joint_torque", "ext_torque", "width")) for r in sy)
+    empty = sum(any(r[k] is None for k in ("joint", "tcp", "width")) for r in sy)
     if empty:
         bad.append(f"로봇 값이 빈 그림 {empty}장")
     if m.get("camera_clock") != "capture":

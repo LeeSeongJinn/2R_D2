@@ -140,7 +140,7 @@ def flat_top(z: np.ndarray) -> float:
     return float(np.median(up[np.abs(up - c) <= 0.004]))
 
 
-KO = {"cup": "컵", "bottle": "물통", "tissue_box": "곽티슈", "charger": "충전기"}
+KO = {"cup": "컵", "bottle": "물통", "tissue_box": "곽티슈", "charger": "충전기", "airpods": "에어팟"}
 
 
 def _check(label: str, what: str, value: float, limits) -> None:
@@ -218,7 +218,7 @@ def _flat(label, conf, pts, h, plane, cfg, view) -> Found:
     return _done(label, conf, xy, (a, b), yaw, float(np.percentile(h, 95)), plane, cfg["sizes"][label])
 
 
-_SHAPES = {"cup": _cup, "bottle": _bottle, "tissue_box": _box, "charger": _flat}
+_SHAPES = {"cup": _cup, "bottle": _bottle, "tissue_box": _box, "charger": _flat, "airpods": _flat}
 
 
 def locate(dets, depth: np.ndarray, K, T, cfg: dict) -> tuple:

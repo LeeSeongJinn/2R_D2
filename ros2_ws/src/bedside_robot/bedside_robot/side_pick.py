@@ -38,6 +38,7 @@ class Spot:
     z: float
     yaw: float
     top: float
+    table: float = -0.005     # 물건 자리의 테이블 높이
 
 
 @dataclass
@@ -57,6 +58,15 @@ def merge(act: dict, side: dict) -> dict:
             c[k].update(v)                     # limits, force: side.yaml에 적은 것만 바꾼다
         else:
             c[k] = v
+    return c
+
+
+def for_thing(cfg: dict, thing: dict) -> dict:
+    """물건 하나에만 쓰는 값(things.<물건>.only)을 겹친 설정. 다른 물건의 값은 바뀌지 않는다."""
+    c = copy.deepcopy(cfg)
+    for part, v in thing.get("only", {}).items():
+        for k, x in v.items():
+            c[part][k] = {**c[part][k], **x} if isinstance(x, dict) else x
     return c
 
 
@@ -162,7 +172,7 @@ def _paths(spot: Spot, turn: float, tilt: float, cfg: dict, far=None):
 
 
 def post_of(spot: Spot, thing: dict) -> body.Post:
-    return body.Post(thing["name"], spot.x, spot.y, thing["half"], spot.yaw, spot.top)
+    return body.Post(thing["name"], spot.x, spot.y, thing.get("widest", thing["half"]), spot.yaw, spot.top, thing.get("half2", 0.0), thing.get("round", False))
 
 
 def _why_not(p: Plan, post: body.Post, cfg: dict, legs=LEGS) -> str:
@@ -176,10 +186,13 @@ def _why_not(p: Plan, post: body.Post, cfg: dict, legs=LEGS) -> str:
     return ""
 
 
-def ways(spot: Spot, s: dict, near=None) -> list:
+def ways(spot: Spot, s: dict, near=None, free: bool = False) -> list:
     """들어갈 (방향, 기울기)들, 좋은 것부터: 네모난 물건의 옆면에 똑바른 것, side.tilt에서 앞에 적은 것, near(없으면 side.turn)에 가까운 것.
-    방향은 side.turn에서 spread 안만 쓰고, 옆면과는 skew까지 비뚤어도 된다."""
+    방향은 side.turn에서 spread 안만 쓰고, 옆면과는 skew까지 비뚤어도 된다. free: 둥근 물건이라 옆면이 없다."""
     quarter, step, near = math.pi / 2, math.radians(5), s["turn"] if near is None else near
+    if free:
+        n = int(s["spread"] / step + 1e-9)
+        return [w[-2:] for w in sorted((k, round(abs(s["turn"] + i * step - near), 6), s["turn"] + i * step, tilt) for i in range(-n, n + 1) for k, tilt in enumerate(s["tilt"]))]
     side = spot.yaw - math.atan2(spot.y, spot.x) - s["turn"]
     first, n = (side + quarter / 2) % quarter - quarter / 2, round(s["skew"] / step)         # side.turn에서 가장 가까운 옆면까지의 각도 (-45~45도)
     out = {(abs(i), k, round(abs(s["turn"] + face + i * step - near), 6), s["turn"] + face + i * step, tilt)
@@ -191,7 +204,7 @@ def ways(spot: Spot, s: dict, near=None) -> list:
 def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
     """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay(처음 고른 방향의 이유)."""
     first = ""
-    for turn, tilt in ways(spot, cfg["side"], old and old.turn):
+    for turn, tilt in ways(spot, cfg["side"], old and old.turn, thing.get("round", False)):
         p = _paths(spot, turn, tilt, cfg, old and old.legs["far"])
         why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS) if p else "팔이 닿지 않아요"
         if not why:
@@ -234,6 +247,8 @@ def way_home(now, cfg: dict):
 
 class SideRun(ActRun):
     """Plan 하나를 따라 간다: pick()으로 가서 잡아 올리고 leave()로 내려놓고 온 길로 돌아온다. 문제가 있으면 멈춘 뒤 이유를, 잘 되면 ""를 돌려준다."""
+
+    FRONT, NEAR = "앞에 서기", "곧게 다가가기"
 
     def __init__(self, cfg: dict, arm, p: Plan, spot: Spot, thing: dict, watch=lambda: "", say=lambda s: None, before=lambda text: "", rec=None, aim=None, ahead=None):
         """rec: 녹화기 (event). aim(관절): 가까이 간 자리에서 다시 잰 Spot, 못 재면 RuntimeError. ahead(관절): 물건이 손가락 사이로 들어올 자리에 없으면 그 이유."""
@@ -286,13 +301,17 @@ class SideRun(ActRun):
         finally:
             self.before = ask
 
+    def _plan(self, spot: Spot) -> Plan:
+        """다시 잰 자리로, 지금까지 온 길에서 이어 가는 길."""
+        return plan(spot, self.thing, self.c, self.p)
+
     def _again(self) -> None:
         """티슈처럼, 가까이 와서 다시 재고 남은 길을 새로 만든다."""
         if not self.aim:
             return
         try:
             spot = self.aim(self.arm.joints())
-            p = plan(spot, self.thing, self.c, self.p)
+            p = self._plan(spot)
         except Halt:
             raise
         except RuntimeError as e:              # 못 쟀거나 길이 없다. 아직 아무것도 건드리지 않았으니 온 길로 돌아가면 된다
@@ -328,8 +347,8 @@ class SideRun(ActRun):
             raise Halt("그리퍼가 열려 있지 않아요")
         self.force0 = np.asarray(self.arm.force(), float)
         self._to("far", f"{name} 쪽으로 가기")
-        self._to("front", f"{name} 앞에 서기", self._again)
-        self._to("near", "곧게 다가가기", self._in_hand)
+        self._to("front", f"{name} {self.FRONT}", self._again)
+        self._to("near", self.NEAR, self._in_hand)
         self._rest()
         why = self.before("그리퍼 닫기")
         if why:
@@ -367,7 +386,7 @@ class SideRun(ActRun):
                 raise Halt("그리퍼가 다 열리지 않았어요")
             self.held = False
             self._rest()
-        text = {"near": "뒤로 물러나기", "front": "올라가기", "far": "홈으로"}
+        text = {"near": "물러나기", "front": "올라가기", "far": "홈으로"}
         for name in [n for n in reversed(LEGS[:3]) if self.leg and LEGS.index(n) <= LEGS.index(self.leg)]:
             back = self._back(name)
             if back:

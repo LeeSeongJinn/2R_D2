@@ -1,5 +1,6 @@
 """녹화를 LeRobot 형식으로 바꾼다. 이 스크립트는 로봇을 움직이지 않는다. 원본은 고치지 않는다.
   venvs/act/bin/python tools/act/convert.py          관절각을 보고 관절각을 답한다
+  venvs/smolvla/bin/python tools/act/convert.py --many   여러 물건의 녹화를 하나로 합친다 (SmolVLA용. act.yaml many). 한 회마다 할 일 글이 다르다
   venvs/act/bin/python tools/act/convert.py --view   관절각을 주지 않는다. 사진만 보고 '손끝에서 본 방향'으로 얼마나 옮길지 답한다
 --view를 만든 이유: 2026-12-24 실물에서 갑이 옆에 보이는데도 외운 자리로 내려가 약 15cm 빗나갔다 (사진을 따르는 정도가 출발 때 95%, 5초 뒤 25%).
 입력: 손목 컬러 그림, 관절 6개(도)와 그리퍼 폭(0~1).  답: 다음 장의 관절 6개(도)와 그리퍼 명령(1 = 열기, 0 = 닫기).
@@ -79,8 +80,31 @@ def view_vectors(rows: list) -> tuple:
     return s, np.c_[moves(np.radians([r["joint"] for r in rows])), [float(r["grip_cmd"] != "close") for r in nxt]].astype(np.float32)
 
 
-def episodes(c: dict) -> list:
-    return [d for d in usable(ROOT / c["raw"]) if d.name >= c["since"]]
+def episodes(c: dict, thing: str = "") -> list:
+    """쓸 수 있는 녹화 폴더들. thing을 주면 meta에 다른 물건이라고 적힌 회는 뺀다."""
+    eps = [d for d in usable(ROOT / c["raw"]) if d.name >= c["since"]]
+    return [d for d in eps if _meta(d).get("object", thing) == thing] if thing else eps
+
+
+def _meta(d: Path) -> dict:
+    return json.loads((d / "meta.json").read_text(encoding="utf-8"))
+
+
+def gather(c: dict) -> tuple:
+    """many.things의 녹화를 모은다: ([(물건, 폴더, 할 일 글)], 확인용 번호들, 뺀 물건과 이유). 확인용은 물건마다 따로 고르게 뽑는다."""
+    out, val, skipped = [], [], []
+    for thing, one in c["many"]["things"].items():
+        eps = episodes(one, thing) if (ROOT / one["raw"]).is_dir() else []
+        if len(eps) < c["many"]["least"]:
+            skipped.append(f"{thing}: 쓸 수 있는 녹화 {len(eps)}회 (적어도 {c['many']['least']}회)")
+            continue
+        for d in eps:
+            said = _meta(d).get("task")
+            if said and said != one["task"]:
+                raise SystemExit(f"{d}: 녹화에 적힌 할 일 글이 설정과 다릅니다 ({said!r} / {one['task']!r})")
+        val += [len(out) + i for i in held_out(eps, c)]
+        out += [(thing, d, one["task"]) for d in eps]
+    return out, val, skipped
 
 
 def held_out(eps: list, c: dict) -> list:
@@ -90,37 +114,46 @@ def held_out(eps: list, c: dict) -> list:
     return sorted(order[c["val_every"] // 2::c["val_every"]])
 
 
-def main(view: bool = False, fix: bool = False) -> int:
+def main(view: bool = False, fix: bool = False, many: bool = False) -> int:
     import cv2
     from lerobot.datasets import LeRobotDataset
     c, out = settings(), None
     view = view or fix
-    out = ROOT / c["out_fix" if fix else "out_view" if view else "out"]
+    out = ROOT / (c["many"]["out"] if many else c["out_fix" if fix else "out_view" if view else "out"])
     if out.exists():
         print(f"이미 있습니다: {out}\n다시 만들려면 이 폴더를 다른 이름으로 옮기세요")
         return 1
+    if many:
+        eps, val, skipped = gather(c)
+        print("\n".join(["뺀 물건 " + x for x in skipped] or ["뺀 물건 없음"]), flush=True)
+        if not eps:
+            print("쓸 수 있는 녹화가 없습니다")
+            return 1
+    else:
+        eps = [("", d, c["task"]) for d in episodes(c)]
+        val = held_out([d for _, d, _ in eps], c)
     w, h = c["image_wh"]
     vec = {"dtype": "float32", "shape": (7,)}
-    ds = LeRobotDataset.create(repo_id="local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, image_writer_threads=4, features={
+    ds = LeRobotDataset.create(repo_id="local/many" if many else "local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, image_writer_threads=4, features={
         "observation.images.wrist": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channels"]},
         "observation.state": {**vec, "names": [*NAMES, "width"]} if not view else {"dtype": "float32", "shape": (2,), "names": ["closed", "open"]},
         "action": {**vec, "names": [*(MOVES if view else NAMES), "open"]}})
-    eps, src, n0 = episodes(c), [], 0
-    for d in eps:
+    src, n0 = [], 0
+    for thing, d, task in eps:
         rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
         files, n0 = sorted((d / "frames").glob("*.jpg")), n0 + len(rows)
         img = {r["i"]: f for r, f in zip(rows, files)}
         rows = moving_rows(rows, c)
         for r, s, a in zip(rows, *(view_vectors(rows) if view else vectors(rows, c))):
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-            ds.add_frame({"observation.images.wrist": im, "observation.state": s, "action": a, "task": c["task"]})
+            ds.add_frame({"observation.images.wrist": im, "observation.state": s, "action": a, "task": task})
         ds.save_episode()
-        src.append({"name": d.name, "frames": [r["i"] for r in rows]})
-        print(f"{len(src)}/{len(eps)} {d.name} {len(rows)}장", flush=True)
-    val, made = held_out(eps, c), []
+        src.append({"name": d.name, "frames": [r["i"] for r in rows], **({"thing": thing, "raw": str(d.parent.relative_to(ROOT)), "task": task} if many else {})})
+        print(f"{len(src)}/{len(eps)} {thing} {d.name} {len(rows)}장", flush=True)
+    made = []
     if fix:
         from offsets import make
-        for i, d in enumerate(eps):
+        for i, (_, d, _) in enumerate(eps):
             if i in val:
                 continue
             for ims, s, a in make(d, c, seed=i):
@@ -132,8 +165,13 @@ def main(view: bool = False, fix: bool = False) -> int:
     ds.finalize()
     (out / "split.json").write_text(json.dumps({"train": [i for i in range(len(eps)) if i not in val] + made, "val": val, "source": src}), encoding="utf-8")
     print(f"끝: {len(eps)}회, 그림 {n0} → {ds.num_frames}장, 확인용 {val}")
+    if many:
+        n = {t: sum(len(x["frames"]) for x in src if x["thing"] == t) for t in dict.fromkeys(x["thing"] for x in src)}
+        print("물건마다 배울 그림: " + ", ".join(f"{t} {k}장" for t, k in n.items()))
+        if max(n.values()) > 3 * min(n.values()):
+            print("주의: 물건끼리 그림 수가 3배 넘게 다릅니다. 적은 물건을 덜 배웁니다")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main("--view" in sys.argv, "--fix" in sys.argv))
+    sys.exit(main("--view" in sys.argv, "--fix" in sys.argv, "--many" in sys.argv))

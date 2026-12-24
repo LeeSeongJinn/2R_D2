@@ -42,3 +42,13 @@ smolvla:                        # tools/act/train_smolvla.py 가 읽는다. 데�
   batch: 16
   steps: 10000
   save_every: 2500
+many:                           # 여러 물건을 SmolVLA 하나에 (convert.py --many, train_smolvla.py --many, score_things.py). 한 회마다 그 물건의 할 일 글이 붙는다
+  out: data/act/many
+  steps: 20000                  # 물건이 넷이면 사진이 약 4배라 티슈 때(10000)보다 늘린다. 저장한 것들을 채점해 고른다 (임시값)
+  save_every: 5000
+  least: 12                     # 쓸 수 있는 녹화가 이보다 적은 물건은 빼고 알린다. 확인용을 남길 수 없다
+  things:                       # raw: 녹화 폴더, since: 이 이름부터, task: 로봇에서 줄 말과 글자까지 같아야 한다 (side.yaml things, act.yaml smolvla.task)
+    tissue: {raw: ros2_ws/src/bedside_robot/handover/data/vla, since: "20261223_19", task: pull a tissue out of the box}
+    bottle: {raw: data/vla/bottle, since: "", task: pick up the bottle}
+    cup: {raw: data/vla/cup, since: "", task: pick up the cup}
+    charger: {raw: data/vla/charger, since: "", task: pick up the charger}
