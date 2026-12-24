@@ -153,8 +153,9 @@ def test_gaze_line_from_the_gaze_program_picks_the_object(stack):
     assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts))
 
 
-def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tmp_path):
-    """음성 → 되묻기 → 환자 카드 → 로봇 서버(모의: 만들어 낸 카메라로 재고 옆에서 잡아 건넨다) → 전달 완료."""
+@pytest.fixture
+def fetch(tmp_path):
+    """로봇 서버(모의)를 따로 띄우고 arm:=fetch로 켠 것."""
     import socket
     shutil.copytree(config_path(ROOT, "mock.yaml").parent, config_path(tmp_path, "mock.yaml").parent)
     with socket.socket() as s:
@@ -168,27 +169,46 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tm
     stack = Stack(tmp_path, "fetch")
     try:
         stack.spin(3.0)                                          # 서버가 켜질 시간
-        stack.request_water()
-        assert stack.wait(lambda: any(s.phase == "집기" for s in stack.states), 20), [p.question for p in stack.prompts]
-        assert stack.wait(lambda: any(s.phase == "건네기" and s.holding_object_id == "1" for s in stack.states), 60)
-        assert stack.wait(lambda: any(p.question == "가져다 드렸어요" for p in stack.prompts), 40), [s.reason for s in stack.states[-1:]]
-        assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE) and not stack.calls
-        assert (tmp_path / "logs/mock/intakes.jsonl").exists()   # 마신 양이 기록된다
-        stack.say("되돌려줘")                                      # 받은 사람이 다른 자리에 내려놓은 병을 원래 자리로
-        assert stack.wait(lambda: any(p.question == "병을 원래 자리에 돌려놓을까요?" for p in stack.prompts))
-        stack.say("응")
-        assert stack.wait(lambda: any(p.question == "제자리에 돌려놓았어요" for p in stack.prompts), 60), [p.question for p in stack.prompts]
-        assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE and not stack.states[-1].undo_id) and not stack.calls
-        lines = [json.loads(x) for x in (tmp_path / "logs/mock/episodes.jsonl").read_text(encoding="utf-8").splitlines()]
-        assert [e["result"] for e in lines] == ["handed", "returned"] and lines[1]["undo_of"] == lines[0]["id"]
-        assert (tmp_path / "logs/mock" / lines[0]["scene"]).exists()
-        stack.say("되돌려줘")
-        assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
+        yield stack
     finally:
         stack.close()
         server.kill()
         server.wait()
         rclpy.shutdown()
+
+
+def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(fetch, tmp_path):
+    """음성 → 되묻기 → 환자 카드 → 로봇 서버(모의: 만들어 낸 카메라로 재고 옆에서 잡아 건넨다) → 전달 완료."""
+    stack = fetch
+    stack.request_water()
+    assert stack.wait(lambda: any(s.phase == "집기" for s in stack.states), 20), [p.question for p in stack.prompts]
+    assert stack.wait(lambda: any(s.phase == "건네기" and s.holding_object_id == "1" for s in stack.states), 60)
+    assert stack.wait(lambda: any(p.question == "가져다 드렸어요" for p in stack.prompts), 40), [s.reason for s in stack.states[-1:]]
+    assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE) and not stack.calls
+    assert (tmp_path / "logs/mock/intakes.jsonl").exists()   # 마신 양이 기록된다
+    stack.say("되돌려줘")                                      # 받은 사람이 다른 자리에 내려놓은 병을 원래 자리로
+    assert stack.wait(lambda: any(p.question == "병을 원래 자리에 돌려놓을까요?" for p in stack.prompts))
+    stack.say("응")
+    assert stack.wait(lambda: any(p.question == "제자리에 돌려놓았어요" for p in stack.prompts), 60), [p.question for p in stack.prompts]
+    assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE and not stack.states[-1].undo_id) and not stack.calls
+    lines = [json.loads(x) for x in (tmp_path / "logs/mock/episodes.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["result"] for e in lines] == ["handed", "returned"] and lines[1]["undo_of"] == lines[0]["id"]
+    assert (tmp_path / "logs/mock" / lines[0]["scene"]).exists()
+    stack.say("되돌려줘")
+    assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
+
+
+def test_voice_request_pushes_the_tissue_box_closer_and_back(fetch):
+    stack = fetch
+    stack.say("휴지 가까이 놔줘")
+    assert stack.wait(lambda: any(p.question == "곽티슈를 가까이 옮겨 드릴까요?" for p in stack.prompts)), [p.question for p in stack.prompts]
+    stack.say("응")
+    assert stack.wait(lambda: any(p.question == "가까이 옮겨 두었어요" for p in stack.prompts), 90), ([p.question for p in stack.prompts], [s.reason for s in stack.states[-1:]])
+    assert stack.wait(lambda: stack.states[-1].undo_name == "휴지 상자") and not stack.calls
+    stack.say("되돌려줘")
+    assert stack.wait(lambda: any(p.question == "휴지 상자를 원래 자리에 돌려놓을까요?" for p in stack.prompts))
+    stack.say("응")
+    assert stack.wait(lambda: any(p.question == "제자리에 돌려놓았어요" for p in stack.prompts), 90), [p.question for p in stack.prompts]
 
 
 def test_nurse_screen_gets_the_call_changes_the_card_and_releases_the_stop(stack, monkeypatch):

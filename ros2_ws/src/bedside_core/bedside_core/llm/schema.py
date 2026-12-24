@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from .fake import Intent
 
-KINDS = ("deliver", "choose", "that", "undo", "call_nurse", "cancel", "unknown")
+KINDS = ("deliver", "closer", "choose", "that", "undo", "call_nurse", "cancel", "unknown")
 SYSTEM = """침상 환자의 말 한 문장을 의도로 분류한다.
 - deliver: 아래 물건 중 하나를 가져다 달라는 뜻. item에 그 물건의 코드를 넣는다.
+- closer: 아래 물건 중 하나를 손에 건네지 말고 테이블 위에서 가까이 옮겨 달라는 뜻. item에 그 물건의 코드를 넣는다.
 - choose: 물건을 달라는 뜻인데 아래 물건 중 둘 이상이 맞을 수 있어 무엇인지 되물어야 한다. options에 맞을 수 있는 코드를 모두 넣는다.
 - that: "저거", "저기 저것"처럼 이름 없이 가리키며 달라는 뜻.
 - undo: 방금 로봇이 한 일을 원래대로 되돌려 달라는 뜻.
@@ -38,6 +39,6 @@ def to_intent(reply, items: dict) -> Intent:
     if kind == "choose":
         options = tuple(dict.fromkeys(o for o in options if o in items))
         return Intent("choose", options=options) if len(options) > 1 else Intent("deliver", options[0]) if options else Intent("unknown")
-    if kind not in KINDS or (kind == "deliver" and label not in items):
+    if kind not in KINDS or (kind in ("deliver", "closer") and label not in items):
         return Intent("unknown")
-    return Intent(kind, label if kind == "deliver" else "")
+    return Intent(kind, label if kind in ("deliver", "closer") else "")

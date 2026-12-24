@@ -3,7 +3,7 @@
 string request_id
 string object_id           # DetectedObject.id. destination이 origin이면 RobotStatus.undo_id
 string label
-string destination         # 설정에 등록한 놓을 자리 이름. origin: 마지막으로 건넨 물건을 원래 자리로 (되돌리기)
+string destination         # 설정에 등록한 놓을 자리 이름. origin: 마지막으로 건넨 물건을 원래 자리로 (되돌리기). closer: 건네지 않고 환자 쪽으로 옮기기
 ---
 bool success
 string reason

@@ -34,7 +34,7 @@ import spot as sp  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_core.safety import body, joint_path  # noqa: E402
-from bedside_robot import side_pick, top_pick  # noqa: E402
+from bedside_robot import plug, side_pick, top_pick  # noqa: E402
 from bedside_robot.vla_side import VlaSideRun  # noqa: E402
 from bedside_vla.client import PolicyClient, model_for  # noqa: E402
 from bedside_vla.record import Recorder, check_episode, usable  # noqa: E402
@@ -107,6 +107,7 @@ class Station:
         self.pcfg = load_config(ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml")["objects"]
         self.k = cam.depth()[1]
         self.all_things = {**load_config(config_path(ROOT, "side.yaml"))["things"], **load_config(config_path(ROOT, "top.yaml"))["things"]}
+        self.fixed = plug.fixed(self.all_things["adapter"])        # 자리를 아는 것 (body.Post): 멀티탭과 어댑터. 찾은 것에서 빼고, 피해 갈 것에 넣는다
         self.rec = Recorder(self.root, cam.read, self.c["fps"], stream=stream, fk=lambda q: tcp_of(q, self.links), info={
             "camera_K": [[self.k[0], 0.0, self.k[2]], [0.0, self.k[1], self.k[3]], [0.0, 0.0, 1.0]], "depth_unit_mm": 1, "camera_clock": "capture"})
         if hasattr(arm, "g"):
@@ -133,16 +134,22 @@ class Station:
         while len(out) < self.c["frames"]:
             img, mm, t = self.cam.read()
             if t > since:
-                found, d = self.eyes.find(img), mm * 0.001
+                every, d = self.eyes.find(img), mm * 0.001
+                found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
                 out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
-        s = sp.steady(out, self.c["same"], 2 if self.kind is top_pick else 4)
-        known = np.any([np.asarray(f.mask) for f in found], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label)
-        self.beside = lambda at: sp.beside(known, d, self.k, pose, at, self.thing, self.c) > self.c["around_points"]      # 그 자리 옆에 손이나 모르는 물건이 있는지
+        s = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
+        known = np.any([np.asarray(f.mask) for f in every], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label)
+        self.beside = lambda at: sp.beside(known, d, self.k, pose, at, self.thing, self.c, self.fixed) > self.c["around_points"]      # 그 자리 옆에 손이나 모르는 물건이 있는지
         if self.beside(s):
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         table = [] if self.alone else sp.table_of(found, d, self.k, pose, self.label, self.names, self.pcfg)
-        self.scene, self.cfg["others"] = sp.scene_of(table, self.names), sp.around(table, self.label, self.names, self.all_things)
+        self.scene, self.cfg["others"] = sp.scene_of(table, self.names), [*sp.around(table, self.label, self.names, self.all_things), *self.fixed]
         return s
+
+    def tall(self, x: float, y: float, r: float = 0.015):
+        """홈에서 본 그 자리의 높이 (m). 거기가 안 보이면 None."""
+        _, d, _ = self._new(time.monotonic())
+        return sp.tall(d, self.k, sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), x, y, r)
 
     def _new(self, since: float) -> tuple:
         """since 뒤에 찍힌 (사진, 깊이 m, 찍힌 시각). 녹화가 쓰는 read()의 차례는 건드리지 않는다."""
@@ -160,7 +167,7 @@ class Station:
         while len(out) < self.c["frames"]:
             img, d, since = self._new(since)
             out.append(sp.again(self.eyes.find(img, whole=True), d, self.k, pose, self.label, self.thing, self.pcfg, self.c, self.spot))
-        self.spot = sp.steady(out, self.c["same"], 2 if self.kind is top_pick else 4)
+        self.spot = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
         return self.spot
 
     def ahead(self, q) -> str:
@@ -338,6 +345,8 @@ def main() -> int:
         cfg = top_pick.setup(*(load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")), a.thing, moves=mode not in ("check", "mock"))
     except (KeyError, top_pick.NotApproved) as e:
         raise SystemExit(e.args[0]) from e
+    if "push" in cfg["things"][a.thing]:
+        raise SystemExit("미는 물건은 녹화하지 않습니다. tools/act/fetch_server.py에서 '휴지 상자'를 고르세요")
     if mode in ("record", "vla") and not tested(a.thing):
         raise SystemExit("먼저 --test로 한 번 성공해야 합니다: python tools/act/record_pick.py --thing " + a.thing + " --test")
     policy = PolicyClient(model_for(cfg, a.thing, cfg["things"][a.thing]["task"]), cfg["limits"]["links"]) if mode == "vla" else None      # 배우지 않은 물건이면 여기서 끝난다

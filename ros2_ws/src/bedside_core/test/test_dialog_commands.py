@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 
 from bedside_core.dialog import fsm
-from bedside_core.dialog.commands import asked_item, points_at, wants_undo
+from bedside_core.dialog.commands import asked_item, points_at, wants_closer, wants_undo
 from bedside_core.dialog.emergency_words import classify
 from bedside_core.dialog.gaze_pick import GazeHistory
 from bedside_core.llm.fake import FakeLLM, Intent
@@ -224,3 +224,58 @@ def test_stop_and_silence_end_the_undo():
     d = undoing()
     d.t[0] += 11
     assert "취소" in says(d.tick())[0] and d.undoing is None
+
+
+def test_wants_closer():
+    for text in ("휴지 가까이 놔줘", "휴지 상자를 이쪽으로 밀어 줘", "휴지 좀 더 가까이 옮겨주세요", "휴지 내 옆에 갖다 놔줘", "휴지통 여기로 옮겨줘"):
+        assert wants_closer(text, ITEMS) == "tissue", text
+        assert classify(text) is None or not classify(text), text
+    for text in ("휴지 줘", "휴지 가까이 놓지 마", "휴지 말고 물 가까이 놔줘", "가까이 놔줘", "휴지 치워줘", ""):
+        assert wants_closer(text, ITEMS) == "", text
+
+
+def closer(npo=False):
+    d = dialog(npo=npo, looks=())
+    d.movable = ("tissue",)
+    return d
+
+
+def test_closer_asks_and_pushes_instead_of_handing():
+    d = closer(npo=True)                                             # 금식이어도 휴지는 된다
+    out = d.on_utterance("r", "휴지 가까이 놔줘")
+    assert says(out) == ["휴지를 가까이 옮겨 드릴까요?"] and d.state == fsm.CONFIRMING
+    out = d.on_utterance("r2", "응")
+    go = next(a for a in out if isinstance(a, fsm.Deliver))
+    assert (go.object_id, go.label, go.destination) == ("2", "tissue", fsm.CLOSER) and says(out) == ["가까이 옮길게요"]
+    assert says(d.on_deliver_done(True, "")) == ["가까이 옮겨 두었어요"]
+    d.on_objects(list(OBJS))
+    d.on_utterance("r3", "휴지 줘")                                    # 다음 요청에 남지 않는다
+    assert next(a for a in d.on_utterance("r4", "응") if isinstance(a, fsm.Deliver)).destination == "delivery"
+
+
+def test_closer_can_be_changed_to_handing_while_asking():
+    d = closer()
+    d.on_utterance("r", "휴지 가까이 놔줘")
+    assert says(d.on_utterance("r2", "휴지 줘")) == ["휴지 맞나요?"]
+    assert says(d.on_utterance("r3", "휴지 이쪽으로 밀어줘")) == ["휴지를 가까이 옮겨 드릴까요?"]
+
+
+def test_closer_only_for_things_that_can_be_pushed():
+    d = closer()
+    out = d.on_utterance("r", "물통 가까이 놔줘")
+    assert says(out) == ["물은 옮겨 드릴 수 없어요"] and d.state == fsm.IDLE and not any(isinstance(a, fsm.CallNurse) for a in out)
+
+
+def test_closer_failure_calls_the_nurse():
+    d = closer()
+    d.on_utterance("r", "휴지 가까이 놔줘")
+    d.on_utterance("r2", "응")
+    out = d.on_deliver_done(False, "밀 방향이 없어요")
+    assert says(out) == ["가까이 옮기지 못했어요. 간호사를 부를게요"] and any(isinstance(a, fsm.CallNurse) for a in out)
+
+
+def test_llm_answer_for_closer_is_checked():
+    from bedside_core.llm.schema import schema, to_intent
+    assert "closer" in schema(ITEMS)["properties"]["intent"]["enum"]
+    assert to_intent({"intent": "closer", "item": "tissue", "options": []}, ITEMS) == Intent("closer", "tissue")
+    assert to_intent({"intent": "closer", "item": "bed", "options": []}, ITEMS).kind == "unknown"

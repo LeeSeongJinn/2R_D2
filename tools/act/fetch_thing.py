@@ -1,4 +1,4 @@
-"""병·컵·충전기·에어팟을 집어 건네는 순서(fetch)와 되돌리는 순서(put_back). 집기가 빈손이면 홈으로 돌아와 다시 재고 한 번 더 한다. 그래도 안 되면 직원에게 알린다.
+"""병·컵·충전기·에어팟을 집어 건네는 순서(fetch), 되돌리는 순서(put_back), 휴지 상자를 밀어 옮기는 순서(slide), 충전기 어댑터를 꽂는 순서(plug_in). 집기가 빈손이면 홈으로 돌아와 다시 재고 한 번 더 한다. 그래도 안 되면 직원에게 알린다.
 fetch_server.py가 쓴다. 이 파일만으로는 아무것도 움직이지 않는다 (팔은 Station에 들어 있는 것).
 
 다시 하는 것은 "아무것도 건드리지 않은 실패"(side_pick.Miss: 못 재었다, 빈손, 모델이 헤맸다)뿐이다. 부딪힘, 정지 명령, 놓쳐서 떨어뜨린 것은 다시 하지 않고 그 자리에 선다.
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import record_pick as rp  # noqa: E402
 import spot as sp  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
-from bedside_robot import put_back as way, side_pick, top_pick  # noqa: E402
+from bedside_robot import plug, push, put_back as way, side_pick, top_pick  # noqa: E402
 from bedside_robot.give import Straight, give, slow_cfg  # noqa: E402
 from bedside_robot.side_give import Sideways  # noqa: E402
 
@@ -142,3 +142,94 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
     if off > near:
         return "missed", f"{josa(name, '이가')} 원래 자리에서 {off * 100:.0f}cm 떨어져 있어요. {CALL}"
     return "returned", f"제자리에 돌려놓았어요 (차이 {off * 1000:.0f}mm)"
+
+
+def around(goal, near: float) -> list:
+    """되돌릴 자리(Spot)를 slide의 목표 구역으로. near보다 조금 작게 주면 slide가 봐주는 거리(push.near)를 더해 near 안에 든다."""
+    return [[goal.x - near, goal.x + near], [goal.y - near, goal.y + near]]
+
+
+def slide(st: "rp.Station", goal, watch, say, state, looks: int = 3, note=lambda spot, scene: None, done=("handed", "환자 쪽으로 옮겼어요")) -> tuple:
+    """상자를 goal 구역([[x0, x1], [y0, y1]])까지 민다. 한 번 밀 때마다 홈에서 다시 잰다. (결과, 글). 결과는 fetch와 같다."""
+    name, p, cfg = st.thing["name"], st.thing["push"], None
+    old, plan, why = None, None, ""
+    for k in range(p["tries"] + 1):
+        spot = None
+        for _ in range(looks):
+            if watch():
+                return ("missed" if k else "refused"), watch()
+            try:
+                spot = st.look()
+                break
+            except (sp.NotYet, RuntimeError) as e:
+                why = str(e)
+            time.sleep(st.cfg["loop"]["settle_s"])
+        if spot is None:
+            return ("missed", f"{why}. {CALL}") if k else ("refused", why)
+        left = push.off((spot.x, spot.y), goal)
+        if left <= p["near"]:
+            return done if k else ("already", f"{josa(name, '이가')} 이미 그 자리에 있어요")
+        if old and np.hypot(spot.x - plan.end[0], spot.y - plan.end[1]) > p["astray"]:
+            return "missed", f"{josa(name, '이가')} 생각과 다르게 움직였어요 ({np.hypot(spot.x - plan.end[0], spot.y - plan.end[1]) * 100:.0f}cm). {CALL}"
+        if k == p["tries"]:
+            break
+        cfg = push.slow(st.cfg, st.thing)                # 옆 물건들(cfg["others"])은 잴 때마다 새로 들어온다
+        try:
+            plan = push.route(spot, goal, st.thing, cfg, p["tries"] - k)[0]
+        except side_pick.NoWay as e:
+            return ("missed", f"{e}. {CALL}") if k else ("refused", str(e))
+        if st.beside(side_pick.Spot(*plan.end, spot.z, spot.yaw, spot.top, spot.table)):
+            return ("missed" if k else "refused"), f"{josa(name, '이가')} 갈 자리에 손이나 모르는 물건이 있어요. 비켜 주세요"
+        if not old:
+            note(spot, st.scene)
+        old = spot
+        say(f"{josa(name, '을를')} 밀게요 ({np.hypot(*(plan.end - [spot.x, spot.y])) * 100:.0f}cm)")
+        bad = push.PushRun(cfg, st.arm, plan, spot, st.thing, watch, say).go()
+        if bad:
+            return "halted", f"밀다가 멈춤: {bad}. {CALL}"
+        state("working")
+    return "missed", f"{josa(name, '을를')} {p['tries']}번 밀었지만 다 가지 못했어요. {CALL}"
+
+
+def plug_in(st: "rp.Station", watch, say, state) -> tuple:
+    """거치대의 어댑터를 멀티탭에 꽂는다. (결과, 글). 결과: plugged / already / refused 출발 안 함 / missed 못 꽂고 거치대에 도로 둠 / halted 그 자리에 섬."""
+    name, p = st.thing["name"], st.thing["plug"]
+    why = plug.missing(st.thing)
+    if why:
+        return "refused", why
+    here, there = (plug.spot_of(st.thing, k) for k in (plug.HOLDER, plug.SOCKET))
+    a, b = st.tall(here.x, here.y), st.tall(there.x, there.y)
+    if a is None or b is None:
+        return "refused", "거치대나 멀티탭이 카메라에 안 보여요"
+    if abs(b - there.top) < p["same"]:
+        return "already", f"{josa(name, '이가')} 이미 꽂혀 있어요"
+    if b > there.top - p["proud"] + p["same"]:
+        return "refused", "멀티탭 위에 무엇이 있어요. 비켜 주세요"
+    if abs(a - here.top) >= p["same"]:
+        return "refused", f"거치대에 {josa(name, '이가')} 없어요"
+    try:
+        routes = plug.plan(st.thing, slow_cfg(st.cfg))
+    except side_pick.NoWay as e:
+        return "refused", str(e)
+    if watch():
+        return "refused", watch()
+    say(f"{josa(name, '을를')} 먼저 꽂을게요")
+    run = plug.PlugRun(slow_cfg(st.cfg), st.arm, routes, st.thing, watch, say)
+    why = run.pick()
+    if why:
+        if not isinstance(run.why, side_pick.Miss) or run.lost:
+            return "halted", f"집다가 멈춤: {why}. {CALL}"
+        back = run.leave()
+        return ("halted", f"돌아오다가 멈춤: {back}. {CALL}") if back else ("missed", f"{josa(name, '을를')} 집지 못했어요 ({why}). {CALL}")
+    why = run.plug()
+    if why:
+        if not isinstance(run.why, side_pick.Miss):
+            return "halted", f"꽂다가 멈춤: {why}. {CALL}"
+        state("returning")
+        back = run.back()
+        return ("halted", f"{why}. 돌아오다가 멈춤: {back}. {CALL}") if back else ("missed", f"{why}. 거치대에 도로 두었어요. {CALL}")
+    b = st.tall(there.x, there.y)
+    if b is None or abs(b - there.top) >= p["same"]:
+        return "missed", f"꽂힌 것이 확인되지 않아요. {CALL}"
+    return "plugged", f"{josa(name, '을를')} 꽂았어요"
+

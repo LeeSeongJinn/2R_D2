@@ -1,13 +1,13 @@
 """LLM 대신 쓰는 단어 맞추기. 실제 LLM(Claude·GPT)은 같은 interpret를 구현해 바꿔 넣는다."""
 from dataclasses import dataclass
 
-from ..dialog.commands import points_at, wants_undo
+from ..dialog.commands import points_at, wants_closer, wants_undo
 from ..dialog.emergency_words import compact
 
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str                 # deliver | choose | that | undo | call_nurse | cancel | unknown
+    kind: str                 # deliver | closer | choose | that | undo | call_nurse | cancel | unknown
     label: str = ""
     options: tuple = ()       # choose일 때 되물을 물건들
 
@@ -23,6 +23,8 @@ class FakeLLM:
             return Intent("undo")
         if points_at(text):
             return Intent("that")
+        if wants_closer(text, items):
+            return Intent("closer", wants_closer(text, items))
         names = sorted(((n, label) for label, i in items.items() for n in i.names),
                        key=lambda x: -len(x[0]))
         for name, label in names:

@@ -59,6 +59,7 @@ fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서�
   destination: delivery  # 서버가 건네는 곳 (act.yaml give.xyz, side.yaml side.give.xyz)
   origin: origin         # 이 이름이면 건네기가 아니라 되돌리기
   items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, airpods: 에어팟}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
+  closer: {destination: closer, items: {tissue: 휴지 상자}}      # "휴지 가까이 놔줘": 건네지 않고 환자 쪽으로 민다 (top.yaml tissue_box)
   phases: {working: 집기, handover: 건네기, returning: 돌아오기, stopping: 멈추는 중}
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0

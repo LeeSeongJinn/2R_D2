@@ -155,9 +155,27 @@ def _points(depth_m, use, k, t) -> np.ndarray:
     return np.c_[(u - k[2]) / k[0] * z, (v - k[3]) / k[1] * z, z] @ t[:3, :3].T + t[:3, 3]
 
 
-def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict) -> int:
-    """물건 바로 옆에 솟아 있는 점의 수: 손이나 다른 물건. 물건 윤곽 언저리는 깊이가 섞이므로 뺀다."""
+def tall(depth_m, k, t, x: float, y: float, r: float):
+    """(x, y) 둘레 r 안에서 가장 높은 곳 (튀는 점은 뺀다). 점이 모자라면 None."""
+    p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
+    z = p[np.hypot(p[:, 0] - x, p[:, 1] - y) < r, 2]
+    return float(np.percentile(z, 90)) if len(z) >= 30 else None
+
+
+def standing_at(mask, depth_m, k, t, posts: list) -> bool:
+    """찾은 물건이 자리를 이미 아는 것(posts) 가운데 하나인지."""
+    if not posts:
+        return False
+    p = _points(depth_m, np.asarray(mask).astype(bool), k, t)
+    return len(p) > 0 and any(np.hypot(*(np.median(p[:, :2], axis=0) - [o.x, o.y])) < o.half + 0.03 for o in posts)
+
+
+def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> int:
+    """물건 바로 옆에 솟아 있는 점의 수: 손이나 다른 물건. 물건 윤곽 언저리는 깊이가 섞이므로 뺀다.
+    known: 자리를 아는 것들 (body.Post). 그 점은 세지 않는다."""
     p = _points(depth_m, cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) == 0, k, t)
+    for o in known:
+        p = p[body.distance(p, o) > 0.015]
     return int(((np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)).sum())
 
 

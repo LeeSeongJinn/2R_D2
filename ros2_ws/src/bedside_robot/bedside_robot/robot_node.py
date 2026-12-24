@@ -373,7 +373,7 @@ class RobotNode(Node):
                 self.holding = goal.object_id if holding else self.holding
             handle.publish_feedback(Deliver.Feedback(phase=phase))
         back = goal.destination == self.cfg["fetch_link"]["origin"]
-        do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note))
+        do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note, goal.destination))
         ok = self._step(handle, Deliver.Feedback(), "되돌리기" if back else "가져오기", do)
         with self.lock:
             stopped = self.latch.stopped or self.halt.is_set()

@@ -57,9 +57,9 @@ from bedside_core.korean import josa  # noqa: E402
 from bedside_core.memory.episodes import Episodes  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
-from bedside_robot.act_run import ActRun, Halt  # noqa: E402
+from bedside_robot.act_run import ActRun  # noqa: E402
 from bedside_core.safety.crowd import Crowd  # noqa: E402
-from bedside_robot.give import DOWN, give, home_paths, reachable  # noqa: E402
+from bedside_robot.give import DOWN, give, reachable  # noqa: E402
 from bedside_robot.side_pick import Spot  # noqa: E402
 
 TISSUE = "tissue"
@@ -141,7 +141,8 @@ def where(arm, links) -> dict:
     left = goal[int(np.abs(np.array(goal) - now).max(1).argmin()):] if goal else []
     bones = [np.round(joint_path.bones(q, links), 3).tolist() for q in [now, *left]]
     some = bones[1:-1][::max(1, len(bones) // 8)]                # 이어지는 자세는 비슷하므로 몇 개만
-    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]], "arm": bones[:1] + some + bones[1:][-1:]}
+    front = [arm.front] if getattr(arm, "front", None) else []           # 밀고 있는 상자의 맨 앞
+    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]] + front, "arm": bones[:1] + some + bones[1:][-1:]}
 
 
 class Hold:
@@ -171,6 +172,18 @@ def zones(cfg: dict, mode: str) -> dict:
     return cfg
 
 
+def undo(ft, st, goal, watch, say, state, note) -> tuple:
+    if "push" in st.thing:                               # 민 것은 도로 민다
+        return ft.slide(st, ft.around(goal, st.cfg["fetch"]["undo"]["near"] - st.thing["push"]["near"]), watch, say, state, note=note, done=("returned", "제자리에 돌려놓았어요"))
+    return ft.put_back(st, goal, watch, say, state, note=note)
+
+
+def first_plug(label: str) -> bool:
+    """이 물건을 건네기 전에 어댑터를 꽂아야 하는지 (top.yaml things.adapter.plug)."""
+    p = load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"]["plug"]
+    return p["use"] and label == p["before"]
+
+
 class MockBackend:
     """가짜 팔 (MockJointArm). 뽑기는 모델 대신 '갑 위로 가서 닫고 올라옴'을 흉내 내고, 건네기는 실제 give()를 그대로 쓴다.
     가짜 팔은 fast배 빨리 움직이므로 잰 속도 검사만 끈다 (실제 팔 설정은 건드리지 않는다)."""
@@ -184,6 +197,7 @@ class MockBackend:
         self.cfg["loop"]["poll_s"] = 0.01
         self.arm = MockJointArm(cfg["start_joints"], fast=m["fast"])
         self.at: dict = {}                               # 물건이 지금 놓인 자리 (건넨 뒤와 되돌린 뒤에 바뀐다)
+        self.plugged = False                             # 가짜 어댑터가 멀티탭에 꽂혀 있는지
         self.world = None                                # 병·컵·충전기를 집는 동안의 가짜 테이블 (fake_scene.FakeWorld)
 
     def blind(self) -> str:
@@ -211,18 +225,35 @@ class MockBackend:
         cfg["loop"].update(settle_s=0.0, poll_s=0.01)
         for k in ("wait_s", "after_open_s"):
             cfg["give"][k] = self.cfg["give"][k]
-        links, x = cfg["limits"]["links"], self.at.get(label) or m["things"][label]
-        self.world = w = fs.FakeWorld(cfg["start_joints"], links, [fe.MAKE[label](*x)], fast=30.0 * m["fast"] / 4.0, slip=m.get("slip", ""))
+        links, bodies = cfg["limits"]["links"], []
+        if label != "adapter":
+            bodies.append(fe.MAKE[label](*(self.at.get(label) or m["things"][label])))
+            self.world = w = fs.FakeWorld(cfg["start_joints"], links, bodies, fast=30.0 * m["fast"] / 4.0, slip=m.get("slip", ""))
+        else:
+            self.world = w = fs.PlugWorld(cfg["start_joints"], links, bodies, cfg["things"][label], fast=m["fast"])
+        fixtures = ft.rp.plug.fixed(load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"])
+        if fixtures:                                     # 꽂기를 쓰면 멀티탭과 어댑터도 테이블에 있다
+            bodies += fs.table_plug(fixtures, self.plugged)
         w.log, w.grips = self.arm.log, self.arm.grips
         pose = ft.rp.eye_of(links)
         st = ft.rp.Station(w, fs.FakeCamera(w, pose, w.scene), fs.FakeEyes(w, pose, w.scene), cfg, label, None, ROOT / "logs/mock", "fetch")
         return ft, st, cfg, w
 
     def _thing(self, label: str, watch, say, state, hold, note) -> tuple:
+        if first_plug(label):
+            ft, st, _, w = self._station("adapter")
+            res, msg = ft.plug_in(st, watch, say, state)
+            if res not in ("plugged", "already"):
+                return res, msg
+            self.plugged = True
         ft, st, cfg, w = self._station(label)
         m = self.cfg["fetch"]["mock"]
         lift = lambda: hold.begin() or threading.Timer(m["lift_s"], lambda: setattr(w, "push", np.array([0, 0, (cfg["give"]["lift_n"] + 1) * cfg["give"]["up_sign"]], float))).start()  # noqa: E731
         say("(모의) 만들어 낸 테이블에서 찾아요")
+        if "push" in st.thing:
+            out = ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
+            self.at[label] = [(b := w.scene()[0]).x, b.y, b.yaw]
+            return out
         out = ft.fetch(st, watch, say, state, waiting=lift, clear=hold, note=note)
         if out[0] == "handed":
             self.at[label] = m["put"][label]             # 받은 사람이 쓰고 테이블에 다시 놓았다고 친다
@@ -230,7 +261,7 @@ class MockBackend:
 
     def undo(self, label: str, goal, watch, say, state, note) -> tuple:
         ft, st, _, w = self._station(label)
-        out = ft.put_back(st, goal, watch, say, state, note=note)
+        out = undo(ft, st, goal, watch, say, state, note)
         b = w.scene()[0]
         self.at[label] = [b.x, b.y, b.yaw]
         return out
@@ -413,13 +444,21 @@ class RealBackend:
         return ("handed", g.reason) if g.ok else ("halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
 
     def _thing(self, label: str, watch, say, state, hold, note) -> tuple:
+        if first_plug(label):
+            st, why = self._station("adapter", say)
+            res, msg = ("refused", why) if why else self.ft.plug_in(st, watch, say, state)
+            if res not in ("plugged", "already"):
+                return res, msg
+            say(msg)
         st, why = self._station(label, say)
+        if not why and "push" in st.thing:
+            return self.ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
         return ("refused", why) if why else self.ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
 
     def undo(self, label: str, goal, watch, say, state, note) -> tuple:
         self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
         st, why = self._station(label, say)
-        return ("refused", why) if why else self.ft.put_back(st, goal, watch, say, state, note=note)
+        return ("refused", why) if why else undo(self.ft, st, goal, watch, say, state, note)
 
     def _station(self, label: str, say) -> tuple:
         """(Station, "") 또는 (None, 출발하지 않는 이유)."""

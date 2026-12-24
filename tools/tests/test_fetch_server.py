@@ -46,11 +46,11 @@ def b_status(b):
     return fs.Status([], b.mode)
 
 
-def keep_polling(svc, until):
+def keep_polling(svc, until, *who):
     """화면처럼 /state를 계속 묻는다."""
     def run():
         while not until.is_set():
-            svc.poll()
+            svc.poll(*who)
             time.sleep(0.05)
     threading.Thread(target=run, daemon=True).start()
 
@@ -298,7 +298,7 @@ def test_without_a_gate_only_the_robot_node_is_served():
     svc.gate = None
     assert svc.fetch("휴지")[0] == 403 and b.commands() == 0
     done = threading.Event()
-    threading.Thread(target=lambda: [svc.poll("robot") or time.sleep(0.05) for _ in iter(done.is_set, True)], daemon=True).start()
+    keep_polling(svc, done, "robot")
     assert svc.fetch("휴지", "robot")[0] == 202
     assert wait_idle(svc)["result"] == "handed"
     done.set()

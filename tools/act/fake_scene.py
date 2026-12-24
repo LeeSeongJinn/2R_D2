@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +16,7 @@ import numpy as np
 for _p in ("bedside_core", "bedside_robot"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ros2_ws/src" / _p))
 from bedside_core.safety import joint_path  # noqa: E402
+from bedside_core.safety.joint_path import split  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
 
 K = (603.0, 603.0, 423.0, 247.0)          # 손목 D435 컬러 848x480 (fx, fy, cx, cy)
@@ -54,6 +56,23 @@ def charger(x: float, y: float, yaw: float = 0.0) -> Body:
 
 def airpods(x: float, y: float, yaw: float = 0.0) -> Body:
     return Body("airpods", x, y, yaw, [("box", 0.030, 0.0225, 0.0, 0.0215, (250, 250, 250))])
+
+
+def adapter(x: float, y: float, yaw: float, bottom: float) -> Body:
+    """핀을 아래로 세운 충전기 어댑터. 검출기는 이것도 charger라고 한다. bottom: 핀 끝의 높이 (로봇 기준)."""
+    return Body("charger", x, y, yaw, [("box", 0.0275, 0.020, 0.019, 0.075, (235, 235, 235)), ("box", 0.012, 0.003, 0.0, 0.019, (90, 90, 90))], bottom - TABLE)
+
+
+def strip(x: float, y: float, yaw: float, top: float) -> Body:
+    """멀티탭. 검출기가 배우지 않은 물건이라 이름이 없다."""
+    return Body("", x, y, yaw, [("box", 0.10, 0.030, 0.0, top - TABLE, (60, 60, 60))])
+
+
+def table_plug(fixtures: list, plugged: bool) -> list:
+    """plug.fixed()의 자리에 놓인 어댑터(먼저)와 멀티탭."""
+    s, there, here = fixtures
+    a = there if plugged else here
+    return [adapter(a.x, a.y, a.yaw, a.top - 0.075), Body("", s.x, s.y, s.yaw, [("box", s.half, s.half2, 0.0, s.top - TABLE, (60, 60, 60))])]
 
 
 def _box(o, d, part) -> np.ndarray:
@@ -117,6 +136,8 @@ class FakeWorld(MockJointArm):
         """slip: "lift"면 들어 올리다 놓치고, "empty"면 닫아도 손가락 사이로 빠진다."""
         super().__init__(start, fast=fast)
         self.links, self.bodies, self.slip, self.got = links, bodies, slip, None
+        self.turn, self.seen, self.hit = threading.RLock(), 0, 0.0
+        self.was, self.stuck, self.swerve = None, False, 0.0        # 앞서 본 손끝, 밀어도 안 움직이는 테이블, 1m 밀 때 상자가 돌아가는 각도
 
     def _part(self, b: Body, z: float):
         """높이 z(로봇 기준)에서 손가락이 닿을 부분."""
@@ -150,6 +171,54 @@ class FakeWorld(MockJointArm):
     def width(self) -> float:
         return 0.0 if self.slip and self.w < 0.09 and joint_path.pose(self.joints(), self.links)[0][2] > 0.15 else self.w
 
+    def _update(self) -> None:
+        """지나온 길을 잘게 나눠 본다. 물어본 순간의 자리만 보면 빠를 때 물건을 건너뛴다."""
+        with self.turn:
+            path, i = self.path, self.seen
+            super()._update()
+            if path is None:
+                return
+            j = len(path) - 1 if self.path is None else int(round(min(1.0, (time.monotonic() - self.t0) * self.fast / self.seconds) * (len(path) - 1)))
+            if self.path is None:                       # 다 갔거나 멈췄다
+                j = int(np.abs(path - self.q).max(1).argmin())
+            self.seen = j
+            if self.w < 0.02 and not self.got:
+                for q in path[i:j + 1:4]:
+                    self._shove(joint_path.frame(q, self.links)[0])
+
+    def start_path(self, points, seconds: float) -> None:
+        super().start_path(points, seconds)
+        self.seen, self.was = 0, None
+
+    def _shove(self, p) -> None:
+        """닫은 손가락으로 옆에서 밀면 물건이 밀려간다."""
+        was, self.was = p if self.was is None else self.was, p
+        step, self.hit = p[:2] - was[:2], 0.0
+        far = float(np.linalg.norm(step))
+        if far < 1e-6:
+            return
+        d = step / far
+        for b in self.bodies:
+            part = self._part(b, p[2])
+            if part is None:
+                continue
+            c, s = np.cos(b.yaw), np.sin(b.yaw)
+            to, half = np.array([[c, s], [-s, c]]), np.array(part[1:3]) + 0.010          # 손가락 두께의 절반
+            q, e = to @ (p[:2] - [b.x, b.y]), to @ d
+            if (np.abs(q) >= half).any():
+                continue
+            with np.errstate(divide="ignore"):
+                deep = float(np.where(np.abs(e) > 1e-9, (half + np.sign(e) * q) / np.abs(e), np.inf).min())      # 들어온 면까지 되짚은 거리
+            if deep > far + 0.005:                          # 방금 들어온 것이 아니다: 닿아 있다가 떨어지는 중
+                continue
+            self.hit = 30.0 if self.stuck else 1.5
+            if not self.stuck:
+                b.x, b.y, b.yaw = b.x + d[0] * deep, b.y + d[1] * deep, b.yaw + self.swerve * deep
+
+    def force(self):
+        self._update()
+        return self.push + [0.0, 0.0, self.hit]
+
     def scene(self) -> list:
         """지금 놓여 있는(또는 들려 있는) 물건들."""
         if self.got:
@@ -158,6 +227,56 @@ class FakeWorld(MockJointArm):
             b.x, b.y, b.up = (p + r @ at).tolist()
             b.yaw = float(turn + np.arctan2(r[1, 0], r[0, 0]))
         return self.bodies
+
+
+class PlugWorld(FakeWorld):
+    """거치대의 어댑터(bodies[0])와 멀티탭. hole: 진짜 구멍이 잰 자리에서 벗어난 만큼 (m), rub: 핀이 들어갈 때의 힘 (N)."""
+
+    def __init__(self, start, links, bodies: list, thing: dict, hole=(0.0, 0.0), rub: float = 4.0, **kw):
+        super().__init__(start, links, bodies, **kw)
+        x, y, self.full, _ = thing["plug"]["socket"]
+        self.hole, self.rub, self.pin, self.inside, self.block, self.low = np.array([x + hole[0], y + hole[1]]), rub, thing["plug"]["pin"], False, False, 0.0
+
+    def _push_back(self, p) -> float:
+        """손끝이 p일 때 멀티탭이 미는 힘."""
+        deep, off = self.full + self.pin - p[2], float(np.hypot(*(p[:2] - self.hole)))
+        if not self.got or deep <= 0 or off > 0.04:
+            self.inside = False
+            return 0.0
+        self.inside = self.inside or off < 0.0008
+        return 30000.0 * deep if not self.inside else self.rub * float(np.clip((deep - 0.003) / 0.005, 0, 1)) + 30000.0 * max(0.0, deep - self.pin - 0.0002)
+
+    def _update(self) -> None:
+        with self.turn:
+            if self.block:
+                return
+            path, i = self.path, self.seen
+            super()._update()
+            if path is None:
+                return
+            for k in range(i, self.seen + 1):
+                p = joint_path.frame(path[k], self.links)[0]
+                self.hit, down, self.low = self._push_back(p), p[2] < self.low, p[2]
+                if down and self.hit > self.rub + 10.0:                          # 더는 내려가지 못한다. 팔은 멈추라고 할 때까지 누르고 있다
+                    self.q, self.path, self.seen, self.block = path[k], None, k, True
+                    return
+
+    def start_path(self, points, seconds: float) -> None:
+        super().start_path(points, seconds)
+        self.path = split(self.path[0], points, 0.0002)      # 1mm 안쪽을 본다
+
+    def moving(self) -> bool:
+        return super().moving() or self.block
+
+    def stop(self) -> None:
+        super().stop()
+        self.block = False
+
+    def open_gripper(self) -> None:
+        b, up, self.hit = self.got and self.got[0], self.scene()[0].up, 0.0
+        super().open_gripper()
+        if b is not None:
+            b.up = up                                        # 구멍이나 거치대에 꽂힌 채로 남는다
 
 
 class FakeCamera:
@@ -202,6 +321,8 @@ class FakeEyes:
         out = []
         bodies = self.scene()
         for i, m in render(self.pose(self.arm.joints()), bodies)[2].items():
+            if not bodies[i].label:
+                continue
             v, u = np.nonzero(m)
             out.append(Seen(bodies[i].label, 0.95, [int(u.min()), int(v.min()), int(u.max()) + 1, int(v.max()) + 1], m))
         return out

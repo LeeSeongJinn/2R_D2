@@ -127,10 +127,11 @@ class FetchArm:
         self.wake.set()
 
     def refuse(self, label: str, destination: str) -> str:
-        if destination != self.c["destination"]:
+        to = next((x for x in (self.c, self.c["closer"]) if x["destination"] == destination), None)
+        if to is None:
             return "모르는 자리"
-        if label not in self.c["items"]:
-            return "아직 가져올 수 없는 물건"
+        if label not in to["items"]:
+            return "아직 가져올 수 없는 물건" if to is self.c else "옮길 수 없는 물건"
         return self.fault
 
     @property
@@ -143,10 +144,11 @@ class FetchArm:
         """마지막으로 건넨 물건을 원래 자리로. 나머지는 deliver와 같다."""
         return self._job("/undo", {"id": i, "who": "robot"}, halt, note)
 
-    def deliver(self, label: str, halt: threading.Event, note=lambda phase, holding: None) -> bool:
-        """집어서 건넨다. 건넸으면 True, 정지·취소·못 집음은 False (이유는 why). 로봇이 멈춰 선 채로 끝났으면 예외.
+    def deliver(self, label: str, halt: threading.Event, note=lambda phase, holding: None, destination: str = "") -> bool:
+        """집어서 건넨다 (destination이 closer면 가까이 민다). 건넸으면 True, 정지·취소·못 집음은 False (이유는 why). 로봇이 멈춰 선 채로 끝났으면 예외.
         note(단계 이름, 쥐고 있는지): 단계가 바뀔 때."""
-        return self._job("/fetch", {"item": self.c["items"][label], "who": "robot"}, halt, note)
+        to = self.c["closer"] if destination == self.c["closer"]["destination"] else self.c
+        return self._job("/fetch", {"item": to["items"][label], "who": "robot"}, halt, note)
 
     def _job(self, path: str, body: dict, halt, note) -> bool:
         self.why, self.near = "", False

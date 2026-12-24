@@ -8,6 +8,8 @@ from .emergency_words import compact
 NO = ("아니", "취소", "싫", "됐어", "말고", "안돼", "하지마")
 GIVE = "(?:좀)?(?:줘|줘요|주세요|줄래|줄래요|갖다줘|갖다줘요|가져다줘|가져다줘요|갖다주세요|가져다주세요|집어줘|집어주세요|건네줘|건네주세요)"
 THAT = re.compile(f"(?:저기|거기|여기)?(?:저거|그거|이거|저것|그것|이것|저걸|그걸|이걸)(?:좀|을|를)?(?:{GIVE})?")
+CLOSER = ("(?:좀)?(?:더)?(?:가까이|가까운데로?|가까운곳으?로?|이쪽으로|이리로?|내쪽으로|제쪽으로|여기로|내옆에|제옆에|내옆으로|제옆으로)(?:좀)?(?:더)?"
+          "(?:놔줘|놔줘요|놔주세요|놓아줘|놓아주세요|옮겨줘|옮겨줘요|옮겨주세요|밀어줘|밀어줘요|밀어주세요|당겨줘|당겨주세요|갖다놔줘|갖다놔주세요|가져다놔줘|가져다놔주세요|둬줘|둬주세요)")
 UNDO = ("되돌려", "되돌리", "되돌아", "원래대로", "원위치", "원래자리", "제자리")
 
 
@@ -19,6 +21,15 @@ def points_at(text: str) -> bool:
 def wants_undo(text: str) -> bool:
     t = compact(text)
     return any(w in t for w in UNDO) and not any(w in t for w in NO) and "지마" not in t
+
+
+def wants_closer(text: str, items: dict) -> str:
+    """"휴지 가까이 놔줘"처럼 건네지 말고 가까이 옮겨 달라는 문장이면 그 물건의 label."""
+    t = compact(text)
+    for label, item in items.items():
+        if any(re.fullmatch(f"(?:저기)?{re.escape(compact(n))}(?:상자|통|곽|갑)?(?:을|를)?{CLOSER}", t) for n in item.names):
+            return label
+    return ""
 
 
 def asked_item(text: str, items: dict) -> str:

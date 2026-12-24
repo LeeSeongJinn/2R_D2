@@ -54,4 +54,4 @@ def make_gate(root, mode: str, act: dict, kind: str = "file", patient_id: str = 
     b = cfg["backend"]
     host = "127.0.0.1" if b["host"] == "0.0.0.0" else b["host"]
     return CardGate(make_store(cfg, root, kind, patient_id), cfg["card_max_age_h"], cfg["card_recheck_s"],
-                    {act["fetch"]["items"][name]: label for label, name in cfg["fetch_link"]["items"].items()}, f"http://{host}:{b['port']}")
+                    {act["fetch"]["items"][name]: label for d in (cfg["fetch_link"], cfg["fetch_link"]["closer"]) for label, name in d["items"].items()}, f"http://{host}:{b['port']}")
