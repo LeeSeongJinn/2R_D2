@@ -188,7 +188,7 @@ class PerceptionNode(Node):
         out = []
         for i, (label, score, m) in zip(ids, found):
             o = DetectedObject(id=i, label=label, yaw=m.yaw, confidence=score)
-            o.position.x, o.position.y, o.position.z = m.x, m.y, m.z
+            o.position.x, o.position.y, o.position.z = m.x, m.y, m.z - m.height / 2   # 상자 한가운데 (m.z는 윗면)
             o.size.x, o.size.y, o.size.z = m.size_x, m.size_y, m.height
             out.append(o)
         return out

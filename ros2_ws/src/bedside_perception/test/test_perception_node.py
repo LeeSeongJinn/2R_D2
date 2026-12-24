@@ -139,7 +139,7 @@ def test_one_thing_is_published_in_the_base_frame(rig):
     assert m.header.frame_id == "base_link" and [o.label for o in m.objects] == ["water"]
     o = m.objects[0]
     assert np.hypot(o.position.x - CENTER[0], o.position.y - CENTER[1]) < 0.01
-    assert abs(o.position.z - (TABLE + SIZE[2])) < 0.01 and o.id == "1" and o.confidence == pytest.approx(0.9)
+    assert abs(o.position.z - (TABLE + SIZE[2] / 2)) < 0.01 and o.id == "1" and o.confidence == pytest.approx(0.9)
 
 
 def test_nothing_detected_is_an_empty_list(rig):

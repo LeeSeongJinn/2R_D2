@@ -72,7 +72,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 
 ### 좌표 기준 (제안, 실물 확인 전)
 
-- `GazeRay`, `HumanState`, `DetectedObjects`의 좌표는 모두 **로봇 베이스(`base_link`)** 기준이다. 보내는 쪽이 변환해서 보낸다. robot 노드는 다른 `frame_id`를 거부한다. `DetectedObject.position`은 물건 **윗면의 중심**이고 z는 윗면 높이다 (잡는 높이가 아니다, 2026-12-24).
+- `GazeRay`, `HumanState`, `DetectedObjects`의 좌표는 모두 **로봇 베이스(`base_link`)** 기준이다. 보내는 쪽이 변환해서 보낸다. robot 노드는 다른 `frame_id`를 거부한다. `DetectedObject.position`은 물건을 감싸는 **상자의 한가운데**다 (윗면 높이 = z + size.z/2, 2026-12-24).
 - 고정 카메라 → 베이스: 고정값 TF. 보정과 발행은 gaze 담당. 카메라를 옮기면 다시 보정한다.
 - 손목 카메라 → 플랜지: 고정값 TF(손-눈 보정). 플랜지 자세는 촬영 시각의 로봇 자세를 쓴다. 변환은 perception 담당, 로봇 자세 발행은 robot 담당.
 - 프레임 이름은 `bedside_bringup/config/common.yaml`에만 적는다. 두산 드라이버의 실제 베이스 프레임 이름은 확인해야 한다.
