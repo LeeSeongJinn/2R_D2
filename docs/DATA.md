@@ -1,9 +1,9 @@
 # 팀 데이터 저장 (녹화, 이미지 데이터셋)
 
-DB PC의 MinIO, 버킷 `datasets`. 유선망(`10.10.0.x`)에서만 접속된다.
+DB PC의 MinIO, 버킷 `datasets`. 유선망(`192.168.1.x`)에서만 접속된다.
 
 ## 준비 (처음 한 번)
-1. DB PC와 같은 스위치에 꽂고 `10.10.0.x/24` 주소를 쓴다.
+1. DB PC와 같은 스위치에 꽂고 `192.168.1.x/24` 주소를 쓴다.
 2. 비밀번호를 담당자(choongman.choi)에게 직접 받는다. 저장소, 채팅방, 로그에 적지 않는다.
 3. 저장소 루트의 `.env`에 `MINIO_ROOT_PASSWORD=받은값`을 적는다.
 
@@ -14,7 +14,7 @@ tools/data_put.sh ls act/
 tools/data_put.sh get act/tissue_pull/raw/20261223_192018.tar data/download
 tar -xf data/download/20261223_192018.tar -C data/vla
 ```
-브라우저로도 된다: http://10.10.0.4:9001 (계정 `bedside`).
+브라우저로도 된다: http://192.168.1.4:9001 (계정 `bedside`).
 
 ## 저장 위치 규칙
 ```
