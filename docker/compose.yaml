@@ -1,4 +1,4 @@
-# DB PC의 서버 세 개. 이 폴더(docker/)에서: docker compose up -d / ps / down (데이터는 남는다)
+# DB PC의 서버 네 개. 이 폴더(docker/)에서: docker compose up -d / ps / down (데이터는 남는다)
 # .env는 저장소 루트에 두고 처음 한 번 연결한다: ln -s ../.env docker/.env (루트에서)
 # 비밀번호와 주소는 .env에 둔다. 설명은 docs/SETUP.md.
 # vision/scene_graph/compose.yaml과 같은 Neo4j 데이터를 쓰므로 둘을 함께 켜지 않는다.
@@ -54,7 +54,24 @@ services:
       --backend-store-uri sqlite:////data/mlflow.db
       --artifacts-destination /data/artifacts
 
+  minio:
+    # 녹화, 이미지 데이터셋 파일 보관 (S3 방식). 이미지가 없어 처음에는 빌드한다
+    build: {context: ., dockerfile: minio.Dockerfile}
+    image: bedside-minio:RELEASE.2025-10-15T17-29-55Z
+    restart: unless-stopped
+    ports:
+      # 영상에 사람이 찍힐 수 있다. 유선망에만 열고 Wi-Fi에는 열지 않는다
+      - "${MINIO_BIND:-127.0.0.1}:9000:9000"
+      - "${MINIO_BIND:-127.0.0.1}:9001:9001"
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-bedside}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?.env에 MINIO_ROOT_PASSWORD를 적으세요}"   # 비면 기본 계정으로 뜨므로 막는다
+    volumes:
+      - minio:/data
+    command: ["server", "/data", "--console-address", ":9001"]
+
 volumes:
   neo4j:
     name: bedside-knowledge_data   # 팀 vision compose로 처음 만든 볼륨을 그대로 쓴다
   postgres:
+  minio:
