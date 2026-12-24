@@ -177,6 +177,13 @@ class PatientGuard:
             raise PatientError("환자 이름이 입력되지 않았어요")
         return str(pid)
 
+    def check_drink(self, label: str) -> str:
+        """계획 없이 바로 건네는 경로(웹 로봇 서버)용. 마셔도 되면 환자 이름, 아니면 PatientError."""
+        card = self._card()
+        pid = self._pid(card)
+        self._check_item(card, label)               # 알레르기, 금식, 삼킴, 한도
+        return pid
+
     def _check_item(self, card: dict, label: str) -> None:
         item = self.p["items"].get(label)
         if item is None or item.get("intake") not in ("none", "drink", "food"):

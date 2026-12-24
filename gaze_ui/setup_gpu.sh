@@ -27,7 +27,8 @@ uv pip install torch==2.0.1 torchvision==0.15.2 --index-url https://download.pyt
 
 echo "== 나머지 패키지"
 uv pip install "numpy<2" "timm==0.3.2" unigaze huggingface_hub safetensors \
-  "onnxruntime-gpu[cuda,cudnn]" eyetrax flask opencv-python scikit-learn pillow
+  "onnxruntime-gpu[cuda,cudnn]" eyetrax flask opencv-python scikit-learn pillow \
+  einops pyyaml                     # GazeTorch, Gaze3D (모델과 코드는 처음 고를 때 내려받음)
 
 echo "== timm 0.3.2 를 torch 2.x 에서 쓸 수 있게 고치기 (필요할 때만)"
 python - <<'PY'
@@ -59,4 +60,4 @@ PY
 
 echo
 echo "설치 끝. 카메라 확인: v4l2-ctl --list-devices  (없으면 sudo apt install v4l-utils)"
-echo "실행 예: ./run_gpu.sh --engine kkrausse"
+echo "실행: ./run_web.sh  (장치 검사 후 자동으로 엔진을 고름. 대시보드 '엔진 비교'에서 다른 엔진으로 바꿀 수 있음)"

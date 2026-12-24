@@ -71,6 +71,9 @@ def main() -> int:
         return 1
     if not exists:
         client.create_registered_model(a.name)
+    old = client.get_experiment_by_name(a.name)
+    if old and old.lifecycle_stage == "deleted":   # 지운 실험은 이름이 남아 있어 되살려 쓴다
+        client.restore_experiment(old.experiment_id)
     mlflow.set_experiment(a.name)
     with mlflow.start_run(run_name=a.change[:60]) as run:
         mlflow.set_tags({"change": a.change, "data": a.data})

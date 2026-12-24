@@ -1,5 +1,5 @@
 """녹화를 LeRobot 형식으로 바꾼다. 이 스크립트는 로봇을 움직이지 않는다. 원본은 고치지 않는다.
-  ../venvs/act/bin/python tools/act/convert.py
+  venvs/act/bin/python tools/act/convert.py
 입력: 손목 컬러 그림, 관절 6개(도)와 그리퍼 폭(0~1).  답: 다음 장의 관절 6개(도)와 그리퍼 명령(1 = 열기, 0 = 닫기).
 """
 import json
@@ -9,13 +9,15 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from episodes import usable  # noqa: E402
+
 NAMES = [f"joint{i}" for i in range(1, 7)]
 
 
 def settings() -> dict:
     import yaml
-    return yaml.safe_load((ROOT / "config/act.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load((ROOT / "tools/config/act.yaml").read_text(encoding="utf-8"))
 
 
 def moving_rows(rows: list, c: dict) -> list:
@@ -38,7 +40,6 @@ def vectors(rows: list, c: dict) -> tuple:
 
 
 def episodes(c: dict) -> list:
-    from leash_arm.hw.record import usable
     return [d for d in usable(ROOT / c["raw"]) if d.name >= c["since"]]
 
 

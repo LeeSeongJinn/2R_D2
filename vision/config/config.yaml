@@ -63,6 +63,7 @@ capture:
     cup: {desc: 빨간색 플라스틱 컵, size_mm: null}
     bottle: {desc: 물통, size_mm: null}
     tissue_box: {desc: 분홍색 곽티슈, size_mm: null}
+    charger: {desc: 흰색 어댑터에 검은 USB-C 선, size_mm: null}
   scenes:                       # 늘릴 때 항목만 추가. objects는 "이름" 또는 "이름:자세"(standing | lying)
     - {id: empty_table, shots: 3, objects: [], desc: 빈 책상}
     - {id: cup_single, shots: 5, objects: [cup], desc: 컵 단독}
@@ -72,6 +73,28 @@ capture:
     - {id: cup_bottle_near, shots: 2, objects: [cup, bottle], desc: 컵과 물통 가까이}
     - {id: cup_tissue, shots: 3, objects: [cup, tissue_box], desc: 컵 옆에 곽티슈}
     - {id: bottle_between, shots: 2, objects: [cup, bottle, tissue_box], desc: 컵과 곽티슈 사이에 물통}
+    # 시험 촬영 (2026-12-23): 투명 물통에 파란 자갈을 넣고, 책상 구멍은 투명 테이프로 막음. 위 장면과 섞지 않게 세션을 따로 쓴다
+    - {id: gravel_standing, shots: 3, objects: ["bottle:standing"], desc: 파란 자갈 물통 세움}
+    - {id: gravel_lying, shots: 4, objects: ["bottle:lying"], desc: 파란 자갈 물통 눕힘 (방향을 바꿔 가며)}
+    - {id: charger_single, shots: 3, objects: [charger], desc: 충전기 단독 (선 모양을 바꿔 가며)}
+  # 학습 사진 자동 연속 촬영 (tools/probe/capture_auto.py). 픽셀 값은 848x480, 촬영 자세 wrist.view_j 기준. 자세가 바뀌면 다시 정한다
+  auto:
+    keep_px: [[125, 0], [530, 0], [625, 480], [0, 480], [0, 440], [120, 130]]   # 이 밖의 컬러는 회색으로 가려 저장 (옆 사람). 2026-12-23 사진 보고 정함
+    watch_px: [[135, 130], [490, 140], [545, 480], [0, 480], [0, 452]]          # 움직임을 보는 책상 영역. 2026-12-23 자세로 table.area를 투영한 값 근처
+    still_s: 1.0                # 이만큼 그대로면 찍는다. 임시값
+    pixel_diff: 25              # 색 하나라도 이보다 다르면 달라진 픽셀 (0~255). 임시값
+    move_ratio: 0.001           # 달라진 픽셀이 이보다 많으면 움직이는 중. ★확인: 연속 영상의 잡음 (2026-12-23 빈 책상 사진 3장끼리는 0)
+    new_ratio: 0.003            # 저장한 장면과 이보다 다르면 새 배치. ★확인: 충전기를 조금 옮겼을 때 (2026-12-23 다른 배치 사진끼리는 최소 0.0165)
+    frames: 5                   # 깊이 프레임 수
+    discard: 1
+    scenes:                     # shots 학습용, val_shots 검증용 (제안값). 여러 물체 장면은 가리거나 붙는 배치를 섞는다
+      - {id: train_empty, shots: 15, val_shots: 5, objects: [], desc: 빈 책상 (조명과 그림자를 바꾸고 F 키로 한 장씩)}
+      - {id: train_bottle_lying, shots: 50, val_shots: 10, objects: ["bottle:lying"], desc: 자갈 물통 눕힘 (방향과 자리)}
+      - {id: train_bottle_standing, shots: 25, val_shots: 6, objects: ["bottle:standing"], desc: 자갈 물통 세움}
+      - {id: train_charger, shots: 50, val_shots: 10, objects: [charger], desc: "충전기 (방향, 선 모양, 테이프 근처)"}
+      - {id: train_cup, shots: 20, val_shots: 5, objects: [cup], desc: 컵}
+      - {id: train_tissue, shots: 20, val_shots: 5, objects: [tissue_box], desc: 곽티슈}
+      - {id: train_mix, shots: 70, val_shots: 15, objects: [cup, bottle, tissue_box, charger], desc: 네 물체 함께}
 
 # 2단계: 사전학습 검출기 비교 (tools/probe/compare_detectors.py). 로봇을 움직이지 않는다.
 detect_eval:

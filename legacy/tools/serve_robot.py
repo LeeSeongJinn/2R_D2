@@ -8,6 +8,8 @@
 
 순서: 찾기 → 잡기 → 건네줄 곳(wrist.handover_xyz)으로 천천히 → 사람이 위로 3N 이상 들어 올리면 열기 → 홈.
 환자의 "예"만으로 출발한다 (2026-12-23 사용자 결정). 시작할 때의 조작자 확인 질문은 그대로 묻는다.
+컵은 환자 상태 카드(config/patient_card.yaml)를 확인한다. 카드가 없거나 오래됐거나 마시면 안 되면
+움직이지 않고 간호사 호출을 남긴다. 티슈는 확인하지 않는다.
 움직이는 동안 손을 보지 못한다. 멈춤: 웹의 멈춤 버튼(POST /stop), 이 터미널의 Ctrl+C, 비상정지 버튼.
 움직인 뒤 멈추거나 오류가 나면 웹 요청을 더 받지 않는다. 이 터미널에서 사람이 확인하고 Enter를 눌러야 다시 받는다.
 
@@ -33,6 +35,7 @@ from leash_arm.hw.checks import confirm_estop, tool_down_error_deg
 from leash_arm.hw.io import ConsoleIO, yes
 from leash_arm.hw.wrist import Cup, PickError, WristPicker, choose, find_target
 from leash_arm.llm import MockLLM
+from leash_arm.patient import PatientError, PatientGuard
 from leash_arm.robot import RobotError
 from leash_arm.types import Decision, Scene
 
@@ -98,7 +101,10 @@ class Status:
 class RobotService:
     """웹 요청 → 작업 하나씩 (로봇은 작업 스레드 하나에서만 부른다). HTTP 없이도 시험할 수 있다."""
 
-    def __init__(self, cfg, robot, picker: WristPicker, look, log_dir=None, say=print, pick_only=False):
+    def __init__(self, cfg, robot, picker: WristPicker, look, log_dir=None, say=print, pick_only=False, guard=None):
+        self.guard = guard or PatientGuard(cfg)          # 컵은 환자 상태 카드를 확인하고 건넨다
+        self.cup_ml = float(self.guard.p["items"]["water_cup"]["ml"])   # 컵 안을 알 수 없어 마실 것 한 컵으로 센다
+        self.record_failed = False                        # 마신 양을 못 남기면 그 뒤로 컵은 거부
         self.pick_only = pick_only                        # 뽑아서 든 채로 끝낸다 (건네주지 않음)
         self.cfg, self.robot, self.picker, self.look = cfg, robot, picker, look
         self.ev = threading.Event()
@@ -205,6 +211,28 @@ class RobotService:
         self._say("👉 로봇 주변을 확인한 뒤 이 터미널에서 Enter를 누르세요")
         return why
 
+    def _check_patient(self, name, labels):
+        """티슈가 아니면 마실 것으로 보고 확인한다. 안 되면 간호사를 부르고 PickError (움직이기 전).
+        돌려주는 값: 마신 양을 남길 환자 이름 (티슈면 None)."""
+        if labels == ["tissue"]:
+            return None
+        try:
+            if self.record_failed:
+                raise PatientError("섭취 기록을 남길 수 없어요")
+            return self.guard.check_drink("water_cup")
+        except PatientError as e:
+            self.guard.call_nurse(str(e), f"웹에서 {name} 요청")
+            raise PickError(f"{e}. 간호사를 부를게요") from e
+
+    def _record_drink(self, patient, name) -> None:
+        if not patient:
+            return
+        try:
+            self.guard.fluid.add(patient, self.cup_ml, name)
+        except OSError as e:
+            self.record_failed = True
+            self._say(f"⚠ 마신 양을 남기지 못했습니다: {e}")
+
     def _fetch(self, item) -> str:
         if self.picker.held is not None:
             raise PickError("이미 물체를 잡고 있어요")
@@ -212,6 +240,7 @@ class RobotService:
         g = self.gate.check(f"{t[0]} 가져다 줘", Scene())
         if g.decision == Decision.REFUSE:
             raise PickError("; ".join(g.reasons))
+        patient = self._check_patient(t[0], t[1])
         self.robot.spin_once(0.0)                         # 멈춤 요청이 먼저 왔으면 찍기 전에 끝낸다
         cups, bad, _ = self.look(t[1])
         for b in bad:
@@ -230,7 +259,14 @@ class RobotService:
         self.status.set(state="handover")
         hp = self.picker.handover_plan()
         self.say(f"{t[0]} 가져가는 중")
-        took = self.picker.hand_over(hp)
+        try:
+            took = self.picker.hand_over(hp)
+        except BaseException:                             # 손을 연 뒤 물러나다 멈춰도 이미 드신 것으로 센다
+            if self.picker.held is None:
+                self._record_drink(patient, t[0])
+            raise
+        if took:
+            self._record_drink(patient, t[0])
         self.picker.look_pose()
         self.say("다 했어요" if took else "받지 않으셔서 제자리에 돌려놨어요")
         return "handed" if took else "returned"
@@ -466,7 +502,11 @@ def main(argv=None) -> int:
         if not a.pick_only and tool_down_error_deg(cfg, robot.current_abc()) > cfg["checks"]["home_abc_tol_deg"]:
             print("홈 자세가 설정과 달라서 중단합니다")
             return 1
-        svc = RobotService(cfg, robot, picker, look, log, pick_only=a.pick_only)
+        guard = None
+        if a.dry_run:                                     # 모의 실행은 실제 섭취·호출 기록에 쓰지 않는다
+            guard = PatientGuard(cfg, fluid_log=os.path.join(log, "dryrun_fluid.jsonl"),
+                                 nurse_log=os.path.join(log, "dryrun_nurse_calls.jsonl"))
+        svc = RobotService(cfg, robot, picker, look, log, pick_only=a.pick_only, guard=guard)
         srv = start_http(svc, a.host, a.port, token)
         worker = threading.Thread(target=svc.run_forever, args=(done,), daemon=True)
         worker.start()

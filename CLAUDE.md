@@ -59,7 +59,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
-   - 새 코드: real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 새 코드: `tools/act/real_trial.py`(`--check` 제외), real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.
@@ -105,7 +105,8 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 - `up`·`down`은 `docker/`에서 한다. 다른 프로젝트의 컨테이너는 건드리지 않는다.
 
 ## 모델 버전 규칙
-- 학습한 모델은 `tools/model_register.py add`로 올린다. **이전과 무엇이 달라졌는지(`--change`)와 학습 데이터(`--data`)를 적지 않으면 올리지 않는다.** AI가 올릴 때 내용을 모르면 지어내지 말고 사용자에게 묻는다.
+- **모델을 만들면 반드시 MLflow에 올린다. 올리기 전에는 그 학습 작업을 끝난 것으로 보지 않는다.** 학습은 `tools/train_register.py`로 실행하면 끝난 뒤 자동으로 올라간다. 다른 방법으로 만든 모델(외부에서 받은 것 포함)은 `tools/model_register.py add`로 올린다. 올리지 못하면 작업 로그에 "올리지 못함"과 이유를 적는다.
+- 올릴 때 **이전과 무엇이 달라졌는지(`--change`)와 학습 데이터(`--data`)를 적지 않으면 올리지 않는다.** AI가 올릴 때 내용을 모르면 지어내지 말고 사용자에게 묻는다.
 - 같은 버전을 덮어쓰지 않는다. 모델이 바뀌면 새 버전을 만든다.
 - 로봇은 실물 평가 뒤 `approve`한 버전만 쓴다. "최신" 버전을 자동으로 받지 않는다. `approve`는 사람이 평가 결과를 확인한 뒤 요청했을 때만 한다.
 - 변경 기록은 `docs/MODELS.md`에 남는다. 커밋한다.

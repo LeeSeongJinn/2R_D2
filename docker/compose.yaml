@@ -44,6 +44,7 @@ services:
       - "${MLFLOW_BIND:-127.0.0.1}:5500:5000"
     environment:
       HOME: /tmp
+      MLFLOW_DISABLE_TELEMETRY: "true"   # 사용 정보 전송 끄기
     volumes:
       - ../data/mlflow:/data
     # 로그인이 없다. 접속에 쓰는 주소:포트를 .env의 MLFLOW_ALLOWED_HOSTS에 모두 적어야 열린다.
