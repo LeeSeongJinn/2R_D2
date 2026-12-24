@@ -17,7 +17,7 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 rclpy = pytest.importorskip("rclpy")
-AT = {"bottle": (0.65, -0.05, 0.4), "cup": (0.65, -0.05), "charger": (0.45, -0.05, 0.4), "airpods": (0.45, 0.05, 2.0)}
+AT = {"bottle": (0.65, -0.05, 0.4), "cup": (0.65, -0.05), "charger": (0.45, -0.05, 0.4), "airpods": (0.45, 0.05, 2.0), "tissue_box": (0.42, 0.03, 0.2)}
 FORCE = {"bottle": 40, "cup": 10, "charger": 15, "airpods": 6}
 
 
@@ -155,6 +155,46 @@ def test_whole_delivery_through_the_real_driver_code(rig, item, label):
     assert r.bus.force[0] == FORCE[label] and not r.stop.at                       # 쥐는 힘은 물건마다 다르고, 헛멈춤이 없다
     row = json.loads(r.log.read_text(encoding="utf-8"))
     assert len(row["trace"]) == len(r.w.moves) and all(t["tip"] < t["limit"][2] and t["push"] < t["limit"][0] for t in row["trace"])
+
+
+class Near:
+    """갑 근처 위로만 데려가는 가짜 모델. 갑 가운데에서 3cm 빗나가고, 닫으라고 하지 않는다."""
+
+    def __init__(self, links):
+        self.links = links
+
+    def ask(self, img, q, width):
+        goal = fd.joint_path.reach(q, [0.45, 0.05, 0.385], fs.DOWN, self.links)
+        n = np.arange(1, 51)[:, None]
+        return q + (goal - q) * np.minimum(1.0, 0.035 * n / max(np.abs(goal - q).max(), 1e-9)), np.ones(50)
+
+
+def tissue(r, rise: float):
+    """갑 위로 rise(m)만큼 나온 티슈를 얹는다."""
+    links, b, N = r.cfg["limits"]["links"], r.w.bodies[0], types.SimpleNamespace
+    from record_pick import eye_of
+    r.w.links, r.cam.pose = links, eye_of(links)                                   # 티슈는 act.yaml의 팔 길이를 쓴다
+    r.w.bodies.append(fake_scene.Body("tissue", b.x, b.y, 0.9, [("box", 0.006, 0.035, 0.0, rise, (255, 255, 255))], up=0.118))
+    r.b.policy, r.b.det = Near(links), N(conf=0.7, predict=lambda img, c: [[N(label="tissue_box", conf=0.9)]])
+    return r.w.bodies[1]
+
+
+def test_tissue_through_the_real_driver_code(rig):
+    r = rig("tissue_box")
+    t = tissue(r, 0.040)
+    assert r.svc.fetch("휴지")[0] == 202
+    d = r.done(240)
+    assert d["result"] == "handed", d["message"]
+    assert r.w.grips == ["close", "open"] and np.hypot(t.x - 0.45, t.y + 0.25) < 0.03 and not r.stop.at
+
+
+def test_tissue_that_is_too_short_is_said_and_never_pressed(rig):
+    r = rig("tissue_box")
+    tissue(r, 0.015)
+    r.svc.fetch("휴지")
+    d = r.done(120)
+    assert d["result"] == "failed" and "세워 주세요" in d["message"] and not r.w.grips
+    assert min(fd.joint_path.pose(p, r.w.links)[0][2] for _, pts, _ in r.w.log for p in pts) > 0.34       # 재기 전에는 내려가지 않는다
 
 
 def test_stop_reaches_the_arm_while_the_driver_is_not_answering(rig):

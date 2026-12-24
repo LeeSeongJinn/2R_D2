@@ -112,7 +112,7 @@ class ActRun:
         aim(관절): 깊이로 잰 집을 자리(tissue.Grasp), 못 재면 NoTissue. 있으면 모델은 갑 위까지만 가고 집기는 여기에 맞춘다."""
         self.c, self.arm, self.camera, self.policy, self.watch, self.say, self.before = cfg, arm, camera, policy, watch, say, before
         self.box, self.outside, self.aim = box, None, aim
-        self.r = Result(False, "")
+        self.r, self.unseen = Result(False, ""), ""             # unseen: 티슈를 마지막으로 못 잰 이유
 
     def _tip(self, q):
         return joint_path.pose(q, self.c["limits"]["links"])
@@ -244,11 +244,13 @@ class ActRun:
         if why:
             if p[2] < a["turn_z"] + 0.01:                        # 모델이 데려다줄 수 있는 데까지 다 왔다
                 raise Halt(why)
+            self.unseen = why
             return False
         shift = float(np.hypot(g.x - p[0], g.y - p[1]))
         if shift > a["shift_max"]:
             if p[2] < a["turn_z"] + 0.01:
                 raise Halt(f"티슈가 {shift * 100:.0f}cm나 떨어져 있어요")
+            self.unseen = f"티슈가 {shift * 100:.0f}cm 떨어져 있어요"
             return False                                         # 아직 멀다. 모델이 더 데려간다
         self.r.aim = [round(float(v), 4) for v in (g.x, g.y, g.z, g.angle, g.peak, g.top)]
         self.say(f"티슈를 찾음 ({g.x * 1000:.0f}, {g.y * 1000:.0f})mm, 갑 위로 {(g.peak - g.top) * 1000:.0f}mm. 모델이 온 자리에서 {shift * 1000:.0f}mm")
@@ -307,7 +309,7 @@ class ActRun:
                 closed = True
             still = 0 if points or shut else still + 1
             if still >= lc["stuck"]:
-                raise Halt("모델이 움직이지 않으려 해요")
+                raise Halt("모델이 움직이지 않으려 해요" + (f" ({self.unseen})" if self.unseen and not closed else ""))
             if closed and self._lifted():
                 return
         raise Halt("정한 횟수 안에 끝나지 않았어요")
