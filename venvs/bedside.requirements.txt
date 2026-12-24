@@ -12,3 +12,5 @@ brotli==1.2.1          # 시스템 brotli 1.1은 응답을 못 풀어 TypeError�
 # torch
 # faster-whisper
 # edge-tts
+# DB (store:=neo4j). psycopg2는 시스템 패키지(python3-psycopg2)를 쓴다
+neo4j==6.4.1

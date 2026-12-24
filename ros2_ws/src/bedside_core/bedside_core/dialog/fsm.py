@@ -67,7 +67,7 @@ class Dialog:
         self.label = self.request_id = self.said = ""
         self.deadline = 0.0
         self.record_failed = False
-        self.pending = ""                    # 전달을 요청했고 결과가 아직 없는 물건
+        self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
         self.called: set = set()
 
     # ── 입력 ──
@@ -95,9 +95,8 @@ class Dialog:
         return self._find(looked=True) if self.state == LOOKING else []
 
     def on_deliver_done(self, ok: bool, reason: str) -> list:
-        label, self.pending = self.pending, ""
-        if ok and label:                      # 정지 알림이 먼저 와도 전달된 것은 기록한다
-            item = self.store.items()[label]
+        item, self.pending = self.pending, None
+        if ok and item:                       # 정지 알림이 먼저 와도 전달된 것은 기록한다
             if item.intake != "none":
                 try:
                     self.store.record_intake(item.label, item.ml, datetime.now())
@@ -133,7 +132,10 @@ class Dialog:
 
     # ── 흐름 ──
     def _request(self, request_id: str, text: str, intent=None) -> list:
-        intent = intent or self.llm.interpret(text, self.store.items())
+        items = self.store.items()
+        intent = intent or self.llm.interpret(text, items)
+        if not items and intent.kind in ("deliver", "unknown"):
+            return self._refuse("물건 정보를 확인할 수 없어요", text)
         if intent.kind == "call_nurse":
             return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
         if intent.kind == "deliver":
@@ -159,9 +161,15 @@ class Dialog:
         return [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
 
     def _confirm(self) -> list:
+        item = self.store.items().get(self.label)
+        if item is None:
+            return self._refuse("물건 정보를 확인할 수 없어요", self.said)
         self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
-        name = self.store.items()[self.label].names[0]
-        return [Say(f"{name} 맞나요?", self.candidates[0].id)]
+        return [Say(f"{item.names[0]} 맞나요?", self.candidates[0].id)]
+
+    def _refuse(self, reason: str, said: str) -> list:
+        self.state, self.candidates = IDLE, []
+        return [Say(reason), CallNurse(uuid.uuid4().hex, False, reason, said)]
 
     def _answer(self, request_id: str, text: str) -> list:
         t = compact(text)
@@ -185,16 +193,18 @@ class Dialog:
         obj = self.candidates[0]
         if obj.id not in [o.id for o in self._fresh()]:
             return self._find(looked=False)
-        item = self.store.items()[self.label]
+        item = self.store.items().get(self.label)
+        if item is None:
+            return self._refuse("물건 정보를 확인할 수 없어요", self.said)
         now = datetime.now()
-        if self.record_failed and item.intake == "drink":
+        failed = self.record_failed or getattr(self.store, "record_failed", False)
+        if failed and item.intake == "drink":
             reason = "섭취 기록을 남길 수 없어 마실 것은 드릴 수 없어요"
         else:
             verdict = check_delivery(self.store.card(), item, self.store.used_ml(now), now, self.max_age_h)
             reason = verdict.reason
-        self.candidates = []
         if reason:
-            self.state = IDLE
-            return [Say(reason), CallNurse(uuid.uuid4().hex, False, reason, self.said)]
-        self.state, self.pending = DELIVERING, item.label
+            return self._refuse(reason, self.said)
+        self.candidates = []
+        self.state, self.pending = DELIVERING, item
         return [Say("가져다 드릴게요"), Deliver(self.request_id, obj.id, item.label, "delivery")]

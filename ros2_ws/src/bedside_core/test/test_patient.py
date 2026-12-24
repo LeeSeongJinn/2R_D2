@@ -64,3 +64,18 @@ def test_refusal_reasons_have_no_trigger_words():
     reasons = [check_delivery(c, i, u, NOW, 12).reason
                for c in cards for i in (WATER, MILK, RICE) for u in (0, None)]
     assert any(reasons) and not [r for r in reasons if classify(r)]
+
+
+def test_unchecked_allergies_refuse_even_plain_water():
+    assert not ok(card(allergies=None), WATER)
+    assert ok(card(allergies=None), TISSUE)
+
+
+def test_unchecked_item_ingredients_refuse_food_and_drink_only():
+    assert not ok(card(), Item("tea", ("차",), "drink", 100, None))
+    assert ok(card(), Item("tissue", ("휴지",), "none", 0, None))
+
+
+def test_forbidden_by_condition_or_medication_has_its_own_reason():
+    v = check_delivery(card(forbidden=("sugar",)), Item("juice", ("주스",), "drink", 100, ("sugar",)), 0, NOW, 12)
+    assert not v.allowed and "질환" in v.reason and not classify(v.reason)

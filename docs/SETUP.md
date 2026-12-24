@@ -26,6 +26,15 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 launch bedside_bringup mock.launch.py          # 터미널 1
     ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파
 
+## DB의 환자 상태로 실행 (팔은 가짜)
+`.env`에 `NEO4J_PASSWORD`가 있어야 하고 `neo4j` 드라이버가 필요하다 (`venvs/bedside.requirements.txt`).
+
+    ros2 launch bedside_bringup mock.launch.py store:=neo4j                      # 환자 demo-01
+    ros2 launch bedside_bringup mock.launch.py store:=neo4j patient_id:=demo-02  # 금식: "물 줘" → 거부와 간호사 호출
+
+주소는 `bedside_bringup/config/common.yaml`의 `db`, 바꾸려면 `.env`의 `NEO4J_URI`, `POSTGRES_HOST`.
+시연 데이터는 12시간이 지나면 거부되므로 `tools/seed/demo_patients.cypher`를 다시 넣는다.
+
 ## GPT로 해석하기
 `.env`의 `OPENAI_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`).
 
