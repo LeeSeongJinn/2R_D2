@@ -10,8 +10,8 @@
 ## 빠른 시작
     python3 -m venv --system-site-packages venvs/bedside
     venvs/bedside/bin/pip install -r venvs/bedside.requirements.txt
-    cd legacy
-    env -u PYTHONPATH ../venvs/bedside/bin/python -m leash_arm.run --mock --scenario all
+    cd ros2_ws/src/bedside_robot/handover
+    env -u PYTHONPATH ../../../../venvs/bedside/bin/python -m leash_arm.run --mock --scenario all
 
 인터페이스 빌드와 테스트는 [환경 설정](docs/SETUP.md)을 본다.
 
@@ -22,7 +22,6 @@ backend/       FastAPI
 frontend/      화면 (기술 미정)
 docs/          설계와 문서
 venvs/         가상환경별 requirements (환경 폴더는 git 제외)
-legacy/        이전 구조의 코드, 도구, 테스트
 work_logs/     작업 기록
 ```
 

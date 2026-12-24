@@ -9,9 +9,9 @@
 - [x] 2. 검출기 비교 (2026-12-23, `tools/probe/compare_detectors.py`, 결과 `results/detect_eval/`). 선택: YOLOE-11m-seg + 설명형 프롬프트, 기준값 0.1 → 컵 15/15, 곽티슈 5/5, 세운 물통 7/7, 작업 구역 안 오검출 0. **누운 투명 물통은 모든 모델 0/5.** 같은 23장으로 기준값을 골라 따로 떼어 둔 검증 데이터는 없음
 - [ ] 3. 누운 투명 물통 대응 ← **지금 여기.** 2026-12-23 YOLOE 시각 프롬프트 시험(`tools/probe/visual_prompt_test.py`): 글자 + 누운 물통 예시 2장 평균을 추가 클래스로 쓰면 세운 7/7, 누운 3/3 (두 쌍), 엉뚱 0. 시험 장 수가 너무 적음 → 누운 물통을 다른 방향·위치로 약 10장 새로 찍어 검증. 안 되면 불투명 물통으로 4단계를 먼저, 학습은 충전기와 묶음
   - 2026-12-23 결정: 물통에 파란 자갈을 채우고 충전기도 학습한다. 시험 10장에서 학습 없는 YOLOE로는 둘 다 안정적으로 못 찾음
-  - 2026-12-24 자동 연속 촬영 도구 추가 (`tools/probe/capture_auto.py`, 실물 미확인). 다음: 로봇 PC에서 5장 시험 → 촬영 → 라벨 → 학습
+  - 2026-12-24 자동 연속 촬영 도구(`tools/probe/capture_auto.py`)로 학습 사진 225장 촬영 (세션 20261224_train), 초벌 라벨 도구(`tools/prelabel.py`) 추가. 라벨 210장 고침, 내보내기(`tools/export_dataset.py`)와 학습(`tools/train_detect.py`) 추가. 다음: GPU PC에서 두 모델 학습 → 검증 사진 촬영(`--val`)과 라벨 → 모델 고르기
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
-- [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
+- [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`ros2_ws/src/bedside_robot/handover/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
 - [ ] 6. Neo4j
   - [x] 6-1. 물건 지식 그래프: 용도 → 물체 → 속성·부위·상태 → 동작 이름 (2026-12-23, `scene_graph/`). 속성과 동작은 제안값, 실물 미확인. manager·로봇 연결 안 함
   - [ ] 6-2. 지금 장면의 관계, 치울 순서, 되돌리기용 장면 저장 (4단계 뒤)
@@ -21,7 +21,7 @@
 
 - 데이터: 로봇 PC `~/leash_arm/vision/datasets/raw/20261223/` (23장, 36MB). **git에 없다.** 로봇 PC에서 직접 복사해 개인 PC의 같은 위치에 둔다. 옆 사람 몸이 여러 장에 보이므로(얼굴 없음) 공개된 곳에 올리지 않는다
 - 받은 뒤 확인: `python vision/tools/probe/capture.py --list --session 20261223` → 합계 23/23
-- 촬영 자세: 23장 모두 같음 (`legacy/config/config.yaml`의 `wrist.view_j`). 비스듬히 내려다보는 자세다
+- 촬영 자세: 23장 모두 같음 (`ros2_ws/src/bedside_robot/handover/config/config.yaml`의 `wrist.view_j`). 비스듬히 내려다보는 자세다
 - 유효 깊이 97%, 작업 구역 테이블 높이 -2.6~-4.4mm, 경고 없음
 - meta.json에 없는 물통 자세: cup_bottle_far/01·02, cup_bottle_near/01·02, bottle_between/01은 세움. cup_bottle_far/03, bottle_between/02는 눕힘
 - bottle_standing은 02, 03만 있다. 눕힌 두 장이 잘못 들어가 bottle_lying/01·02로 옮겼다 (meta의 `relabeled`)
@@ -38,7 +38,7 @@
    - 펜던트로 로봇을 책상 전체가 보이는 촬영 자세로 둔다. 모든 장면을 같은 자세로 찍는다. 로봇을 움직이는 일은 사람이 한다
    - 두산 드라이버가 켜져 있으면 자세가 같이 저장된다. 꺼져 있으면 `--pose none`을 붙인다 (대신 베이스 좌표를 만들 수 없음)
    - 컵·물통·곽티슈 크기를 줄자로 재서 `config/config.yaml`의 `capture.objects.*.size_mm`에 `[가로, 세로, 높이]`로 적는다
-2. 환경: 저장소 루트에서 `source legacy/tools/robot_env.sh`
+2. 환경: 저장소 루트에서 `source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh`
 3. 빈 책상 1장 찍고 확인 (가장 먼저)
    ```bash
    python vision/tools/probe/capture.py --scene empty_table          # Space/S 저장, Q/Esc 종료
@@ -65,7 +65,7 @@
 
 # RGB 사진에서 물통 파지 후보와 컵 마스크 확인
 
-이 도구는 로봇, 그리퍼, ROS 2에 연결하지 않는다. `legacy/leash_arm/hw/wrist.py`의 깊이 기반 컵 측정과 `grasp_plan.py`의 실제 파지 계획은 그대로 둔다.
+이 도구는 로봇, 그리퍼, ROS 2에 연결하지 않는다. `ros2_ws/src/bedside_robot/handover/leash_arm/hw/wrist.py`의 깊이 기반 컵 측정과 `grasp_plan.py`의 실제 파지 계획은 그대로 둔다.
 
 ## 바로 실행
 
@@ -113,7 +113,7 @@ python tools/probe/vision_test.py --target cup --camera 0
 `tools/probe/capture.py`는 로봇을 움직이지 않는다. 손목 D435i의 컬러, 컬러에 정렬된 깊이 원본(uint16), K, 왜곡 계수, depth scale, 플랜지 자세, 팀 hand-eye(내용과 해시)를 장면마다 저장한다. ROS와 pyrealsense2가 필요하므로 로봇 PC의 팀 환경에서 실행한다. 로봇은 사람이 펜던트나 팀 도구로 미리 옮겨 둔다.
 
 ```bash
-source legacy/tools/robot_env.sh                           # 저장소 루트에서
+source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh                           # 저장소 루트에서
 python vision/tools/probe/capture.py --list                # 오늘 세션 진행 상황
 python vision/tools/probe/capture.py --scene cup_single    # Space/S 저장, Q/Esc 종료
 python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_single/01
@@ -122,16 +122,16 @@ python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_s
 - 카메라는 켜진 `realsense2_camera` 노드(도메인 60)를 먼저 쓰고, 없으면 직접 연다(`--source`).
 - 자세는 드라이버의 읽기 함수만 쓴다(`--pose dsr`). 드라이버가 없으면 `--pose none`, 펜던트 값을 적으려면 `--posx "x,y,z,a,b,c"`.
 - 찍는 동안 플랜지가 0.5mm 넘게 움직이면 저장하지 않는다. 유효 깊이가 70% 미만이거나 자세 또는 hand-eye가 없으면 meta.json의 warnings에 남긴다.
-- 팀 hand-eye는 `legacy/config/flange_to_cam.npy`를 읽는다. 팀이 새 구조로 옮기면 `capture.hand_eye_file`만 바꾼다.
+- 팀 hand-eye는 `ros2_ws/src/bedside_perception/config/flange_to_cam.npy`를 읽는다.
 - 저장 위치: `datasets/raw/<세션>/<장면>/<번호>/`의 color.png, depth.png(16bit 중앙값), frames.npz(원본 프레임), depth_view.jpg, meta.json. 불러오기와 점군 변환은 `dataset/scene_io.py`의 `load_capture`, `iter_captures`, `Capture.points(frame="base")`.
 - 장면과 물체를 늘리려면 `config/config.yaml`의 `capture.scenes`, `capture.objects`에 항목을 추가한다. 물체 실제 크기는 줄자로 재서 `size_mm`에 적는다.
 
 ## 학습 사진 자동 연속 촬영 (로봇 PC)
 
-`tools/probe/capture_auto.py`는 로봇을 움직이지 않는다. 물건을 옮기고 손을 빼면 약 1초 뒤 한 장 저장하고 삑 소리를 낸다. 같은 배치는 다시 찍지 않는다. **실물 카메라로는 아직 확인 안 함** (`capture.auto`의 기준값은 임시값).
+`tools/probe/capture_auto.py`는 로봇을 움직이지 않는다. 물건을 옮기고 손을 빼면 약 1초 뒤 한 장 저장하고 삑 소리를 낸다. 같은 배치는 다시 찍지 않는다. 2026-12-24 실물 카메라로 225장 촬영함 (`capture.auto`의 `still_s`·`pixel_diff`·`new_ratio`는 임시값 그대로).
 
 ```bash
-source legacy/tools/robot_env.sh                                              # 저장소 루트에서
+source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh                                              # 저장소 루트에서
 python vision/tools/probe/capture_auto.py --list
 python vision/tools/probe/capture_auto.py --scene train_bottle_lying --count 5 --session trial   # 처음에는 5장만
 python vision/tools/probe/capture_auto.py --scene train_bottle_lying          # 학습용
@@ -141,6 +141,52 @@ python vision/tools/probe/capture_auto.py --scene train_bottle_lying --val    # 
 - 키: Space 시작/일시정지, F 같은 배치라도 한 장 더(빈 책상), U 마지막 한 장 지우기, Q 종료
 - 책상 밖 컬러는 회색으로 가려 저장한다(`capture.auto.keep_px`, 옆 사람). 이 사진으로 학습한 모델은 추론할 때도 같은 영역을 가려야 한다. 깊이는 가리지 않는다
 - 저장 형식은 위의 장면 수집과 같다. 세션은 `<날짜>_train`, `<날짜>_val`
+
+## 학습 사진 라벨 (개인 PC, 로봇·카메라 불필요)
+
+`tools/prelabel.py`가 색과 깊이로 물건을 찾고 SAM 2.1로 윤곽을 딴 **초벌**이다. 이 책상과 이 네 물건에만 맞는 규칙이고, 사람이 고쳐야 끝난다.
+
+```bash
+# vision/ 에서. 사진은 datasets/raw/<세션>/ 에 있어야 한다
+env -u PYTHONPATH .venv/bin/python tools/prelabel.py --session 20261224_train          # 라벨이 없는 사진만. 고친 라벨은 건드리지 않는다
+env -u PYTHONPATH .venv/bin/python tools/prelabel.py --session 20261224_train --sheets  # 고친 뒤 한눈에 보기만 다시
+
+# 고치기: 저장소 루트에서. 처음 한 번은 venvs/label.requirements.txt 맨 위의 설치 명령
+env -u PYTHONPATH venvs/label/bin/labelme vision/datasets/labels/20261224_train --labels cup,bottle,tissue_box,charger
+```
+
+- 결과: `datasets/labels/<세션>/`(사진, labelme JSON, `check.txt` = 먼저 볼 사진과 이유), `datasets/labels/<세션>_sheets/`(16장씩 한눈에 보기). git에 안 올라간다
+- 라벨 규칙: `cup`은 빨간 컵만. `bottle`은 뚜껑까지. `charger`는 흰 어댑터와 핀만 (선 제외). `tissue_box`는 곽만, 밖으로 나온 휴지는 빼고 안쪽 휴지는 넣는다. 가려진 부분은 그리지 않는다
+- 한 물건이 둘로 나뉘어 보이면 다각형 두 개로 두고 `group_id`를 같게 둔다
+- `--force`는 고친 라벨도 덮어쓴다. `--only 장면/번호`와 같이만 쓸 수 있다
+- 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`
+
+## 검출기 학습 (GPU PC)
+
+두 모델(YOLO11s-seg, RF-DETR-Seg Small)을 같은 데이터로 학습하고 같은 방법으로 채점한다. 설정은 `config/config.yaml`의 `train`. 2026-12-24 RTX 4060 8GB에서 desk4_v1로 두 모델을 학습함 (v1, approve 안 함).
+
+```bash
+# 1. 라벨이 있는 PC, vision/ 에서: 폴더 하나로 내보내고 묶는다. 라벨을 고치면 _v2처럼 새 이름을 쓴다
+env -u PYTHONPATH .venv/bin/python tools/export_dataset.py --name desk4_v1 --train 20261224_train
+tar -cf desk4_v1.tar -C datasets/export desk4_v1        # 사진에 사람이 보일 수 있다. git이나 공개된 곳에 올리지 않는다
+
+# 2. GPU PC, 저장소 루트에서: 환경 (처음 한 번)
+python3 -m venv venvs/detect && env -u PYTHONPATH venvs/detect/bin/pip install -r venvs/detect.requirements.txt
+python3 -m venv venvs/mlflow && env -u PYTHONPATH venvs/mlflow/bin/pip install -r venvs/mlflow.requirements.txt   # 이미 있으면 건너뜀
+mkdir -p vision/datasets/export && tar -xf <복사한 위치>/desk4_v1.tar -C vision/datasets/export
+
+# 3. GPU PC, vision/ 에서
+P="env -u PYTHONPATH ../venvs/detect/bin/python"
+$P tools/train_detect.py yolo   --data desk4_v1 --smoke        # 1바퀴 시험. 메모리가 모자라면 --batch를 줄인다
+$P tools/train_detect.py rfdetr --data desk4_v1 --smoke
+$P tools/train_detect.py yolo   --data desk4_v1 --change "<이전 버전과 다른 점>" --note "<어떤 데이터인지>"
+$P tools/train_detect.py rfdetr --data desk4_v1 --change "<이전 버전과 다른 점>" --note "<어떤 데이터인지>"
+```
+
+- 결과: `runs/detect/<데이터>_<모델>_<시각>/`의 `model/`(가중치, 설정, 점수)과 `val/`(확인용 사진에 그린 결과). `model/`이 MLflow에 `objects-yolo`, `objects-rfdetr`로 올라간다. 못 올리면 다시 올릴 명령이 나온다
+- 확인용 세션(`--val`)이 없으면 학습 세션의 장면마다 마지막 15%로 채점한다. 같은 날 사진이라 점수가 좋게 나오므로 **모델 고르기는 따로 찍은 확인용으로** 한다
+- 추론할 때도 `info.json`의 `keep_px` 밖을 회색(114)으로 가린다
+- 로봇 PC에서 학습하면 로봇을 쓰지 않는 시간에 돌린다
 
 ## 검출기 비교 (개인 PC)
 
@@ -182,7 +228,7 @@ python tools/knowledge_graph.py plan 충전기
 - `config/config.yaml`은 이 폴더의 실험 전용이다. 팀 설정과 로봇 제어 코드는 불러오지 않는다.
 - `datasets/`, `models/`, `results/`, `.venv/`는 로컬에만 둔다. 개인 데이터에는 식별 가능한 화면이나 환자 정보를 포함하지 않는다.
 - `calibration/`, `experiments/`는 후속 작업용 빈 폴더다. 이 프로젝트의 작업 기록은 팀 저장소의 `work_logs/`에 남긴다.
-- 개인 테스트와 팀 테스트는 분리되어 있다. 팀 테스트는 `legacy/`에서 `env -u PYTHONPATH ../vision/.venv/bin/python -m pytest -q tests`로 실행한다 (팀 기준 환경은 venvs/bedside).
+- 개인 테스트와 팀 테스트는 분리되어 있다. 팀 테스트는 `ros2_ws/src/bedside_robot/handover/`에서 `env -u PYTHONPATH ../../../../vision/.venv/bin/python -m pytest -q tests`로 실행한다 (팀 기준 환경은 venvs/bedside).
 
 ## 재현과 파일 위치
 

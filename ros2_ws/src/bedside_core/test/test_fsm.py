@@ -279,3 +279,18 @@ def test_store_write_failure_blocks_next_drink():
     d.store.record_failed = True
     ask(d)
     assert not of(d.on_utterance("r2", "응"), Deliver)
+
+
+@pytest.mark.parametrize("text", ["어지러워", "토할 것 같아", "도와줘", "몸이 불편해"])
+def test_help_words_call_nurse(text):
+    actions = dialog().on_utterance("r1", text)
+    calls = of(actions, CallNurse)
+    assert len(calls) == 1 and calls[0].urgent is False and calls[0].said == text
+    assert not of(actions, Deliver)
+
+
+def test_help_word_during_confirm_keeps_question():
+    d = dialog()
+    ask(d)
+    assert of(d.on_utterance("r2", "어지러워"), CallNurse)
+    assert d.state == "CONFIRMING"

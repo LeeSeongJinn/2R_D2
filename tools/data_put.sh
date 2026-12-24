@@ -7,7 +7,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 val() { [ -f "$root/.env" ] && sed -n "s/^$1=//p" "$root/.env" | tail -1 || true; }
-url="${MINIO_URL:-http://192.168.1.4:9000}"
+url="${MINIO_URL:-http://192.168.1.5:9000}"
 user="${MINIO_ROOT_USER:-$(val MINIO_ROOT_USER)}"; user="${user:-bedside}"
 pass="${MINIO_ROOT_PASSWORD:-$(val MINIO_ROOT_PASSWORD)}"
 die() { echo "$*" >&2; exit 1; }

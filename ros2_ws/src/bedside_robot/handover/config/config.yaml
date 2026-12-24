@@ -62,7 +62,7 @@ camera:
   extrinsics_file: config/cam_to_base.npy   # 캘리브레이션 결과 4x4 (S5에서 생성)
 
 wrist:                          # 손목 카메라로 컵 집기 (tools/pick_by_voice.py). 멈춘 자세에서만 본다
-  hand_eye_file: config/flange_to_cam.npy   # 플랜지 → 컬러 카메라 4x4 (mm). 2026-12-22 이 PC 보정값 복사 ★확인: 실물 재검증 전
+  hand_eye_file: ../../bedside_perception/config/flange_to_cam.npy   # 플랜지 → 컬러 카메라 4x4 (mm). 2026-12-22 이 PC 보정값 복사 ★확인: 실물 재검증 전
   ros_domain: 60                # realsense2_camera 노드가 켜져 있으면 이 도메인에서 영상을 받는다 (없으면 직접 연다)
   width: 848                    # 848x480은 가까운 거리(약 200mm)까지 깊이가 나온다
   height: 480

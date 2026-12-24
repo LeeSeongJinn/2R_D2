@@ -52,7 +52,7 @@ def test_only_successful_and_complete_recordings_are_used(tmp_path):
 
 def test_settings_paths_start_at_the_repository_root():
     c = m.settings()
-    assert (m.ROOT / "tools/act/convert.py").is_file() and all(c[k].startswith("legacy/data/") for k in ("raw", "out", "runs"))
+    assert (m.ROOT / "tools/act/convert.py").is_file() and all(c[k].startswith("ros2_ws/src/bedside_robot/handover/data/") for k in ("raw", "out", "runs"))
 
 
 def test_arm_lengths_are_recovered_from_recorded_poses(tmp_path):

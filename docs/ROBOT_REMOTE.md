@@ -6,19 +6,22 @@
 > 움직일 때는 **사람이 로봇 옆 비상정지에** 있어야 한다. 조작 PC에서는 누를 수 없다.
 
 ## 준비
-- 두 PC를 같은 스위치에 꽂고 `192.168.1.x/24` 주소를 쓴다 (로봇 PC의 주소는 확인 필요. 로봇 제어기는 192.168.1.100).
+- 두 PC를 같은 스위치에 꽂고 `192.168.1.x/24` 주소를 쓴다 (2026-12-24부터: 로봇 PC 192.168.1.2, 노트북 192.168.1.5, 로봇 192.168.1.100. 전에는 10.10.0.x).
 - 두 PC 모두 `cobot2_ws`(두산 드라이버)가 빌드돼 있어야 한다. 위치가 다르면 `COBOT_WS=<경로>`.
+
+저장소 폴더에 들어오면 direnv(`.envrc`)가 로봇 유선망(192.168.1.x)까지 연다. 처음 한 번 `direnv allow`. direnv를 쓰지 않으면 `source tools/robot/net_env.sh`. 설정을 바꾼 뒤에는 `ros2 daemon stop`.
 
 ## 1. 로봇 PC: 드라이버 켜기
 이미 켜진 드라이버가 있으면 `Ctrl+C`로 끈다.
 ```bash
-roboton_net                      # 로봇 PC에 만들어 둔 alias
-# 또는 저장소가 최신이면: tools/robot/roboton_net.sh
+source ~/net_env.sh              # 유선망에 공개하는 설정
+roboton
 ```
-`roboton`은 로봇 PC 안에서만 통신해서 다른 PC에서 보이지 않는다.
+`source` 없이 `roboton`만 실행하면 로봇 PC 안에서만 통신해서 다른 PC에서 보이지 않는다.
+2026-12-24 11:29에는 `lo`와 `192.168.1.2`를 함께 넣은 `~/.config/cyclonedds/cyclonedds_subnet.xml`로 켠 드라이버가 노트북에서 보였다.
 
-- `roboton_net`으로 켜면 로봇 PC에서 드라이버를 쓰는 **다른 터미널도 모두** `source ~/net_env.sh`를 해야 드라이버가 보인다 (`robot_env.sh`는 루프백만 쓴다).
-- `roboton_net`은 그리퍼 드라이버(OnRobot, 192.168.1.1:502)도 켠다. `tools/act/real_trial.py`는 그리퍼에 직접 접속하므로 **같이 쓰지 않는다.** ACT 시험 때는 `source ~/net_env.sh` 뒤에 팔만 켜는 `ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:=real host:=192.168.1.100 port:=12345 model:=m0609`를 쓴다.
+- 유선망 설정으로 켜면 로봇 PC에서 드라이버를 쓰는 **다른 터미널도 모두** `source ~/net_env.sh`를 해야 드라이버가 보인다 (`robot_env.sh`는 루프백만 쓴다).
+- `roboton`은 그리퍼 드라이버(OnRobot, 192.168.1.1:502)도 켠다. `tools/act/real_trial.py`는 그리퍼에 직접 접속하므로 **같이 쓰지 않는다.** ACT 시험 때는 `source ~/net_env.sh` 뒤에 팔만 켜는 `ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:=real host:=192.168.1.100 port:=12345 model:=m0609`를 쓴다.
 
 ## 2. 조작 PC: 연결 확인 (안 움직임)
 저장소 최상위에서:
@@ -48,6 +51,6 @@ ros2 service call /dsr01/dsr_controller2/motion/move_joint dsr_msgs2/srv/MoveJoi
 - 이 시험의 **실제 정지 수단은 비상정지다.** 5도 이동은 1초 안팎이라, `ros2 service call` 정지는 서비스를 찾는 사이에 늦을 수 있다. 정지 명령보다 **비상정지가 먼저**다. 방향이나 속도가 예상과 다르면 바로 누른다.
 
 ## 안 보일 때
-- 로봇 PC에서 `roboton`(닫힌 설정)으로 켜지 않았는지 확인한다.
-- 로봇 PC로 `ping`이 되는지, 조작 PC에 `192.168.1.x` 주소가 있는지 본다.
+- 로봇 PC에서 닫힌 설정(`source` 없이)으로 켜지 않았는지 확인한다.
+- `ping 192.168.1.2`이 되는지, 조작 PC에 `192.168.1.x` 주소가 있는지 본다.
 - 조작 PC에서 `ros2 daemon stop` 뒤 다시 조회한다.

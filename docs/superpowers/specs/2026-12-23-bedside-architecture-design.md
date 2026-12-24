@@ -49,7 +49,6 @@ ros2_ws/src/
   bedside_vla/          VLA PC와 잇는 연결부
   bedside_bringup/      mock / real launch
 backend/app/  frontend/  docs/  venvs/
-legacy/   이전 코드
 ```
 
 colcon은 `ros2_ws`에서만 돌린다.
@@ -87,6 +86,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 해석 (LLM)
  ├─ 못 알아들음 ──→ 되묻기 → 대기
  ├─ 간호사 불러 ──→ 간호사 호출 → 대기
+ ├─ "어지러워"·"도와줘" 등 → 간호사 호출 (정지 없음, LLM 없이) → 상태 유지
  ├─ 안내 질문 ───→ 문서 검색 → 답하기 → 대기  (없으면 간호사 호출)
  ├─ "협탁 봐" ───→ 바라보기 → 대기
  ├─ "다시 줘" ───→ 기록 조회 → 검출 → 확인
@@ -145,7 +145,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 ```
 
 - 로봇이 멈춘 자세에서 잰다. 좌표 = 촬영 시점 로봇 자세 × 손목-카메라 보정 × 카메라 좌표.
-- 보정값은 `legacy/config/flange_to_cam.npy`(이전 작업의 값, 실물 재검증 전)를 쓰기 전에 다시 확인한다.
+- 보정값은 `ros2_ws/src/bedside_perception/config/flange_to_cam.npy`(이전 작업의 값, 실물 재검증 전)를 쓰기 전에 다시 확인한다.
 - 검출 모델은 미정이다. 물통·곽티슈·충전기로 검출률을 재고 고른다.
 - 신뢰도가 낮거나 후보가 없으면 집지 않고 되묻는다.
 
@@ -189,7 +189,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 - 이 노트북(8GB)에서 시작한다. SmolVLA 등은 필요해지면 다시 검토한다.
 - lerobot은 numpy 2가 필요해 ROS와 다른 가상환경·다른 프로세스로 둔다.
 
-### 카메라와 녹화 값 (`legacy/leash_arm/hw/record.py`, `stream.py`)
+### 카메라와 녹화 값 (`ros2_ws/src/bedside_robot/handover/leash_arm/hw/record.py`, `stream.py`)
 
 | 항목 | 값 |
 |---|---|
@@ -245,7 +245,7 @@ items    N─1 places                   (마지막 위치)
 
 ## 10. 기존 코드 이전
 
-목표는 필요한 것을 새 패키지로 옮기고 `legacy/`를 없애는 것이다. 원본은 옮긴 것이 검증되고 쓰는 곳이 없어지면 지운다.
+`legacy/`는 2026-12-24에 없앴다. 남아 있던 코드는 바꾸지 않고 `ros2_ws/src/bedside_robot/handover/`로 옮겼다 (실물 미확인). 아래 표의 "원본"은 `handover/` 안의 파일이다. 목표는 필요한 것을 새 패키지로 옮기고 `handover/`를 없애는 것이다. 원본은 옮긴 것이 검증되고 쓰는 곳이 없어지면 지운다.
 
 | 기존 | 새 위치 / 처리 | 상태, 삭제를 막는 것 |
 |---|---|---|

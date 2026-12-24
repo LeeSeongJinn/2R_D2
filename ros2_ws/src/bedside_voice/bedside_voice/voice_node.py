@@ -53,29 +53,40 @@ class VoiceNode(Node):
         if self.endpointer.buf is None:
             self.overlap = self.speaking
 
+    def show(self, line: str) -> None:
+        """터미널에만 찍는다. ROS 로그는 파일로 남아서 환자가 한 말을 넣지 않는다."""
+        print(f"[voice] {line}", flush=True)
+
     def process(self, audio, speaking: bool) -> None:
+        started = time.monotonic()
         try:
             text, confidence = self.transcribe(audio)
         except Exception as e:
             self.failed = True
             self.get_logger().error(f"글자 변환 실패: {e}")
             return
+        took = f"변환 {time.monotonic() - started:.1f}초, 소리 {len(audio) / 16000:.1f}초"
+        heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f})"
         kind = classify(text)
         if kind:                                # 안내 중에도, 긴 말 속에서도 보낸다
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
                           event_id=uuid.uuid4().hex, source="voice", text=text)
             m.header.stamp = self.get_clock().now().to_msg()
             self.pub_emergency.publish(m)
+            self.show(f"{heard} → {'긴급' if kind == EMERGENCY else '정지'} 보냄")
             return
         if speaking:                            # 로봇 자기 목소리
+            self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
         stt = self.cfg["stt"]
         text = clean_transcript(text, stt["min_chars"], stt["hallucinations"], stt["short_answers"])
         if not text or len(compact(text)) > stt["max_command_chars"]:
+            self.show(f"{heard} → 버림: {'잡음' if not text else '너무 긴 말'}")
             return
         m = Utterance(request_id=uuid.uuid4().hex, text=text, confidence=float(confidence))
         m.header.stamp = self.get_clock().now().to_msg()
         self.pub_utterance.publish(m)
+        self.show(f"{heard} → 보냄")
 
     def _heartbeat(self) -> None:
         if self.failed or not self.health.ok(time.monotonic()):
@@ -105,16 +116,19 @@ class VoiceNode(Node):
 
 def main() -> None:
     import sounddevice as sd
+    import torch
 
     from . import tts
     from .stt import WhisperSTT
     from .vad import SileroVAD
 
+    torch.set_num_threads(1)    # 말소리 감지는 작아서 1개면 된다. 여러 개면 쉬지 않고 돌며 CPU를 쓴다
     rclpy.init()
     path = rclpy.create_node("voice_config").declare_parameter("config", "ros2_ws/src/bedside_voice/config/voice.yaml").value
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-    node = VoiceNode(cfg, SileroVAD(), WhisperSTT(cfg["stt"]), lambda t: tts.speak(t, cfg["tts"]))
+    stt = WhisperSTT(cfg["stt"])
+    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]))
     chunks: queue.Queue = queue.Queue()
 
     def listen() -> None:
@@ -123,6 +137,7 @@ def main() -> None:
 
     threading.Thread(target=listen, daemon=True).start()
     try:
+        node.show(f"마이크를 듣고 있어요 (글자 변환: {stt.device})")
         with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=CHUNK,
                             callback=lambda d, *_: chunks.put(d[:, 0].copy())):
             rclpy.spin(node)

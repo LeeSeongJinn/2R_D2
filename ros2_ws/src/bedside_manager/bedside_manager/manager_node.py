@@ -12,7 +12,7 @@ from rclpy.node import Node
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
-from bedside_core.dialog.emergency_words import compact
+from bedside_core.dialog.emergency_words import compact, wants_help
 from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
 from bedside_core.store import make_store
@@ -48,7 +48,7 @@ class ManagerNode(Node):
 
     def _on_utterance(self, m) -> None:
         self.request_id = m.request_id
-        if self.remote and self.dialog.state == fsm.IDLE and "간호사" not in compact(m.text):
+        if self.remote and self.dialog.state == fsm.IDLE and "간호사" not in compact(m.text) and not wants_help(m.text):
             self.asked += 1
             no, items = self.asked, self.store.items()
             threading.Thread(target=lambda: self.replies.put(

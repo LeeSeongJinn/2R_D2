@@ -12,8 +12,8 @@ vad:
 stt:
   model: small
   language: ko
-  device: cpu
-  compute_type: int8
+  device: cuda            # GPU를 못 쓰면 cpu(int8)로 바뀜
+  compute_type: int8_float16
   min_record_s: 0.4
   silence_rms: 0.01
   min_chars: 2

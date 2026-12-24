@@ -1,9 +1,0 @@
-# 환자 상태 카드 (예시). 의료진만 고친다. 비우거나 지우면 '모름'으로 보고 로봇이 거부한다.
-patient: 마네킹-1
-updated_at: "2026-12-23T09:00:00+09:00"   # 고칠 때마다 바꾼다. 오래되면 로봇이 믿지 않는다
-npo: true                # 금식 여부: true | false
-fluid_limit_ml: 500      # 하루 수분 한도 (ml) | unlimited
-swallow: normal          # 삼킴: normal | impaired
-head_up: true            # 상체를 세웠나: true | false
-allergies: []            # 예: [latex]
-usable_hand: both        # left | right | both

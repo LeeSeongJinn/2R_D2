@@ -1,3 +1,4 @@
+import pytest
 from datetime import datetime
 
 from bedside_core.config import load_config
@@ -51,3 +52,11 @@ def test_config_merge(tmp_path):
     (tmp_path / "a.yaml").write_text("x: {y: 1, z: 2}\n", encoding="utf-8")
     (tmp_path / "b.yaml").write_text("x: {z: 3}\n", encoding="utf-8")
     assert load_config(tmp_path / "a.yaml", tmp_path / "b.yaml") == {"x": {"y": 1, "z": 3}}
+
+
+@pytest.mark.parametrize("content", [None, "a: [", "- 목록", "water: {names: [물]}"])
+def test_broken_items_file_is_empty_not_crash(tmp_path, content):
+    path = tmp_path / "items.yaml"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    assert FileStore(tmp_path / "card.yaml", path, tmp_path / "i.jsonl").items() == {}

@@ -84,14 +84,12 @@ def test_median_ignores_missing_depth():
     assert io.median_depth(np.zeros((3, 2, 2), np.uint16)).sum() == 0
 
 
-def test_zyz_matches_team_definition():
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "legacy"))
-    from leash_arm.geom import zyz_to_R as team
-    for abc in ([0, 0, 0], [30, 120, -45], [-170, 179, 90]):
-        assert np.allclose(io.zyz_to_R(abc), team(abc))
+def test_zyz_is_rz_ry_rz():
+    def rot(axis, deg):
+        c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+        return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]] if axis == "z" else [[c, 0, s], [0, 1, 0], [-s, 0, c]])
+    for a, b, c in ([0, 0, 0], [30, 120, -45], [-170, 179, 90]):
+        assert np.allclose(io.zyz_to_R([a, b, c]), rot("z", a) @ rot("y", b) @ rot("z", c))
 
 
 def test_pose_moved():

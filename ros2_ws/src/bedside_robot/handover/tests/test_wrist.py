@@ -40,7 +40,7 @@ def render(cup_xy, h, r, flange, X, K, shape=(480, 848)):
 @pytest.fixture
 def geo():
     K = np.array([[615.0, 0, 424], [0, 615.0, 240], [0, 0, 1]])
-    return K, np.load(ROOT / "config" / "flange_to_cam.npy"), [367.0, 8.0, 423.0, 30.0, 180.0, 30.0]
+    return K, np.load(ROOT.parents[1] / "bedside_perception/config/flange_to_cam.npy"), [367.0, 8.0, 423.0, 30.0, 180.0, 30.0]
 
 
 @pytest.mark.parametrize("dx,dy,yaw", [(0, 0, 0), (60, 20, 0), (-60, -20, 0), (0, 0, 40)])
@@ -380,7 +380,7 @@ def shot():
     import cv2
     d = pathlib.Path(__file__).parent / "data"
     K = np.array(REAL_K)
-    T = pose_to_T([367.44, 8.09, 423.04, 63.03, -180, 63.03]) @ np.load(d.parents[1] / "config" / "flange_to_cam.npy")
+    T = pose_to_T([367.44, 8.09, 423.04, 63.03, -180, 63.03]) @ np.load(d.parents[3] / "bedside_perception/config/flange_to_cam.npy")
     return cv2.imread(str(d / "cup_tissue.jpg")), cv2.imread(str(d / "cup_tissue_depth.png"), -1).astype(float), K, T
 
 

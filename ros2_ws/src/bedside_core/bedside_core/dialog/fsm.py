@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..safety.patient import check_delivery
-from .emergency_words import compact
+from .emergency_words import compact, wants_help
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
 # 답 전체가 이 가운데 하나일 때만 승낙한다
@@ -77,8 +77,10 @@ class Dialog:
 
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
-        if "간호사" in compact(text):          # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
-            return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
+        help_wanted = wants_help(text)
+        if help_wanted or "간호사" in compact(text):     # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
+            reason = "도움 요청" if help_wanted else "환자 요청"
+            return [CallNurse(uuid.uuid4().hex, False, reason, text), Say("간호사를 부를게요")]
         if self.state == STOPPED:
             return [Say("해제를 기다리고 있어요")]
         if self.state in (LOOKING, DELIVERING):

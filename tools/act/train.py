@@ -1,5 +1,5 @@
 """ACT 학습 (LeRobot의 학습 프로그램을 우리 설정으로 부른다). 이 스크립트는 로봇을 움직이지 않고, 데이터를 밖으로 보내지 않는다.
-  python3 tools/train_register.py --name tissue-act --change "..." --data "..." --output-dir legacy/data/act/runs/<이름> \\
+  python3 tools/train_register.py --name tissue-act --change "..." --data "..." --output-dir ros2_ws/src/bedside_robot/handover/data/act/runs/<이름> \\
       -- venvs/act/bin/python tools/act/train.py --name <이름>      끝나면 팀 서버에 올라간다
   venvs/act/bin/python tools/act/train.py --name smoke --steps 200   시험용
 """

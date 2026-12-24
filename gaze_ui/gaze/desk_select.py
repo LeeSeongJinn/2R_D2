@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from eyetrax.utils.screen import get_screen_size
-from common import DESK, FACE, MODELS, load_estimator, open_cam
+from common import DESK, FACE, MODELS, desk_flip, fix_desk, load_estimator, open_cam
 
 ITEMS_FILE = os.path.join(MODELS, "desk_items.json")
 DWELL = 3.0                # 물건은 3초 응시하면 선택
@@ -65,6 +65,7 @@ def read_desk(desk):
     for _ in range(5):                                   # 오래된 프레임 버리기
         desk.grab()
     ok, frame = desk.read()
+    frame = fix_desk(frame, desk_flip())                 # 책상 카메라 뒤집기 설정 (models/desk_cam.json)
     if not ok:
         raise RuntimeError("책상 카메라 영상을 읽지 못했어요")
     return frame
@@ -131,6 +132,7 @@ def pick_item(est, face, desk, items, fit, w, h):
         cur = hit(p, boxes)
         done = dw.update(cur, blink)
         ok, frame = desk.read()
+        frame = fix_desk(frame, desk_flip()) if ok else frame   # 책상 카메라 뒤집기 설정
         img = np.zeros((h, w, 3), np.uint8)
         if ok:
             fh, fw = frame.shape[:2]

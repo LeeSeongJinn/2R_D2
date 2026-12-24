@@ -1,7 +1,10 @@
 """글자 변환. 무음에서 Whisper가 문장을 지어내는 문제를 거른다. legacy/leash_arm/voice.py에서 옮김."""
 from __future__ import annotations
 
+import ctypes
+import importlib.util
 import math
+from pathlib import Path
 
 import numpy as np
 
@@ -25,13 +28,37 @@ def clean_transcript(text: str, min_chars: int, hallucinations: list, short_answ
     return t
 
 
+def _load_cuda_libs() -> None:
+    """pip로 받은 CUDA 라이브러리는 검색 경로에 없어서 먼저 올려 둔다. 없으면 그냥 넘어간다."""
+    spec = importlib.util.find_spec("nvidia")
+    for base in (spec.submodule_search_locations if spec else []):
+        for name in ("cublas/lib/libcublas.so.12", "cudnn/lib/libcudnn.so.9"):
+            if (Path(base) / name).exists():
+                ctypes.CDLL(str(Path(base) / name), mode=ctypes.RTLD_GLOBAL)
+
+
 class WhisperSTT:
     """audio → (글자, 확신도 0~1). faster-whisper는 여기서만 import한다."""
 
     def __init__(self, cfg: dict):
         from faster_whisper import WhisperModel
         self.cfg = cfg
-        self.model = WhisperModel(cfg["model"], device=cfg["device"], compute_type=cfg["compute_type"])
+        self.device = cfg["device"]
+        try:
+            if self.device == "cuda":
+                _load_cuda_libs()
+            self.model = WhisperModel(cfg["model"], device=self.device, compute_type=cfg["compute_type"])
+            self._warmup()                      # GPU 문제는 첫 변환에서야 드러난다
+        except Exception as e:
+            if self.device == "cpu":
+                raise
+            print(f"[voice] GPU를 못 써서 CPU로 바꿉니다: {e}", flush=True)     # 느려도 "멈춰"는 들어야 한다
+            self.device = "cpu"
+            self.model = WhisperModel(cfg["model"], device="cpu", compute_type="int8")
+
+    def _warmup(self) -> None:
+        segs, _ = self.model.transcribe(np.zeros(16000, np.float32), language=self.cfg["language"], beam_size=1)
+        list(segs)
 
     def __call__(self, audio: np.ndarray):
         if audio.size < self.cfg["min_record_s"] * 16000 or is_silent(audio, self.cfg["silence_rms"]):
