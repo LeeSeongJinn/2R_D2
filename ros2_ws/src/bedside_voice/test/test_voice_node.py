@@ -1,4 +1,6 @@
+import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,6 +11,7 @@ import yaml                                                     # noqa: E402
 from pathlib import Path                                        # noqa: E402
 
 from bedside_interfaces.msg import Emergency, Heartbeat, RobotStatus, Utterance   # noqa: E402
+from bedside_voice import voice_node                            # noqa: E402
 from bedside_voice.vad import CHUNK                             # noqa: E402
 from bedside_voice.voice_node import VoiceNode                  # noqa: E402
 
@@ -113,6 +116,24 @@ def test_no_heartbeat_after_stt_failure(node):
     assert not of(node, Heartbeat)
 
 
+def test_no_heartbeat_while_stt_is_stuck(node):
+    node.cfg = {**CFG, "stt": {**CFG["stt"], "late_s": 0.5}}
+    free = threading.Event()
+    node.transcribe = lambda a: (free.wait(5) and "", 0.0)
+    node._ask(AUDIO, False)
+    for _ in range(4):
+        node.on_chunk(AUDIO[:CHUNK])
+        node.spin(0.2)
+    node.got.clear()
+    node.on_chunk(AUDIO[:CHUNK])
+    node.spin(0.4)
+    assert not of(node, Heartbeat)
+    free.set()
+    node.on_chunk(AUDIO[:CHUNK])
+    node.spin(0.4)
+    assert of(node, Heartbeat)
+
+
 def test_speech_overlapping_tts_is_dropped_even_if_tts_ends_first(node):
     """말 구간은 침묵 0.7초 뒤에 끝난다. 그때 안내가 이미 끝났어도 로봇 목소리는 버려야 한다."""
     probs = iter([0.9] * 20 + [0.0] * 30)
@@ -189,3 +210,31 @@ def test_sound_detector_opens_the_gate_and_its_death_does_not_stop_listening(nod
 def test_long_sentence_is_measured_after_the_name(node):
     node.gate.until = float("-inf")
     assert hear(node, "로봇아 저기 있는 충전기 좀 갖다줘") == ["저기 있는 충전기 좀 갖다줘"]
+
+
+def talk(node, monkeypatch, seconds, word_at):
+    """말소리가 이어지는 방. word_at초부터 0.5초 동안 "멈춰"(값이 0.5인 소리). 보낸 정지마다 말이 끝난 뒤 걸린 시간."""
+    node.endpointer.prob, late, now = lambda c: 1.0, [], [100.0]
+    monkeypatch.setattr(voice_node, "time", SimpleNamespace(monotonic=lambda: now[0]))       # 시험은 소리보다 느리거나 빠르게 돈다
+    node.transcribe = lambda a: ("멈춰 있어요" if (np.asarray(a) > 0.4).sum() >= 0.45 * 16000 else "내일은 비가 오겠습니다", 0.9)
+    monkeypatch.setattr(node.pub_emergency, "publish", lambda m: late.append(now[0] - 100 - word_at - 0.5), raising=False)
+    for k in range(int(seconds * 16000 / CHUNK)):
+        t = k * CHUNK / 16000
+        node.on_chunk(np.full(CHUNK, 0.5 if word_at <= t < word_at + 0.5 else 0.1, np.float32))
+        now[0] = 100.0 + t + CHUNK / 16000
+        while not node.jobs.empty() or node.since is not None:
+            time.sleep(0.0005)
+    return late
+
+
+@pytest.mark.parametrize("word_at", (0.7, 3.0, 7.7))               # 7.7: 너무 길어 잘리는 8초에 걸친 말
+def test_stop_inside_endless_talk_is_heard_soon_and_once(node, monkeypatch, word_at):
+    node._on_status(RobotStatus(state=RobotStatus.MOVING, phase="집기"))
+    late = talk(node, monkeypatch, 12, word_at)
+    assert len(late) == 1 and late[0] < CFG["stop"]["peek_every_s"] + 0.3, late
+
+
+def test_endless_talk_is_not_checked_early_while_the_arm_rests(node, monkeypatch):
+    node._on_status(RobotStatus(state=RobotStatus.IDLE))
+    late = talk(node, monkeypatch, 9, 3.0)
+    assert len(late) == 1 and late[0] > 3                            # 말이 잘린 8초에

@@ -9,8 +9,10 @@ import queue
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
+import numpy as np
 import rclpy
 import yaml
 from rclpy.node import Node
@@ -35,9 +37,16 @@ class VoiceNode(Node):
         self.gate, self.detect = Gate(cfg["wake"]), detect
         self.speaking = False
         self.moving = False                     # 로봇이 움직이는 중인가. "잠깐만"·"안 돼"를 정지로 받는다
+        self.arm_on = False                     # 배달 중인가 (들고 서서 기다릴 때도)
+        n = cfg["stop"]
+        self.tail: deque = deque(maxlen=round(n["peek_tail_s"] * SR / CHUNK))      # 방금 들은 소리
+        self.peek_at, self.peek_every = round(n["peek_after_s"] * SR / CHUNK), round(n["peek_every_s"] * SR / CHUNK)
+        self.run = 0                            # 쉬지 않고 이어진 말의 조각 수
+        self.peeked: dict = {}                  # 말이 끝나기 전에 먼저 보낸 정지·긴급 → 그 소리가 끝난 시각
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
         self.jobs: queue.Queue = queue.Queue()
+        self.since = None                       # 지금 글자로 바꾸는 소리를 다 들은 시각
         self.says: queue.Queue = queue.Queue()
         self.pub_emergency = self.create_publisher(Emergency, "emergency", 10)
         self.pub_utterance = self.create_publisher(Utterance, "utterance", 10)
@@ -62,17 +71,26 @@ class VoiceNode(Node):
                 self.get_logger().error(f"소리로 호출어를 찾지 못합니다. 글자로만 찾습니다: {e}")
         audio = self.endpointer.feed(chunk)
         self.overlap |= self.speaking
+        self.tail.append(chunk)
         if audio is not None:
-            self.jobs.put((audio, self.overlap, time.monotonic() - len(audio) / SR))
+            self._ask(audio, False)
+        self.run = self.run + 1 if audio is not None or self.endpointer.buf is not None else 0      # 너무 길어 잘린 말은 이어진 말
+        if self.arm_on and self.run >= self.peek_at and (self.run - self.peek_at) % self.peek_every == 0 and self.jobs.empty():
+            audio = np.concatenate(self.tail)   # 옆에서 말소리가 이어져도 "멈춰"를 그 말이 끝날 때까지 기다리지 않는다
+            self._ask(audio, True)
         if self.endpointer.buf is None:
             self.overlap = self.speaking
+
+    def _ask(self, audio, peek: bool) -> None:
+        now = time.monotonic()
+        self.jobs.put((now, audio, self.overlap, now - len(audio) / SR, peek))
 
     def show(self, line: str) -> None:
         """터미널에만 찍는다. ROS 로그는 파일로 남아서 환자가 한 말을 넣지 않는다."""
         print(f"[voice] {line}", flush=True)
 
-    def process(self, audio, speaking: bool, began: float | None = None) -> None:
-        """began: 말을 시작한 시각."""
+    def process(self, audio, speaking: bool, began: float | None = None, peek: bool = False) -> None:
+        """began: 말을 시작한 시각. peek: 아직 안 끝난 말의 끝부분. 정지·긴급만 찾는다."""
         started = time.monotonic()
         began = started if began is None else began
         try:
@@ -84,6 +102,12 @@ class VoiceNode(Node):
         took = f"변환 {time.monotonic() - started:.1f}초, 소리 {len(audio) / 16000:.1f}초"
         heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f})"
         kind = classify(text, self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
+        if kind and self.peeked.get(kind, float("-inf")) > began:      # 말이 끝나기 전에 이미 보낸 것
+            return
+        if peek and not kind:
+            return
+        if peek:
+            self.peeked[kind] = began + len(audio) / SR
         if kind:                                # 안내 중에도, 긴 말 속에서도 보낸다
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
                           event_id=uuid.uuid4().hex, source="voice", text=text)
@@ -116,10 +140,14 @@ class VoiceNode(Node):
 
     def _on_status(self, m) -> None:
         """물건을 들고 서서 받기를 기다릴 때는 움직이는 중이 아니다. 그때 "잠깐만"으로 멈추면 환자가 받을 수 없다."""
+        self.arm_on = m.state == RobotStatus.MOVING
         self.moving = m.state == RobotStatus.MOVING and m.phase not in self.cfg["stop"]["still"]
 
     def _heartbeat(self) -> None:
-        if self.failed or not self.health.ok(time.monotonic()):
+        now, since = time.monotonic(), self.since
+        if self.failed or not self.health.ok(now):
+            return
+        if since is not None and now - since > self.cfg["stt"]["late_s"]:      # 글자 변환이 멎었거나 밀렸다. "멈춰"를 못 듣는다
             return
         m = Heartbeat(source="voice")
         m.header.stamp = self.get_clock().now().to_msg()
@@ -127,7 +155,9 @@ class VoiceNode(Node):
 
     def _work(self) -> None:
         while (job := self.jobs.get()) is not None:
-            self.process(*job)
+            self.since = job[0]
+            self.process(*job[1:])
+            self.since = None
 
     def _talk(self) -> None:
         while (text := self.says.get()) is not None:

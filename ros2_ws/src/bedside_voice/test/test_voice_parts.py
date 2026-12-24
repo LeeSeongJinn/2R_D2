@@ -1,5 +1,8 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
+import yaml
 
 from bedside_voice.mic import MicHealth
 from bedside_voice.stt import clean_transcript, is_silent
@@ -62,6 +65,12 @@ def test_clean_transcript():
     assert clean_transcript(" 물 줘. ", 2, ["감사합니다"]) == "물 줘"
     assert clean_transcript("감사합니다", 2, ["감사합니다"]) == ""
     assert clean_transcript("아", 2, []) == ""
+
+
+def test_a_weak_voice_is_not_thrown_away():
+    """최대 음량 0.02의 작은 말. 말소리 감지기는 말로 듣는데 뒤에서 버리면 "멈춰"가 사라진다."""
+    cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "voice.yaml").read_text(encoding="utf-8"))
+    assert not is_silent(SOUND / np.abs(SOUND).max() * 0.002, cfg["stt"]["silence_rms"])
 
 
 def test_is_silent():
