@@ -12,14 +12,74 @@ import numpy as np
 AXES = "zyyzyz"          # M0609 관절이 도는 축 (모두 0도일 때)
 
 
-def pose(q, links) -> tuple:
-    """관절각 6개 → (손끝 위치, 그리퍼가 수직 아래에서 기운 각도). links는 바닥부터 이은 길이 벡터 7개 (7x3)."""
+def frame(q, links) -> tuple:
+    """관절각 6개 → (손끝 위치, 손끝 방향 3x3). links는 바닥부터 이은 길이 벡터 7개 (7x3)."""
     r, p = np.eye(3), np.array(links[0], float)
     for a, axis, link in zip(q, AXES, links[1:]):
         c, s = math.cos(a), math.sin(a)
         r = r @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]] if axis == "z" else [[c, 0, s], [0, 1, 0], [-s, 0, c]])
         p = p + r @ np.asarray(link, float)
+    return p, r
+
+
+def pose(q, links) -> tuple:
+    """(손끝 위치, 그리퍼가 수직 아래에서 기운 각도)."""
+    p, r = frame(q, links)
     return p, math.acos(max(-1.0, min(1.0, -float(r[2, 2]))))
+
+
+def reach(q, goal, turn, links):
+    """q 근처에서 손끝이 goal(m), 방향이 turn(3x3)이 되는 관절각. 닿지 않으면 None."""
+    q = np.asarray(q, float)
+    for _ in range(30):
+        p, r = frame(q, links)
+        e = np.r_[goal - p, 0.5 * sum(np.cross(r[:, k], turn[:, k]) for k in range(3))]
+        if np.abs(e).max() < 1e-5:
+            return q
+        jac = np.zeros((6, 6))
+        for k in range(6):
+            d = q.copy()
+            d[k] += 1e-6
+            pd, rd = frame(d, links)
+            w = (rd - r) @ r.T / 1e-6
+            jac[:, k] = np.r_[(pd - p) / 1e-6, w[2, 1], w[0, 2], w[1, 0]]
+        q = q + np.clip(jac.T @ np.linalg.solve(jac @ jac.T + 1e-8 * np.eye(6), e), -0.1, 0.1)
+    return None
+
+
+def line(q, target, links, step: float = 0.01):
+    """방향을 그대로 두고 손끝을 target까지 곧게 옮기는 관절 점들. 닿지 않으면 None."""
+    p0, r0 = frame(q, links)
+    out, target = [], np.asarray(target, float)
+    n = max(1, math.ceil(float(np.linalg.norm(target - p0)) / step))
+    for i in range(1, n + 1):
+        q = reach(q, p0 + (target - p0) * i / n, r0, links)
+        if q is None:
+            return None
+        out.append(q)
+    return out
+
+
+def follow(q, moves, links) -> np.ndarray:
+    """손끝에서 본 움직임들(앞 자세 기준 옮김 3 m, 돌림 3 rad)을 이어 간 관절 길 [n, 6]. 닿지 않는 곳부터는 nan (check가 거부한다)."""
+    p, r = frame(q, links)
+    out = np.full((len(moves), 6), np.nan)
+    for i, d in enumerate(np.asarray(moves, float)):
+        p, r = p + r @ d[:3], r @ _turn(d[3:6])
+        q = reach(q, p, r, links)
+        if q is None:
+            break
+        out[i] = q
+    return out
+
+
+def _turn(v) -> np.ndarray:
+    a = float(np.linalg.norm(v))
+    if a < 1e-12:
+        return np.eye(3)
+    x, y, z = v / a
+    k = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + math.sin(a) * k + (1 - math.cos(a)) * k @ k
 
 
 def split(now, points, step: float) -> np.ndarray:
@@ -62,8 +122,33 @@ def check(now, points, c: dict) -> str:
     return ""
 
 
+def speed_for(now, points, c: dict, speed: dict) -> dict:
+    """이 구간에 쓸 속도. 조금이라도 낮은 곳을 지나면 구간 전체를 느린 값으로 간다."""
+    low = speed["low"]
+    z = min(pose(q, c["links"])[0][2] for q in split(now, points, c["check_step"]))
+    return {**speed, **low} if z < low["below"] else speed
+
+
+def even(now, points, c: dict, speed: dict, every: float = 0.1, most: int = 60) -> list:
+    """같은 길을, 지나는 데 걸리는 시간이 고른 점들로 다시 나눈다. 끝점은 그대로.
+    점 간격이 들쭉날쭉하면 로봇이 넓은 칸에서 빨라진다 (2026-12-24 실물: 26mm를 1.17초에 가는 구간에서 250mm/s로 추정)."""
+    speed = speed_for(now, points, c, speed)
+    q = split(now, points, c["check_step"])
+    tips = np.array([pose(x, c["links"])[0] for x in q])
+    t = np.maximum(np.abs(np.diff(q, axis=0)).max(1) / speed["joint"], np.linalg.norm(np.diff(tips, axis=0), axis=1) / speed["tip"])
+    at = np.concatenate([[0.0], np.cumsum(t)])
+    if at[-1] <= 0:
+        return [np.asarray(points[-1], float)]
+    n = min(max(1, math.ceil(at[-1] / every)), most)
+    want = at[-1] * np.arange(1, n + 1) / n
+    out = [np.array([np.interp(w, at, q[:, k]) for k in range(q.shape[1])]) for w in want]
+    out[-1] = np.asarray(points[-1], float)
+    return out
+
+
 def duration(now, points, c: dict, speed: dict) -> float:
     """이 구간에 쓸 시간. 관절과 손끝이 모두 제한 속도를 넘지 않게 한다. 출발과 정지 때 느린 만큼 중간이 빨라지는 것은 margin으로 막는다."""
+    speed = speed_for(now, points, c, speed)
     q = split(now, points, c["check_step"])
     tips = np.array([pose(x, c["links"])[0] for x in q])
     t = np.maximum(np.abs(np.diff(q, axis=0)).max(1) / speed["joint"], np.linalg.norm(np.diff(tips, axis=0), axis=1) / speed["tip"])

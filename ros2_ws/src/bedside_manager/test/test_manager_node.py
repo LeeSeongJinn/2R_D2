@@ -13,6 +13,7 @@ from rclpy.executors import MultiThreadedExecutor                        # noqa:
 from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.llm.fake import FakeLLM                                # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
+from bedside_core.store.neo4j_store import Neo4jStore                    # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
 from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, NurseCall,   # noqa: E402
                                     PatientPrompt, RobotStatus, Utterance)
@@ -142,3 +143,29 @@ def test_emergency_is_handled_while_llm_is_thinking_and_drops_the_request(rig):
     assert rig.wait(lambda: rig.calls) and time.monotonic() - t < 0.4
     time.sleep(0.8)
     assert rig.node.dialog.state == "STOPPED" and not any(p.object_id for p in rig.prompts)
+
+
+def test_hung_db_does_not_delay_emergency_call_and_refuses(rig):
+    release = threading.Event()
+
+    class HungDB:
+        def read(self, patient_id):
+            release.wait()
+            raise OSError("closed")
+
+        def used_ml(self, patient_id, day):
+            return 0
+
+    db = HungDB()
+    store = Neo4jStore(db, db, "demo-01", 0.3, 0.05)
+    store.start()
+    rig.node.store = rig.node.dialog.store = store
+    try:
+        rig.say("물 줘")
+        assert rig.wait(lambda: rig.calls) and "물건 정보" in rig.calls[0].reason and not rig.goals
+        t = time.monotonic()
+        rig.pub[Emergency].publish(Emergency(kind=Emergency.EMERGENCY, event_id="e1", text="아파"))
+        assert rig.wait(lambda: any(c.urgent for c in rig.calls)) and time.monotonic() - t < 0.4
+    finally:
+        store.close()
+        release.set()

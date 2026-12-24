@@ -1,5 +1,7 @@
 # 시선으로 물건 고르기
 
+> 2026-12-24: 로봇 서버는 `ros2_ws/src/bedside_robot/handover/`에서 실행한다 (그 폴더의 README). 아래 `tools/...` 경로는 그 폴더 기준이다.
+
 > 2026-12-23: 저장소 구조가 바뀌어 이 문서의 `tools/`, `leash_arm/`, `tests/`, `config.yaml` 경로는 `legacy/` 폴더 안에 있다. 로봇 쪽 명령은 `cd legacy` 후 실행한다.
 
 
@@ -62,7 +64,11 @@
 | `kkrausse` | kkrausse/gaze-nc (Sapiens2 기반). 보정 점을 직접 기억, 웹캠 보정 후 약 1.9° | GPU |
 | `gazetorch_mobilenet` | GazeTorch MobileNet (2026, arXiv 2603.26945). 15MB, 범용 정확도가 UniGaze-H에 가깝다고 보고 | CPU |
 | `gazetorch_vit` | GazeTorch ViT-B/16 (같은 논문의 큰 모델, 344MB) | GPU |
-| `gaze3d` | Gaze3D GaT (CVPR 2025, Swin3D). 머리 영상 → 3D 시선. 고개를 많이 돌려도 강함 (Gaze360 학습이라 정면 정밀도는 낮을 수 있음) | GPU |
+| `gaze3d` | Gaze3D GaT (CVPR 2025, Swin3D). 머리 영상 → 3D 시선. 고개를 많이 돌려도 강함 (Gaze360 학습이라 정면 정밀도는 낮을 수 있음) | GPU · **실제 물건용** |
+| `mobilegaze` | MobileGaze (yakhyo/gaze-estimation, MIT). Gaze360(사람이 주변 사물을 보는 영상)으로만 학습, 10MB. 노트북 CPU 약 9장/초 | CPU · **실제 물건용** |
+
+**화면용과 실제 물건용의 차이**: 화면 보기는 시선이 노트북 화면 안(작은 각도)에 머물고, 실제 물건 보기는 책상을 내려다보거나 옆을 크게 봅니다.
+`mobilegaze`·`gaze3d`는 그런 장면(Gaze360·GazeFollow)으로 학습한 모델이라 실제 물건 모드(`run_real.sh`)에 맞습니다.
 
 **웹에서 엔진 바꾸기**: 대시보드 **엔진 비교**에 엔진 목록이 있어요. `이걸로 쓰기`를 누르면 서버를 끄지 않고 바뀝니다.
 처음 고른 엔진은 모델(과 연구 코드)을 `gaze/models/hf`에 내려받아요. 설치가 안 된 엔진은 이유가 나오고 버튼이 막혀요.
@@ -80,6 +86,38 @@ GazeTorch 체크포인트는 모델 객체를 통째로 저장한 파일이라, 
 처음 실행할 때 모델을 내려받아요 (kkrausse 약 0.7GB, UniGaze-H 수 GB).
 옵션: `--unigaze-model unigaze_b16_joint`(가벼운 UniGaze), `--kk-repo kkrausse/gaze`(4점 보정 최신판), `--kk-precision fp32`, `--focal 0.8`(얼굴 카메라 초점거리/가로).
 두 최신 모델은 **비상업 라이선스**예요 (포트폴리오 용도는 가능).
+
+## GPU 노트북에서 시선 계산 (책상 카메라는 이 PC, 나머지는 GPU 노트북)
+
+GPU 모델(`kkrausse`·`unigaze`·`gazetorch_vit`·`gaze3d`)을 시험할 때. **얼굴 카메라·화면·시선 추적과 계산은 모두 GPU 노트북**에서 하고,
+이 PC는 **책상 카메라(C270) 영상만** 보냅니다.
+
+```
+ 이 PC                                   GPU 노트북 (환자 앞)
+ C270 → cam_stream.py :8770 ── 망 ──▶   GAZE_DESK_CAM=http://<이PC>:8770/desk.mjpg
+                                         얼굴 카메라(내장) + 화면 + 시선 계산(GPU)
+```
+
+처음 한 번 (GPU 노트북): 저장소 받기 → `./setup_gpu.sh`
+
+1. 이 PC: 책상 영상 보내기. 토큰은 아무 값이나 정해서 양쪽에 같게 (같은 망의 다른 사람이 못 보게)
+   ```bash
+   cd ~/2_R_D2/gaze_ui && CAM_TOKEN=<정한값> ./run_cam_stream.sh --host 0.0.0.0
+   ```
+   이 PC 주소: `hostname -I`
+2. GPU 노트북: 받아서 실행
+   ```bash
+   cd ~/2_R_D2/gaze_ui
+   export GAZE_DESK_CAM=http://<이PC주소>:8770/desk.mjpg GAZE_CAM_TOKEN=<같은값>
+   ./run_gpu.sh --engine gaze3d          # 웹: 물건 등록, 화면 모드 보정·테스트, 엔진 비교
+   ./run_real.sh --engine gaze3d --setup --dots   # 실제 물건 모드: 책상 점 찍기 → 책상 점 보정 → 점 시험
+   ```
+   얼굴 카메라가 안 잡히면 `GAZE_FACE_CAM=0`(번호)이나 `GAZE_FACE_CAM="카메라 이름 일부"`를 더 붙입니다 (`v4l2-ctl --list-devices`).
+
+- 웹에서 등록한 물건, 책상 점, 보정은 **GPU 노트북의** `gaze/models/`에 저장됩니다 (이 PC 것과 따로).
+- 받는 쪽은 최신 한 장만 들고 있어서 느려도 지연이 쌓이지 않습니다 (가짜 영상 시험: 30장/초를 8장/초로 읽어도 늦음 0장).
+- 영상은 어느 쪽에도 저장하지 않습니다. 이 PC 안에서만 열고(`--host` 없이) SSH 터널(`ssh -L 8770:127.0.0.1:8770 이PC`)로 이어도 됩니다 (이 PC에 openssh-server 필요).
+- 얼굴 카메라도 이 PC에서 보내야 할 때: `--cams desk,face`, 받는 쪽 `GAZE_FACE_CAM=http://<이PC>:8770/face.mjpg`.
 
 ## 구조
 
@@ -99,6 +137,7 @@ GazeTorch 체크포인트는 모델 객체를 통째로 저장한 파일이라, 
 ├── safety/                # 고정 웹캠: 손 감지 (다음 단계)
 ├── run_web.sh             # 웹 화면 실행 (노트북)
 ├── setup_gpu.sh / run_gpu.sh  # 4080 PC 설치 / 실행
+├── cam_stream.py / run_cam_stream.sh  # 이 PC 책상 카메라 → GPU 노트북으로 영상 보내기
 ├── run_calib_test.sh      # 보정 + 정확도 20회
 ├── run_select.sh          # 4칸에서 고르기
 ├── run_desk.sh            # 책상 화면에서 고르기
@@ -113,6 +152,8 @@ GazeTorch 체크포인트는 모델 객체를 통째로 저장한 파일이라, 
 ./run_desk.sh --setup # 책상 사진에서 물건 위치 등록 (책상 카메라 옮길 때마다)
 ./run_desk.sh         # 책상 화면에서 물건 3초 응시 → "이걸 가져다드릴까요?" → 예/아니요
 ```
+
+책상 카메라를 뒤집으려면 이 PC의 `gaze/models/desk_cam.json`에 `{"flip": "v"}` (v 상하, h 좌우, 180 둘 다)를 두거나 `GAZE_DESK_FLIP=v`. 웹 물건 등록·실제 물건 모드·영상 보내기가 모두 같은 설정을 씁니다. 바꾸면 책상 점과 물건 등록을 다시 하세요.
 
 카메라는 번호가 아니라 이름(LG Camera, C270)으로 찾습니다. 재부팅하면 번호가 바뀌기 때문이에요. [gaze/common.py](gaze/common.py)에서 바꿀 수 있습니다.
 
@@ -149,6 +190,8 @@ python gaze/gaze_select.py
 책상에 세워 둔 **예 / 아니오 카드**를 바라봐서 답합니다. "예"면 웹 화면과 같은 로봇 서버로 "휴지"를 보냅니다.
 화면을 보고 고르는 웹 방식은 그대로 있습니다 (백업 브랜치 `backup/gaze-screen-20261223`).
 
+시선 엔진은 기본이 `mobilegaze_resnet34`(CPU, 실제 물건용, Gaze360 오차 11.33°)이고 `--engine gazetorch_mobilenet`(CPU), `--engine mobilegaze`(작고 빠름), `--engine eyetrax`(예전 방식), `--engine gaze3d`(GPU)로 바꿀 수 있습니다. 엔진마다 보정을 따로 저장합니다.
+
 1. 웹 화면(`./run_web.sh`) → 물건 등록에서 C270 사진 위에 **휴지** 상자를 그려 등록하고 웹 화면을 끕니다 (카메라를 같이 못 씀).
 2. 책상에 점 9개를 붙이고 1번 자리에 "예", 3번 자리에 "아니오" 카드를 세웁니다 (기본 가로 60 × 세로 30cm, 번호는 [gaze/gaze_real.py](gaze/gaze_real.py) 맨 위).
 3. 처음: `./run_real.sh --setup --calib --test` (C270 화면에서 1·3·9·7번 점 클릭 → 9점 시선 보정 → 정확도)
@@ -157,7 +200,8 @@ python gaze/gaze_select.py
 
 로봇이 움직이는 동안 **S 또는 SPACE = 바로 멈춤**, ESC = 멈추고 끝냄. 이 멈춤은 물리 비상정지를 대신하지 않습니다.
 뽑은 휴지는 그리퍼 끝을 아래에서 위로 살짝 밀면(약 3N) 놓고, 그 뒤 로봇 터미널에서 직원이 Enter를 눌러야 다음 선택을 받습니다.
-화면은 카메라 640×480을 1.8배로 키워 보여 줍니다 (`--zoom 1.5`처럼 바꿈. 카메라·물건 좌표는 그대로).
+화면 왼쪽은 책상, 오른쪽은 얼굴 카메라(거울처럼, 테두리 초록 = 시선 잡힘 · 노랑 = 눈 감음 · 빨강 = 얼굴 없음, 저장 안 함)이고 1.4배로 키워 보여 줍니다. 얼굴을 빼려면 `--no-face-view`(이때 1.8배).
+이전 설명: 화면은 카메라 640×480을 1.8배로 키워 보여 줍니다 (`--zoom 1.5`처럼 바꿈. 카메라·물건 좌표는 그대로).
 보정 파일은 `gaze/models/gaze_real_model.pkl`, `gaze_real_setup.json` (얼굴 영상은 저장하지 않음).
 
 ## 다음 단계

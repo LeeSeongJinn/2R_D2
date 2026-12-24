@@ -1,5 +1,7 @@
 # bedside_robot
 
+`handover/`는 이전 집기·건네주기 프로그램을 그대로 옮긴 것이다 (`handover/README.md`).
+
 로봇·그리퍼 명령은 여기서만 낸다.
 "멈춰"·"아파", 생존 신호 끊김, 사람 감시 끊김에 정지한다. 해제는 `release_stop` 서비스.
 

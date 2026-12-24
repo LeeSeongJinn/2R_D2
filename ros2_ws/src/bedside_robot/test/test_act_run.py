@@ -9,11 +9,13 @@ import pytest
 from bedside_core.config import config_path, load_config
 from bedside_core.safety import joint_path as jp
 from bedside_robot.act_mock import MockJointArm
-from bedside_robot.act_run import ActRun, choose
+from bedside_robot.act_run import ActRun, choose, plan
+from bedside_robot.tissue import Grasp, NoTissue
 
 CFG = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))
+SHORT = {**CFG["loop"], "use_steps": 15}
 CFG["loop"].update(settle_s=0.0, poll_s=0.001, start_wait_s=0.02, frame_age_s=0.05)
-CFG["speed"]["tip_max"] = 1e9          # 가짜 팔은 시험 시간을 줄이려고 빨리 움직인다
+CFG["speed"]["tip_max"] = CFG["speed"]["low"]["tip_max"] = 1e9          # 가짜 팔은 시험 시간을 줄이려고 빨리 움직인다
 HOME, LINKS = np.array(CFG["start_joints"]), CFG["limits"]["links"]
 TOP = np.radians([0, 2.83, 68.06, 0, 109.11, 90])
 
@@ -89,7 +91,7 @@ def test_contact_and_stop_command_halt_in_the_middle_of_a_segment(rig, kind):
     def start_path(points, seconds):
         start(points, seconds)
         if kind == "push":
-            arm.push = np.array([0, 0, 16.0])
+            arm.push = np.array([0, 0, CFG["force"]["travel"] + 1])
         elif kind == "nan":
             arm.push = np.array([0, 0, np.nan])
         else:
@@ -103,9 +105,10 @@ def test_slowly_growing_force_is_not_forgotten_between_segments(rig):
     arm, p, run = rig
     start = arm.start_path
     def start_path(points, seconds):
-        arm.push = arm.push + [0, 0, 4.0]          # 구간마다 4N씩: 한 구간 기준으로는 안 걸린다
+        arm.push = arm.push + [0, 0, 7.0]          # 구간마다 7N씩: 한 구간 기준으로는 안 걸린다
         start(points, seconds)
     arm.start_path, arm.fast = start_path, 5000.0
+    run.c["force"]["total"] = 25.0                 # 다섯 구간이면 넘는 값으로 시험
     arm.moving, real = (lambda n=[0]: (n.__setitem__(0, n[0] + 1), real())[1] or n[0] % 3 == 1), arm.moving
     r = run.run()
     assert not r.ok and "닿은" in r.reason
@@ -136,17 +139,17 @@ def test_gripper_flicker_after_closing_is_ignored_and_dropping_is_failure(rig):
 
 def test_choose_stops_at_the_first_close():
     path, grip = np.cumsum(np.full((50, 6), 0.01), 0), np.ones(50)
-    pts, shut = choose(path, grip, np.zeros(6), False, CFG["loop"])
+    pts, shut = choose(path, grip, np.zeros(6), False, SHORT)
     assert not shut and np.allclose([p[0] for p in pts], [0.05, 0.10, 0.15])
     grip[7:] = 0
-    pts, shut = choose(path, grip, np.zeros(6), False, CFG["loop"])
+    pts, shut = choose(path, grip, np.zeros(6), False, SHORT)
     assert shut and np.allclose(pts[-1][0], 0.08)
-    assert choose(path, grip, np.zeros(6), True, CFG["loop"])[1] is False
+    assert choose(path, grip, np.zeros(6), True, SHORT)[1] is False
 
 
 def test_too_fast_is_stopped(rig):
     arm, p, run = rig
-    run.c["speed"]["tip_max"], arm.fast = 0.06, 8.0
+    run.c["speed"]["tip_max"], arm.fast = 0.15, 8.0
     r = run.run()
     assert not r.ok and "빨리" in r.reason and arm.stops == 1
 
@@ -163,3 +166,107 @@ def test_unconfirmed_stop_is_reported_loudly(rig):
     arm, p, run = rig
     p.bad, arm.stop = lambda a, b: (a + 1.0, b), lambda: (_ for _ in ()).throw(RuntimeError("모름"))
     assert "비상정지" in run.run().reason
+
+
+def test_going_down_away_from_the_box_is_stopped(rig):
+    """2026-12-24 실물: 갑에서 15cm 옆으로 내려가 닫았는데 폭 검사는 통과했다."""
+    arm, p, run = rig
+    seen = []
+    run.box = lambda q: seen.append(1) or None
+    r = run.run()
+    assert "보이지" in r.reason and not r.closed_at and jp.pose(arm.q, LINKS)[0][2] >= CFG["gate"]["below"]
+
+
+@pytest.mark.parametrize("off,ok", [(0.0, True), (0.019, True), (0.09, False), (float("nan"), False)])
+def test_box_position_only_decides_whether_to_stop(rig, off, ok):
+    arm, p, run = rig
+    twin = MockJointArm(HOME, fast=2000.0)
+    end = ActRun(copy.deepcopy(run.c), twin, run.camera, Policy(twin)).run().closed_at
+    run.box = lambda q: lambda xy: off + np.linalg.norm(xy - np.array(end[:2]))
+    r = run.run()
+    assert r.ok == ok and (ok or ("벗어난" in r.reason and not r.closed_at))
+
+
+def test_every_segment_leaves_its_force_and_speed(rig):
+    arm, p, run = rig
+    r = run.run()
+    assert r.ok and len(r.trace) == len(arm.log) and all(set(t) == {"to", "s", "push", "total", "tip", "limit", "path", "speeds"} for t in r.trace)
+    assert all(np.allclose(t["path"][1:], np.degrees(sent), atol=0.01) for t, (_, sent, *_) in zip(r.trace, arm.log))      # 실제로 보낸 길이 남는다
+
+
+def test_force_limit_is_low_only_near_the_tissue(rig):
+    arm, p, run = rig
+    r = run.run()
+    below, lim = CFG["speed"]["low"]["below"], [(t["to"][2], t["limit"][0]) for t in r.trace]
+    down = [f for (z, f), prev in zip(lim[1:], lim) if z < below and z < prev[0] - 0.005]
+    assert down and set(down) == {CFG["force"]["down"]} and all(f == CFG["force"]["travel"] for z, f in lim if z > below + 0.05)
+
+
+def test_it_always_looks_again_above_the_box_before_going_down():
+    """모델이 높은 곳에서 닫는 데까지 한 번에 답해도, 갑 위에서 멈춘다. 가까이서는 닫는 데까지 한 번에 간다."""
+    t = np.linspace(0, 1, 50)[:, None]
+    path, grip = HIGH + (LOW - HIGH) * np.minimum(1, t * 1.5), np.where(t[:, 0] < 0.7, 1.0, 0.0)
+    z = lambda q: jp.pose(q, LINKS)[0][2]  # noqa: E731
+    pts, shut = plan(path, grip, HIGH, False, CFG)
+    assert not shut and CFG["gate"]["below"] < min(z(q) for q in pts) < CFG["loop"]["look_z"]
+    near = _straight(0.27)
+    pts, shut = plan(near + (LOW - near) * np.minimum(1, t * 2), np.where(t[:, 0] < 0.5, 1.0, 0.0), near, False, CFG)
+    assert shut and z(pts[-1]) == pytest.approx(0.150, abs=0.003)
+    bad = path.copy()
+    bad[3] = np.nan
+    assert not np.isfinite(plan(bad, grip, HIGH, False, CFG)[0]).all() or jp.check(HIGH, plan(bad, grip, HIGH, False, CFG)[0], CFG["limits"]) == ""
+
+
+def _grasp(dx=0.0, dy=0.0, turn=0.0):
+    p = jp.pose(HIGH, LINKS)[0] + [0.05, 0, 0]
+    return Grasp(p[0] + dx, p[1] + dy, 0.150, turn % np.pi, 0.165, 0.118)
+
+
+@pytest.mark.parametrize("dx,dy,turn", [(0, 0, 0), (0.03, -0.02, 0.6), (-0.05, 0.05, 2.5)])
+def test_it_closes_where_the_tissue_was_measured(rig, dx, dy, turn):
+    """2026-12-24 실물: 모델만으로는 티슈에서 3cm 옆을 집었다."""
+    arm, p, run = rig
+    g, seen = _grasp(dx, dy, turn), []
+    run.aim = lambda q: seen.append(jp.pose(q, LINKS)) or g
+    r = run.run()
+    assert r.ok, r.reason
+    assert np.allclose(r.closed_at, [g.x, g.y, g.z], atol=0.002)
+    assert all(CFG["aim"]["z"][0] <= z[2] <= CFG["aim"]["z"][1] and t <= CFG["aim"]["tilt"] for z, t in seen)
+    axis = jp.frame(arm.joints(), LINKS)[1][:, 0]
+    off = (np.arctan2(axis[1], axis[0]) - g.angle + np.pi / 2) % np.pi - np.pi / 2
+    assert abs(off) < 0.02 and jp.pose(arm.joints(), LINKS)[0][2] >= CFG["done_z"]
+
+
+def test_far_tissue_is_lifted_by_rule_without_asking_the_model(rig):
+    """2026-12-24 실물 (551, 141): 똑바로 못 올리는 자리에서 모델이 올리다가 250mm/s로 튀어 멈췄다."""
+    arm, p, run = rig
+    near = np.array(jp.line(HIGH, [0.47, 0.12, 0.36], LINKS)[-1])
+    p.ask = lambda img, q, width: (setattr(p, "asked", p.asked + 1), (q + (near - q) * np.linspace(0.02, 1, 50)[:, None], np.ones(50)))[1]
+    run.aim = lambda q: Grasp(0.551, 0.1415, 0.154, 1.0038, 0.1779, 0.119)
+    closed, shut = [], arm.close_gripper
+    arm.close_gripper = lambda: (closed.append(p.asked), shut())
+    r = run.run()
+    assert r.ok, r.reason
+    assert closed == [p.asked]                                   # 닫은 뒤로는 모델에 묻지 않았다
+    tips = [jp.pose(q, LINKS)[0] for q in arm.log[-2][1]]
+    assert max(np.linalg.norm(t[:2] - [0.551, 0.1415]) for t in tips) < 0.003 and tips[-1][2] >= CFG["home"]["clear_z"] - 0.001
+
+
+def test_no_tissue_or_too_far_never_goes_down(rig):
+    arm, p, run = rig
+    def none(q):
+        raise NoTissue("티슈가 갑 위로 20mm만 나와 있어요")
+    run.aim = none
+    r = run.run()
+    assert "20mm" in r.reason and not r.closed_at and min(t["to"][2] for t in r.trace) >= CFG["aim"]["turn_z"] - 0.012
+    arm.q, run2 = HOME.copy(), ActRun(copy.deepcopy(CFG), arm, run.camera, Policy(arm))
+    run2.aim = lambda q: _grasp(0.3)
+    r = run2.run()
+    assert "떨어져" in r.reason and not r.closed_at
+
+
+def test_measured_spot_outside_the_box_is_refused(rig):
+    arm, p, run = rig
+    run.aim, run.box = lambda q: _grasp(0.05), lambda q: lambda xy: 0.05
+    r = run.run()
+    assert "갑 밖으로" in r.reason and not r.closed_at

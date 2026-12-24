@@ -1,0 +1,39 @@
+"""티슈 재기. 만든 점들로 시험한다."""
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bedside_core.config import config_path, load_config
+from bedside_robot.tissue import NoTissue, find
+
+T = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))["tissue"]
+
+
+def scene(rise=0.045, at=(0.45, 0.02), ridge=0.5, cut=False):
+    """1mm 간격으로 위에서 본 점들: 바닥, 갑(118mm), 한쪽으로 솟은 티슈."""
+    y, x = np.mgrid[-0.2:0.2:0.001, 0.2:0.7:0.001]
+    z = np.zeros_like(x)
+    z[(abs(x - at[0]) < 0.059) & (abs(y - at[1]) < 0.059)] = 0.118
+    u, v = (x - at[0]) * np.cos(ridge) + (y - at[1]) * np.sin(ridge), -(x - at[0]) * np.sin(ridge) + (y - at[1]) * np.cos(ridge)
+    m = (abs(u) < 0.025) & (v > -0.03) & (v < 0.0)
+    z[m] = 0.118 + rise * (1 + v[m] / 0.03)                 # v = 0 쪽 모서리가 가장 높다
+    p = np.stack([x, y, z], -1)
+    return p[:, 230:] if cut else p
+
+
+def test_grasp_is_just_inside_the_highest_edge_and_fingers_cross_it():
+    g = find(scene(), T)
+    want = np.array([0.45, 0.02]) - 0.0115 * np.array([-np.sin(0.5), np.cos(0.5)])
+    assert np.allclose([g.x, g.y], want, atol=0.003) and g.top == pytest.approx(0.118, abs=0.002)
+    assert (g.angle - (0.5 + np.pi / 2)) % np.pi == pytest.approx(0, abs=0.05) or (g.angle - (0.5 + np.pi / 2)) % np.pi == pytest.approx(np.pi, abs=0.05)
+    assert g.top + T["tip_clear"][0] <= g.z <= g.top + T["tip_clear"][1]
+
+
+def test_short_tissue_cut_box_and_empty_table_are_refused():
+    with pytest.raises(NoTissue, match="세워"):
+        find(scene(rise=0.02), T)
+    with pytest.raises(NoTissue):
+        find(scene(cut=True), T)
+    with pytest.raises(NoTissue):
+        find(scene() * [1, 1, 0], T)

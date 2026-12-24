@@ -24,7 +24,7 @@ class Policy:
         self.torch, self.sha256 = torch, hashlib.sha256((Path(path) / "model.safetensors").read_bytes()).hexdigest()
         self.net = ACTPolicy.from_pretrained(path).eval().cuda()
         self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=path)
-        self(np.zeros((480, 848, 3), np.uint8), [0.0] * 7)       # 첫 답은 느리다
+        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.net.config.input_features["observation.state"].shape[0])       # 첫 답은 느리다
 
     def __call__(self, image_bgr, state) -> np.ndarray:
         """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py)."""
@@ -42,7 +42,7 @@ def answer(policy, head: dict, body: bytes) -> dict:
         return {"sha256": policy.sha256}
     try:
         shape, state = head["shape"], head["state"]
-        if len(shape) != 3 or shape[2] != 3 or len(state) != 7:
+        if len(shape) != 3 or shape[2] != 3 or len(state) not in (2, 7):
             raise ValueError(f"입력 모양이 다릅니다: 그림 {shape}, 상태 {len(state)}")
         return {"n": head["n"], "action": policy(np.frombuffer(body, np.uint8).reshape(shape), state).tolist()}
     except Exception as e:

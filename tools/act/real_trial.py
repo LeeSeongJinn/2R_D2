@@ -1,12 +1,15 @@
 """⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--check 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
 
   python tools/act/real_trial.py --check       로봇을 움직이지 않는다: 연결, 갑 찾기, 모델의 첫 답과 검사까지
-  python tools/act/real_trial.py --stop-test   홈에서 옆으로 느리게 돌다가 멈추기. 모델을 쓰기 전에 먼저 한다
+  python tools/act/real_trial.py --stop-test   홈에서 옆으로 돌다가 멈추기. 속도를 바꾸면 모델을 쓰기 전에 먼저 한다
   python tools/act/real_trial.py               모델로 티슈 한 번 뽑기. 구간마다 Enter를 눌러야 움직인다
   python tools/act/real_trial.py --auto        구간마다 묻지 않고 이어서 간다 (위의 것이 된 뒤에)
 
+  python tools/act/real_trial.py --model-only  마지막 맞추기도 모델에 맡긴다 (비교용. 옆을 집을 수 있다)
+기본은 갑 위까지 모델이 가고, 집기는 깊이로 잰 티슈에 맞춘다.
+
 시험 전용이다: 사람 감시가 없으므로 테이블 근처에 아무도 없을 때만 쓴다 (사용자 결정, 2026-12-24).
-움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 아무 키.
+움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 스페이스나 글자 키 (Enter는 무시).
 """
 import argparse
 import json
@@ -14,6 +17,7 @@ import signal
 import sys
 import threading
 import time
+import warnings
 from datetime import datetime
 from pathlib import Path
 
@@ -22,12 +26,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 for p in ("tools/probe", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla"):
     sys.path.insert(0, str(ROOT / p))
-from act_look import open_camera, open_detector  # noqa: E402
+from act_look import FRESH_S, open_camera, open_detector  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
-from bedside_robot import real_arm  # noqa: E402
+from bedside_robot import real_arm, tissue  # noqa: E402
 from bedside_robot.act_arm import ActArm  # noqa: E402
-from bedside_robot.act_run import ActRun, choose  # noqa: E402
+from bedside_robot.act_run import ActRun, plan, rise  # noqa: E402
 from bedside_robot.rg2 import Rg2  # noqa: E402
 from bedside_vla.client import PolicyClient  # noqa: E402
 
@@ -38,21 +42,34 @@ class Camera:
     """계속 읽어 가장 새 사진과 찍힌 시각을 들고 있는다."""
 
     def __init__(self):
-        self.pipe, self.last, self.run, self.lock = open_camera(), (None, 0.0), True, threading.Lock()
+        self.pipe, self.last, self.frames, self.run, self.lock = open_camera(), (None, 0.0), None, True, threading.Lock()
         self.th = threading.Thread(target=self._loop, daemon=True)
         self.th.start()
 
     def _loop(self) -> None:
         while self.run:
             try:
-                f = self.pipe.wait_for_frames(1000).get_color_frame()
+                fs = self.pipe.wait_for_frames(1000)
+                f = fs.get_color_frame()
             except RuntimeError:
                 continue                       # 새 사진이 없으면 옛 시각이 남고, 쓰는 쪽이 멈춘다
             if f.get_frame_timestamp_domain().name not in ("global_time", "system_time"):
                 continue                       # 찍힌 시각을 모르는 사진은 쓰지 않는다
             img, t = np.asanyarray(f.get_data()).copy(), time.monotonic() - (time.time() - f.get_timestamp() / 1000.0)
+            fs.keep()
             with self.lock:
-                self.last = (img, t)
+                self.last, self.frames = (img, t), fs
+
+    def depth(self) -> tuple:
+        """가장 새 깊이 그림(m, 컬러 사진에 맞춤)과 (fx, fy, cx, cy)."""
+        import pyrealsense2 as rs
+        with self.lock:
+            fs, t = self.frames, self.last[1]
+        if fs is None or time.monotonic() - t > FRESH_S:
+            raise RuntimeError("카메라 사진이 오지 않아요")
+        d = rs.align(rs.stream.color).process(fs).get_depth_frame()
+        i = d.profile.as_video_stream_profile().get_intrinsics()
+        return np.asanyarray(d.get_data()) * float(d.get_units()), (i.fx, i.fy, i.ppx, i.ppy)
 
     def __call__(self) -> tuple:
         with self.lock:
@@ -78,16 +95,21 @@ class Watch:
         for s, h in self.old.items():
             signal.signal(s, h)
 
+    def key(self, k: int) -> None:
+        """창에서 누른 키. Enter는 터미널에 누르려던 것이 창으로 들어온 것이라 무시한다 (2026-12-24 실물에서 이것으로 보이는 멈춤 3번).
+        Shift·한영 같은 보조 키(225~238)도 무시한다. 나머지는 모두 멈춘다."""
+        if k != -1 and (k & 0xFF) not in (10, 13, 141, *range(225, 239)):
+            self.why = self.why or f"사람이 카메라 창에서 키를 누름 (키 번호 {k & 0xFF})"
+
     def __call__(self) -> str:
         import cv2
         img = self.cam()[0]
         if img is not None:
             img = img.copy()
-            cv2.putText(img, "any key = STOP   " + self.text, (12, 28), 0, 0.7, (0, 0, 0), 4)
-            cv2.putText(img, "any key = STOP   " + self.text, (12, 28), 0, 0.7, (0, 255, 255), 2)
+            cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 0, 0), 4)
+            cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 255, 255), 2)
             cv2.imshow("ACT trial", img)
-            if cv2.waitKey(1) != -1:
-                self.why = self.why or "창에서 멈춤"
+            self.key(cv2.waitKey(1))
         return self.why
 
 
@@ -110,6 +132,75 @@ def see_box(cam, det, gate: dict) -> list:
     return out
 
 
+def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict):
+    """깊이 그림에서 갑 윗면을 찾아 네 모서리(4x2 m)와 짧은 변 길이. 갑 같은 것이 없으면 None. k: (fx, fy, cx, cy)"""
+    import cv2
+    g, low = cfg["gate"], cfg["limits"]["low"]
+    p, r = joint_path.frame(q, cfg["limits"]["links"])
+    v, u = np.mgrid[0:depth_m.shape[0]:4, 0:depth_m.shape[1]:4]
+    z = depth_m[::4, ::4]
+    pts = np.stack([(u - k[2]) / k[0] * z, (v - k[3]) / k[1] * z, z], -1) @ (r @ hand[:3, :3]).T + p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000
+    ok = (z > 0.1) & (pts[..., 2] > g["top"][0]) & (pts[..., 2] < g["top"][1])
+    for i in (0, 1):
+        ok &= (pts[..., i] > low["min"][i]) & (pts[..., i] < low["max"][i])
+    n, lab, stat, _ = cv2.connectedComponentsWithStats(ok.astype(np.uint8), connectivity=8)
+    if n < 2:
+        return None
+    rect = cv2.minAreaRect((pts[lab == 1 + int(np.argmax(stat[1:, 4]))][:, :2] * 1000).astype(np.float32))
+    a, b = min(rect[1]) / 1000, max(rect[1]) / 1000
+    return (cv2.boxPoints(rect) / 1000, a) if g["size_min"] <= a and b <= g["size_max"] else None
+
+
+def outside(corners, short: float, cfg: dict):
+    """(x, y)가 갑 윤곽 밖으로 몇 m 나갔는지 (안이면 0). 갑이 화면에 잘렸으면 안 보이는 만큼 빼 준다."""
+    import cv2
+    c, hidden = (np.asarray(corners) * 1000).astype(np.float32), max(0.0, cfg["gate"]["size"] - short)
+    return lambda xy: max(0.0, -cv2.pointPolygonTest(c, (float(xy[0]) * 1000, float(xy[1]) * 1000), True) / 1000 - hidden)
+
+
+def box_finder(cam, cfg: dict):
+    """관절 → 갑을 재서 만든 outside 함수. 로봇이 서 있을 때만 부른다. 1초 안에 못 재면 None."""
+    vis = ROOT / "vision/config"
+    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+    tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
+
+    def find(q):
+        end = time.monotonic() + 1.0
+        while time.monotonic() < end:
+            got = measure_box(*cam.depth(), q, hand, tcp, cfg)
+            if got:
+                find.center = got[0].mean(0)
+                return outside(*got, cfg)
+            time.sleep(0.05)
+        return None
+    return find
+
+
+def aimer(cam, cfg: dict):
+    """관절 → 깊이로 잰 집을 자리 (tissue.Grasp). 로봇이 서 있을 때만 부른다."""
+    vis = ROOT / "vision/config"
+    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+    tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
+
+    def aim(q):
+        ds, used, end = [], 0.0, time.monotonic() + 2.0
+        while len(ds) < cfg["aim"]["frames"]:
+            if time.monotonic() > end:
+                raise tissue.NoTissue("깊이 사진이 오지 않아요")
+            t = cam()[1]
+            if t > used:
+                used = t
+                d, k = cam.depth()
+                ds.append(np.where(d > 0, d, np.nan))
+            time.sleep(0.01)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)       # 다섯 장 모두 못 잰 점
+            d = np.nan_to_num(np.nanmedian(ds, 0))
+        p, r = joint_path.frame(q, cfg["limits"]["links"])
+        return tissue.find(tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3]), cfg["tissue"])
+    return aim
+
+
 def ask(text: str) -> bool:
     return input(text + " (Enter = 예, q = 아니오) ").strip() == ""
 
@@ -130,18 +221,59 @@ def go(arm, cfg: dict, points, watch) -> str:
     return ""
 
 
-def home_points(now, cfg: dict) -> list:
-    """홈까지 곧게 가는 점들 (검사의 한 걸음 한계 안으로 나눈다)."""
-    return list(joint_path.split(now, [cfg["start_joints"]], cfg["limits"]["first_jump"] * 0.9)[1:])
+def home_paths(now, cfg: dict):
+    """홈까지 가는 길 [올라가기, 홈으로]. 손끝이 낮으면 먼저 올라간다. 갈 수 없으면 이유(글)."""
+    out = rise(now, cfg)
+    if out is None:
+        return "여기서는 위로 올라갈 수 없어요"
+    now = out[-1][-1] if out else now
+    out.append(list(joint_path.split(now, [cfg["start_joints"]], cfg["limits"]["first_jump"] * 0.9)[1:]))
+    return out
+
+
+def at_home(arm, cfg: dict) -> bool:
+    return np.abs(arm.joints() - cfg["start_joints"]).max() <= cfg["loop"]["start_tol"]
+
+
+def go_home(arm, cfg: dict, watch) -> str:
+    """홈으로 간다. 출발 전에 길 전체를 검사한다. 문제면 이유, 도착하면 ""."""
+    now = arm.joints()
+    paths = home_paths(now, cfg)
+    if isinstance(paths, str):
+        return paths
+    for p in paths:
+        why = joint_path.check(now, p, cfg["limits"])
+        if why:
+            return why
+        now = p[-1]
+    with watch:
+        watch.why = ""
+        for p in paths:
+            why = go(arm, cfg, p, watch)
+            if why:
+                return why
+    return "" if at_home(arm, cfg) else "홈에 도착하지 못했어요"
+
+
+def start_at_home(arm, cfg: dict, watch) -> bool:
+    """홈이 아니면 사람에게 묻고 홈으로 간다."""
+    if at_home(arm, cfg):
+        return True
+    p = joint_path.pose(arm.joints(), cfg["limits"]["links"])[0] * 1000
+    print(f"홈 자세가 아닙니다 (손끝 {p[0]:.0f}, {p[1]:.0f}, {p[2]:.0f}mm)")
+    if not ask("비상정지 옆에 있고 테이블 근처에 아무도 없습니까? 홈으로 갑니다"):
+        return False
+    why = go_home(arm, cfg, watch)
+    print("홈에 왔습니다" if not why else f"홈으로 가지 못함: {why}. 로봇은 그 자리에 있습니다. 더 움직이지 말고 알려 주세요")
+    return not why
 
 
 def stop_test(arm, cfg: dict, watch) -> int:
     home = np.array(cfg["start_joints"])
-    if np.abs(arm.joints() - home).max() > cfg["loop"]["start_tol"]:
-        print("홈 자세가 아닙니다. 움직이지 않습니다")
+    if not start_at_home(arm, cfg, watch):
         return 1
-    pts = [home + np.radians([d, 0, 0, 0, 0, 0]) for d in (4, 8, 12)]
-    print("홈에서 1번 관절만 왼쪽으로 12도(손끝 약 2cm)를 가다가, 1.5초 뒤 스스로 정지합니다")
+    pts = [home + np.radians([d, 0, 0, 0, 0, 0]) for d in (7, 14, 21)]
+    print("홈에서 1번 관절만 왼쪽으로 21도(손끝 약 3.5cm)를 가다가, 7도쯤에서 스스로 정지합니다")
     if not ask("비상정지 옆에 있고 테이블 근처에 아무도 없습니까?"):
         return 0
     why = joint_path.check(home, pts, cfg["limits"])
@@ -153,7 +285,7 @@ def stop_test(arm, cfg: dict, watch) -> int:
         t0 = time.monotonic()
         try:
             arm.start_path(pts, seconds)
-            while time.monotonic() - t0 < 1.5 and not watch():
+            while np.abs(arm.joints() - home).max() < np.radians(7) and time.monotonic() - t0 < seconds + 1 and not watch():
                 time.sleep(0.02)
             q1, t1 = arm.joints(), time.monotonic()
             running = arm.moving()
@@ -163,27 +295,23 @@ def stop_test(arm, cfg: dict, watch) -> int:
         time.sleep(1.0)
         q3 = arm.joints()
     tip = lambda q: joint_path.pose(q, cfg["limits"]["links"])[0] * 1000  # noqa: E731
-    left = np.degrees(pts[-1][0] - q3[0])
+    left = abs(np.degrees(pts[-1][0] - q3[0]))
     ok = running and left > 1 and np.abs(q3 - q2).max() < 0.0005
     print(f"정지를 보낼 때 {'움직이는 중' if running else '이미 서 있었음'}, 간 거리 {np.linalg.norm(tip(q1) - tip(home)):.1f}mm, 정지까지 {t2 - t1:.2f}초, "
           f"더 간 거리 {np.linalg.norm(tip(q2) - tip(q1)):.1f}mm, 멈춘 뒤 1초 동안 {np.linalg.norm(tip(q3) - tip(q2)):.2f}mm, 남은 각도 {left:.1f}도")
     print("결과: 정지 됨" if ok else "결과: 정지 확인 안 됨. 모델을 쓰지 마세요")
     if ok and ask("홈으로 돌아갈까요?"):
-        with watch:
-            watch.why = ""
-            why = go(arm, cfg, home_points(arm.joints(), cfg), watch)
-        print(why or "홈")
+        print(go_home(arm, cfg, watch) or "홈")
     return 0 if ok else 1
 
 
-def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool) -> int:
+def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool = False) -> int:
+    if not start_at_home(arm, cfg, watch):
+        return 1
     if arm.width() < cfg["gripper"]["open_min"]:
         if not ask("그리퍼가 닫혀 있습니다. 벌어질 자리에 손이 없습니까? 열까요?"):
             return 0
         arm.open_gripper()
-    if np.abs(arm.joints() - cfg["start_joints"]).max() > cfg["loop"]["start_tol"]:
-        print("홈 자세가 아닙니다. 움직이지 않습니다")
-        return 1
     if not ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 테이블에 티슈 갑만 있습니까?"):
         return 0
     seen = see_box(cam, det, cfg["gate"])
@@ -195,29 +323,27 @@ def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool) -> int:
         cfg["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     before = (lambda text: "") if auto else (lambda text: "" if ask("다음: " + text) else "사람이 그만둠")
     with watch:
-        r = ActRun(cfg, arm, cam, policy, watch, lambda s: print("  " + s, flush=True), before).run()
-    print(("성공: " if r.ok else "멈춤: ") + r.reason + f" / {r.segments}구간, 가장 큰 힘 변화 {r.peak_n:.1f}N"
+        r = ActRun(cfg, arm, cam, policy, watch, lambda s: print("  " + s, flush=True), before, box_finder(cam, cfg), None if model_only else aimer(cam, cfg)).run()
+    print(("끝까지 감 (티슈가 실제로 뽑혔는지는 눈으로 보세요): 닫은 폭 " + " → ".join(f"{w * 1000:.1f}" for w in r.widths) + "mm" if r.ok else "멈춤: " + r.reason) + f"\n  (참고: {r.segments}구간, 힘은 최대 {r.peak_n:.1f}N으로 한계 {cfg['force']['total']:.0f}N)"
           + (f", 닫은 자리 ({', '.join(f'{v * 1000:.0f}' for v in r.closed_at)})mm" if r.closed_at else ""))
     LOG.parent.mkdir(exist_ok=True)
     said = input("눈으로 본 결과를 적어 주세요 (예: 성공 / 옆으로 3cm 빗나감 / 갑이 딸려 옴): ").strip()
     with LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"time": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "model": f"{cfg['model']['name']} v{cfg['model']['version']}", "ok": r.ok,
-                            "reason": r.reason, "closed_at": r.closed_at, "segments": r.segments, "peak_n": r.peak_n, "auto": auto, "person": said}, ensure_ascii=False) + "\n")
+                            "reason": r.reason, "closed_at": r.closed_at, "segments": r.segments, "peak_n": r.peak_n, "auto": auto, "person": said, "widths": r.widths, "aim": r.aim, "model_only": model_only, "trace": r.trace}, ensure_ascii=False) + "\n")
     if not r.ok:
         print("로봇은 그 자리에 서 있습니다. 상태를 알려 주세요. 원인을 보기 전에는 다시 움직이지 마세요")
         return 1
     if ask("그리퍼를 열어 티슈를 놓을까요?"):
         arm.open_gripper()
     if ask("홈으로 갈까요?"):
-        with watch:
-            why = go(arm, cfg, home_points(arm.joints(), cfg), watch)
-        print(why or "홈")
+        print(go_home(arm, cfg, watch) or "홈")
     return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--stop-test", "--auto"):
+    for k in ("--check", "--stop-test", "--auto", "--model-only"):
         ap.add_argument(k, action="store_true")
     a = ap.parse_args()
     cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
@@ -225,7 +351,7 @@ def main() -> int:
     from dsr_msgs2.srv import MoveStop
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.signals import SignalHandlerOptions
-    policy = None if a.stop_test else PolicyClient(cfg["model"])
+    policy = None if a.stop_test else PolicyClient(cfg["model"], cfg["limits"]["links"])
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)      # Ctrl+C 때 정지 명령을 보낼 수 있게
     node = rclpy.create_node("act_trial")
     client = node.create_client(MoveStop, f"/{real['arm']['id']}/dsr_controller2/motion/move_stop")
@@ -243,13 +369,15 @@ def main() -> int:
             return stop_test(arm, cfg, Watch(cam))
         det = open_detector()
         if not a.check:
-            return trial(arm, cfg, cam, det, policy, Watch(cam), a.auto)
+            return trial(arm, cfg, cam, det, policy, Watch(cam), a.auto, a.model_only)
         seen = see_box(cam, det, cfg["gate"])
         print("티슈 갑:", ", ".join(f"{c:.2f}" for c in seen) if seen else "못 찾음 → 출발하지 않음")
         img, t = cam()
         now = arm.joints()
+        find = box_finder(cam, cfg)
+        print("깊이로 잰 갑 가운데:", np.round(find.center * 1000).tolist() if find(now) else "없음")
         path, grip = policy.ask(img, now, arm.width())
-        pts, _ = choose(path, grip, now, False, cfg["loop"])
+        pts, _ = plan(path, grip, now, False, cfg)
         why = joint_path.check(now, pts, cfg["limits"])
         print(f"사진 {time.monotonic() - t:.2f}초 전, 첫 구간 {joint_path.duration(now, pts, cfg['limits'], cfg['speed']):.1f}초, 검사: {why or '통과'}")
         t = time.monotonic()

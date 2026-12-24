@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from common import MODELS, open_cam  # noqa: F401  (gaze_real.py가 여기서 open_cam을 가져다 씀)
+from common import MODELS, desk_flip, fix_desk, is_url, open_cam  # noqa: F401  (gaze_real.py가 여기서 open_cam을 가져다 씀)
 
 ITEMS_FILE = os.path.join(MODELS, "web_items.json")
 GREEN, WHITE, YELLOW = (0, 200, 0), (255, 255, 255), (0, 220, 255)
@@ -56,6 +56,10 @@ class Desk:
     def __init__(self, cam, model=None, conf=0.15, items_file=ITEMS_FILE):
         self.items_file = items_file
         self.cap = open_cam(cam)
+        # 뒤집기는 카메라가 꽂힌 PC에서만 (다른 PC가 보내는 영상은 보내는 쪽에서 이미 뒤집음)
+        self.flip = "" if is_url(cam) else desk_flip()
+        if self.flip:
+            print("책상 카메라 뒤집기:", self.flip, flush=True)
 
     def shoot(self):
         """버퍼에 쌓인 옛 장면을 버리고 지금 장면 한 장."""
@@ -69,12 +73,12 @@ class Desk:
             ok, frame = self.cap.read()
             if not ok:
                 raise RuntimeError("책상 카메라(C270) 영상을 읽지 못했어요")
-        return frame
+        return fix_desk(frame, self.flip)
 
     def live(self):
         """실시간 화면용 한 장 (버퍼를 비우지 않아 빠르다)."""
         ok, frame = self.cap.read()
-        return frame if ok else self.shoot()
+        return fix_desk(frame, self.flip) if ok else self.shoot()
 
     def find(self, frame):
         try:

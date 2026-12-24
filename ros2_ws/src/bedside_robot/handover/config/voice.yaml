@@ -1,0 +1,29 @@
+# 음성 설정 (S7) — config.yaml과 분리해 둔다 (기존 설정 파일을 건드리지 않기 위해)
+stt:
+  engine: faster_whisper            # faster_whisper | text (텍스트 입력)
+  model: small                      # tiny | base | small (CPU에서 small이 한국어 정확도·속도 균형)
+  language: ko
+  device: cpu
+  compute_type: int8
+  sample_rate: 16000
+  max_record_s: 8                   # 한 번 말하기 최대 길이
+  min_record_s: 0.4                 # 이보다 짧으면 실수로 누른 것
+  silence_rms: 0.01                 # 녹음 전체 RMS가 이보다 작으면 '말 없음' (Whisper 환청 방지)
+  min_chars: 2                      # 인식 결과가 이보다 짧으면 '못 들음'
+  # 무음·잡음에서 Whisper가 자주 지어내는 문장 — 이것만 나오면 '못 들음'으로 처리
+  hallucinations: ["감사합니다", "시청해 주셔서 감사합니다", "구독과 좋아요", "MBC 뉴스", "자막 제공",
+                   "다음 영상에서 만나요", "Thank you", "thanks for watching", "아멘"]
+vad:                                # Enter 없이 듣기 (leash_arm/hw/listen.py). ★확인: 실제 목소리와 로봇 옆 소음에서
+  threshold: 0.5                    # 이 확률 이상이면 사람 말 (silero-vad 기본값)
+  pad_s: 0.3                        # 말 앞부분이 잘리지 않게 붙이는 길이
+  end_silence_s: 0.7                # 이만큼 조용하면 말이 끝난 것
+  min_speech_s: 0.25                # 이보다 짧은 소리는 버림
+  max_s: 8
+  hold_first_s: 0.8                 # 스페이스를 누른 뒤 첫 반복 글자까지 기다리는 시간 (키보드 반복 시작 설정보다 길게)
+  hold_gap_s: 0.2                   # 반복 글자가 이만큼 끊기면 키를 뗀 것
+  max_command_chars: 15             # 띄어쓰기 빼고 이보다 길면 옆 대화로 보고 버림. 확인함: 2026-12-23, 대화 뒤에 붙은 '오렌지 잡아'가 명령이 됨
+tts:
+  order: [edge, pyttsx3, print]     # 앞에서부터 시도, 실패하면 다음 (인터넷 끊기면 edge → pyttsx3)
+  edge_voice: ko-KR-SunHiNeural
+  edge_rate: "+10%"
+  timeout_s: 8

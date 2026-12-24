@@ -23,14 +23,14 @@ from bedside_vla.client import PolicyClient  # noqa: E402
 def main(split: str = "val", count: str = "5") -> int:
     c, cfg = settings(), load_config(config_path(ROOT, "act.yaml"))
     sp = json.loads((ROOT / c["out"] / "split.json").read_text(encoding="utf-8"))
-    done, cfg["loop"]["settle_s"], cfg["speed"]["tip_max"] = 0, 0.0, 1e9
+    done, cfg["loop"]["settle_s"], cfg["speed"]["tip_max"], cfg["speed"]["low"]["tip_max"] = 0, 0.0, 1e9, 1e9
     for e in sp[split][:int(count)]:
         d = ROOT / c["raw"] / sp["source"][e]["name"]
         rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
         rows = [(np.radians(r["joint"]), r["grip_cmd"] == "close", f) for r, f in zip(rows, sorted((d / "frames").glob("*.jpg")))]
         real = joint_path.pose(next(q for q, shut, _ in rows if shut), cfg["limits"]["links"])[0] * 1000
         arm = MockJointArm(cfg["start_joints"], fast=30.0)
-        r = ActRun(cfg, arm, ReplayCamera(arm, rows), PolicyClient(cfg["model"])).run()
+        r = ActRun(cfg, arm, ReplayCamera(arm, rows), PolicyClient(cfg["model"], cfg["limits"]["links"])).run()
         slow, done = sum(s for _, _, s in arm.log), done + r.ok
         off = np.array(r.closed_at) * 1000 - real if r.closed_at else None
         print(f"{d.name} ({real[0]:.0f},{real[1]:.0f}): {'끝까지 감' if r.ok else '멈춤: ' + r.reason} | {r.segments}번 나눠 이동, 실제 속도면 {slow:.0f}초"

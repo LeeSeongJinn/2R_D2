@@ -1,0 +1,112 @@
+"""실물 시험 프로그램의 홈으로 가기. 가짜 팔만 쓴다."""
+import copy
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "act"))
+import real_trial as rt  # noqa: E402
+from bedside_robot.act_mock import MockJointArm  # noqa: E402
+
+CFG = rt.load_config(rt.config_path(rt.ROOT, "act.yaml"))
+CFG["loop"].update(poll_s=0.001, start_wait_s=0.02)
+CFG["speed"]["tip_max"] = CFG["speed"]["low"]["tip_max"] = 1e9
+
+
+class Watch:
+    why = ""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def __call__(self):
+        return self.why
+
+
+TOP = np.radians([0, 2.83, 68.06, 0, 109.11, 90])
+LINKS = CFG["limits"]["links"]
+LOW = rt.joint_path.line(TOP, [0.36, 0.08, 0.15], LINKS)[-1]
+
+
+@pytest.fixture
+def arm():
+    return MockJointArm(LOW, fast=2000.0)
+
+
+def test_from_low_it_goes_straight_up_first(arm, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    p0 = rt.joint_path.pose(LOW, CFG["limits"]["links"])[0]
+    assert p0[2] < 0.3 and rt.start_at_home(arm, copy.deepcopy(CFG), Watch()) and rt.at_home(arm, CFG)
+    first = [rt.joint_path.pose(q, CFG["limits"]["links"])[0] for q in arm.log[0][1]]
+    assert len(arm.log) == 2 and all(np.linalg.norm(p[:2] - p0[:2]) < 1e-3 for p in first) and first[-1][2] >= 0.374
+
+
+def test_no_means_no_motion_and_home_is_left_alone(arm, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _: "q")
+    assert not rt.start_at_home(arm, CFG, Watch()) and arm.log == []
+    arm.q = np.array(CFG["start_joints"])
+    assert rt.start_at_home(arm, CFG, Watch()) and arm.log == []
+
+
+def test_strange_pose_is_refused_before_moving(arm, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    arm.q = LOW + [0, 0, 0, 0.8, 0, 0]
+    assert not rt.start_at_home(arm, CFG, Watch()) and arm.log == [] and "못함" in capsys.readouterr().out
+
+
+def test_contact_on_the_way_home_stops(arm, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    arm.fast, start = 1.0, arm.start_path
+    arm.start_path = lambda p, s: (start(p, s), setattr(arm, "push", np.array([0, 0, CFG["force"]["travel"] + 1])))
+    assert not rt.start_at_home(arm, CFG, Watch()) and arm.stops == 1 and len(arm.log) == 1
+
+
+def test_far_low_pose_is_lifted_before_pulled_in(arm, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    links = CFG["limits"]["links"]
+    far = LOW
+    while np.hypot(*rt.joint_path.pose(far, links)[0][:2]) < 0.55:
+        p = rt.joint_path.pose(far, links)[0]
+        far = rt.joint_path.line(far, [p[0] * 1.05, p[1] * 1.05, 0.145], links)[-1]
+    arm.q, p0 = far.copy(), rt.joint_path.pose(far, links)[0]
+    assert rt.start_at_home(arm, copy.deepcopy(CFG), Watch()) and len(arm.log) == 3
+    lift = [rt.joint_path.pose(q, links)[0] for q in arm.log[0][1]]
+    assert all(np.linalg.norm(p[:2] - p0[:2]) < 1e-3 for p in lift) and lift[-1][2] > p0[2] + 0.09
+
+
+def test_enter_in_the_window_is_ignored_but_other_keys_stop():
+    w = rt.Watch(None)
+    for k in (-1, 13, 10, 141, 225, 0x100000 | 13):
+        w.key(k)
+        assert w.why == ""
+    for k in (32, ord("q"), 27):
+        w.why = ""
+        w.key(k)
+        assert "카메라 창" in w.why
+
+
+def _depth(q, box, hand, k, shape=(480, 848)):
+    """바닥(0)과 높이 0.118m 갑 윗면만 있는 깊이 그림. box: (x, y, 돌린 각)"""
+    p, r = rt.joint_path.frame(q, LINKS)
+    at, rot = p - r[:, 2] * 0.213 + r @ hand[:3, 3] / 1000, r @ hand[:3, :3]
+    v, u = np.mgrid[0:shape[0], 0:shape[1]]
+    ray = np.stack([(u - k[2]) / k[0], (v - k[3]) / k[1], np.ones(shape)], -1) @ rot.T
+    s = (0.118 - at[2]) / ray[..., 2]
+    x, y, c, n = at[0] + ray[..., 0] * s - box[0], at[1] + ray[..., 1] * s - box[1], np.cos(box[2]), np.sin(box[2])
+    top = (abs(c * x + n * y) < 0.059) & (abs(c * y - n * x) < 0.059)
+    return np.where(top, s, -at[2] / ray[..., 2])
+
+
+def test_box_is_measured_and_outside_distance_is_right():
+    hand, k = np.load(rt.ROOT / "legacy/config/flange_to_cam.npy"), (603.0, 603.0, 423.0, 247.0)
+    q = rt.joint_path.line(TOP, [0.42, 0.05, 0.34], LINKS)[-1]
+    corners, short = rt.measure_box(_depth(q, (0.45, 0.02, 0.5), hand, k), k, q, hand, 0.213, CFG)
+    off = rt.outside(corners, short, CFG)
+    assert np.allclose(corners.mean(0), [0.45, 0.02], atol=0.006) and off((0.45, 0.02)) == 0
+    assert off((0.45 + 0.149 * np.cos(0.5), 0.02 + 0.149 * np.sin(0.5))) == pytest.approx(0.09, abs=0.012)
+    assert rt.measure_box(_depth(q, (3.0, 3.0, 0.0), hand, k), k, q, hand, 0.213, CFG) is None

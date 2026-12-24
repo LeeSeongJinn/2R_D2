@@ -10,10 +10,30 @@ idle_keep: 1                    # 멈춘 구간은 이만큼만 남긴다. 전�
 width_max_mm: 100               # 폭을 0~1로 바꿀 때 나누는 값
 val_every: 10                   # 갑 위치 순으로 세워 10회마다 1회(모두 5회)는 배우지 않고 확인용으로 둔다
 task: pull a tissue out of the box
+out_view: legacy/data/act/tissue_view   # 관절값 없이, 손끝에서 본 움직임을 답으로 바꾼 것 (convert.py --view)
+out_fix: legacy/data/act/tissue_fix     # out_view에 '옆으로 벗어났다가 고쳐 가는 장면'을 만들어 더한 것 (convert.py --fix)
+fix:
+  per_episode: 5                # 배운 회마다 만드는 수. 안 배운 5회로는 만들지 않는다
+  off_max: 0.05                 # 옆으로 벗어난 거리 최대 (m). 실물 빗나감은 약 0.03
+  z: [0.20, 0.35]               # 이 손끝 높이의 장면에서 만든다. 열린 손가락은 이때 화면에 안 보인다
+  tilt_deg: 5
+  steps: [8, 12]                # 이만큼의 장면 동안 제자리로 돌아온 뒤 원래 하강을 잇는다
+  after_close: 12
+  table_z: 0.0
+  box_z: 0.118
 runs: legacy/data/act/runs      # 학습 결과 (git 제외)
 train:                          # tools/act/train.py 가 읽는다
   chunk: 50                     # 한 번에 앞으로 5초(50장)를 답한다
   batch: 16
   steps: 50000
   lr: 2.0e-5                    # 기본 1e-5는 묶음 8 기준 → 묶음 16이라 두 배
+  image_transforms:             # 밝기·색·선명도만 바꾼다. LeRobot 기본값의 affine(5% 밀기, 5도 돌리기)은 뺀다:
+                                # 답은 그대로인데 그림만 옮겨서 갑 위에서 약 2cm 틀린 답을 가르친다 (v1에서 켜져 있었음, 2026-12-24 발견)
+    brightness: {weight: 1.0, type: ColorJitter, kwargs: {brightness: [0.8, 1.2]}}
+    contrast: {weight: 1.0, type: ColorJitter, kwargs: {contrast: [0.8, 1.2]}}
+    saturation: {weight: 1.0, type: ColorJitter, kwargs: {saturation: [0.5, 1.5]}}
+    hue: {weight: 1.0, type: ColorJitter, kwargs: {hue: [-0.05, 0.05]}}
+    sharpness: {weight: 1.0, type: SharpnessJitter, kwargs: {sharpness: [0.5, 1.5]}}
+  tune_steps: 10000             # 배운 모델에서 이어 배울 때 (--from). 저장할 때마다 재서 좋으면 일찍 멈춘다
+  tune_save_every: 2500
   save_every: 10000
