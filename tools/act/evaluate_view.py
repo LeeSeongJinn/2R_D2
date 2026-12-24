@@ -109,7 +109,7 @@ def main(path: str, old: bool) -> int:
 
 
 def _hand():
-    return np.load(ROOT / "ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy")
+    return np.load(ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy")
 
 
 if __name__ == "__main__":

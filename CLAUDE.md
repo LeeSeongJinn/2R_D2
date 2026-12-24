@@ -36,7 +36,7 @@ backend/  frontend/  tools/  docs/  venvs/  work_logs/
 ## 이전 코드(handover) 규칙 (2026-12-24 결정)
 `legacy/`는 없앴다. 이전 프로그램은 코드를 바꾸지 않고 `ros2_ws/src/bedside_robot/handover/`로 옮겼다. **폴더만 옮긴 것이고 manager·safety에 합친 것은 아니다.**
 - 새 기능은 `handover/`에 만들지 않는다. 새 구조(`ros2_ws/src/`의 패키지, `backend/`, `frontend/`, `tools/`, `vision/`)에 만든다. 옮길 위치는 docs/INTEGRATION.md.
-- 새 패키지에서 `handover/`의 `leash_arm`을 import하지 않는다. 필요하면 새 패키지로 옮겨 온다. (`vision/`의 자세 읽기는 아직 쓴다.)
+- 새 패키지에서 `handover/`의 `leash_arm`을 import하지 않는다. 필요하면 새 패키지로 옮겨 온다.
 - `handover/`를 고치는 것은 버그·안전 문제 수정과, 새 패키지로 옮긴 뒤의 삭제다. 안전 문제를 고치면 회귀 테스트를 남긴다.
 - 옮긴 위치에서 실물로는 아직 돌려 보지 않았다.
 

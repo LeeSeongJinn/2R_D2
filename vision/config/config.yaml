@@ -58,7 +58,7 @@ capture:
   still_mm: 0.5                 # 찍는 동안 플랜지가 이보다 움직이면 버림 (팀 wrist.still_mm과 같음)
   still_deg: 0.2
   min_valid_depth: 0.70         # 유효 깊이 비율 경고 기준. 팀 check_camera 기준 70%와 같음
-  hand_eye_file: ../ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy   # 팀 보정값(플랜지→컬러 카메라, mm). 읽기만 하고 내용과 해시를 meta에 같이 저장
+  hand_eye_file: ../ros2_ws/src/bedside_perception/config/flange_to_cam.npy   # 팀 보정값(플랜지→컬러 카메라, mm). 읽기만 하고 내용과 해시를 meta에 같이 저장
   objects:                      # 이름: 설명. 실제 크기는 줄자로 재서 size_mm에 [가로, 세로, 높이]로 적는다
     cup: {desc: 빨간색 플라스틱 컵, size_mm: null}
     bottle: {desc: 물통, size_mm: null}

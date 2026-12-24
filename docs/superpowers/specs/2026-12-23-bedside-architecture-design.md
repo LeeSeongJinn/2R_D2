@@ -144,7 +144,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 ```
 
 - 로봇이 멈춘 자세에서 잰다. 좌표 = 촬영 시점 로봇 자세 × 손목-카메라 보정 × 카메라 좌표.
-- 보정값은 `ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy`(이전 작업의 값, 실물 재검증 전)를 쓰기 전에 다시 확인한다.
+- 보정값은 `ros2_ws/src/bedside_perception/config/flange_to_cam.npy`(이전 작업의 값, 실물 재검증 전)를 쓰기 전에 다시 확인한다.
 - 검출 모델은 미정이다. 물통·곽티슈·충전기로 검출률을 재고 고른다.
 - 신뢰도가 낮거나 후보가 없으면 집지 않고 되묻는다.
 

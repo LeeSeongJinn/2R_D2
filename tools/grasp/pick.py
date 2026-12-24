@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-HAND_EYE = ROOT / "ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy"   # 플랜지 → 컬러 카메라 (mm)
+HAND_EYE = ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy"   # 플랜지 → 컬러 카메라 (mm)
 SRV = "/dsr01/dsr_controller2/"
 
 # 길이 mm, 속도 mm/s. 처음 시험이라 느리게 둔다

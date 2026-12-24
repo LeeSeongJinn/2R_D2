@@ -122,7 +122,7 @@ python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_s
 - 카메라는 켜진 `realsense2_camera` 노드(도메인 60)를 먼저 쓰고, 없으면 직접 연다(`--source`).
 - 자세는 드라이버의 읽기 함수만 쓴다(`--pose dsr`). 드라이버가 없으면 `--pose none`, 펜던트 값을 적으려면 `--posx "x,y,z,a,b,c"`.
 - 찍는 동안 플랜지가 0.5mm 넘게 움직이면 저장하지 않는다. 유효 깊이가 70% 미만이거나 자세 또는 hand-eye가 없으면 meta.json의 warnings에 남긴다.
-- 팀 hand-eye는 `ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy`를 읽는다. 팀이 새 구조로 옮기면 `capture.hand_eye_file`만 바꾼다.
+- 팀 hand-eye는 `ros2_ws/src/bedside_perception/config/flange_to_cam.npy`를 읽는다.
 - 저장 위치: `datasets/raw/<세션>/<장면>/<번호>/`의 color.png, depth.png(16bit 중앙값), frames.npz(원본 프레임), depth_view.jpg, meta.json. 불러오기와 점군 변환은 `dataset/scene_io.py`의 `load_capture`, `iter_captures`, `Capture.points(frame="base")`.
 - 장면과 물체를 늘리려면 `config/config.yaml`의 `capture.scenes`, `capture.objects`에 항목을 추가한다. 물체 실제 크기는 줄자로 재서 `size_mm`에 적는다.
 

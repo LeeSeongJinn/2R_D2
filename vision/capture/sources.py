@@ -185,40 +185,51 @@ def open_source(cap: dict, kind: str):
 
 
 class DsrPose:
-    """두산 드라이버에서 플랜지·TCP 자세를 읽는다. 이동·정지·출력 함수는 부르지 않는다.
-    도메인은 환경 변수(ROS_DOMAIN_ID, 팀 ros2_ws/src/bedside_robot/handover/tools/robot_env.sh = 61)를 따른다."""
+    """두산 드라이버에서 플랜지·TCP 자세를 읽는다. 읽기 서비스 두 개만 만든다 (이동·정지·출력 서비스는 없다).
+    도메인은 환경 변수 ROS_DOMAIN_ID(로봇은 60)를 따른다."""
 
-    READ_ONLY = ("get_current_tool_flange_posx", "get_current_posx")
-
-    def __init__(self):
-        import sys
-        from pathlib import Path
-
-        handover = Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_robot/handover"   # 팀 집기 프로그램 (leash_arm)
-        if str(handover) not in sys.path:
-            sys.path.insert(0, str(handover))
-        from leash_arm.config import load_config
-        from leash_arm.robot import RobotError, init_dsr
-
+    def __init__(self, robot_ns: str = "dsr01", timeout_s: float = 5.0):
         try:
-            self._rclpy, self._node, dr = init_dsr(load_config(), "vision_capture_pose")
-        except RobotError as e:
-            raise SourceError(str(e)) from e
-        self._fn = {k: getattr(dr, k) for k in self.READ_ONLY}
+            import rclpy
+            from dsr_msgs2.srv import GetCurrentPosx, GetCurrentToolFlangePosx
+        except ImportError as e:
+            raise SourceError(f"ROS 2와 doosan-robot2 작업 공간을 source해야 해요: {e}") from e
+        self._rclpy, self._timeout = rclpy, timeout_s
+        self._ctx = rclpy.Context()
+        rclpy.init(context=self._ctx)
+        self._node = rclpy.create_node("vision_capture_pose", context=self._ctx)
+        self._ex = rclpy.executors.SingleThreadedExecutor(context=self._ctx)
+        self._ex.add_node(self._node)
+        base = f"/{robot_ns}/dsr_controller2/aux_control/"
+        self._flange = self._node.create_client(GetCurrentToolFlangePosx, base + "get_current_tool_flange_posx")
+        self._posx = self._node.create_client(GetCurrentPosx, base + "get_current_posx")
+        for cli in (self._flange, self._posx):
+            if not cli.wait_for_service(timeout_sec=timeout_s):
+                name = cli.srv_name
+                self.close()
+                raise SourceError(f"로봇 서비스가 없어요 (드라이버와 ROS_DOMAIN_ID 확인): {name}")
+
+    def _call(self, cli, **fields):
+        req = cli.srv_type.Request()
+        for k, v in fields.items():
+            setattr(req, k, v)
+        fut = cli.call_async(req)
+        self._ex.spin_until_future_complete(fut, timeout_sec=self._timeout)
+        if not fut.done() or not fut.result().success:
+            raise SourceError(f"자세를 읽지 못함: {cli.srv_name}")
+        return fut.result()
 
     def read(self) -> dict:
-        flange = self._fn["get_current_tool_flange_posx"]()
-        tcp = self._fn["get_current_posx"]()
-        tcp = tcp[0] if isinstance(tcp, tuple) else tcp
-        if not isinstance(flange, (list, tuple)) or len(flange) < 6:
-            raise SourceError(f"플랜지 자세를 읽지 못함: {flange!r}")
+        flange = self._call(self._flange).pos
+        tcp = self._call(self._posx, ref=0).task_pos_info[0].data
         return {"flange_posx": [float(v) for v in flange[:6]],
-                "tcp_posx": [float(v) for v in tcp[:6]] if isinstance(tcp, (list, tuple)) else None,
+                "tcp_posx": [float(v) for v in tcp[:6]],
                 "unit": "mm, deg (ZYZ)"}
 
     def close(self):
+        self._ex.shutdown()
         self._node.destroy_node()
-        self._rclpy.shutdown()
+        self._rclpy.shutdown(context=self._ctx)
 
 
 def parse_posx(text: Optional[str]) -> Optional[list]:
