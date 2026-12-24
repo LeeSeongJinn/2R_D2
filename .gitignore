@@ -8,7 +8,7 @@ models/
 !ros2_ws/src/bedside_voice/bedside_voice/models/
 /data/
 # 옮기기 전 위치에 남은 로컬 파일 (2026-12-24 legacy/ 삭제)
-/legacy/
+/legacy/data/
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
