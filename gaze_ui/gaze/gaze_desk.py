@@ -15,7 +15,8 @@ from common import MODELS, desk_flip, fix_desk, is_url, open_cam  # noqa: F401  
 ITEMS_FILE = os.path.join(MODELS, "web_items.json")
 GREEN, WHITE, YELLOW = (0, 200, 0), (255, 255, 255), (0, 220, 255)
 FONTS = ["/usr/share/fonts/truetype/nanum/NanumSquareB.ttf", "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
-         "/usr/share/fonts/truetype/nanum/NanumBarunGothicBold.ttf"]
+         "/usr/share/fonts/truetype/nanum/NanumBarunGothicBold.ttf",
+         "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"]     # 우분투에 기본으로 있음 (나눔이 없을 때)
 _fonts = {}
 
 
@@ -34,7 +35,7 @@ def _font(size):
         path = next((p for p in FONTS if os.path.exists(p)), None)
         if path is None:
             raise SystemExit("한글 글꼴이 없어요: sudo apt install fonts-nanum")
-        _fonts[size] = ImageFont.truetype(path, size)
+        _fonts[size] = ImageFont.truetype(path, size, index=1 if path.endswith(".ttc") else 0)   # Noto CJK 1번 = 한국어
     return _fonts[size]
 
 
