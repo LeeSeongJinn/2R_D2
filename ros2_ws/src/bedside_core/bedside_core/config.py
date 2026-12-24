@@ -21,7 +21,8 @@ def load_config(*paths) -> dict:
 
 # 설정 파일은 그 기능의 패키지 폴더에 둔다. 여러 노드가 함께 쓰는 값은 bedside_bringup에 있다.
 _PACKAGE = {"common.yaml": "bedside_bringup", "mock.yaml": "bedside_bringup",
-            "real.yaml": "bedside_robot", "act.yaml": "bedside_robot", "voice.yaml": "bedside_voice"}
+            "real.yaml": "bedside_robot", "act.yaml": "bedside_robot", "voice.yaml": "bedside_voice",
+            "perception.yaml": "bedside_perception"}
 
 
 def config_path(root, name: str) -> Path:

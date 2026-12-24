@@ -72,7 +72,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 
 ## 코드 규칙
 - 로봇 쪽 `ROS_DOMAIN_ID`는 **60**이다 (2026-12-23 결정, 전에는 61). 로봇 PC와 로봇 토픽을 받는 PC는 60을 쓴다. mock은 77 그대로.
-- 숫자는 각 기능 폴더의 config/에만 (새 구조는 `ros2_ws/src/bedside_bringup/config/common.yaml`·`mock.yaml`, `bedside_robot/config/real.yaml`, `bedside_voice/config/voice.yaml`, `tools/config/eval.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
+- 숫자는 각 기능 폴더의 config/에만 (새 구조는 `ros2_ws/src/bedside_bringup/config/common.yaml`·`mock.yaml`, `bedside_robot/config/real.yaml`, `bedside_voice/config/voice.yaml`, `bedside_perception/config/perception.yaml`, `tools/config/eval.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
 - 코드에서 `★확인` 표시를 해결하면 표시를 지우고 "확인함: 날짜, 측정값"으로 바꾼다.
 - 무엇을 고치든 끝나면 `legacy/`에서 테스트(약 2분)와 모의 데모가 그대로 통과해야 한다.
   ```
