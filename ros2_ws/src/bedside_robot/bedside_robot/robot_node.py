@@ -17,6 +17,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 
+from bedside_core import desk
 from bedside_core.config import config_path, load_config
 from bedside_core.safety import path
 from bedside_core.safety import stop as safety
@@ -205,15 +206,29 @@ class RobotNode(Node):
     def _accept_look(self, goal):
         with self.lock:
             why = self._refusal()
-            if not why and goal.target_type != LookAt.Goal.PLACE:
-                why = "시선 바라보기는 아직 없음"
-            if not why and (self.cfg.get("places") or {}).get(goal.place) is None:
-                why = "모르는 자리"
-            if not why and not self.arm.can_look(goal.place):
-                why = "바라보기 자세가 없음"
+            if not why:
+                why = self._gaze_point(goal.ray)[1] if goal.target_type == LookAt.Goal.GAZE else self._place_refusal(goal)
             if not why:
                 why = self._violation()
             return self._take(why)
+
+    def _place_refusal(self, goal) -> str:
+        if goal.target_type != LookAt.Goal.PLACE or (self.cfg.get("places") or {}).get(goal.place) is None:
+            return "모르는 자리"
+        return "" if self.arm.can_look(goal.place) else "바라보기 자세가 없음"
+
+    def _gaze_point(self, ray) -> tuple:
+        """(시선이 테이블에 닿는 점, 거부 이유)."""
+        if ray.header.frame_id != self.cfg["frames"]["base"]:
+            return None, "시선 좌표 기준이 달라요"
+        p = desk.hit((ray.origin.x, ray.origin.y, ray.origin.z), (ray.direction.x, ray.direction.y, ray.direction.z),
+                     self.cfg["look"]["table_z"])
+        ws = self.cfg.get("workspace") or {}
+        if ws.get("min") is None or ws.get("max") is None:
+            return None, "설정값이 없어요"
+        if p is None or any(v < a or v > b for v, a, b in zip(p[:2], ws["min"], ws["max"])):
+            return None, "시선이 테이블을 벗어나요"
+        return (p, "") if self.arm.can_look_at(p) else (None, "그쪽은 카메라로 볼 수 없어요")
 
     def _on_cancel(self, handle):
         self.halt.set()
@@ -284,9 +299,17 @@ class RobotNode(Node):
         return ok
 
     def _look(self, handle):
-        self.request_id = handle.request.request_id
-        ok = self._step(handle, LookAt.Feedback(), "바라보기",
-                        lambda halt: self.arm.look(handle.request.place, halt))
+        goal, self.request_id = handle.request, handle.request.request_id
+        if goal.target_type == LookAt.Goal.GAZE:
+            point, why = self._gaze_point(goal.ray)
+            if why:
+                r = self._finish(handle, LookAt.Result(), False)
+                r.reason = why
+                return r
+            move = lambda halt: self.arm.look_at(point, halt)                 # noqa: E731
+        else:
+            move = lambda halt: self.arm.look(goal.place, halt)               # noqa: E731
+        ok = self._step(handle, LookAt.Feedback(), "바라보기", move)
         return self._finish(handle, LookAt.Result(), ok)
 
     def _publish(self) -> None:
@@ -300,7 +323,7 @@ class RobotNode(Node):
         self.pub_status.publish(m)
 
 
-def _real_arm(cfg: dict, node: Node):
+def _real_arm(cfg: dict, node: Node, root: Path):
     """드라이버를 연결하고 시작 검사를 한다. 움직이지 않는다."""
     from dsr_msgs2.srv import MoveStop
 
@@ -310,7 +333,19 @@ def _real_arm(cfg: dict, node: Node):
                                 callback_group=ReentrantCallbackGroup())
     dr = real_arm.connect(a)
     real_arm.check_startup(a, dr, client, node.count_services)
-    return real_arm.RealArm(a, dr, client, MoveStop.Request)
+    return real_arm.RealArm(a, dr, client, MoveStop.Request, _aim(a, root))
+
+
+def _aim(a: dict, root: Path):
+    """시선이 닿는 곳을 보는 계산. 테이블을 보는 자세를 아직 재지 않았으면 None (시선 바라보기를 거부한다)."""
+    import numpy as np
+
+    from .aim import Aim
+    start = (a.get("look_joints") or {}).get("table")
+    if start is None:
+        return None
+    hand = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy")
+    return Aim(start, hand, a["tcp_length"], load_config(config_path(root, "act.yaml"))["limits"], a["aim_step"])
 
 
 def _shutdown(node: RobotNode, executor, timeout_s: float) -> None:
@@ -353,7 +388,7 @@ def main() -> None:
     else:
         store = None if store_kind == "file" else make_store(cfg, root, store_kind, patient_id)
         node = RobotNode(cfg, store, None)          # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
-        node.arm = _real_arm(cfg, node)
+        node.arm = _real_arm(cfg, node, root)
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     try:

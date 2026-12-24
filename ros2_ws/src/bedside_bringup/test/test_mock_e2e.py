@@ -117,3 +117,36 @@ def test_pointing_at_the_charger_delivers_it(stack):
     stack.say("응")
     assert stack.wait(lambda: any(s.holding_object_id == "3" for s in stack.states))
     assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts))
+
+
+def test_gaze_line_from_the_gaze_program_picks_the_object(stack):
+    """시선 프로그램이 보낸 이름 없는 시선(책상 좌표) → 로봇 좌표의 물건 → 확인 → 전달. "아니"면 다음 물건."""
+    import json
+    import socket
+    import urllib.request
+    where = stack.root / "logs/gaze/desk_to_robot.json"
+    where.parent.mkdir(parents=True)
+    where.write_text(json.dumps({"desk_to_robot": [[0, -1, 0, 0.8], [1, 0, 0, -0.2], [0, 0, 1, 0], [0, 0, 0, 1]]}))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    stack.procs["gaze"] = subprocess.Popen(
+        [sys.executable, "-m", "bedside_gaze.gaze_node", "--ros-args", "-p", f"root:={stack.root}", "-p", f"port:={port}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    eye, charger = (0.2, -0.3, 0.6), (0.2, 0.2, 0.1)              # 로봇 좌표로 (1.1, 0, 0.6), (0.6, 0, 0.1)
+    body = json.dumps({"name": "", "eye": eye, "to": [b - a for a, b in zip(eye, charger)]}).encode()
+
+    def look(sec):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            try:
+                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/gaze", body), timeout=1).close()
+            except OSError:
+                pass                                              # 아직 켜지는 중
+            stack.spin(0.2)
+    look(6.0)
+    stack.say("저거 줘")
+    assert stack.wait(lambda: any(p.question == "충전기 맞나요?" and p.object_id == "3" for p in stack.prompts))
+    stack.say("응")
+    assert stack.wait(lambda: any(s.holding_object_id == "3" for s in stack.states))
+    assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts))

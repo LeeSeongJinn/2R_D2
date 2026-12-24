@@ -21,12 +21,7 @@ class NotYet(RuntimeError):
     """지금은 출발할 수 없다. 사람에게 보여 줄 이유."""
 
 
-def camera_pose(q, links, hand, tcp: float) -> np.ndarray:
-    """관절각 → 카메라의 자리와 방향 (4x4, 로봇 기준 m). hand: 플랜지 → 카메라 (mm), tcp: 플랜지 → 손끝."""
-    p, r = joint_path.frame(q, links)
-    t = np.eye(4)
-    t[:3, :3], t[:3, 3] = r @ hand[:3, :3], p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000
-    return t
+camera_pose = joint_path.camera
 
 
 def square(xy, side: float, c0, step: float = 2.0) -> tuple:

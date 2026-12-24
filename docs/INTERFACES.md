@@ -3,14 +3,14 @@
 정의 파일: `ros2_ws/src/bedside_interfaces/`. 길이 m, 각도 rad.
 
 ## 메시지
-토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `gaze_target`, `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
+토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `gaze_target`, `gaze_ray`, `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
 
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
 | `Emergency` | voice → robot, manager, backend | kind(STOP/EMERGENCY), event_id, text |
 | `Heartbeat` | voice, gaze → robot | source |
-| `GazeRay` | gaze → manager | origin, direction, confidence |
+| `GazeRay` | gaze → manager | origin, direction, confidence (책상 위치를 쟀을 때만 온다) |
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
 | `HumanState` | gaze → robot | valid, heads[], bodies[], hands[] |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
@@ -27,9 +27,13 @@
 ## 액션, 서비스
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |
 |---|---|---|---|
-| `LookAt` | action | manager → robot | 시선(GAZE) 또는 자리 이름(PLACE) |
+| `LookAt` | action | manager → robot | 시선이 테이블에 닿는 곳(GAZE) 또는 자리 이름(PLACE) |
 | `Deliver` | action | manager → robot | object_id, label, destination |
 | `ReleaseStop` | srv | backend → robot | 정지 해제. 이전 동작은 이어서 하지 않는다 |
 
 ## 아직 없는 것
 - VLA PC 연결 규격 (담당자와 정한다)
+
+## 시선 입구 (HTTP)
+`bedside_gaze`가 `127.0.0.1:8766`에서 받는다. `POST /gaze` `{"name": "물통", "eye": [x, y, z], "to": [x, y, z]}`. `eye`와 `to`는 책상 좌표(m, 7번 점이 0, 오른쪽 x, 먼 쪽 y, 위 z)이고 없어도 된다.
+200 내보냄 / 400 형식이 틀림 / 404 다른 주소 / 503 물건 정보를 읽지 못함.

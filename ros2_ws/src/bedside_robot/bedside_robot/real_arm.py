@@ -9,6 +9,8 @@ import math
 import threading
 import time
 
+from .aim import CannotAim
+
 DR_QSTOP = 1        # legacy에서 확인함: 2026-12-15, 200mm/s에서 5회 모두 정지
 
 
@@ -62,9 +64,9 @@ def connect(a: dict):
 class RealArm:
     can_deliver = False
 
-    def __init__(self, a: dict, dr, stop_client, stop_request):
-        """stop_client: motion/move_stop 클라이언트, stop_request: 요청을 만드는 함수."""
-        self.a, self.dr = a, dr
+    def __init__(self, a: dict, dr, stop_client, stop_request, aim=None):
+        """stop_client: motion/move_stop 클라이언트, stop_request: 요청을 만드는 함수. aim: 시선이 닿는 곳을 볼 때 (aim.Aim)."""
+        self.a, self.dr, self.aim = a, dr, aim
         self.stop_client, self.stop_request = stop_client, stop_request
         self._stop_reply = None
         self.fault = ""          # 비어 있지 않으면 멈춤을 믿을 수 없다. 노드를 다시 켤 때까지 남는다
@@ -78,6 +80,23 @@ class RealArm:
     def can_look(self, place: str) -> bool:
         j = (self.a.get("look_joints") or {}).get(place)
         return j is not None and len(j) == 6
+
+    def can_look_at(self, point) -> bool:
+        if self.aim is None:
+            return False
+        try:
+            self.aim.joints(point)
+        except CannotAim:
+            return False
+        return True
+
+    def look_at(self, point, halt: threading.Event) -> bool:
+        """화면 한가운데가 point에 오게 한다. 지금 자세에서 가는 길이 배운 범위 밖이면 움직이지 않는다."""
+        q = self.aim.joints(point)
+        why = self.aim.refuse([math.radians(float(v)) for v in self.dr.get_current_posj()], q)
+        if why:
+            raise RobotError(why)
+        return self._go([math.degrees(v) for v in q], halt)
 
     def stop(self) -> None:
         """정지 명령만 보낸다(기다리지 않는다). 멈춤 확인은 이동 스레드가 한다."""
@@ -109,12 +128,14 @@ class RealArm:
             time.sleep(self.a["poll_s"])
 
     def look(self, place: str, halt: threading.Event) -> bool:
-        """도착하면 True, 정지·취소면 False. 실패는 예외."""
+        return self._go([math.degrees(v) for v in self.a["look_joints"][place]], halt)
+
+    def _go(self, target: list, halt: threading.Event) -> bool:
+        """관절각(도)으로 간다. 도착하면 True, 정지·취소면 False. 실패는 예외."""
         if halt.is_set():
             return False
         if not self.stop_client.service_is_ready():
             raise RobotError("정지 서비스가 없어 출발하지 않습니다")
-        target = [math.degrees(v) for v in self.a["look_joints"][place]]
         vel, acc = math.degrees(self.a["joint_vel"]), math.degrees(self.a["joint_acc"])
         start_by = time.monotonic() + self.a["start_wait_s"]
         try:

@@ -13,6 +13,7 @@ arm:
   look_joints:                 # 바라보기 자세(관절각 6개). 실물에서 재기 전에는 null → 거부
     table: null
     delivery: null
+  aim_step: 0.0349             # 시선이 닿는 곳으로 돌릴 때 길을 2도마다 나눠 검사한다 (joint_path.check)
   connect_timeout_s: 10
   discovery_settle_s: 2.0
   stop_timeout_s: 1.0          # legacy 실측 최대 0.554초

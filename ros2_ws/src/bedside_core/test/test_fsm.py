@@ -98,7 +98,27 @@ def test_npo_calls_nurse():
 def test_not_found_looks_then_asks():
     d = dialog(objs=[])
     assert of(ask(d), Look)[0].place == "table"
-    assert of(d.on_look_done(True), Say) and d.state == "IDLE"
+    assert not d.on_look_done(True) and not d.tick() and d.state == "LOOKING"     # 멈춘 뒤 새로 볼 때까지 기다린다
+    d.now["t"] = 3.1
+    assert of(d.tick(), Say) and d.state == "IDLE"
+
+
+def test_object_seen_after_the_arm_stopped():
+    d = dialog(objs=[])
+    ask(d)
+    d.on_look_done(True)
+    assert not d.on_objects([Obj("9", "tissue", 0.9)]) and d.state == "LOOKING"
+    assert of(d.on_objects([WATER1]), Say)[0].object_id == "1" and d.state == "CONFIRMING"
+    d = dialog(objs=[])
+    ask(d)
+    assert of(d.on_look_done(False), Say) and d.state == "IDLE"                    # 카메라를 못 돌렸으면 기다리지 않는다
+
+
+def test_objects_do_not_interrupt_other_states():
+    d = dialog()
+    assert d.on_objects([WATER1]) == []
+    ask(d)
+    assert d.on_objects([WATER1]) == [] and d.state == "CONFIRMING"
 
 
 def test_found_after_look():

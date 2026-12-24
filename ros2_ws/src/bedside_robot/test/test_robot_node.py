@@ -200,6 +200,23 @@ def test_look_at_place_only(ok):
     assert handle.accepted and ok.future(handle.get_result_async()).result.success
 
 
+def test_look_where_the_gaze_lands(ok):
+    def look(to, frame="base_link"):
+        goal = LookAt.Goal(request_id="r1", target_type=LookAt.Goal.GAZE)
+        goal.ray.header.frame_id = frame
+        goal.ray.origin.x, goal.ray.origin.y, goal.ray.origin.z = 0.9, 0.0, 0.6
+        goal.ray.direction.x, goal.ray.direction.y, goal.ray.direction.z = to
+        return ok.future(ok.look_client.send_goal_async(goal))
+    assert not look((-0.4, 0.1, -0.6), "camera").accepted
+    assert not look((-0.4, 0.1, 0.6)).accepted and not look((0.9, 0.0, -0.6)).accepted     # 위를 봄, 작업 영역 밖
+    ok.node.arm.can_look_at = lambda p: False
+    assert not look((-0.4, 0.1, -0.6)).accepted
+    ok.node.arm.can_look_at = lambda p: True
+    handle = look((-0.4, 0.1, -0.6))
+    assert handle.accepted and ok.future(handle.get_result_async()).result.success
+    assert ok.node.arm.looked_at == pytest.approx((0.5, 0.1, 0.001), abs=0.002)
+
+
 def _look(rig):
     goal = LookAt.Goal(request_id="r1", target_type=LookAt.Goal.PLACE, place="table")
     return rig.future(rig.look_client.send_goal_async(goal))

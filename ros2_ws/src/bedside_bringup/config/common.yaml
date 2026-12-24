@@ -31,10 +31,18 @@ gaze:                    # "저거"가 무엇인지 고르는 규칙 (모두 임
   min_dwell_s: 1.0       # 가장 오래 본 물건이 이만큼은 되어야 한다
   ratio: 2.0             # 2등의 이 배수 이상
   max_gap_s: 0.5         # 시선 한 건을 이만큼까지만 센다 (시선이 끊기면 멈춤)
+gaze_ray:                # 물건 이름을 모를 때 시선 직선으로 고른다. 각도 rad (모두 임시값). 시선 오차는 고개를 움직일 때 평균 1.9도, 최대 3.5도 (2026-12-24)
+  same: 0.12             # 이 안의 시선은 한곳을 본 것
+  limit: 0.14            # 가장 가까운 물건이 이보다 멀면 고르지 않는다 (gaze_real.py LIMIT 8도와 같음)
+  next: 0.28             # "아니"라고 하면 이 안의 다음 물건을 묻는다
+  desk_max_err: 0.012    # 책상 위치를 잴 때(tools/probe/desk_to_robot.py) 마커가 이보다 어긋나면 저장하지 않는다
+look:                    # 시선이 닿는 곳으로 손목 카메라를 돌릴 때
+  table_z: 0.001         # 시선이 닿는 높이. 확인함: 2026-12-23 맨 테이블 약 1mm
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5
   confirm_answer_s: 10
+  look_wait_s: 3.0       # 카메라를 돌린 뒤 물건이 보일 때까지
   llm_s: 5
 db:                      # store:=neo4j일 때. 비밀번호는 .env (NEO4J_PASSWORD, POSTGRES_PASSWORD)
   patient_id: demo-01

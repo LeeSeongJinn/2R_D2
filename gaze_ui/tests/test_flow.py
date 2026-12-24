@@ -79,6 +79,39 @@ def test_no_sends_nothing_and_goes_back_to_select():
     assert f.state == fl.SELECT and robot.calls == []
 
 
+def three():
+    return make([{"label": n, "angle": a, "poly": [], "box": [0, 0, 1, 1]} for n, a in
+                 (("휴지", [-10.0, -40.0]), ("컵", [3.0, -40.0]), ("물통", [15.0, -40.0]))])
+
+
+def test_no_asks_the_next_nearest_then_the_name():
+    f, robot, clock = three()
+    said = []
+    f.say = said.append
+    f.start()
+    look_at(f, clock, [-8.0, -40.0], fl.HOLD + 0.2)
+    assert f.items[f.target]["label"] == "휴지"
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "컵"
+    look_at(f, clock, NO, fl.CONFIRM_HOLD * 2)                   # 카드에서 눈을 떼지 않았다: 두 번째 답이 아니다
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "컵"
+    look_at(f, clock, AWAY, 0.3)
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.SELECT and robot.calls == [] and any("이름을 말씀해 주세요" in s for s in said)
+    look_at(f, clock, [15.0, -40.0], fl.HOLD + 0.2)              # 다시 고를 수 있고, 답도 다시 받는다
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert robot.calls == [("fetch", "물통")]
+
+
+def test_yes_to_the_next_candidate_is_sent():
+    f, robot, clock = three()
+    f.start()
+    look_at(f, clock, [-8.0, -40.0], fl.HOLD + 0.2)
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert robot.calls == [("fetch", "컵")]
+
+
 def test_no_answer_sends_nothing():
     f, robot, clock = make()
     f.start()

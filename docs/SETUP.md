@@ -45,6 +45,22 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 "저거 줘", "되돌려줘", 간호사 호출은 규칙으로 처리해 보내지 않는다. 답이 5초 안에 안 오거나 인터넷이 끊기면 "물통 줘" 같은 짧은 말만 알아듣고 나머지는 되묻는다.
 **키가 없어 진짜 호출은 확인하지 못했다** (2026-12-24, 가짜 응답으로만 시험).
 
+## 시선 ("저거 줘")
+mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 붙이려면 다른 터미널에서:
+
+    ./gaze_ui/run_real.sh --engine gazetorch_vit --publish http://127.0.0.1:8766
+
+장비 없이는 `fake_inputs`에 `보기 water`(물건 이름) 또는 `시선 0.6 0.0`(테이블의 자리 m, 이름 없이 직선만)을 치고 2초 뒤 `저거 줘`.
+웹에 등록하지 않은 물건도 고르려면 책상 위치를 한 번 잰다. 로봇을 움직이지 않는다. 책상이나 로봇을 옮기면 다시 잰다.
+
+    python tools/probe/desk_to_robot.py --print logs/gaze/markers.png
+
+인쇄해 번호대로 책상 점 9개에 붙이고, 로봇 드라이버와 카메라 토픽을 켠 뒤:
+
+    python tools/probe/desk_to_robot.py
+
+카메라를 시선 쪽으로 돌리는 동작은 실제 팔에서 `real.yaml`의 `look_joints.table`을 재기 전까지 거부된다.
+
 ## 호출어
 음성 노드는 "로봇아"라고 부른 뒤 8초, 로봇이 말을 마친 뒤 10초 동안만 명령을 받는다 (`bedside_voice/config/voice.yaml`의 `wake`).
 "멈춰", "아파", "도와줘", "간호사"는 부르지 않아도 받는다. 모든 말을 받으려면 `engine: off`.

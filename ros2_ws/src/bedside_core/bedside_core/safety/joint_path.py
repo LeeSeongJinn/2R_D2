@@ -22,6 +22,14 @@ def frame(q, links) -> tuple:
     return p, r
 
 
+def camera(q, links, hand, tcp: float) -> np.ndarray:
+    """관절각 → 손목 카메라의 자리와 방향 (4x4, 로봇 기준 m). hand: 플랜지 → 카메라 (mm), tcp: 플랜지 → 손끝."""
+    p, r = frame(q, links)
+    t = np.eye(4)
+    t[:3, :3], t[:3, 3] = r @ hand[:3, :3], p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000
+    return t
+
+
 def pose(q, links) -> tuple:
     """(손끝 위치, 그리퍼가 수직 아래에서 기운 각도)."""
     p, r = frame(q, links)

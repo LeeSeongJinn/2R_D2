@@ -27,6 +27,7 @@ from gaze_desk import GREEN, ITEMS, WHITE, YELLOW, Desk, open_cam, write
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"))   # robot_link, engines
 from robot_link import RobotLink  # noqa: E402
+import publish  # noqa: E402
 
 # 물건 가운데의 높이(cm). 키 큰 물건은 시선이 물건 뒤쪽 책상에 닿으므로 꼭 필요하다
 HEIGHT = {"cup": 5, "bottle": 10, "eyeglasses": 2, "tissue box": 5,
@@ -752,6 +753,44 @@ def view(desk, gaze, table):
             gaze.recenter(table)
 
 
+def publish_loop(desk, gaze, table, url, every=0.2, clock=time.monotonic):
+    """지금 보는 물건 이름과 시선 직선을 계속 보낸다 ("저거 줘"는 로봇 쪽 음성이 듣는다). 예/아니오 카드는 안 쓴다. R 물건 다시 찍기, C 어긋남 바로잡기, ESC 끝."""
+    def shoot():
+        frame, items, skipped = look(desk, table)
+        w, d = table.grid                                 # 카드 옆이라 빠진 물건은 도로 넣는다. 책상 밖만 뺀다
+        items += [i for i in skipped if -10 < i["xy"][0] < w + 10 and -10 < i["xy"][1] < d + 10]
+        for i in items:
+            if i["name"] not in HEIGHT:
+                print(f"{i['name']}의 높이를 몰라 4cm로 봅니다 (HEIGHT에 넣어 주세요)", flush=True)
+        return frame, items
+    frame, items = shoot()
+    gaze.flush()
+    sent, was = -every, None
+    while True:
+        st, ang = gaze.read()
+        name = publish.looked_name(ang, items, LIMIT, apart) if st == "ok" else ""
+        if st != "blink" and clock() - sent >= every:     # 깜빡임은 보내지 않는다. 이어서 본 것으로 친다
+            sent = clock()
+            ok = publish.send(url, name, **(publish.line(ang, table.eye) if st == "ok" else {}))
+            if ok != was:
+                was = ok
+                print("시선을 보내는 중" if ok else f"gaze 노드에 못 보냄: {url}", flush=True)
+        img = frame.copy()
+        for i in items:
+            a, b, c, e = i["box"]
+            cv2.rectangle(img, (a, b), (c, e), GREEN if i["name"] == name else WHITE, 3)
+        if st == "ok":
+            cv2.circle(img, table.px(*table.hit(ang)), 14, (255, 0, 255), 3)
+        show(write(img, [("보는 중: " + (name or "없음") + "   R 다시 찍기  C 바로잡기  ESC 끝", img.shape[1] // 2, 30, 24)]))
+        key = cv2.waitKey(1) & 0xFF
+        if key == 27:
+            return
+        if key in (ord("r"), ord("R")):
+            frame, items = shoot()
+        if key in (ord("c"), ord("C")):
+            gaze.recenter(table)
+
+
 def cam_arg(v):
     return int(v) if str(v).isdigit() else v
 
@@ -779,6 +818,7 @@ def main():
     p.add_argument("--view", action="store_true", help="물건 없이 지금 시선이 닿는 곳을 실시간으로 보기")
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (예: http://127.0.0.1:8765). 토큰은 GAZE_ROBOT_TOKEN")
+    p.add_argument("--publish", default="", metavar="URL", help="보는 물건을 로봇 쪽 gaze 노드로 계속 보낸다 (예: http://127.0.0.1:8766). 로봇을 부르지 않는다")
     a = p.parse_args()
 
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", ""))
@@ -819,7 +859,9 @@ def main():
                 show(img)
                 cv2.waitKey(1)
             gaze.calibrate(table, show_point)
-        if a.dots or a.view:                                 # 물건 없이 시선만 확인
+        if a.publish:
+            publish_loop(desk, gaze, table, a.publish)
+        elif a.dots or a.view:                                 # 물건 없이 시선만 확인
             wait_start(desk, gaze, table)
             if a.dots:
                 test_dots(desk, gaze, table, min(a.hold, 2.0))

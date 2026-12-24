@@ -1,4 +1,4 @@
-"""robot(가짜 팔)과 manager를 띄운다. 저장소 최상위에서 실행한다. fake_inputs는 따로 실행한다."""
+"""robot(가짜 팔), manager, gaze(시선 입구)를 띄운다. 저장소 최상위에서 실행한다. fake_inputs는 따로 실행한다."""
 import os
 
 from launch import LaunchDescription
@@ -15,6 +15,7 @@ def generate_launch_description():
 
     def nodes(context):
         llm, store, patient_id = (LaunchConfiguration(n).perform(context) for n in ("llm", "store", "patient_id"))
+        desk, port = (LaunchConfiguration(n).perform(context) for n in ("desk", "gaze_port"))
         # claude(anthropic), gpt(langchain-openai)와 neo4j(드라이버)는 가상환경의 패키지가 필요하다
         venv = f"{root}/venvs/bedside/bin/python"
         db = {"root": root, "store": store, "patient_id": patient_id}
@@ -22,12 +23,17 @@ def generate_launch_description():
                      prefix=venv if store == "neo4j" else None, parameters=[{**db, "arm": "mock"}]),
                 Node(package="bedside_manager", executable="manager", output="screen",
                      prefix=venv if llm != "fake" or store == "neo4j" else None,
-                     parameters=[{**db, "llm": llm}])]
+                     parameters=[{**db, "llm": llm}]),
+                Node(package="bedside_gaze", executable="gaze", output="screen",
+                     prefix=venv if store == "neo4j" else None, parameters=[{**db, "desk": desk, "port": int(port)}])]
 
     return LaunchDescription([
         DeclareLaunchArgument("llm", default_value="fake", description="fake, claude, gpt"),
         DeclareLaunchArgument("store", default_value="file", description="file 또는 neo4j"),
         DeclareLaunchArgument("patient_id", default_value="", description="neo4j의 환자. 비면 설정값"),
+        DeclareLaunchArgument("desk", default_value="logs/gaze/desk_to_robot.json",
+                              description="책상 위치 파일. 없으면 시선 직선은 쓰지 않고 물건 이름만"),
+        DeclareLaunchArgument("gaze_port", default_value="8766", description="시선 프로그램이 보내는 곳"),
         SetEnvironmentVariable("ROS_DOMAIN_ID", "77"),
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST"),
         OpaqueFunction(function=nodes),

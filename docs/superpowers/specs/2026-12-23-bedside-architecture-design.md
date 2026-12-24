@@ -58,7 +58,7 @@ colcon은 `ros2_ws`에서만 돌린다.
 | 인식 문장 | `Utterance` | voice → manager |
 | 정지·긴급 | `Emergency` (STOP / EMERGENCY) | voice → robot, manager, backend |
 | 생존 신호 | `Heartbeat` | voice, gaze → robot |
-| 시선 | `GazeRay` | gaze → manager |
+| 시선 | `GazeTarget`(보는 물건 이름), `GazeRay`(직선) | gaze → manager |
 | 사람 감시 | `HumanState` | gaze(고정 카메라) → robot |
 | 물체 목록 | `DetectedObjects` | perception → manager, robot |
 | 바라보기 | action `LookAt` (시선 또는 자리 이름) | manager → robot |

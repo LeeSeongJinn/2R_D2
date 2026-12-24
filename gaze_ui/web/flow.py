@@ -3,6 +3,7 @@
   대기(idle) --[시작]--> 선택(select) --3초 응시--> 확인(confirm) --예--> 실행(run) --> 완료(done) / 실패(fail) / 중지(stopped) --> 대기
                             ^                         |
                             +-------- 아니오, 무응답 ---+   (로봇에는 아무것도 보내지 않는다)
+  아니오: 고를 때 시선에 그다음으로 가까운 물건을 묻는다. 두 번 아니라고 하면 이름을 묻고 다시 고른다.
 
 지킬 것:
   - robot.fetch는 _send 한 곳에서만 부른다. _send는 확인 입력이 'yes'를 낸 바로 그때만 불린다.
@@ -28,6 +29,8 @@ HOLD = 3.0              # 물건을 이만큼 보면 고른다 (초)
 CONFIRM_HOLD = 2.0      # 예/아니오 카드를 이만큼 보면 답 (gaze_real.confirm과 같음)
 LIMIT = 8.0             # 시선이 대상에서 이 각도(도) 안이면 그 대상을 보는 것 (gaze_real.LIMIT)
 SELECT_TIMEOUT = 20.0   # 이만큼 아무것도 안 고르면 책상을 다시 찍는다
+NEXT_LIMIT = 16.0       # "아니오"면 고를 때 시선에서 이 각도(도) 안의 다음 물건을 묻는다. 임시값
+MAX_NO = 2              # 이만큼 "아니오"면 이름을 묻는다 (bedside_core/dialog/fsm.py와 같음)
 CONFIRM_TIMEOUT = 15.0  # 이만큼 답이 없으면 취소 (무응답)
 LOST_S = 2.0            # 카메라가 이만큼 끊기면 그만둔다
 ROBOT_LOST_S = 3.0      # 실행 중 로봇 서버 응답이 이만큼 없으면 실패로 표시
@@ -82,6 +85,7 @@ class Flow:
         self.hold, self.limit = hold, limit
         self.lock = threading.RLock()
         self.state, self.message, self.items, self.skipped = IDLE, "시작 버튼을 누르세요", [], []
+        self.queue, self.said_no = [], 0                      # "아니오"면 물어볼 다음 물건
         self.target, self.dwell, self.since, self.seq = None, None, clock(), 0
         self.robot_state, self.robot_seen, self.last_poll, self.sent = {}, clock(), 0.0, 0
         self.lost = {"face": None, "desk": None}
@@ -127,6 +131,7 @@ class Flow:
             if self.state == SELECT:
                 got = self.dwell.step(now, gaze)
                 if got is not None:
+                    self.queue, self.said_no = self._others(got), 0
                     return self._pick(now, got)
                 if now - self.since > SELECT_TIMEOUT:
                     self.say("다시 볼게요. 필요한 물건을 바라봐 주세요")
@@ -136,9 +141,12 @@ class Flow:
                 if ans == "yes":
                     return self._send(now)
                 if ans == "no" or now - self.since > CONFIRM_TIMEOUT:
-                    self.say("취소했어요" if ans == "no" else "답이 없어 취소했어요")
                     self.history.appendleft({"t": time.strftime("%H:%M:%S"), "item": self.items[self.target]["label"],
                                              "result": "아니오" if ans == "no" else "무응답"})
+                    self.said_no += ans == "no"
+                    if ans == "no" and self.queue and self.said_no < MAX_NO:
+                        return self._pick(now, self.queue.pop(0))
+                    self.say("답이 없어 취소했어요" if ans != "no" else "알겠어요. 어느 것인지 이름을 말씀해 주세요" if self.said_no >= MAX_NO else "취소했어요")
                     return self._select(now)
             elif self.state == RUN:
                 self._follow(now)
@@ -188,6 +196,12 @@ class Flow:
         self.dwell = Dwell([i["angle"] for i in items], self.hold, self.limit, now)
         self._set(SELECT, "필요한 물건을 바라봐 주세요")
         self.say(self.message)
+
+    def _others(self, i: int) -> list:
+        """고를 때 본 방향에서 가까운 순서로 다른 물건들."""
+        at = np.median([a for _, a in self.dwell.seen], axis=0) if self.dwell.seen else self.items[i]["angle"]
+        far = sorted((apart(at, it["angle"]), k) for k, it in enumerate(self.items) if k != i)
+        return [k for a, k in far if a <= NEXT_LIMIT]
 
     def _pick(self, now, i: int) -> None:
         self.target = i

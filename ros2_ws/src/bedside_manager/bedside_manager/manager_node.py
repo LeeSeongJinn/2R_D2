@@ -18,7 +18,7 @@ from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
 from bedside_core.store import make_store
 from bedside_interfaces.action import Deliver, LookAt
-from bedside_interfaces.msg import (DetectedObjects, Emergency, GazeTarget, NurseCall, PatientPrompt, RobotStatus,
+from bedside_interfaces.msg import (DetectedObjects, Emergency, GazeRay, GazeTarget, NurseCall, PatientPrompt, RobotStatus,
                                     Utterance)
 
 
@@ -31,7 +31,8 @@ class ManagerNode(Node):
         self.asked = 0                  # 늦게 온 이전 해석은 버린다
         self.create_timer(0.05, self._take_reply)
         self.dialog = fsm.Dialog(llm, store, cfg["timeouts"]["confirm_answer_s"], time.monotonic,
-                                 cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"])
+                                 cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
+                                 cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", 10)
         self.deliver = ActionClient(self, Deliver, "deliver")
@@ -39,6 +40,7 @@ class ManagerNode(Node):
         self.create_subscription(Utterance, "utterance", self._on_utterance, 10)
         self.create_subscription(Emergency, "emergency", self._on_emergency, 10)
         self.create_subscription(GazeTarget, "gaze_target", lambda m: self.dialog.on_gaze(m.label), 10)
+        self.create_subscription(GazeRay, "gaze_ray", self._on_ray, 10)
         self.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10)
         self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)
         self.create_timer(0.2, lambda: self._run(self.dialog.tick()))
@@ -75,7 +77,12 @@ class ManagerNode(Node):
 
     def _on_objects(self, m) -> None:
         if m.header.frame_id == self.cfg["frames"]["base"]:
-            self.dialog.on_objects([fsm.Obj(o.id, o.label, o.confidence) for o in m.objects])
+            self._run(self.dialog.on_objects([fsm.Obj(o.id, o.label, o.confidence, (o.position.x, o.position.y, o.position.z))
+                                              for o in m.objects]))
+
+    def _on_ray(self, m) -> None:
+        if m.header.frame_id == self.cfg["frames"]["base"]:
+            self.dialog.on_ray((m.origin.x, m.origin.y, m.origin.z), (m.direction.x, m.direction.y, m.direction.z))
 
     def _on_status(self, m) -> None:
         if self.was_latched and not m.needs_release:
@@ -96,6 +103,10 @@ class ManagerNode(Node):
                 self.pub_call.publish(m)
             elif isinstance(a, fsm.Look):
                 goal = LookAt.Goal(request_id=self.request_id, target_type=LookAt.Goal.PLACE, place=a.place)
+                if a.ray:
+                    goal.target_type, r = LookAt.Goal.GAZE, goal.ray
+                    r.header.frame_id, r.confidence = self.cfg["frames"]["base"], 1.0
+                    (r.origin.x, r.origin.y, r.origin.z), (r.direction.x, r.direction.y, r.direction.z) = a.ray
                 self._send(self.look, goal, lambda ok, why: self.dialog.on_look_done(ok))
             elif isinstance(a, fsm.Deliver):
                 goal = Deliver.Goal(request_id=a.request_id, object_id=a.object_id, label=a.label,

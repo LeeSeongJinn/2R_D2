@@ -13,6 +13,7 @@ from ..safety.patient import check_delivery
 from .commands import NO, asked_item
 from .emergency_words import compact, wants_help
 from .gaze_pick import GazeHistory
+from .gaze_ray import RayHistory, rank
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
 CHOOSING = "CHOOSING"            # "물통, 주스 중에 어느 것을 드릴까요?"의 답을 기다림
@@ -27,6 +28,7 @@ class Obj:
     id: str
     label: str
     confidence: float
+    at: tuple = ()              # 로봇 좌표의 자리. 시선 직선과 견줄 때만 쓴다
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class Say:
 @dataclass(frozen=True)
 class Look:
     place: str
+    ray: tuple = ()             # 있으면 자리 대신 (눈 자리, 방향)이 닿는 곳을 본다
 
 
 @dataclass(frozen=True)
@@ -63,7 +66,8 @@ class Cancel:
 
 class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
-                 objects_stale_s: float = 2.0, gaze: dict | None = None):
+                 objects_stale_s: float = 2.0, gaze: dict | None = None,
+                 ray: dict | None = None, look_wait_s: float = 3.0):
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -74,6 +78,9 @@ class Dialog:
         self.options: tuple = ()
         self.said_no = 0
         self.gaze = GazeHistory(**gaze) if gaze else None
+        self.rays = RayHistory(**gaze, same=ray["same"]) if gaze and ray else None
+        self.ray_cfg, self.ray = ray, None   # ray: "저거"라고 할 때 보던 곳. 이름으로 찾는 중이면 None
+        self.look_wait_s, self.look_until = look_wait_s, None    # 카메라를 돌린 뒤 새로 본 것이 올 때까지 기다린다
         self.deadline = 0.0
         self.record_failed = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
@@ -82,12 +89,18 @@ class Dialog:
     # ── 입력 ──
     def on_objects(self, objs: list) -> list:
         self.objects, self.objects_at = list(objs), self.clock()
-        return []
+        return self._find(looked=False) if self.state == LOOKING and self.look_until is not None and self._fresh() else []
 
     def on_gaze(self, label: str) -> list:
         """지금 보고 있는 물건 (없으면 빈 값)."""
         if self.gaze:
             self.gaze.add(label, self.clock())
+        return []
+
+    def on_ray(self, origin, direction) -> list:
+        """지금 시선의 (눈 자리, 방향), 로봇 좌표."""
+        if self.rays:
+            self.rays.add(origin, direction, self.clock())
         return []
 
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
@@ -111,7 +124,13 @@ class Dialog:
         return self._request(request_id, text, intent)
 
     def on_look_done(self, ok: bool) -> list:
-        return self._find(looked=True) if self.state == LOOKING else []
+        """팔이 멈춘 뒤에야 카메라가 물건을 다시 찾으므로 look_wait_s까지 기다린다."""
+        if self.state != LOOKING:
+            return []
+        if self._fresh() or not ok:
+            return self._find(looked=True)
+        self.look_until = self.clock() + self.look_wait_s
+        return []
 
     def on_deliver_done(self, ok: bool, reason: str) -> list:
         item, self.pending = self.pending, None
@@ -147,6 +166,8 @@ class Dialog:
         if self.state in (CONFIRMING, CHOOSING) and self.clock() > self.deadline:
             self.state, self.candidates = IDLE, []
             return [Say("대답이 없어서 취소할게요")]
+        if self.state == LOOKING and self.look_until is not None and self.clock() > self.look_until:
+            return self._find(looked=True)
         return []
 
     # ── 흐름 ──
@@ -163,7 +184,8 @@ class Dialog:
             return self._seek(request_id, text, [intent.label])
         if intent.kind == "that":
             seen = [n for n in (self.gaze.rank(self.clock()) if self.gaze else []) if n in items]
-            return self._seek(request_id, text, seen) if seen else [Say(ASK_NAME)]
+            ray = self.rays.pick(self.clock()) if self.rays and not seen else None
+            return self._seek(request_id, text, seen, ray) if seen or ray else [Say(ASK_NAME)]
         if intent.kind == "choose":
             self.state, self.options, self.deadline = CHOOSING, intent.options, self.clock() + self.confirm_answer_s
             return [Say(self._which(items))]
@@ -173,8 +195,8 @@ class Dialog:
             return []
         return [Say("다시 말씀해 주세요")]
 
-    def _seek(self, request_id: str, text: str, labels: list) -> list:
-        self.request_id, self.said, self.wanted, self.said_no = request_id, text, labels, 0
+    def _seek(self, request_id: str, text: str, labels: list, ray=None) -> list:
+        self.request_id, self.said, self.wanted, self.said_no, self.ray = request_id, text, labels, 0, ray
         return self._find(looked=False)
 
     def _which(self, items: dict) -> str:
@@ -196,16 +218,22 @@ class Dialog:
     def _fresh(self) -> list:
         if self.objects_at is None or self.clock() - self.objects_at > self.stale_s:
             return []
+        if self.ray:
+            near, items = {o.id: o for o in self.objects if o.at}, self.store.items()
+            ids = rank(self.ray, [(o.id, o.at) for o in near.values() if o.label in items], self.ray_cfg["limit"], self.ray_cfg["next"])
+            return [near[i] for i in ids]
         return sorted((o for o in self.objects if o.label in self.wanted), key=lambda o: (self.wanted.index(o.label), -o.confidence))
 
     def _find(self, looked: bool) -> list:
-        self.candidates = self._fresh()
+        self.candidates, self.look_until = self._fresh(), None
         if self.candidates:
             return self._confirm()
         if not looked:
             self.state = LOOKING
-            return [Look("table")]
+            return [Look("table", self.ray or ())]
         self.state = IDLE
+        if self.ray:
+            return [Say(ASK_NAME)]
         return [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
 
     def _confirm(self) -> list:
