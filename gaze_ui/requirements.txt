@@ -2,3 +2,9 @@ eyetrax==0.4.0
 opencv-python==4.11.0.86
 numpy==1.26.4
 mediapipe==1.5.0
+# GazeTorch MobileNet(CPU 엔진)용. CPU판 PyTorch (2026-12-23 노트북에 설치해 확인)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.5.1+cpu
+torchvision==0.20.1+cpu
+einops==0.8.1
+pyyaml==6.0.2
