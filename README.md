@@ -34,6 +34,8 @@ work_logs/     작업 기록
 | [환경 설정](docs/SETUP.md) | 가상환경, 빌드, 테스트 |
 | [장비 연결](docs/HW_SETUP.md) | 로봇, 그리퍼, 카메라 (이전 코드 기준) |
 | [측정 기록](docs/RESULTS.md) | 장비에서 확인한 값 |
+| [잡을 물건](docs/OBJECTS.md) | 물건 네 가지의 크기와 잡는 방법 |
+| [모방학습 방법](docs/IMITATION_LEARNING.md) | 시연 녹화, 학습, 지금까지의 결과 |
 | [병동 안내](docs/guide/ward_guide.md) | 안내 답변용 시연 문서 (지어낸 내용) |
 | [CLAUDE.md](CLAUDE.md) | 작업 규칙 (안전, 코드, 작업 로그) |
 

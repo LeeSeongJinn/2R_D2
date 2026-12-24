@@ -12,7 +12,8 @@ class MockJointArm:
     def __init__(self, start, held_width: float = 0.0012, fast: float = 1.0):
         self.q, self.w, self.held, self.fast = np.array(start, float), 0.1, held_width, fast
         self.path, self.t0, self.seconds, self.stops, self.push = None, 0.0, 1.0, 0, np.zeros(3)
-        self.log: list = []
+        self.log: list = []          # 보낸 이동 명령 (시작 관절, 점들, 초)
+        self.grips: list = []        # 보낸 그리퍼 명령 ("close" / "open")
 
     def _update(self) -> None:
         if self.path is not None:
@@ -45,6 +46,11 @@ class MockJointArm:
 
     def close_gripper(self) -> None:
         self.w = self.held
+        self.grips.append("close")
+
+    def open_gripper(self) -> None:
+        self.w = 0.1
+        self.grips.append("open")
 
 
 class ReplayCamera:

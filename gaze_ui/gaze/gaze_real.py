@@ -7,7 +7,7 @@ python gaze_real.py                          실제 선택 (로봇 없이 고른
 GAZE_ROBOT_URL=http://로봇PC:8765 GAZE_ROBOT_TOKEN=... python gaze_real.py
                                              "예"면 로봇 서버(bedside_robot/handover/tools/serve_robot.py --pick-only)에 보냄
 
-책상에 붙일 점 9개 (환자가 앉은 자리에서 본 모습, 기본 가로 60cm x 세로 30cm)
+책상에 붙일 점 9개 (환자가 앉은 자리에서 본 모습, 기본 가로 45cm x 세로 45cm, 눈 55cm 앞·60cm 위. 2026-12-24 실측)
     1(예 카드)   2   3(아니오 카드)    <- 먼 쪽
     4            5   6
     7            8   9                 <- 환자 쪽
@@ -760,9 +760,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--face", type=cam_arg, default=FACE, help="얼굴 카메라 번호 (기본: GAZE_FACE_CAM 또는 노트북 내장)")
     p.add_argument("--desk", type=cam_arg, default=DESK, help="책상 카메라 번호 (기본: GAZE_DESK_CAM 또는 C270)")
-    p.add_argument("--grid", type=float, nargs=2, default=[60, 30], metavar=("가로", "세로"),
+    p.add_argument("--grid", type=float, nargs=2, default=[45, 45], metavar=("가로", "세로"),   # 실측 2026-12-24 (KimSeonWoo, 자로 잰 대략값). 60x30은 틀린 값
                    help="바깥쪽 점 사이 거리 cm (--setup 때 저장)")
-    p.add_argument("--eye", type=float, nargs=2, default=[60, 45], metavar=("거리", "높이"),
+    p.add_argument("--eye", type=float, nargs=2, default=[55, 60], metavar=("거리", "높이"),    # 실측 2026-12-24 (같은 측정)
                    help="7-8-9번 줄에서 눈까지 수평 거리와, 책상에서 눈까지 높이 cm (--setup 때 저장)")
     p.add_argument("--engine", choices=REAL_ENGINES, default=os.environ.get("GAZE_REAL_ENGINE", "mobilegaze_resnet34"),
                    help="시선 엔진. CPU: mobilegaze_resnet34(기본, 실제 물건용, 가장 정확) / gazetorch_mobilenet / mobilegaze(작고 빠름) / "

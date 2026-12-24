@@ -1,0 +1,143 @@
+"""뽑은 티슈를 건네줄 곳(act.yaml give.xyz)으로 가져가 들고 기다린다. 사람이 위로 당기면 열고 홈으로 간다. 길이 m, 각도 rad, 힘 N.
+
+두산 드라이버를 import하지 않는다. 팔은 act_arm.ActArm 또는 act_mock.MockJointArm (open_gripper가 있어야 한다).
+이동은 ActRun과 같은 검사(구간 전체 joint_path.check, 힘, 잰 손끝 속도)를 쓴다. 사람 쪽으로 가므로 속도와 힘 한계는
+give 값과 act.yaml 값 중 낮은 쪽만 쓴다 (slow_cfg). 검사에 걸리면 고쳐서 가지 않고 그 자리에 멈춘다. 스스로 다시 시작하지 않는다.
+실물 미검증.
+"""
+from __future__ import annotations
+
+import copy
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from bedside_core.safety import joint_path
+
+from .act_run import ActRun, Halt, rise
+
+DOWN = np.array([[1.0, 0, 0], [0, -1.0, 0], [0, 0, -1.0]])      # 그리퍼가 수직으로 아래를 봄 (act_run.over의 방향, 돌림 0)
+
+
+@dataclass
+class GiveResult:
+    ok: bool
+    reason: str
+    stage: str = ""            # 어디까지 갔는지: carry(가져가기), wait(기다리기), open(놓기), home(돌아가기)
+    released: bool = False     # 그리퍼를 열었는지
+    lift_n: float = 0.0        # 기다리는 동안 잰 가장 큰 위로 당김
+
+
+def slow_cfg(cfg: dict) -> dict:
+    """사람 쪽으로 갈 때 쓸 설정. 속도와 힘 한계를 give 값으로 낮춘다 (높이지는 않는다)."""
+    g, c = cfg["give"], copy.deepcopy(cfg)
+    s, f = c["speed"], c["force"]
+    s["joint"] = min(s["joint"], g["joint"])
+    for k in (s, s["low"]):
+        k["tip"], k["tip_max"] = min(k["tip"], g["tip"]), min(k["tip_max"], g["tip_max"])
+    for k in ("down", "travel", "total"):
+        f[k] = min(f[k], g["force_n"])
+    return c
+
+
+def reachable(cfg: dict) -> str:
+    """잡기 전에 미리 본다: 홈 근처에서 건네줄 곳(아래를 본 자세)에 팔이 닿고 관절·구역 검사를 통과하는지. 괜찮으면 ""."""
+    q = joint_path.reach(np.asarray(cfg["start_joints"], float), cfg["give"]["xyz"], DOWN, cfg["limits"]["links"])
+    if q is None:
+        return "건네줄 곳에 팔이 닿지 않아요 (give.xyz)"
+    why = joint_path.check(q, [q], cfg["limits"])
+    return f"건네줄 곳이 검사를 통과하지 못해요: {why}" if why else ""
+
+
+def carry_path(now, cfg: dict):
+    """지금 자세에서 건네줄 곳까지 손끝을 곧게 옮기는 관절 점들 (방향은 그대로). 못 가면 이유(str)."""
+    pts = joint_path.line(np.asarray(now, float), cfg["give"]["xyz"], cfg["limits"]["links"])
+    if not pts:
+        return "건네줄 곳까지 곧게 갈 수 없어요"
+    return joint_path.check(now, pts, cfg["limits"]) or pts
+
+
+def home_paths(now, cfg: dict):
+    """홈까지 가는 길들 [올라가기..., 홈으로]. tools/act/real_trial.py의 home_paths와 같은 방법. 갈 수 없으면 이유(str)."""
+    out = rise(now, cfg)
+    if out is None:
+        return "여기서는 위로 올라갈 수 없어요"
+    end = out[-1][-1] if out else now
+    out.append(list(joint_path.split(end, [cfg["start_joints"]], cfg["limits"]["first_jump"] * 0.9)[1:]))
+    return out
+
+
+def wait_lift(arm, cfg: dict, stop_if, base) -> float | None:
+    """사람이 위로 lift_n 넘게 당기면 그때의 힘, wait_s 안에 없으면 None. 팔은 움직이지 않는다."""
+    g = cfg["give"]
+    end, peak = time.monotonic() + g["wait_s"], 0.0
+    while time.monotonic() < end:
+        stop_if()
+        f = np.asarray(arm.force(), float)
+        up = float((f[2] - base[2]) * g["up_sign"])
+        if not np.isfinite(up):
+            raise Halt("힘 센서 값이 이상해요")
+        peak = max(peak, up)
+        if up >= g["lift_n"]:
+            return peak
+        time.sleep(cfg["loop"]["poll_s"])
+    return None
+
+
+def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None) -> GiveResult:
+    """watch(): 밖에서 멈춰야 할 이유 (정지 명령, 화면 끊김, 사람 감시). waiting(): 들고 기다리기 시작할 때 한 번 (모의에서 당김 흉내).
+    무엇이 잘못되든 먼저 arm.stop()을 부르고 그 자리에 선다."""
+    c, r = slow_cfg(cfg), GiveResult(False, "")
+    mover = ActRun(c, arm, None, None, watch)          # 이동과 감시(_move, _stop_if)만 빌려 쓴다
+    mover.end = time.monotonic() + c["give"]["max_s"]
+    try:
+        r.stage = "carry"
+        why = reachable(c)
+        if why:
+            raise Halt(why)
+        now = np.asarray(arm.joints(), float)
+        pts = carry_path(now, c)
+        if isinstance(pts, str):
+            raise Halt(pts)
+        mover._stop_if()
+        say("건네줄 곳으로 가요")
+        mover.force0 = np.asarray(arm.force(), float)
+        mover._move(now, pts)
+        r.stage = "wait"
+        say("위로 살짝 당기면 놓아요")
+        waiting()
+        lift = wait_lift(arm, c, mover._stop_if, np.asarray(arm.force(), float))
+        if lift is None:
+            raise Halt(f"{c['give']['wait_s']:.0f}초 동안 받지 않았어요. 들고 그 자리에 있어요")
+        r.lift_n, r.stage = round(lift, 2), "open"
+        mover._stop_if()
+        arm.open_gripper()
+        r.released = True
+        say("놓았어요")
+        end = time.monotonic() + c["give"]["after_open_s"]
+        while time.monotonic() < end:
+            mover._stop_if()
+            time.sleep(c["loop"]["poll_s"])
+        r.stage = "home"
+        paths = home_paths(np.asarray(arm.joints(), float), c)
+        if isinstance(paths, str):
+            raise Halt(paths)
+        for p in paths:
+            now = np.asarray(arm.joints(), float)
+            why = joint_path.check(now, p, c["limits"])
+            if why:
+                raise Halt(why)
+            mover.force0 = np.asarray(arm.force(), float)
+            mover._move(now, p)
+        r.ok, r.reason = True, "건네드렸어요"
+    except BaseException as e:                         # 무엇이 잘못되든 먼저 멈춘다
+        try:
+            arm.stop()
+        except Exception as bad:
+            r.reason = f"{e} / 정지를 확인하지 못했어요 ({bad}). 비상정지를 누르세요"
+            return r
+        if not isinstance(e, Exception):
+            raise
+        r.reason = str(e) or type(e).__name__
+    return r

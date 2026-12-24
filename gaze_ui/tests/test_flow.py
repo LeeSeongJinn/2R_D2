@@ -1,0 +1,173 @@
+"""시선 → 확인 → 로봇 흐름 (web/flow.py). 카메라·모델 없이 시각과 시선을 직접 넣는다. 장비를 안 움직인다.
+실행: cd gaze_ui && ~/gaze_env/bin/python -m pytest -q tests
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"))
+import flow as fl  # noqa: E402
+from confirm import GazeCards  # noqa: E402
+from mock_robot import MockRobot  # noqa: E402
+
+TISSUE, CUP = [-10.0, -40.0], [15.0, -40.0]       # 물건 두 개의 시선 각도 (도)
+YES, NO = [-25.0, -25.0], [25.0, -25.0]            # 예/아니오 카드
+AWAY = [0.0, 10.0]                                 # 아무것도 아닌 곳
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class CountingRobot(MockRobot):
+    """보낸 명령을 센다 (fetch는 받은 것만, stop은 모두)."""
+    def __init__(self):
+        super().__init__(speed=50.0)
+        self.calls = []
+
+    def fetch(self, item):
+        self.calls.append(("fetch", item))
+        return super().fetch(item)
+
+    def stop(self):
+        self.calls.append(("stop",))
+        return super().stop()
+
+
+def make(items=None, err=""):
+    clock, robot = Clock(), CountingRobot()
+    items = [{"label": "휴지", "angle": TISSUE, "poly": [], "box": [0, 0, 1, 1]},
+             {"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}] if items is None else items
+    look = lambda: (items, [], err)  # noqa: E731
+    f = fl.Flow(robot, look, GazeCards(fl.Dwell, [YES, NO], fl.CONFIRM_HOLD, fl.LIMIT), clock=clock)
+    return f, robot, clock
+
+
+def look_at(f, clock, ang, seconds, face_ok=True, desk_ok=True, state="ok"):
+    for _ in range(int(seconds / 0.05)):
+        clock.t += 0.05
+        f.tick({"state": state, "angle": ang}, face_ok, desk_ok)
+
+
+def test_yes_sends_one_fetch_and_finishes():
+    f, robot, clock = make()
+    assert f.start()[0] and f.state == fl.SELECT
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    assert f.state == fl.CONFIRM and robot.calls == []          # 고르기만 했다: 아직 아무것도 안 보냄
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.RUN and robot.calls == [("fetch", "휴지")]
+    end = time.monotonic() + 5
+    while f.state == fl.RUN and time.monotonic() < end:
+        clock.t += 0.5
+        f.tick({"state": "ok", "angle": AWAY}, True, True)
+        time.sleep(0.02)
+    assert f.state == fl.DONE and robot.calls == [("fetch", "휴지")]
+    clock.t += fl.SHOW_S + 1
+    f.tick({"state": "ok", "angle": AWAY}, True, True)
+    assert f.state == fl.IDLE
+
+
+def test_no_sends_nothing_and_goes_back_to_select():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.SELECT and robot.calls == []
+
+
+def test_no_answer_sends_nothing():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    look_at(f, clock, AWAY, fl.CONFIRM_TIMEOUT + 1)
+    assert f.state == fl.SELECT and robot.calls == []
+
+
+def test_staring_at_item_is_not_yes():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    look_at(f, clock, TISSUE, fl.CONFIRM_TIMEOUT - 1)
+    assert f.state == fl.CONFIRM and robot.calls == []
+
+
+def test_stop_during_select_or_confirm_sends_nothing():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, 1.0)
+    f.stop()
+    assert f.state == fl.IDLE and robot.calls == []
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    f.stop()
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.5)               # 중지 뒤에 예 카드를 봐도 보내지 않는다
+    assert f.state == fl.IDLE and robot.calls == []
+
+
+def test_stop_during_run_sends_stop_at_once():
+    f, robot, clock = make()
+    robot.speed = 0.5                                          # 오래 걸리게
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.RUN
+    f.stop()
+    assert f.state == fl.STOPPED and robot.calls == [("fetch", "휴지"), ("stop",)]
+
+
+def test_no_items_sends_nothing():
+    f, robot, clock = make(items=[])
+    f.start()
+    assert f.state == fl.FAIL and "찾지 못했어요" in f.message and robot.calls == []
+
+
+def test_desk_camera_error_sends_nothing():
+    f, robot, clock = make(err="책상 카메라 사진이 없어요")
+    f.start()
+    assert f.state == fl.FAIL and robot.calls == []
+
+
+def test_camera_lost_while_selecting_sends_nothing():
+    for face_ok, desk_ok in ((False, True), (True, False)):
+        f, robot, clock = make()
+        f.start()
+        look_at(f, clock, TISSUE, fl.HOLD - 0.5)
+        look_at(f, clock, TISSUE, fl.LOST_S + 0.5, face_ok=face_ok, desk_ok=desk_ok)
+        assert f.state == fl.FAIL and "끊겼어요" in f.message and robot.calls == []
+
+
+def test_camera_lost_while_confirming_sends_nothing():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    look_at(f, clock, YES, fl.LOST_S + 0.5, face_ok=False)
+    assert f.state == fl.FAIL and robot.calls == []
+
+
+def test_no_face_does_not_fill():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 1, state="noface")
+    assert f.state == fl.SELECT and robot.calls == []
+
+
+def test_item_without_model_is_refused_by_robot():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, CUP, fl.HOLD + 0.2)
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.FAIL and "가져올 수 없어요" in f.message and robot.fetches == []
+
+
+def test_robot_link_lost_marks_failure():
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    robot.state = lambda: {"connected": False}
+    look_at(f, clock, AWAY, fl.ROBOT_LOST_S + 1)
+    assert f.state == fl.FAIL and "연결이 끊겼어요" in f.message

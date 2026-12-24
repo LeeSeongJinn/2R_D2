@@ -1,0 +1,48 @@
+/* fetch.html 전용. 색과 카드 모양은 style.css(화면 고정 시선 웹)를 그대로 쓴다 */
+.fetch { max-width: 1400px; }
+.fetch-grid { display: grid; grid-template-columns: 1fr 400px; gap: 18px; align-items: start; }
+@media (max-width: 1100px) { .fetch-grid { grid-template-columns: 1fr; } }
+
+.mode-banner { margin: -8px 0 16px; padding: 10px 16px; border-radius: 10px; font-weight: 700; background: #eef2ff; color: var(--brand); }
+.mode-banner.real { background: #fee2e2; color: var(--bad); }
+
+#deskStage { position: relative; aspect-ratio: 4/3; background: #111; border-radius: 10px; overflow: hidden; }
+#deskStage img, #deskStage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.stage-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 18px; background: rgba(0,0,0,.55); }
+.stage-msg[hidden] { display: none; }
+
+#overlay .obj { fill: color-mix(in srgb, #fff 12%, transparent); stroke: #fff; stroke-width: 3; }
+#overlay .obj.look { stroke: var(--hi); fill: color-mix(in srgb, var(--hi) 22%, transparent); }
+#overlay .obj.pick { stroke: var(--ring); stroke-width: 5; fill: color-mix(in srgb, var(--ring) 25%, transparent); }
+#overlay .obj.skip { stroke: var(--bad); stroke-dasharray: 8 6; fill: none; }
+#overlay text { font: 700 20px "Pretendard", "Noto Sans CJK KR", sans-serif; fill: #fff; stroke: #000; stroke-width: 4; paint-order: stroke; }
+#overlay .card-mark { fill: none; stroke: #fff; stroke-width: 3; }
+#overlay .card-mark.on { stroke: var(--ring); stroke-width: 6; }
+#overlay .gaze { fill: none; stroke: #ff3df0; stroke-width: 4; }
+#overlay .ring { fill: none; stroke: var(--hi); stroke-width: 6; stroke-linecap: round; }
+
+.side { display: flex; flex-direction: column; gap: 18px; }
+.state-card { border-width: 3px; }
+.state-card[data-state="select"], .state-card[data-state="confirm"] { border-color: var(--hi); }
+.state-card[data-state="run"] { border-color: var(--brand); }
+.state-card[data-state="done"] { border-color: var(--ok); }
+.state-card[data-state="fail"], .state-card[data-state="stopped"] { border-color: var(--bad); }
+.state-name { font-size: 30px; font-weight: 800; }
+.state-msg { font-size: 18px; margin: 6px 0 12px; min-height: 54px; }
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.bar { display: grid; grid-template-columns: 90px 1fr 44px; gap: 10px; align-items: center; font-size: 15px; }
+.bar .track { height: 12px; border-radius: 999px; background: #f3f4f6; overflow: hidden; }
+.bar .fill { height: 100%; width: 0; background: var(--hi); transition: width .1s linear; }
+.bar.yes .fill { background: var(--ok); }
+.bar.no .fill { background: var(--muted); }
+.robot-line { margin-top: 12px; color: var(--muted); font-size: 15px; min-height: 22px; }
+.buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.buttons .btn.big { margin-top: 14px; }
+.btn.stop { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; }
+.btn.stop:hover { background: #b91c1c; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.warn-text { color: var(--bad); }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; }
+.face-box img { transform: none; }
+.setup-note { margin-top: 18px; color: var(--muted); font-size: 14px; }
+.setup-note code { background: #f3f4f6; padding: 2px 6px; border-radius: 6px; }
