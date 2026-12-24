@@ -1,16 +1,17 @@
 """⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--dry-run 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
 
-  venvs/grasp/bin/python tools/grasp/pick.py --dry-run   로봇을 움직이지 않는다: 무엇을 어디서 잡을지만 보여 준다
-  venvs/grasp/bin/python tools/grasp/pick.py             단계마다 Enter를 눌러야 움직인다
-  venvs/grasp/bin/python tools/grasp/pick.py --auto      시작할 때 한 번만 묻고 끝까지 간다 (위의 것이 된 뒤에)
-  ... --target bottle                             YOLO(objects-yolo v1, 아직 approve 전)가 물병으로 본 것만 잡는다
-  ... --target bottle --model                     잡는 자세를 GraspGen-X(MLflow graspgenx v1, approve 전)가 정한다
-  ... --dry-run --flange x y z a b c   드라이버 없이 계산만 (플랜지 posx를 직접 넣는다)
+  venvs/grasp/bin/python tools/grasp/pick.py --dry-run        움직이지 않는다: 무엇을 어디서 잡을지만 보여 준다
+  venvs/grasp/bin/python tools/grasp/pick.py --target cup     YOLO(objects-yolo v1, approve 전)가 컵으로 본 것을 잡는다
+  venvs/grasp/bin/python tools/grasp/pick.py --object 1       --dry-run에 나온 번호의 물건을 잡는다
+      --auto                        처음 자세로 돌아갈 때와 시작할 때만 묻고 끝까지 간다 (단계별 실행이 된 뒤에)
+      --dry-run --flange x y z a b c   드라이버 없이 계산만 (플랜지 posx를 직접 넣는다)
 
-저장소 폴더(direnv)에서, 드라이버(roboton)를 켠 뒤 실행한다. 손목 카메라는 이 PC의 USB에 꽂거나, 다른 PC에서 /wrist_camera 토픽으로 보낸다.
-테이블 위의 둥글고 작은 물건(가로 9.5cm 이하) 하나를 위에서 잡아 올리고, 제자리에 놓고 시작 자세로 돌아온다.
-멈추기: 비상정지(가장 확실) 또는 Ctrl+C.
-시험 전용이다: 사람 감시가 없으므로 테이블 근처에 아무도 없을 때만 쓴다.
+준비: 저장소 폴더(direnv)에서 팔 드라이버를 켠 뒤 실행한다. 그리퍼는 Compute Box에 직접 접속한다(그리퍼 드라이버 불필요).
+     손목 카메라는 이 PC의 USB에 꽂거나, 다른 PC에서 /wrist_camera 토픽으로 보낸다.
+
+순서: (처음 자세가 아니면 돌아감) → 물건 위 → 내려가 잡기 → 들기 → 처음 자세 → 제자리에 내려놓기 → 처음 자세
+대상: 테이블 위 물건 하나를 위에서 잡는다 (폭 9.5cm 이하). 누운 물건은 좁은 쪽을 가로질러 잡는다.
+멈추기: 비상정지(가장 확실) 또는 Ctrl+C. 사람 감시가 없으므로 테이블 근처에 아무도 없을 때만 쓴다.
 """
 import argparse
 import math
@@ -26,6 +27,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 HAND_EYE = ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy"   # 플랜지 → 컬러 카메라 (mm)
 SRV = "/dsr01/dsr_controller2/"
+HOME_J = [18.846, -48.111, 66.782, -21.549, 124.077, 91.205]   # 처음 자세 [도]. act.yaml start_joints와 같은 홈
+START_Z = 350.0            # 시작과 홈 이동의 손끝 최저 높이
+GRIPPER_CONFIG = ROOT / "ros2_ws/src/bedside_robot/config/real.yaml"    # gripper: 주소, 여는 폭, 힘
 
 # 길이 mm, 속도 mm/s. 처음 시험이라 느리게 둔다
 DOWN_VEL, JOINT_VEL = 30.0, 10.0
@@ -36,16 +40,11 @@ GRIP_DOWN = 35.0         # 꼭대기에서 이만큼 내려가 잡는다
 MIN_OVER_TABLE = 30.0    # 손끝은 테이블에서 이보다 낮게 가지 않는다
 HOVER = 150.0            # 물건 위 대기 높이
 CLEAR = 90.0             # 다른 물건과 최소 거리
-FORCE_STEPS = 8          # 25 x 8 = 200 → 20N
 HELD_MIN = 0.015         # 닫은 폭이 이보다 크면 잡은 것 [m]
 LYING_RATIO = 1.5        # 위에서 본 긴 쪽이 좁은 쪽의 이 배수를 넘고 높이보다 길면 누운 물건으로 본다
 GRIP_SLAB = 20.0         # 손가락 폭을 재는 띠의 절반 [mm]
-MODEL_RAISE = 20.0       # 모델 손끝이 테이블 여유보다 낮으면 위로 올린다. 이보다 많이 올려야 하면 안 잡는다
 PATH_CLEAR = 80.0        # 관절 이동 중 손끝이 가장 높은 물건보다 이만큼 위여야 한다
 MAX_OUTSIDE = 0.15       # --target: 덩어리의 점이 YOLO 마스크 밖에 이보다 많으면 손이나 다른 것이 붙은 것으로 본다
-MODEL_TIP = 0.19         # GraspGen-X RG2의 벌린 손끝까지 [m]. 실물 TCP(213mm)보다 짧게 잡아 더 깊이 들어가지 않게 한다
-MODEL_SPREAD = 30.0      # 10번의 손끝 위치 편차(중앙값)가 이보다 크면 잡지 않는다
-MODEL_MIN_RUNS = 7       # 10번 중 위에서 잡는 후보가 이보다 적게 나오면 잡지 않는다
 
 
 def zyz(abc) -> np.ndarray:
@@ -202,33 +201,8 @@ def find_target(view: dict, target: str) -> np.ndarray:
         return np.load(out)
 
 
-def select_grasp(grasps: np.ndarray, scores: np.ndarray) -> tuple:
-    """여러 번의 후보 중 가운데 것. (손끝 mm, 다가가는 방향, 손가락 방향, 점수, 편차 mm), 못 고르면 ValueError."""
-    if len(grasps) < MODEL_MIN_RUNS:
-        raise ValueError(f"위에서 잡는 후보가 {len(grasps)}번만 나왔어요")
-    tips = (grasps[:, :3, 3] + MODEL_TIP * grasps[:, :3, 2]) * 1000
-    dist = np.linalg.norm(tips[:, None] - tips[None], axis=2)
-    i = int(dist.sum(1).argmin())
-    spread = float(np.median(dist[i]))
-    if spread > MODEL_SPREAD:
-        raise ValueError(f"후보가 {spread:.0f}mm씩 흔들려요")
-    return tips[i], grasps[i, :3, 2], grasps[i, :3, 0], float(scores[i]), spread
-
-
-def model_grasp(points_mm: np.ndarray) -> tuple:
-    """물건의 점 → GraspGen-X 후보. venvs/graspgenx에서 따로 돌린다."""
-    with tempfile.TemporaryDirectory() as tmp:
-        pc, out = Path(tmp) / "points.npy", Path(tmp) / "grasps.npz"
-        np.save(pc, points_mm / 1000)
-        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-        subprocess.run([str(ROOT / "venvs/graspgenx/bin/python"), str(Path(__file__).with_name("model_grasp.py")),
-                        str(pc), str(out)], check=True, env=env)
-        r = np.load(out)
-        return r["grasps"], r["scores"]
-
-
-def draw(view: dict, tip, approach, finger, width: float, path: Path) -> None:
-    """고른 자세를 사진에 그린다."""
+def draw(view: dict, tip, approach, finger, width: float, path: Path, mask=None) -> None:
+    """인식한 영역(초록)과 고른 자세(빨강)를 사진에 그린다."""
     import cv2
     inv = np.linalg.inv(view["T"])
 
@@ -237,6 +211,8 @@ def draw(view: dict, tip, approach, finger, width: float, path: Path) -> None:
         u = view["K"] @ (c / c[2])
         return int(u[0]), int(u[1])
     img, half, back = view["bgr"].copy(), finger * width * 500, -approach * 60
+    if mask is not None:
+        img[mask] = (img[mask] * 0.6 + np.array([0, 255, 0]) * 0.4).astype(np.uint8)
     l, r = tip + half, tip - half
     for p, q in ((l, l + back), (r, r + back), (l + back, r + back), (tip + back, tip + back * 2)):
         cv2.line(img, px(p), px(q), (0, 0, 255), 3, cv2.LINE_AA)
@@ -270,7 +246,7 @@ def grip_span(points: np.ndarray, tip: np.ndarray, finger: np.ndarray) -> float:
     return float(slab.max() - slab.min()) if len(slab) else math.inf
 
 
-def choose(items: list, want, model: bool = False) -> tuple:
+def choose(items: list, want) -> tuple:
     """조건에 맞는 물건 번호와, 안 되는 것들의 이유."""
     why = {}
     for i, it in enumerate(items):
@@ -279,9 +255,9 @@ def choose(items: list, want, model: bool = False) -> tuple:
         tallest = max(o["height"] for o in items)
         if not (WORK_X[0] <= x <= WORK_X[1] and WORK_Y[0] <= y <= WORK_Y[1]):
             why[i] = "작업 범위 밖"
-        elif not model and not HEIGHT[0] <= it["height"] <= HEIGHT[1]:      # 모델 방식은 모양을 모델이 본다
+        elif not HEIGHT[0] <= it["height"] <= HEIGHT[1]:
             why[i] = f"높이 {it['height']:.0f}mm (허용 {HEIGHT[0]:.0f}~{HEIGHT[1]:.0f})"
-        elif not model and it["size"] > MAX_SIZE:                           # 폭은 모델이 고른 자리에서 grip_span으로
+        elif it["size"] > MAX_SIZE:
             why[i] = f"가로 {it['size']:.0f}mm로 너무 큼"
         elif others and min(others) < CLEAR:
             why[i] = f"다른 물건이 {min(others):.0f}mm 옆에 있음"
@@ -303,17 +279,11 @@ class Robot:
         import rclpy
         from dsr_msgs2 import srv as S
         from rclpy.signals import SignalHandlerOptions
-        from sensor_msgs.msg import JointState
         rclpy.init(signal_handler_options=SignalHandlerOptions.NO)     # Ctrl+C를 우리가 받아 정지를 보낸다
         self.rclpy, self.S = rclpy, S
         self.node = rclpy.create_node("grasp_pick")
-        self.width = None
-        self.node.create_subscription(JointState, "/onrobot_joint_states", self._on_grip, 10)
         self.clients = {}
-
-    def _on_grip(self, m):
-        q = m.position[0]                                             # RG2 손가락 관절각 → 폭 [m]
-        self.width = 2 * (math.cos(q + 0.76794) * 0.055 - 0.0144 + 0.108505 * math.cos(1.41371))
+        self.hand = None
 
     def call(self, name, kind, timeout=5.0, **kw):
         if name not in self.clients:
@@ -390,50 +360,80 @@ class Robot:
         if max(abs(a - b) for a, b in zip(joints, self.joints())) > 1.0:
             raise RuntimeError("관절 이동이 끝까지 가지 못했어요 (펜던트 알람을 확인하세요)")
 
-    def gripper(self, command: str) -> None:
-        from onrobot_rg_msgs.srv import SetCommand
-        self.call("/onrobot/sendCommand", SetCommand, command=command)
-        time.sleep(0.15)
-
-    def grip_width(self, settle: float = 1.5) -> float:
-        end = time.time() + settle
-        self.width = None
-        while time.time() < end or self.width is None:
-            self.rclpy.spin_once(self.node, timeout_sec=0.1)
-            if time.time() > end + 3:
-                raise RuntimeError("그리퍼 상태를 못 받아요")
-        return self.width
+    def connect_gripper(self) -> None:
+        """Compute Box에 직접 접속한다 (ROS 그리퍼 드라이버가 필요 없다). 접속만으로는 움직이지 않는다."""
+        import yaml
+        sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_robot"))
+        from bedside_robot.rg2 import Rg2
+        self.hand = Rg2(yaml.safe_load(GRIPPER_CONFIG.read_text(encoding="utf-8"))["gripper"])
 
 
-def main() -> None:
+def go_home(bot, ask) -> None:
+    """처음 자세가 아니면 돌아간다. 낮은 곳에서 물건을 잡은 채면 제자리에서 먼저 연다 (높이 들고 가서 열면 떨어진다)."""
+    joints, tcp = bot.joints(), bot.tcp()
+    bot.connect_gripper()
+    width = bot.hand.width()
+    held = HELD_MIN < width < 0.095
+    if max(abs(a - b) for a, b in zip(joints, HOME_J)) <= 1.0:
+        if held:
+            ask(f"0) 그리퍼가 {width * 1000:.0f}mm 물건을 잡고 있어요. 열면 떨어지니 손으로 받치세요. 열까요?", always=True)
+            bot.hand.open()
+        return
+    if tcp[2] < START_Z and held:
+        ask(f"0) 그리퍼가 {width * 1000:.0f}mm 물건을 잡고 있어요 (손끝 z {tcp[2]:.0f}mm). 여기서 열어 내려놓을까요?", always=True)
+        bot.hand.open()
+    ask("0) 비상정지 옆에 사람이 있나요? 처음 자세로 돌아갑니다", always=True)
+    if tcp[2] < START_Z:                                             # 먼저 수직으로만 올린다
+        bot.line([tcp[0], tcp[1], START_Z], tcp[3:], DOWN_VEL)
+    low = bot.path_low(bot.joints(), HOME_J)
+    if low < START_Z - 20:
+        sys.exit(f"처음 자세로 가는 길에 손끝이 낮아져요 (z {low:.0f}mm). 펜던트로 옮겨 주세요")
+    bot.home(HOME_J)
+
+
+def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--auto", action="store_true")
     ap.add_argument("--object", type=int, help="잡을 물건 번호 (--dry-run에 나오는 번호)")
     ap.add_argument("--target", choices=["cup", "bottle", "tissue_box", "charger"],
                     help="YOLO가 이 종류로 본 물건만 잡는다 (--object 대신)")
-    ap.add_argument("--model", action="store_true", help="잡는 자세를 GraspGen-X가 정한다 (--target과 함께)")
     ap.add_argument("--flange", type=float, nargs=6)
     a = ap.parse_args()
-    if a.model and not a.target:
-        sys.exit("--model은 --target과 함께 써요")
     if a.flange and not a.dry_run:
         sys.exit("--flange는 --dry-run에서만 써요")
-    if a.flange:
-        bot, flange, start_tcp = None, a.flange, [0, 0, 0, *a.flange[3:]]
-    else:
-        bot = Robot()
-        if bot.state() != 1:
-            sys.exit("로봇이 대기 상태가 아니에요")
-        start_j, start_tcp, flange = bot.joints(), bot.tcp(), bot.flange()
-        if np.linalg.norm(np.array(start_tcp[:3]) - flange[:3]) < 150:
-            sys.exit("TCP가 손끝으로 설정돼 있지 않아요 (GripperDA_v2)")
-        if start_tcp[2] < 350:
-            sys.exit(f"손끝이 낮아요 (z {start_tcp[2]:.0f}mm). 홈 자세에서 시작하세요")
+    return a
 
-    objs, n, d, view = look(flange)
-    items = describe(objs, n, d)
-    want = a.object
+
+def stop_and_exit(bot, e: BaseException) -> None:
+    """Ctrl+C나 실패: 로봇을 세우고 끝낸다."""
+    bot.stop()
+    sys.exit("정지 명령을 보냈어요" if isinstance(e, KeyboardInterrupt) else f"멈춤: {e}")
+
+
+def start_pose(a, ask) -> tuple:
+    """로봇(없으면 None), 지금 관절, TCP, 플랜지. 처음 자세가 아니면 먼저 돌아간다."""
+    if a.flange:
+        return None, None, [0, 0, 0, *a.flange[3:]], a.flange
+    bot = Robot()
+    if bot.state() != 1:
+        sys.exit("로봇이 대기 상태가 아니에요")
+    if not a.dry_run:
+        try:
+            go_home(bot, ask)
+        except (KeyboardInterrupt, RuntimeError) as e:
+            stop_and_exit(bot, e)
+    joints, tcp, flange = bot.joints(), bot.tcp(), bot.flange()
+    if np.linalg.norm(np.array(tcp[:3]) - flange[:3]) < 150:
+        sys.exit("TCP가 손끝으로 설정돼 있지 않아요 (GripperDA_v2)")
+    if tcp[2] < START_Z:
+        sys.exit(f"손끝이 낮아요 (z {tcp[2]:.0f}mm). 홈 자세에서 시작하세요")
+    return bot, joints, tcp, flange
+
+
+def find_object(a, items: list, view: dict) -> tuple:
+    """잡을 물건 번호와 YOLO 마스크. 못 고르면 이유를 말하고 끝낸다."""
+    want, mask = a.object, None
     if a.target:
         mask = find_target(view, a.target)
         found = match_target(items, view, mask) if mask.any() else None
@@ -445,105 +445,113 @@ def main() -> None:
         if out > MAX_OUTSIDE:
             sys.exit(f"{a.target} 덩어리의 {out:.0%}가 {a.target} 밖이에요 (손이나 다른 물건이 붙어 있음). 움직이지 않아요")
         want = found + 1
-    pick, why = choose(items, want, a.model)
+    pick, why = choose(items, want)
     for i, it in enumerate(items):
         print(f"#{i + 1}: x {it['xy'][0]:.0f}, y {it['xy'][1]:.0f}, 높이 {it['height']:.0f}mm, 가로 {it['size']:.0f}mm"
               + (f"  → 안 잡음: {why[i]}" if i in why else "  → 잡을 수 있음"))
     if pick is None:
         sys.exit("조건에 맞는 물건이 없어 움직이지 않아요")
-    it = items[pick]
+    return pick, mask
+
+
+def plan_grasp(it: dict, tcp: list) -> dict:
+    """위에서 수직으로 잡는 자세: 손끝(tip), 손목(abc), 물건 위(hover: 다가가기 전 대기이자 들어 올리는 곳)."""
     x, y = map(float, it["xy"])
     top = it["table"] + it["height"]
-    above = top + HOVER
     tip = np.array([x, y, max(top - GRIP_DOWN, it["table"] + MIN_OVER_TABLE)])
-    approach, finger, width = np.array([0.0, 0.0, -1.0]), zyz([start_tcp[3], 180.0, start_tcp[5]])[:, 0], 0.09
-    if it["across"] is not None and not a.model:
+    finger = zyz([tcp[3], 180.0, tcp[5]])[:, 0]
+    if it["across"] is not None:
         finger = it["across"]
-        print(f"#{pick + 1}은 누운 물건: 좁은 쪽({it['size']:.0f}mm)을 가로질러 잡아요")
-    if a.model:
-        try:
-            tip, approach, finger, score, spread = select_grasp(*model_grasp(it["points"]))
-        except ValueError as e:
-            sys.exit(f"{e}. 움직이지 않아요")
-        floor = it["table"] + MIN_OVER_TABLE
-        if floor - MODEL_RAISE <= tip[2] < floor:          # 덜 깊게 잡는 쪽으로만 옮긴다
-            print(f"GraspGen-X 손끝이 낮아 {floor - tip[2]:.0f}mm 올려요")
-            tip = tip - approach * ((floor - tip[2]) / -approach[2])
-        if tip[2] < floor - 0.5 or not (WORK_X[0] <= tip[0] <= WORK_X[1] and WORK_Y[0] <= tip[1] <= WORK_Y[1]):
-            sys.exit(f"모델 후보의 손끝 ({tip[0]:.0f}, {tip[1]:.0f}, {tip[2]:.0f})이 허용 범위 밖이라 움직이지 않아요")
-        print(f"GraspGen-X: 점수 {score:.2f}, 편차 {spread:.0f}mm, 기운 각 {math.degrees(math.acos(min(1.0, -approach[2]))):.0f}도, "
-              f"꼭대기에서 {top - tip[2]:.0f}mm 아래")
+        print(f"누운 물건: 좁은 쪽({it['size']:.0f}mm)을 가로질러 잡아요")
     span = grip_span(it["points"], tip, finger)
     if span > MAX_SIZE:
         sys.exit(f"손가락 방향의 폭이 {span:.0f}mm라 움직이지 않아요")
-    abc = wrist(approach, finger, start_tcp[3:])
-    hover = tip - approach * ((above - tip[2]) / -approach[2])        # 잡는 방향을 따라 물러난 점
-    lift = np.array([tip[0], tip[1], above])
+    down = np.array([0.0, 0.0, -1.0])
+    return {"tip": tip, "finger": finger, "abc": wrist(down, finger, tcp[3:]), "hover": np.array([x, y, top + HOVER])}
+
+
+def show(view: dict, plan: dict, mask) -> None:
     shot = ROOT / "logs/grasp/pick.png"
-    draw(view, tip, approach, finger, width, shot)
+    draw(view, plan["tip"], np.array([0.0, 0.0, -1.0]), plan["finger"], 0.09, shot, mask)
+    if os.environ.get("DISPLAY"):          # 창은 별도 뷰어로 연다: 이 프로그램의 Ctrl+C와 정지에 영향이 없다
+        subprocess.Popen(["xdg-open", str(shot)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     fmt = lambda p: f"({p[0]:.0f}, {p[1]:.0f}, {p[2]:.0f})"
-    print(f"#{pick + 1}을 잡아요: 대기 {fmt(hover)} → 잡는 곳 {fmt(tip)}, 손목 ({abc[0]:.0f}, {abc[1]:.0f}, {abc[2]:.0f})")
+    print(f"대기 {fmt(plan['hover'])} → 잡는 곳 {fmt(plan['tip'])}, 손목 {fmt(plan['abc'])}")
     print(f"그림: {shot}")
-    goal = None
-    if bot:
-        # 관찰 자세에서는 직선 이동이 거부됐다 (2026-12-24). 물건 위까지는 관절 이동으로 간다
-        flips = [abc, to_abc(zyz(abc) @ np.diag([-1.0, -1.0, 1.0]))]          # 손가락은 180도 대칭
-        found = [(j, c) for c in flips for sol in range(8) if (j := bot.ik([*hover, *c], sol))]
-        if not found:
-            sys.exit("물건 위 자세에 닿을 수 없어 움직이지 않아요")
-        goal, abc = found[nearest(found, start_j)]
-        low = bot.path_low(start_j, goal)
-        need = max(i["table"] + i["height"] for i in items) + PATH_CLEAR
-        print(f"물건 위까지 관절 이동: 가장 크게 도는 관절 {max(abs(a - b) for a, b in zip(goal, start_j)):.0f}도, "
-              f"손끝 최저 z {low:.0f}mm (필요 {need:.0f}mm 이상)")
-        if low < need:
-            sys.exit("이동 중 손끝이 너무 낮아져 움직이지 않아요")
-    if a.dry_run:
-        print("--dry-run: 움직이지 않고 끝냅니다")
-        return
+
+
+def plan_joint_move(bot, plan: dict, start: list, items: list) -> None:
+    """물건 위까지의 관절 목표를 plan["goal"]에 넣는다. 닿지 않거나 경로가 낮으면 끝낸다.
+    관찰 자세에서는 직선 이동이 거부돼 (2026-12-24) 물건 위까지는 관절 이동으로 간다."""
+    abc = plan["abc"]
+    flips = [abc, to_abc(zyz(abc) @ np.diag([-1.0, -1.0, 1.0]))]          # 손가락은 180도 대칭
+    found = [(j, c) for c in flips for sol in range(8) if (j := bot.ik([*plan["hover"], *c], sol))]
+    if not found:
+        sys.exit("물건 위 자세에 닿을 수 없어 움직이지 않아요")
+    plan["goal"], plan["abc"] = found[nearest(found, start)]
+    low = bot.path_low(start, plan["goal"])
+    need = max(i["table"] + i["height"] for i in items) + PATH_CLEAR
+    turn = max(abs(a - b) for a, b in zip(plan["goal"], start))
+    print(f"물건 위까지 관절 이동: 가장 크게 도는 관절 {turn:.0f}도, 손끝 최저 z {low:.0f}mm (필요 {need:.0f}mm 이상)")
+    if low < need:
+        sys.exit("이동 중 손끝이 너무 낮아져 움직이지 않아요")
+
+
+def execute(bot, plan: dict, start: list, ask) -> None:
+    tip, abc, hover, goal = (plan[k] for k in ("tip", "abc", "hover", "goal"))
+    bot.connect_gripper()
+    ask("비상정지 옆에 사람이 있고 테이블 근처가 비었나요?", always=True)
+    bot.hand.open()
+    ask("1) 물건 위로 이동")
+    bot.home(goal)
+    ask("2) 손끝이 물건을 향해 있나요? 다가갑니다")
+    bot.line(tip, abc, DOWN_VEL)
+    ask("3) 그리퍼를 닫습니다")
+    bot.hand.close()
+    w = bot.hand.width()
+    print(f"   닫힌 폭 {w * 1000:.0f}mm → {'잡음' if w > HELD_MIN else '빈손'}")
+    if w <= HELD_MIN:
+        bot.hand.open()
+        bot.line(hover, abc, DOWN_VEL)
+        sys.exit("못 잡아서 위로 올라왔어요")
+    ask("4) 들어 올립니다")
+    bot.line(hover, abc, DOWN_VEL)
+    w = bot.hand.width()
+    print(f"   들어 올린 뒤 폭 {w * 1000:.0f}mm → {'들고 있음' if w > HELD_MIN else '놓침'}")
+    ask("5) 잡은 채 처음 자세로 가져갑니다")
+    bot.home(start)                                  # 올 때 확인한 관절 경로를 거꾸로 간다
+    ask("6) 원래 있던 곳에 다시 내려놓습니다")
+    bot.home(goal)
+    bot.line(tip, abc, DOWN_VEL)
+    bot.hand.open()
+    bot.line(hover, abc, DOWN_VEL)
+    ask("7) 처음 자세로 돌아갑니다")
+    bot.home(start)
+    print("끝")
+
+
+def main() -> None:
+    a = parse_args()
 
     def ask(msg: str, always: bool = False) -> None:
         if (always or not a.auto) and input(f"{msg}  [Enter=진행, q=그만] ").strip().lower() == "q":
             sys.exit("그만둡니다")
 
+    bot, start, tcp, flange = start_pose(a, ask)
+    objs, n, d, view = look(flange)
+    items = describe(objs, n, d)
+    pick, mask = find_object(a, items, view)
+    plan = plan_grasp(items[pick], tcp)
+    show(view, plan, mask)
+    if bot:
+        plan_joint_move(bot, plan, start, items)
+    if a.dry_run:
+        print("--dry-run: 움직이지 않고 끝냅니다")
+        return
     try:
-        ask("비상정지 옆에 사람이 있고 테이블 근처가 비었나요?", always=True)
-        bot.gripper("o")
-        for _ in range(16):
-            bot.gripper("d")
-        for _ in range(FORCE_STEPS):
-            bot.gripper("i")                             # 힘 20N
-        ask("1) 물건 위로 이동")
-        bot.home(goal)
-        ask("2) 손끝이 물건을 향해 있나요? 다가갑니다")
-        bot.line(tip, abc, DOWN_VEL)
-        ask("3) 그리퍼를 닫습니다")
-        bot.gripper("c")
-        w = bot.grip_width()
-        print(f"   닫힌 폭 {w * 1000:.0f}mm → {'잡음' if w > HELD_MIN else '빈손'}")
-        if w <= HELD_MIN:
-            bot.gripper("o")
-            bot.grip_width()
-            bot.line(hover, abc, DOWN_VEL)
-            raise SystemExit("못 잡아서 위로 올라왔어요")
-        ask("4) 들어 올립니다")
-        bot.line(lift, abc, DOWN_VEL)
-        w = bot.grip_width(0.5)
-        print(f"   들어 올린 뒤 폭 {w * 1000:.0f}mm → {'들고 있음' if w > HELD_MIN else '놓침'}")
-        ask("5) 제자리에 내려놓습니다")
-        bot.line(tip, abc, DOWN_VEL)
-        bot.gripper("o")
-        bot.grip_width()
-        bot.line(hover, abc, DOWN_VEL)
-        ask("6) 시작 자세로 돌아갑니다")
-        bot.home(start_j)
-        print("끝")
-    except KeyboardInterrupt:
-        bot.stop()
-        print("\n정지 명령을 보냈어요")
-    except RuntimeError as e:
-        bot.stop()
-        sys.exit(f"멈춤: {e}")
+        execute(bot, plan, start, ask)
+    except (KeyboardInterrupt, RuntimeError) as e:
+        stop_and_exit(bot, e)
 
 
 if __name__ == "__main__":

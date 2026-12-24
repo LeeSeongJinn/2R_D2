@@ -2,7 +2,7 @@ import numpy as np
 
 import pytest
 
-from pick import MODEL_TIP, choose, describe, grip_span, match_target, nearest, outside_ratio, select_grasp
+from pick import HOME_J, choose, describe, go_home, grip_span, match_target, nearest, outside_ratio
 
 K = np.array([[500.0, 0, 320], [0, 500, 240], [0, 0, 1]])
 VIEW = {"T": np.eye(4), "K": K}
@@ -30,25 +30,6 @@ def test_none_when_mask_is_elsewhere():
 
 def test_none_without_clusters():
     assert match_target([], VIEW, mask_at(420)) is None
-
-
-def down_grasp(x_m, z_m=0.4):
-    G = np.diag([1.0, -1, -1, 1])
-    G[:3, 3] = [x_m, 0, z_m]
-    return G
-
-
-def test_select_grasp_takes_middle_one():
-    g = np.array([down_grasp(x) for x in (0.500, 0.502, 0.504, 0.506, 0.508, 0.510, 0.600)])
-    tip, approach, _, _, spread = select_grasp(g, np.ones(7))
-    assert tip[0] == pytest.approx(506, abs=3) and tip[2] == pytest.approx((0.4 - MODEL_TIP) * 1000)
-    assert approach[2] == -1 and spread < 10
-
-
-@pytest.mark.parametrize("xs", [[0.5] * 6, [0.40, 0.44, 0.48, 0.52, 0.56, 0.60, 0.64]])
-def test_select_grasp_refuses_few_or_scattered(xs):
-    with pytest.raises(ValueError):
-        select_grasp(np.array([down_grasp(x) for x in xs]), np.ones(len(xs)))
 
 
 def test_outside_ratio_catches_attached_thing():
@@ -84,8 +65,78 @@ def test_grip_span_depends_on_finger_direction():
     assert grip_span(pts, tip, np.array([0.0, 1, 0])) == pytest.approx(230, abs=1)
 
 
-def test_model_mode_skips_shape_rules_but_not_range():
+def test_choose_refuses_long_and_far():
     long_item = describe([box(230, 230, 40)], np.array([0.0, 0, 1]), 0.0)
-    assert choose(long_item, None)[0] is None and choose(long_item, None, model=True)[0] == 0
+    assert choose(long_item, None)[0] is None
     far = describe([box(60, 60, 100) + [400, 0, 0]], np.array([0.0, 0, 1]), 0.0)
-    assert choose(far, None, model=True)[0] is None
+    assert choose(far, None)[0] is None
+
+
+class FakeBot:
+    def __init__(self, joints, z, width):
+        self.j, self.p, self.log = list(joints), [480.0, -57.0, z, 29.0, -172.0, 120.0], []
+        self.hand = type("H", (), {"width": lambda _: width, "open": lambda _: self.log.append("open")})()
+
+    def joints(self): return self.j
+    def tcp(self): return self.p
+    def connect_gripper(self): pass
+    def path_low(self, a, b): return 400.0
+    def line(self, xyz, abc, vel): self.log.append(f"up {xyz[2]:.0f}")
+    def home(self, j): self.log.append("home")
+
+
+def test_go_home_does_nothing_when_already_there():
+    bot = FakeBot(HOME_J, 498.0, 0.1)
+    go_home(bot, lambda *a, **k: bot.log.append("ask"))
+    assert bot.log == []
+
+
+def test_go_home_from_low_holding_releases_in_place_then_lifts_straight_up():
+    """컵을 잡은 채 낮은 곳에서 멈췄을 때: 높이 들고 가서 열면 떨어지므로 제자리에서 연다."""
+    bot = FakeBot([-4.8, 26.7, 86.4, -4.6, 73.4, 88.2], 25.0, 0.0706)
+    go_home(bot, lambda *a, **k: bot.log.append("ask"))
+    assert bot.log == ["ask", "open", "ask", "up 350", "home"]
+
+
+def test_go_home_quit_moves_nothing():
+    bot = FakeBot([0, 0, 90, 0, 90, 0], 25.0, 0.0706)
+
+    def quit_(*a, **k):
+        raise SystemExit("그만둡니다")
+    with pytest.raises(SystemExit):
+        go_home(bot, quit_)
+    assert bot.log == []
+
+
+def test_go_home_at_home_holding_asks_before_opening():
+    """홈에서 컵을 든 채 다시 시작: 말없이 열면 높은 곳에서 떨어진다."""
+    bot = FakeBot(HOME_J, 498.0, 0.0706)
+    go_home(bot, lambda *a, **k: bot.log.append("ask"))
+    assert bot.log == ["ask", "open"]
+
+
+def test_gripper_safety_error_stops_instead_of_pretending_to_move():
+    """안전 스위치가 걸리면(상태 76) 명령이 먹지 않는다: 움직인 것처럼 넘어가지 않는다."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_robot"))
+    from bedside_robot.rg2 import Rg2, RobotError
+
+    class Reply:
+        registers = [76]
+
+        def isError(self):
+            return False
+
+    class Client:
+        def write_register(self, reg, val, slave=None):
+            return Reply()
+
+        def read_holding_registers(self, reg, count=1, slave=None):
+            return Reply()
+
+    g = Rg2({"unit": 65, "force_n": 20, "width_open": 0.1, "settle_s": 0, "poll_s": 0, "cmd_timeout_s": 1}, client=Client())
+    with pytest.raises(RobotError, match="안전"):
+        g.open()
+
+

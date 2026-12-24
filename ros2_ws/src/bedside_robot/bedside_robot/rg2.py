@@ -12,6 +12,7 @@ from .real_arm import RobotError
 REG_FORCE, REG_WIDTH, REG_CTRL = 0, 1, 2
 CTRL_GRIP_W_OFFSET = 16              # 손끝 기준 폭
 REG_STATUS, REG_ACTUAL_WIDTH = 268, 275
+SAFETY_BITS = 0x7C                   # 상태 bit2~6: 안전 스위치 S1·S2 눌림/작동, 안전 오류. 걸리면 명령이 먹지 않는다
 
 
 def modbus_kw(unit: int, fn, *args, **kw):
@@ -56,6 +57,9 @@ class Rg2:
             if self.on_width:
                 self.on_width(self.width())
             time.sleep(self.g["poll_s"])
+        status = self._read(REG_STATUS)
+        if status & SAFETY_BITS:
+            raise RobotError(f"그리퍼 안전 오류(상태 {status}): 눌린 것을 치우고 그리퍼 전원을 다시 넣으세요")
 
     def open(self) -> None:
         self._move(self.g["width_open"])
