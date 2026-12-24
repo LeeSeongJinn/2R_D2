@@ -1,13 +1,12 @@
 """리얼센스 창: 컬러와 깊이를 보여 주고, 마우스로 가리킨 곳의 거리와 좌표를 잰다. 이 스크립트는 로봇을 움직이지 않는다. 영상은 저장하지 않는다.
   ~/leash_venv/bin/python tools/probe/camera_values.py        창에서 q를 누르거나 X로 닫으면 끝난다
-  ~/leash_venv/bin/python tools/probe/camera_values.py --share          같은 유선망(192.168.1.x)의 다른 PC에서도 보고 값을 받는다 (camera_share.py)
+  다른 PC에서 받으려면 이 창 대신 tools/robot/camera_topic.sh (ROS 토픽)
 좌표는 카메라 기준이다 (X 오른쪽, Y 아래, Z 앞, mm). 카메라는 한 프로그램만 쓸 수 있으니 로봇 시험 전에 닫는다.
 """
 import argparse
 import signal
 import sys
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -47,9 +46,7 @@ def draw(color, depth, heat, k, at, fps):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--share", nargs="?", const="", help="다른 PC에 보낸다. 주소를 안 주면 유선망 주소")
-    ap.add_argument("--port", type=int, default=8771)
-    a = ap.parse_args()
+    ap.parse_args()
     import pyrealsense2 as rs
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     pipe, conf = rs.pipeline(), rs.config()
@@ -61,13 +58,6 @@ def main() -> int:
         scale = prof.get_device().first_depth_sensor().get_depth_scale()
         i = prof.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
         k, align = (i.fx, i.fy, i.ppx, i.ppy), rs.align(rs.stream.color)
-        latest = None
-        if a.share is not None:
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from camera_share import Latest, share, token, wired
-            latest, host = Latest(k), a.share or wired()
-            share(latest, host, a.port, token(), measure)
-            print(f"다른 PC로 보내는 중: http://{host}:{a.port}/?token=<.env의 CAM_TOKEN>  영상은 저장하지 않습니다", flush=True)
         cv2.namedWindow(NAME, cv2.WINDOW_NORMAL | cv2.WINDOW_GUI_NORMAL)
         cv2.resizeWindow(NAME, W * 2 * 3 // 4, (H + 56) * 3 // 4)
         cv2.setMouseCallback(NAME, lambda e, x, y, *_: at.__setitem__(slice(None), [min(x % W, W - 1), min(y, H - 1)]))
@@ -79,10 +69,7 @@ def main() -> int:
             now = time.monotonic()
             if now - t0 >= 1:
                 n, t0, fps = 0, now, n / (now - t0)
-            heat = heatmap(depth)
-            if latest:
-                latest.put(color, depth, heat)
-            im, p = draw(color, depth, heat, k, tuple(at), fps)
+            im, p = draw(color, depth, heatmap(depth), k, tuple(at), fps)
             cv2.imshow(NAME, im)
             if now - said >= 1:
                 said = now
