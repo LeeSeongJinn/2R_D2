@@ -13,6 +13,7 @@ from rclpy.executors import MultiThreadedExecutor                        # noqa:
 
 from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
+from bedside_core.store.neo4j_store import Neo4jStore                    # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
 from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat,   # noqa: E402
                                     HumanState, RobotStatus)
@@ -229,7 +230,8 @@ def test_arm_fault_blocks_release(ok):
 
 def _stopped_by_safety(rig, result):
     assert not rig.future(result).result.success
-    assert rig.wait(lambda: rig.state().stop_cause == RobotStatus.CAUSE_SAFETY)
+    assert rig.wait(lambda: rig.state().stop_cause == RobotStatus.CAUSE_SAFETY), \
+        f"정지 원인 {rig.state().stop_cause} ({rig.state().reason!r}), 상태 {rig.state().state}, 단계 {rig.phases}"
 
 
 def test_forbidden_box_between_points_rejected(ok):
@@ -245,7 +247,10 @@ def test_hand_on_route_rejects_goal(ok):
 
 def test_hand_appears_while_moving(ok):
     result = ok.deliver().get_result_async()
-    assert ok.wait(lambda: "이동" in ok.phases)
+    assert ok.wait(lambda: "잡기" in ok.phases), f"상태 {ok.state()}, 단계 {ok.phases}"
+    ok.node.arm.phase_s = 4 * PHASE_S          # "이동"이 끝나기 전에 손 메시지가 도착하도록 (짧으면 "놓기"에서 잡혀 실패)
+    assert ok.wait(lambda: "이동" in ok.phases), \
+        f"정지 원인 {ok.state().stop_cause} ({ok.state().reason!r}), 단계 {ok.phases}"
     ok.hands = [(0.4, 0.3, 0.25)]
     _stopped_by_safety(ok, result)
     time.sleep(0.3)
@@ -282,3 +287,35 @@ def test_hand_without_stamp_is_refused(ok):
     ok.stamped, ok.hands = False, [(5.0, 5.0, 5.0)]
     assert ok.wait(lambda: ok.node.people_lag is None and ok.node.people)
     assert not ok.deliver().accepted
+
+
+class HungDB:
+    """응답하지 않는 Neo4j."""
+
+    def __init__(self):
+        self.release = threading.Event()
+
+    def read(self, patient_id):
+        self.release.wait()
+        raise OSError("closed")
+
+    def used_ml(self, patient_id, day):
+        return 0
+
+
+def test_hung_db_refuses_delivery_and_does_not_delay_stop(rig):
+    db = HungDB()
+    rig.node.store = Neo4jStore(db, db, "demo-01", 0.5, 0.05)
+    rig.node.store.start()
+    try:
+        assert rig.wait(rig.node.ready)
+        pending = rig.client.send_goal_async(Deliver.Goal(request_id="r1", object_id="1", label="water",
+                                                          destination="delivery"))
+        t = time.monotonic()
+        rig.pub["emergency"].publish(Emergency(kind=Emergency.STOP, event_id="e1", text="멈춰"))
+        assert rig.wait(lambda: rig.states and rig.states[-1].state == RobotStatus.STOPPED, 1.0)
+        assert time.monotonic() - t < 0.5
+        assert not rig.future(pending).accepted
+    finally:
+        rig.node.store.close()
+        db.release.set()

@@ -1,5 +1,7 @@
 # 시선으로 고르면 로봇이 집어서 손에 건네주기
 
+> 2026-12-24: 로봇 서버는 `ros2_ws/src/bedside_robot/handover/`에서 실행한다 (그 폴더의 README). 아래 `tools/...` 경로는 그 폴더 기준이다.
+
 > 2026-12-23: 저장소 구조가 바뀌어 이 문서의 `tools/`, `leash_arm/`, `tests/`, `config.yaml` 경로는 `legacy/` 폴더 안에 있다. 로봇 쪽 명령은 `cd legacy` 후 실행한다.
 
 
