@@ -14,7 +14,7 @@ tools/data_put.sh ls act/
 tools/data_put.sh get act/tissue_pull/raw/20261223_192018.tar data/download
 tar -xf data/download/20261223_192018.tar -C data/vla
 ```
-브라우저로도 된다: http://192.168.1.4:9001 (계정 `bedside`).
+브라우저로도 된다: http://192.168.1.5:9001 (계정 `bedside`).
 
 ## 저장 위치 규칙
 ```

@@ -33,7 +33,7 @@ def write_history(name, version, kind, content, data="") -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--server", default=os.environ.get("MLFLOW_TRACKING_URI", "http://192.168.1.4:5500"))
+    ap.add_argument("--server", default=os.environ.get("MLFLOW_TRACKING_URI", "http://192.168.1.5:5500"))
     sub = ap.add_subparsers(dest="cmd", required=True)
     add = sub.add_parser("add")
     add.add_argument("--dir", required=True, type=Path)
