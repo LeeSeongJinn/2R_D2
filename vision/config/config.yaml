@@ -83,7 +83,7 @@ capture:
     watch_px: [[135, 130], [490, 140], [545, 480], [0, 480], [0, 452]]          # 움직임을 보는 책상 영역. 2026-12-23 자세로 table.area를 투영한 값 근처
     still_s: 1.0                # 이만큼 그대로면 찍는다. 임시값
     pixel_diff: 25              # 색 하나라도 이보다 다르면 달라진 픽셀 (0~255). 임시값
-    move_ratio: 0.001           # 달라진 픽셀이 이보다 많으면 움직이는 중. ★확인: 연속 영상의 잡음 (2026-12-23 빈 책상 사진 3장끼리는 0)
+    move_ratio: 0.001           # 달라진 픽셀이 이보다 많으면 움직이는 중. 확인함: 2026-12-24 실물 정지 영상 150장(5초), 변화 최대 0
     new_ratio: 0.003            # 저장한 장면과 이보다 다르면 새 배치. ★확인: 충전기를 조금 옮겼을 때 (2026-12-23 다른 배치 사진끼리는 최소 0.0165)
     frames: 5                   # 깊이 프레임 수
     discard: 1
@@ -95,6 +95,19 @@ capture:
       - {id: train_cup, shots: 20, val_shots: 5, objects: [cup], desc: 컵}
       - {id: train_tissue, shots: 20, val_shots: 5, objects: [tissue_box], desc: 곽티슈}
       - {id: train_mix, shots: 70, val_shots: 15, objects: [cup, bottle, tissue_box, charger], desc: 네 물체 함께}
+
+# 초벌 라벨 (tools/prelabel.py). 로봇·카메라 불필요
+label:
+  output: datasets/labels       # <output>/<세션>/ 에 사진과 labelme JSON. git에는 안 올라감
+  sam: models/sam2.1_b.pt       # 처음 실행 때 내려받음 (ultralytics 배포, 155MB). 학습에는 안 쓰고 윤곽 따기에만 쓴다
+  area_px: [[150, 5], [520, 5], [622, 480], [2, 480], [2, 440], [135, 130]]   # 물건을 찾는 영역 (높은 물건이 책상 위로 나온 부분 포함)
+  desk_px: [[165, 68], [500, 80], [530, 130], [612, 480], [8, 480], [130, 130]]   # 책상 윗면
+  empty_scene: train_empty      # 배경을 만드는 빈 책상 장면
+  background_shots: 15          # 이 번호까지가 빈 책상 (2026-12-24 촬영: 16번부터는 다른 물건을 올림)
+  skip:                         # 라벨하지 않는 사진 (이유는 작업 로그)
+    20261224_train: [train_charger/22, train_charger/33, train_empty/02, train_empty/03, train_empty/04, train_empty/05,
+                     train_empty/06, train_empty/07, train_empty/09, train_empty/10, train_empty/11, train_empty/12,
+                     train_empty/13, train_empty/14, train_empty/15]
 
 # 2단계: 사전학습 검출기 비교 (tools/probe/compare_detectors.py). 로봇을 움직이지 않는다.
 detect_eval:

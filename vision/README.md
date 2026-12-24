@@ -9,7 +9,7 @@
 - [x] 2. 검출기 비교 (2026-12-23, `tools/probe/compare_detectors.py`, 결과 `results/detect_eval/`). 선택: YOLOE-11m-seg + 설명형 프롬프트, 기준값 0.1 → 컵 15/15, 곽티슈 5/5, 세운 물통 7/7, 작업 구역 안 오검출 0. **누운 투명 물통은 모든 모델 0/5.** 같은 23장으로 기준값을 골라 따로 떼어 둔 검증 데이터는 없음
 - [ ] 3. 누운 투명 물통 대응 ← **지금 여기.** 2026-12-23 YOLOE 시각 프롬프트 시험(`tools/probe/visual_prompt_test.py`): 글자 + 누운 물통 예시 2장 평균을 추가 클래스로 쓰면 세운 7/7, 누운 3/3 (두 쌍), 엉뚱 0. 시험 장 수가 너무 적음 → 누운 물통을 다른 방향·위치로 약 10장 새로 찍어 검증. 안 되면 불투명 물통으로 4단계를 먼저, 학습은 충전기와 묶음
   - 2026-12-23 결정: 물통에 파란 자갈을 채우고 충전기도 학습한다. 시험 10장에서 학습 없는 YOLOE로는 둘 다 안정적으로 못 찾음
-  - 2026-12-24 자동 연속 촬영 도구 추가 (`tools/probe/capture_auto.py`, 실물 미확인). 다음: 로봇 PC에서 5장 시험 → 촬영 → 라벨 → 학습
+  - 2026-12-24 자동 연속 촬영 도구(`tools/probe/capture_auto.py`)로 학습 사진 225장 촬영 (세션 20261224_train), 초벌 라벨 도구(`tools/prelabel.py`) 추가. 다음: 라벨 고치기 → 검증 사진 촬영(`--val`) → YOLO·COCO 형식으로 내보내기 → GPU PC에서 학습
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
 - [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
 - [ ] 6. Neo4j
@@ -128,7 +128,7 @@ python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_s
 
 ## 학습 사진 자동 연속 촬영 (로봇 PC)
 
-`tools/probe/capture_auto.py`는 로봇을 움직이지 않는다. 물건을 옮기고 손을 빼면 약 1초 뒤 한 장 저장하고 삑 소리를 낸다. 같은 배치는 다시 찍지 않는다. **실물 카메라로는 아직 확인 안 함** (`capture.auto`의 기준값은 임시값).
+`tools/probe/capture_auto.py`는 로봇을 움직이지 않는다. 물건을 옮기고 손을 빼면 약 1초 뒤 한 장 저장하고 삑 소리를 낸다. 같은 배치는 다시 찍지 않는다. 2026-12-24 실물 카메라로 225장 촬영함 (`capture.auto`의 `still_s`·`pixel_diff`·`new_ratio`는 임시값 그대로).
 
 ```bash
 source legacy/tools/robot_env.sh                                              # 저장소 루트에서
@@ -141,6 +141,25 @@ python vision/tools/probe/capture_auto.py --scene train_bottle_lying --val    # 
 - 키: Space 시작/일시정지, F 같은 배치라도 한 장 더(빈 책상), U 마지막 한 장 지우기, Q 종료
 - 책상 밖 컬러는 회색으로 가려 저장한다(`capture.auto.keep_px`, 옆 사람). 이 사진으로 학습한 모델은 추론할 때도 같은 영역을 가려야 한다. 깊이는 가리지 않는다
 - 저장 형식은 위의 장면 수집과 같다. 세션은 `<날짜>_train`, `<날짜>_val`
+
+## 학습 사진 라벨 (개인 PC, 로봇·카메라 불필요)
+
+`tools/prelabel.py`가 색과 깊이로 물건을 찾고 SAM 2.1로 윤곽을 딴 **초벌**이다. 이 책상과 이 네 물건에만 맞는 규칙이고, 사람이 고쳐야 끝난다.
+
+```bash
+# vision/ 에서. 사진은 datasets/raw/<세션>/ 에 있어야 한다
+env -u PYTHONPATH .venv/bin/python tools/prelabel.py --session 20261224_train          # 라벨이 없는 사진만. 고친 라벨은 건드리지 않는다
+env -u PYTHONPATH .venv/bin/python tools/prelabel.py --session 20261224_train --sheets  # 고친 뒤 한눈에 보기만 다시
+
+# 고치기: 저장소 루트에서. 처음 한 번은 venvs/label.requirements.txt 맨 위의 설치 명령
+env -u PYTHONPATH venvs/label/bin/labelme vision/datasets/labels/20261224_train --labels cup,bottle,tissue_box,charger
+```
+
+- 결과: `datasets/labels/<세션>/`(사진, labelme JSON, `check.txt` = 먼저 볼 사진과 이유), `datasets/labels/<세션>_sheets/`(16장씩 한눈에 보기). git에 안 올라간다
+- 라벨 규칙: `cup`은 빨간 컵만. `bottle`은 뚜껑까지. `charger`는 흰 어댑터와 핀만 (선 제외). `tissue_box`는 곽만, 밖으로 나온 휴지는 빼고 안쪽 휴지는 넣는다. 가려진 부분은 그리지 않는다
+- 한 물건이 둘로 나뉘어 보이면 다각형 두 개로 두고 `group_id`를 같게 둔다
+- `--force`는 고친 라벨도 덮어쓴다. `--only 장면/번호`와 같이만 쓸 수 있다
+- 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`
 
 ## 검출기 비교 (개인 PC)
 
