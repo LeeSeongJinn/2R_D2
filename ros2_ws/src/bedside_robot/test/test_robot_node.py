@@ -184,7 +184,7 @@ def test_heartbeat_loss_stops_and_blocks_release(ok):
     ok.sources = ["gaze"]
     assert ok.wait(lambda: ok.state() and ok.state().stop_cause == RobotStatus.CAUSE_LOST)
     r = ok.release()
-    assert not r.success and "voice" in r.reason
+    assert not r.success and "마이크" in r.reason
 
 
 def test_human_invalid_stops(ok):
@@ -195,6 +195,12 @@ def test_human_invalid_stops(ok):
 def test_card_turns_npo_before_start(ok):
     ok.write_card(npo="true")
     assert not ok.deliver().accepted
+
+
+def test_status_says_why_the_goal_was_refused(ok):
+    assert not ok.deliver(label="cup").accepted
+    assert ok.wait(lambda: ok.state().refused == "물체와 이름이 달라요"), ok.state().refused
+    assert ok.deliver().accepted and ok.wait(lambda: not ok.state().refused)
 
 
 def test_wrong_label_rejected(ok):

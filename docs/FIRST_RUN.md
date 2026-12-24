@@ -1,0 +1,98 @@
+# 실물 첫 확인 순서 (새 구조)
+
+모의로만 확인한 기능을 실제 장비에서 처음 돌릴 때의 순서다. **위에서부터 하나씩 하고, 통과하지 못하면 다음으로 가지 않는다.**
+준비와 자세한 설명은 [SETUP.md](SETUP.md), 펜던트 안전 설정은 [HW_SETUP.md](HW_SETUP.md) 1장. 잰 값은 config와 [RESULTS.md](RESULTS.md)에 적는다.
+
+- ⚠ 표시는 **로봇이 움직인다.** 사람이 비상정지에 손을 올리고 직접 실행한다. 처음에는 팔이 닿는 곳에 아무도 없어야 한다.
+- 예상과 다르게 움직이면 바로 비상정지. 원인을 알기 전에는 다시 움직이지 않는다.
+- 명령은 저장소 최상위에서, ROS와 `ros2_ws/install/setup.bash`를 source한 터미널에서 실행한다. `python`은 `venvs/bedside/bin/python`이다.
+- 인터페이스가 바뀌었으므로 먼저 `cd ros2_ws && colcon build`.
+
+## A. 로봇 없이
+
+### 1. 목소리와 가짜 로봇
+터미널 네 개. 마이크와 스피커만 진짜다. 앞의 두 줄은 1, 3, 4번 터미널에 모두 친다 (모의 도메인).
+
+```bash
+export ROS_DOMAIN_ID=77 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+venvs/bedside/bin/python tools/act/fetch_server.py                        # 1
+ros2 launch bedside_bringup mock.launch.py arm:=fetch llm:=claude         # 2
+ros2 run bedside_bringup fake_inputs --ros-args -p voice_alive:=false     # 3
+venvs/bedside/bin/python -m bedside_voice.voice_node                      # 4
+```
+
+| 해 볼 것 | 통과 | 안 되면 (`voice.yaml`) |
+|---|---|---|
+| 환자 자리에서 "로봇아, 물통 줘", "응" 10번 | 9번 이상 | 화면에 찍힌 글을 보고 `wake.names`에 더한다 |
+| 가는 동안 "멈춰" 20번 (보통 10, 작은 소리 10) | **20번 모두** 정지 | `stt.silence_rms`, 마이크를 가까이 |
+| TV를 켜고 가는 동안 "멈춰" 10번 | 모두 정지, 2초 안 | 화면의 "변환 …초"가 1초보다 길면 더 빠른 `stt.model` |
+| "아파", "숨차", "살려 줘" 각 5번 | 모두 간호사 호출 | `emergency_words.py` |
+| 마이크를 음소거 | 3초 안에 로봇이 "정지" | `mic.floor`를 올린다 |
+| 부르지 않고 10분 동안 대화 | 로봇이 출발하지 않음 | `stt.command_rms`, `wake.answer_s` |
+
+### 2. 간호사 화면
+`.env`에 `NURSE_PASSWORD`를 넣고 [SETUP.md](SETUP.md)의 "간호사 화면"대로 켠다. 금식으로 저장 → "물통 줘"가 거부되고 화면에 알림이 뜨는지, 가져오는 동안 금식으로 바꾸면 서는지 본다.
+
+### 3. 시선
+"저거 줘"를 물건마다 5번씩. 되묻는 물건이 맞는지, "아니"에 다음 물건을 묻는지 본다. 책상 자리(`desk_to_robot.py`)는 카메라 토픽이 있어야 잰다.
+
+## B. 로봇을 켜고, 움직이지 않는 것
+
+### 4. 재기
+```bash
+venvs/bedside/bin/python tools/probe/desk_to_robot.py                      # 책상 자리
+venvs/human/bin/python tools/probe/fixed_camera.py --camera 2 --lens       # 고정 카메라. 거리를 줄자와 비교한다
+venvs/bedside/bin/python -m bedside_bringup.ready                          # 남은 것
+```
+`common.yaml`의 `workspace`, `forbidden_boxes`(침대, 줄, 기기), `motion.vel`, 머리·몸 크기를 재어 적는다.
+
+### 5. 물건마다 자리 재기와 길 검사
+```bash
+venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --check   # cup, charger, airpods도
+```
+자로 잰 자리와 1cm 안으로 맞아야 한다. 맞으면 사람이 `side.yaml`·`top.yaml`의 값을 보고 `approved: true`로 바꾼다.
+
+### 6. 사람 감시
+human 노드를 켜고 침대에 사람이 눕는다. 손을 이불 밖, 물건 옆, 팔 옆에 두고 `ros2 topic echo /human_state`에 손이 나오는지 본다. **못 보는 자리는 `forbidden_boxes`에 넣는다.** 카메라 선을 뽑으면 0.5초 안에 `valid: false`이거나 끊겨야 한다.
+
+## C. ⚠ 로봇이 움직임 (주변에 아무도 없이)
+
+### 7. ⚠ 멈추기
+```bash
+venvs/bedside/bin/python tools/act/real_trial.py --stop-test
+```
+속도를 바꿀 때마다 다시 한다. 전에 잰 값은 200mm/s에서 0.55초, 6.7mm다.
+
+### 8. ⚠ 물건 하나씩
+```bash
+venvs/bedside/bin/python tools/act/record_pick.py --thing cup --test       # 구간마다 Enter. 가벼운 컵부터
+```
+빈 컵 → 에어팟 → 충전기 → 병 순서로, 자리를 바꿔 5번씩. 병은 먼저 저울로 2kg보다 가벼운지 잰다. 4번 이상 잡히면 다음.
+
+### 9. ⚠ 전체를 이어서, 사람은 말만
+```bash
+venvs/bedside/bin/python tools/act/fetch_server.py --real                  # 1
+ros2 launch bedside_bringup real.launch.py camera:=2                       # 2
+```
+사람은 고정 카메라에 보이면서 팔이 닿지 않는 곳에서 말한다 (아무도 안 보이면 감시 실패로 보고 출발하지 않는다). 건네는 자리에서 30초(`give.wait_s`) 동안 아무도 받지 않으면 들고 선다. 이때 차례로 본다:
+1. "로봇아, 물통 줘", "응" → 들고 와서 선다
+2. 다음 번에는 가는 중에 "멈춰" → 서고, 간호사 화면에서 풀기 전에는 움직이지 않는다
+3. 마이크 선, 고정 카메라 선, 손목 카메라 선을 한 번씩 뽑는다 → 매번 선다
+4. **10번 이어서 하는 동안 이유 없이 "끊김"으로 서지 않는다.** 서면 `test_watch_gaps.py`를 이 PC에서 돌린다
+
+## D. ⚠ 로봇이 움직임 (사람이 받음)
+
+### 10. ⚠ 건네받기
+7~9번이 모두 된 뒤, 건강한 팀원이 앉아서 한다. 살짝 위로 당기면 놓는지, 그냥 대기만 할 때는 놓지 않는지, 움직이는 길에 손을 넣으면 서는지 본다.
+
+### 11. ⚠ 되돌리기, 상자 밀기, 충전기 꽂기
+- 되돌리기: 받은 물건을 테이블에 놓고 "되돌려줘", "응". 원래 자리에 다른 물건을 두면 움직이지 않아야 한다.
+- 상자 밀기: `top.yaml`의 `tissue_box`를 승인한 뒤 "휴지 가까이 놔줘". 상자가 돌아가거나 넘어지면 멈춘다.
+- 충전기 꽂기: 마지막에. **멀티탭 전원을 빼고** [SETUP.md](SETUP.md)의 순서대로. 전원을 켠 채로는 하지 않는다.
+
+## 기록
+```bash
+python3 tools/eval_run.py --method rule
+```
+자리, 시간, 결과를 적는다. 실패도 `work_logs/`에 남긴다.

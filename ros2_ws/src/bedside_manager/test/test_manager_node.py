@@ -7,10 +7,11 @@ import pytest
 
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("bedside_interfaces")
-from rclpy.action import ActionServer                                    # noqa: E402
+from rclpy.action import ActionServer, GoalResponse                                    # noqa: E402
 from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
 
 from bedside_core.config import config_path, load_config                              # noqa: E402
+from bedside_core.dialog import fsm                                  # noqa: E402
 from bedside_core.llm.fake import FakeLLM                                # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
 from bedside_core.store.neo4j_store import Neo4jStore                    # noqa: E402
@@ -37,9 +38,9 @@ class Rig:
         self.pub = {t: p.create_publisher(t, n, 10) for t, n in (
             (Utterance, "utterance"), (Emergency, "emergency"),
             (DetectedObjects, "detected_objects"), (GazeTarget, "gaze_target"), (RobotStatus, "robot_status"))}
-        self.servers_ = [ActionServer(p, Deliver, "deliver", self.on_deliver),
+        self.servers_ = [ActionServer(p, Deliver, "deliver", self.on_deliver, goal_callback=self.on_goal),
                          ActionServer(p, LookAt, "look_at", self.on_look)]
-        self.frame = "base_link"
+        self.frame, self.refuse = "base_link", ""
         p.create_timer(0.2, self.objects)
         self.exe = MultiThreadedExecutor()
         self.exe.add_node(self.node)
@@ -47,6 +48,12 @@ class Rig:
         self.thread = threading.Thread(target=self.exe.spin, daemon=True)
         self.thread.start()
         time.sleep(1.0)
+
+    def on_goal(self, goal):
+        if not self.refuse:
+            return GoalResponse.ACCEPT
+        self.pub[RobotStatus].publish(RobotStatus(refused=self.refuse))
+        return GoalResponse.REJECT
 
     def on_deliver(self, handle):
         self.goals.append(handle.request)
@@ -207,3 +214,13 @@ def test_calling_the_nurse_keeps_the_request_being_understood(rig):
     time.sleep(0.2)
     rig.say("간호사 불러줘")
     assert rig.wait(lambda: rig.calls) and rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+
+
+def test_the_nurse_is_told_why_the_robot_refused(rig):
+    rig.refuse = "마이크 생존 신호 끊김"
+    rig.say("물 줘")
+    assert rig.wait(lambda: rig.prompts)
+    rig.say("응")
+    assert rig.wait(lambda: rig.calls)
+    assert rig.calls[0].reason == "전달 실패: 마이크 생존 신호 끊김" and not rig.goals
+    assert rig.node.dialog.state == fsm.IDLE

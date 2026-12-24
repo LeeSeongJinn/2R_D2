@@ -43,7 +43,7 @@ class RobotNode(Node):
         self.halt = threading.Event()         # 지금 동작을 끊는다
         self.armed = False                    # 신호가 한 번 다 들어온 뒤부터 끊김을 정지로 본다
         self.busy = self.deaf = False
-        self.phase = self.request_id = self.holding = ""
+        self.phase = self.request_id = self.holding = self.refused = ""
         self.objects, self.frame, self.objects_at = {}, "", 0.0
         self.crowd = crowd.Crowd(cfg)
         self.gone = False                     # 이번 전달에서 물건이 환자에게 갔는지 (그 뒤에 멈췄더라도)
@@ -265,6 +265,7 @@ class RobotNode(Node):
                               self.cfg["motion"])
 
     def _take(self, why: str) -> GoalResponse:
+        self.refused = why                     # 액션의 거부에는 이유가 실리지 않아 상태로 알린다
         if why:
             self.get_logger().warn(f"목표 거부: {why}")
             return GoalResponse.REJECT
@@ -418,6 +419,7 @@ class RobotNode(Node):
                        else RobotStatus.MOVING if self.busy else RobotStatus.IDLE)
             m.stop_cause, m.reason, m.needs_release = self.latch.cause, self.latch.reason, self.latch.stopped
             m.phase, m.request_id, m.holding_object_id = self.phase, self.request_id, self.holding
+            m.refused = self.refused
             m.undo_id, m.undo_name = getattr(self.arm, "undo", ("", ""))
         self.pub_status.publish(m)
 

@@ -19,6 +19,7 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 | docs/DB.md | PostgreSQL + pgvector 테이블 (설계안) |
 | docs/SETUP.md | 빌드와 실행 |
 | docs/HW_SETUP.md | 장비 연결 순서 |
+| docs/FIRST_RUN.md | 새 구조의 기능을 실물에서 처음 확인하는 순서 |
 | docs/RESULTS.md | 장비에서 확인한 값 |
 
 ## 구조

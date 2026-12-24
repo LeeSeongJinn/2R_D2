@@ -120,7 +120,7 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 이불이나 팔에 가린 손은 못 본다. 위험한 자리는 `common.yaml`의 `forbidden_boxes`에도 적는다.
 
 ## 실제 로봇
-**사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저다.
+**사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저이고, 처음이면 [FIRST_RUN.md](FIRST_RUN.md)를 위에서부터 따라간다.
 
     python -m bedside_bringup.ready                                      # 빠진 것 보기. 로봇을 움직이지 않는다
 
@@ -176,9 +176,7 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
 
 ## 아직 없는 것
-- PostgreSQL(+pgvector) 설치
-- langchain, faster-whisper 등 새 구조의 패키지 (쓰는 단계에 추가)
-- `.env`: DB 접속 정보, Anthropic·OpenAI API 키, Langfuse 키
+- `.env`는 사람이 채운다: DB 접속 정보, `NURSE_PASSWORD`, Anthropic·OpenAI API 키
 
 ## 로봇
 장비 연결과 안전 설정은 `docs/HW_SETUP.md`, 로봇 터미널 설정은 `ros2_ws/src/bedside_robot/handover/tools/robot_env.sh`. 움직이는 명령은 사람이 실행한다.

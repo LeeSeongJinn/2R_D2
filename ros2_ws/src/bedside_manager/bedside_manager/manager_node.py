@@ -52,6 +52,7 @@ class ManagerNode(Node):
         self.goal_handle = None
         self.cancel_wanted = False
         self.was_latched = False
+        self.refused = ""               # robot이 알린 거부 이유
 
     def _on_utterance(self, m) -> None:
         self.request_id = m.request_id
@@ -91,7 +92,7 @@ class ManagerNode(Node):
         if self.was_latched and not m.needs_release:
             self._run(self.dialog.on_released())
         self.dialog.on_undoable(m.undo_id, m.undo_name)
-        self.was_latched = m.needs_release
+        self.was_latched, self.refused = m.needs_release, m.refused
 
     # ── 할 일 실행 ──
     def _run(self, actions: list) -> None:
@@ -121,6 +122,12 @@ class ManagerNode(Node):
                 if self.goal_handle is not None:
                     self.goal_handle.cancel_goal_async()
 
+    def _later(self, seconds: float, do) -> None:
+        def once() -> None:
+            self.destroy_timer(timer)
+            do()
+        timer = self.create_timer(seconds, once)
+
     def _send(self, client, goal, done) -> None:
         self.goal_no += 1
         no, self.goal_handle, self.cancel_wanted = self.goal_no, None, False
@@ -135,7 +142,7 @@ class ManagerNode(Node):
         def accepted(future) -> None:
             handle = future.result()
             if not handle.accepted:
-                finish(failed("거부됨"))
+                self._later(self.cfg["timeouts"]["refused_wait_s"], lambda: finish(failed(self.refused or "거부됨")))
                 return
             if no == self.goal_no:
                 self.goal_handle = handle

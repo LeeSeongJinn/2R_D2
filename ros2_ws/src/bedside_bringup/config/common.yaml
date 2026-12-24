@@ -67,6 +67,7 @@ timeouts:                # 모두 임시값, 측정 전
   confirm_answer_s: 10
   look_wait_s: 3.0       # 카메라를 돌린 뒤 물건이 보일 때까지
   llm_s: 5
+  refused_wait_s: 0.3    # 목표가 거부된 뒤 robot이 상태(0.1초마다)로 이유를 알릴 때까지
 db:                      # store:=neo4j일 때. 비밀번호는 .env (NEO4J_PASSWORD, POSTGRES_PASSWORD)
   patient_id: demo-01
   timeout_s: 1.0         # 마지막으로 성공한 조회가 이보다 오래되면 전달 거부
