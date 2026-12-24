@@ -239,3 +239,55 @@ def test_robot_in_a_protective_stop_gets_no_command(rig):
     r.svc.fetch("에어팟")
     d = r.done(20)
     assert "스스로 멈춘" in d["message"] and not r.w.moves and r.w.w == 0.1
+
+
+class Stream:
+    """RobotStream 대신: 관절 100Hz, 힘 30Hz. 출발하고 1초 동안은 힘이 비어 있다 (2026-12-24 실물에서 그랬다)."""
+
+    def __init__(self, w):
+        self.w, self.joints, self.forces, self.on = w, [], [], True
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self) -> None:
+        n = 0
+        while self.on:
+            t, n = time.monotonic(), n + 1
+            self.joints.append((t, np.degrees(self.w.joints()).tolist()))
+            if n % 3 == 0 and not (self.w.running() and t - self.w.t0 < 1.0):
+                self.forces.append((t, {k: [0.0] * 6 for k in ("force", "joint_torque", "ext_torque")}))
+            time.sleep(0.01)
+
+    def between(self, a, b) -> tuple:
+        time.sleep(0.1)
+        return tuple([r for r in list(d) if a - 0.2 <= r[0] <= b + 0.2] for d in (self.joints, self.forces))
+
+
+def test_recording_with_the_real_driver_code_can_be_learned_from(rig, monkeypatch, tmp_path):
+    """record_pick.py로 한 회: 잡고, 저장하고, 제자리에 놓고, 홈으로. 저장한 것이 학습용 점검을 통과하고 답(다음 관절, 그리퍼)이 맞게 나온다."""
+    import cv2
+    import eyes
+    import record_pick as rp
+    from convert import moving_rows, settings, vectors
+
+    from bedside_vla.record import usable
+    r = rig("cup")
+    r.cam.dt, stream = 0.05, Stream(r.w)
+    cfg = fs.thing_config("cup", moves=True)
+    cfg["force"]["down"] = 40.0
+    said = iter(["", "", "q"])
+    monkeypatch.setattr(rp, "wait", lambda *a: next(said))
+    monkeypatch.setattr(rp, "LOG", tmp_path / "log.jsonl")
+    monkeypatch.setattr(cv2, "imshow", lambda *a: None)
+    monkeypatch.setattr(cv2, "waitKey", lambda *a: -1)
+    st = rp.Station(r.b.arm, r.cam, eyes.open_eyes({}), cfg, "cup", stream, tmp_path / "raw", "record")
+    try:
+        assert st.loop() == 0 and usable(tmp_path / "raw/cup") == [st.rec.last]
+    finally:
+        stream.on = False
+    assert np.abs(r.w.joints() - r.cfg["start_joints"]).max() < 0.01 and r.w.w == 0.1 and not r.stop.at
+    rows = moving_rows([json.loads(x) for x in (st.rec.last / "synced.jsonl").read_text(encoding="utf-8").splitlines()], settings())
+    s, a = vectors(rows, settings())
+    k = int(np.argmin(a[:, 6]))                                                   # 처음으로 닫으라고 하는 줄
+    assert (a[:-1, :6] == s[1:, :6]).all() and (a[:k, 6] == 1).all() and (a[k:, 6] == 0).all()
+    assert s[k, 6] == 1.0 and s[-1, 6] == pytest.approx(0.68, abs=0.01) and np.abs(np.diff(s[:, :6], axis=0)).max() < 4      # 폭 68mm로 쥠, 한 장에 4도 넘게 튀지 않음
+    assert np.abs(s[k, :6] - s[k + 5, :6]).max() < 0.05                           # 닫는 동안 팔은 서 있다

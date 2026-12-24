@@ -42,7 +42,7 @@ def made(tmp_path_factory):
     (t / "act.yaml").write_text(yaml.safe_dump(c, allow_unicode=True), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"ACT_CONFIG": str(t / "act.yaml"), "HF_HUB_OFFLINE": "1", "HF_HOME": str(t / "hf"), "CUDA_VISIBLE_DEVICES": ""}
     with ProcessPoolExecutor(3) as pool:
-        assert list(pool.map(_make, [(t / "raw", k, 3, (212, 120), i, 4) for i, k in enumerate(things)])) == [3, 3, 3]
+        assert list(pool.map(_make, [(t / "raw", k, 3, (212, 120), i, 4) for i, k in enumerate(things)])) == [3] * len(things)
     refuse = run(env, "tools/act/convert.py", "--many", ok=False)
     said = run(env, "tools/act/convert.py", "--many", "--allow-synthetic")
     run(env, "tools/act/tiny_smolvla.py", t / "tiny")
@@ -83,7 +83,7 @@ def inside(made):
 def test_every_thing_keeps_its_own_sentence_and_held_out_episode(made, inside):
     sp = json.loads((made["t"] / "many/split.json").read_text(encoding="utf-8"))
     assert "뺀 물건 tissue: 쓸 수 있는 녹화 0회" in made["said"]
-    assert sorted(sp["source"][i]["thing"] for i in sp["val"]) == ["bottle", "charger", "cup"] and not set(sp["val"]) & set(sp["train"])
+    assert sorted(sp["source"][i]["thing"] for i in sp["val"]) == ["airpods", "bottle", "charger", "cup"] and not set(sp["val"]) & set(sp["train"])
     assert inside["said"] == {str(i): [s["task"]] for i, s in enumerate(sp["source"])}
 
 
@@ -99,7 +99,7 @@ def test_training_starts_from_the_given_model_and_learns_seven_values(made, insi
 def test_every_thing_gets_a_score(made):
     said = run(made["env"], "tools/act/score_things.py", "--every", 12, "--out", made["t"] / "score.json", made["b"])
     out = json.loads((made["t"] / "score.json").read_text(encoding="utf-8"))["things"]
-    assert set(out) == {"bottle", "cup", "charger"} and all(d["scenes"] >= 1 and d["word"]["n"] for d in out.values()) and "다른말mm" in said
+    assert set(out) == {"airpods", "bottle", "cup", "charger"} and all(d["scenes"] >= 1 and d["word"]["n"] for d in out.values()) and "다른말mm" in said
     assert all(d["path_ok"] < 50 for d in out.values())                                  # 배운 것이 없는 모델이 좋은 점수를 받으면 자가 잘못된 것이다
 
 
