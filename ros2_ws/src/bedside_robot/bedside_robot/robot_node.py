@@ -268,7 +268,7 @@ class RobotNode(Node):
         if why:
             self.get_logger().warn(f"목표 거부: {why}")
             return GoalResponse.REJECT
-        self.busy = True
+        self.busy, self.gone = True, False
         self.halt.clear()
         return GoalResponse.ACCEPT
 
@@ -356,7 +356,6 @@ class RobotNode(Node):
             r = self._finish(handle, Deliver.Result(), False)
             r.reason = why
             return r
-        self.gone = False
         self.giving = "" if goal.destination == self.cfg["fetch_link"]["origin"] else goal.label
         if fetches:
             return self._fetch(handle, goal)

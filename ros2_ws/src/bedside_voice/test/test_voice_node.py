@@ -81,6 +81,14 @@ def test_still_phase_is_the_one_the_robot_sends():
     assert common["fetch_link"]["phases"]["waiting"] in CFG["stop"]["still"]
 
 
+@pytest.mark.parametrize("text, typ", (("멈춰", Emergency), ("아파", Emergency), ("간호사 불러줘", Utterance), ("네", None), ("물 줘", None)))
+def test_faint_sound_can_stop_the_robot_but_not_start_it(node, text, typ):
+    node.said["text"] = text
+    node.process(AUDIO * 0.02, speaking=False)
+    node.spin()
+    assert [type(m) for m in node.got if not isinstance(m, Heartbeat)] == ([typ] if typ else [])
+
+
 def test_utterance(node):
     node.said["text"] = "물 갖다줘"
     node.process(AUDIO, speaking=False)

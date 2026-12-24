@@ -137,6 +137,16 @@ def test_delivers(ok):
     assert ok.wait(lambda: ok.state().state == RobotStatus.IDLE and not ok.state().holding_object_id)
 
 
+def test_refused_just_before_start_does_not_say_the_last_one_was_handed(ok, monkeypatch):
+    """받아들인 뒤 출발 직전에 거부된 물은 마신 양에 들어가면 안 된다. 앞 전달의 '건넸음'이 남아 있었다."""
+    first = ok.future(ok.deliver().get_result_async(), 10).result
+    assert first.success and first.handed
+    answers = ["", "금식 중이에요"]                                    # 받을 때, 출발 직전
+    monkeypatch.setattr(ok.node, "_deliver_refusal", lambda goal: answers.pop(0))
+    second = ok.future(ok.deliver().get_result_async()).result
+    assert not second.success and second.reason == "금식 중이에요" and not second.handed
+
+
 def test_stop_during_motion(ok):
     handle = ok.deliver()
     result = handle.get_result_async()

@@ -22,7 +22,7 @@ from bedside_core.env import load_env
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
 
 from .mic import MicHealth
-from .stt import clean_transcript
+from .stt import clean_transcript, is_silent
 from .vad import CHUNK, SR, Endpointer
 from .wake import Gate
 
@@ -118,7 +118,11 @@ class VoiceNode(Node):
         if speaking:                            # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
-        if not (wants_help(text) or "간호사" in compact(text)):      # 도와달라는 말은 부르지 않아도 받는다
+        help_ = wants_help(text) or "간호사" in compact(text)
+        if not help_ and is_silent(audio, self.cfg["stt"]["command_rms"]):       # 잡음을 "네"로 잘못 적어 출발하지 않게
+            self.show(f"{heard} → 버림: 너무 작은 소리")
+            return
+        if not help_:      # 도와달라는 말은 부르지 않아도 받는다
             said = self.gate.take(text, began, time.monotonic())
             if said is None:
                 self.show(f"{heard} → 버림: 부르지 않음")
