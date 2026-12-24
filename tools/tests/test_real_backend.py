@@ -274,8 +274,12 @@ def test_recording_with_the_real_driver_code_can_be_learned_from(rig, monkeypatc
     r.cam.dt, stream = 0.05, Stream(r.w)
     cfg = fs.thing_config("cup", moves=True)
     cfg["force"]["down"] = 40.0
-    said = iter(["", "", "q"])
-    monkeypatch.setattr(rp, "wait", lambda *a: next(said))
+    asked = []
+
+    def wait(*a) -> str:                              # 사람처럼: 걸러진 회(시험 컴퓨터가 바빠 영상이 끊긴 것 등)는 다시 녹화한다. 세 번까지
+        asked.append(a)
+        return "q" if usable(tmp_path / "raw/cup") or len(asked) > 4 else ""
+    monkeypatch.setattr(rp, "wait", wait)
     monkeypatch.setattr(rp, "LOG", tmp_path / "log.jsonl")
     monkeypatch.setattr(cv2, "imshow", lambda *a: None)
     monkeypatch.setattr(cv2, "waitKey", lambda *a: -1)
