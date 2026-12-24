@@ -61,7 +61,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
    - 옮긴 집기 프로그램: `ros2_ws/src/bedside_robot/handover/tools/`의 `serve_robot.py`(`--dry-run` 제외), `pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외)
-   - 새 코드: `tools/act/real_trial.py`(`--check` 제외), real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.
