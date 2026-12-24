@@ -490,7 +490,10 @@ class _ModelOnlyUnpickler(pickle.Unpickler):
     """GazeTorch 체크포인트는 모델 객체를 통째로 pickle 해 둔 것. 모델 클래스와 텐서 말고는 아무것도 못 만들게 막는다."""
     PKGS = ("model", "config", "tools")
     EXTRA = {("collections", "OrderedDict"), ("builtins", "set"), ("__builtin__", "set"),
-             ("torch", "Size"), ("torch", "device"), ("torch", "dtype")}
+             ("torch", "Size"), ("torch", "device"), ("torch", "dtype"),
+             # ViT-B/16 체크포인트가 쓰는 것만 하나씩 (timm 1.x 필요)
+             ("functools", "partial"), ("timm.layers.attention", "Attention"), ("timm.layers.format", "Format"),
+             ("timm.layers.mlp", "Mlp"), ("timm.layers.patch_embed", "PatchEmbed"), ("timm.models.vision_transformer", "Block")}
 
     def find_class(self, mod, name):
         top = mod.split(".")[0]
@@ -730,8 +733,8 @@ ENGINE_INFO = {
                        lic="코드 MIT, 학습 데이터 Gaze360(연구용)"),
     "kkrausse": dict(title="kkrausse", gpu=True, needs=["onnxruntime"], desc="Sapiens2 기반. 보정 점을 직접 기억. 고개 돌림 보정 포함", lic="비상업"),
     "unigaze": dict(title="UniGaze", gpu=True, needs=["torch", "unigaze"], desc="WACV 2026. 얼굴 → 3D 시선 (ViT-H)", lic="비상업"),
-    "gazetorch_vit": dict(title="GazeTorch ViT-B/16", gpu=True, needs=["torch", "torchvision", "timm"], desc="2026. GazeTorch의 큰 모델(344MB)", lic="비상업(CC BY-NC-ND)"),
-    "gaze3d": dict(title="Gaze3D GaT", gpu=True, needs=["torch", "einops"], real=True,
+    "gazetorch_vit": dict(title="GazeTorch ViT-B/16", gpu=True, needs=["torch", "torchvision", "timm", "skimage"], desc="2026. GazeTorch의 큰 모델(344MB)", lic="비상업(CC BY-NC-ND)"),
+    "gaze3d": dict(title="Gaze3D GaT", gpu=True, needs=["torch", "einops", "timm", "hydra", "iopath"], real=True,
                    desc="실제 물건 보기용. CVPR 2025, Gaze360 + 사람이 사물을 보는 사진(GazeFollow)으로 학습. 고개를 많이 돌려도 강함",
                    lic="비상업(CC BY-NC)"),
 }

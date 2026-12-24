@@ -100,3 +100,31 @@ def test_http_stop_works_without_token():
     svc, _ = service()
     h = fs.make_handler(svc, "secret")
     assert h is not None and svc.stop()["ok"]
+
+
+def test_real_arm_uses_the_camera_topic_when_it_is_on():
+    """2026-12-24: 카메라 토픽이 켜져 있는데 카메라를 직접 열어 'Device or resource busy'로 죽었다."""
+    import inspect
+    assert "rt.topic_camera() or rt.Camera()" in inspect.getsource(fs.RealBackend.__init__)
+
+
+def test_rfdetr_from_another_venv_keeps_the_strict_threshold(monkeypatch, tmp_path):
+    """rfdetr이 이 가상환경에 없으면 eyes.Detr로 받는다. 기준값(0.7)은 그대로다."""
+    from types import SimpleNamespace as N
+    import eyes
+    asked = {}
+
+    class Detr:
+        name = "가짜"
+
+        def __init__(self, c):
+            asked.update(c)
+
+        def find(self, img):
+            return [N(label="tissue_box", conf=0.72), N(label="tissue_box", conf=0.69)]
+    monkeypatch.setattr(eyes, "Detr", Detr)                 # 설정은 진짜 pick.yaml을 읽는다
+    monkeypatch.setattr(fs.importlib.util, "find_spec", lambda name: None)
+    cfg = {"fetch": {"detector": {"kind": "rfdetr", "run": str(tmp_path), "conf": 0.7}}}
+    det = fs.open_gate_detector(cfg)
+    assert asked["rfdetr"] == str(tmp_path) and asked["rfdetr_conf"] == det.conf == 0.7 and {"answer_s", "start_s", "rfdetr_python"} <= set(asked)
+    assert [d.conf for d in det.predict(None, det.conf)[0]] == [0.72]

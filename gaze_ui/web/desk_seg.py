@@ -7,11 +7,12 @@
   trained:<폴더>   vision/tools/train_detect.py가 만든 runs/detect/<폴더> (model/info.json + 가중치). objects-yolo / objects-rfdetr
   yoloe            학습 없이 글자로 찾기 (vision/detection/open_vocab.py, 팀에서 고른 YOLOE-11m-seg + 설명형 프롬프트)
   manual           웹 화면(run_web.sh → 물건 등록)에서 손으로 그린 상자 (gaze/models/web_items.json)
-필요한 패키지: rfdetr==1.14.0 (venvs/detect.requirements.txt와 같은 판)
+필요한 패키지: rfdetr==1.14.0 (venvs/detect.requirements.txt와 같은 판). 이 환경에 없으면 venvs/detect에서 따로 돌리고 답만 받는다 (Bridged)
 주의: 학습한 두 모델은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점한 적이 없다 (2026-12-24).
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
@@ -118,6 +119,25 @@ class Trained:
         return best_each(out)
 
 
+class Bridged:
+    """Trained와 같은 일. rfdetr이 없는 환경(~/gaze_gpu_env)에서 venvs/detect로 따로 돌린다 (tools/act/eyes.py)."""
+    kind = "trained"
+
+    def __init__(self, run_dir, conf: float = 0.7):
+        sys.path.append(str(REPO / "tools" / "act"))
+        import eyes
+        model = model_dir(Path(run_dir))
+        if model is None:
+            raise SystemExit(f"검출기 폴더가 아니에요 (info.json 없음): {run_dir}")
+        self.eyes = eyes.Detr({**eyes.settings()["eyes"], "rfdetr": str(model), "rfdetr_conf": conf})
+        self.conf, self.title = conf, f"학습 검출기 rfdetr ({Path(run_dir).name}, venvs/detect)"
+
+    def __call__(self, frame) -> list:
+        # whole: 손목 카메라의 홈 자세용 가림막을 씌우지 않는다
+        out = [from_mask(s.label, s.conf, s.mask) for s in self.eyes.find(frame, whole=True) if s.conf >= self.conf]
+        return best_each([o for o in out if o])
+
+
 class OpenVocab:
     """학습 없이 글자로 찾기 (YOLOE-11m-seg). 팀에서 고른 설정 그대로 (vision/README 2단계)."""
     kind = "yoloe"
@@ -186,7 +206,8 @@ def make(spec: str, items_file, conf: float | None = None):
     """'rfdetr' / 'manual' / 'yoloe' / 'trained:<폴더>' → 세그멘테이션 함수 (사진 → [Obj])."""
     spec = (spec or os.environ.get("GAZE_SEG") or "rfdetr").strip()
     if spec in ("rfdetr", "yolo"):
-        return Trained(find_model(spec), CONF if conf is None else conf)
+        here = spec == "yolo" or importlib.util.find_spec("rfdetr")
+        return (Trained if here else Bridged)(find_model(spec), CONF if conf is None else conf)
     if spec == "manual":
         return Manual(items_file)
     if spec == "yoloe":

@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hmac
+import importlib.util
 import json
 import os
 import sys
@@ -154,6 +155,21 @@ class TrainedGate:
         return out, (time.monotonic() - t) * 1000
 
 
+class BridgedGate:
+    """TrainedGate와 같은 일. rfdetr이 없는 가상환경(leash_venv)에서는 venvs/detect에서 따로 돌리고 답만 받는다 (eyes.py)."""
+
+    def __init__(self, run: Path, conf: float):
+        sys.path.insert(0, str(HERE))
+        import eyes
+        model = run / "model" if (run / "model/info.json").exists() else run
+        self.eyes = eyes.Detr({**eyes.settings()["eyes"], "rfdetr": str(model), "rfdetr_conf": conf})
+        self.conf, self.title = conf, f"{self.eyes.name}, venvs/detect"
+
+    def predict(self, img, conf):
+        t = time.monotonic()
+        return [Found(s.label, s.conf) for s in self.eyes.find(img) if s.conf >= conf], (time.monotonic() - t) * 1000
+
+
 def open_gate_detector(cfg: dict):
     """fetch.detector에 적힌 검출기. conf는 갑 확인 기준값."""
     d = cfg["fetch"]["detector"]
@@ -172,7 +188,8 @@ def open_gate_detector(cfg: dict):
         if not runs:
             raise SystemExit(f"{d['kind']} 검출기가 없어요 (vision/models/objects-{d['kind']}_v1 또는 vision/runs/detect/). act.yaml fetch.detector.run에 폴더를 적어 주세요")
         run = runs[-1]
-    det = TrainedGate(run, d["conf"])
+    here = d["kind"] != "rfdetr" or importlib.util.find_spec("rfdetr")
+    det = (TrainedGate if here else BridgedGate)(run, d["conf"])
     print("갑 확인 검출기:", det.title, f"기준 {d['conf']}", flush=True)
     return det
 
@@ -204,7 +221,7 @@ class RealBackend:
         real_arm.check_startup(real["arm"], dr, client, node.count_services)
         self.arm = ActArm(real_arm.RealArm(real["arm"], dr, client, MoveStop.Request), Rg2(real["gripper"]), cfg["speed"])
         self.arm.ready()
-        self.cam = rt.Camera()
+        self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
         self.det = open_gate_detector(cfg)
         print(f"연결됨: 홈과 차이 {np.degrees(np.abs(self.arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {self.arm.width() * 1000:.0f}mm", flush=True)
 
