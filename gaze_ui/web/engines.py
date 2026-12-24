@@ -666,17 +666,74 @@ class Gaze3DEngine(DirEngine):
         return g[0] * xh + g[1] * y + g[2] * z
 
 
+MG_URL = "https://github.com/yakhyo/gaze-estimation/releases/download/weights/{}_gaze.onnx"   # 코드 MIT (417c596)
+MG_VARIANTS = ("mobilenetv2", "mobileone_s0", "resnet18", "resnet34", "resnet50")
+
+
+class MobileGazeEngine(DirEngine):
+    """MobileGaze (yakhyo/gaze-estimation, L2CS 방식). Gaze360으로만 학습한 모델:
+    실내·실외에서 사람이 주변 사물·사람을 보는 장면, 고개·시선 각도가 큰 장면이라 화면이 아니라 실제 물건을 볼 때에 맞는다.
+    얼굴 상자를 448x448로 늘려 넣으면 yaw·pitch를 90칸(4도) 분류의 기대값으로 낸다. onnxruntime만 있으면 CPU로 돈다."""
+    version = 1
+    MEAN, STD = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
+    BINS, WIDTH, OFFSET = 90, 4, 180
+
+    def __init__(self, args):                                     # torch가 필요 없어서 DirEngine.__init__을 부르지 않는다
+        import onnxruntime as ort
+        self.focal = args.focal
+        self.lm, self.blink, self.fm = Landmarker(), Blink(), face_model6()
+        self.head_f = OneEuro1(HEAD_CUT, np.array(HEAD_BETA))
+        v = getattr(args, "mg_model", "mobilenetv2")
+        path = download(MG_URL.format(v), os.path.join(HF_DIR, "mobilegaze", f"{v}_gaze.onnx"))
+        self.sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+        self.inp = self.sess.get_inputs()[0].name
+        self.idx = np.arange(self.BINS, dtype=np.float32)
+        self.key, self.title = "mobilegaze", f"MobileGaze {v} (Gaze360)"
+        self.ready = True
+
+    @staticmethod
+    def face_box(pts, w, h):
+        """얼굴 점 → 원본 데모(RetinaFace)와 비슷한 얼굴 상자. 얼굴 점은 이마 위까지만 있어서 위로 조금 넓힌다."""
+        x0, y0 = pts.min(axis=0)
+        x1, y1 = pts.max(axis=0)
+        fw, fh = x1 - x0, y1 - y0
+        x0, x1, y0 = x0 - 0.05 * fw, x1 + 0.05 * fw, y0 - 0.1 * fh
+        return int(max(0, x0)), int(max(0, y0)), int(min(w, x1)), int(min(h, y1 + 0.03 * fh))
+
+    def angles(self, logits):
+        e = np.exp(logits - logits.max(axis=1, keepdims=True))
+        return math.radians(float((e / e.sum(axis=1, keepdims=True) * self.idx).sum()) * self.WIDTH - self.OFFSET)
+
+    def direction(self, frame, pts, hR, K, center):
+        h, w = frame.shape[:2]
+        x0, y0, x1, y1 = self.face_box(pts, w, h)
+        if x1 - x0 < 20 or y1 - y0 < 20:
+            return None
+        img = cv2.resize(frame[y0:y1, x0:x1], (448, 448))
+        x = (img[:, :, ::-1].astype(np.float32) / 255 - self.MEAN) / self.STD
+        yaw_l, pitch_l = self.sess.run(["yaw", "pitch"], {self.inp: np.ascontiguousarray(x.transpose(2, 0, 1)[None])})[:2]
+        yaw, pitch = self.angles(yaw_l), self.angles(pitch_l)
+        # 원본 데모의 화살표: 영상에서 dx = -sin(yaw)cos(pitch), dy = -sin(pitch). 카메라 쪽을 보면 -z
+        return np.array([-math.sin(yaw) * math.cos(pitch), -math.sin(pitch), -math.cos(yaw) * math.cos(pitch)])
+
+
 ENGINES = {"eyetrax": EyetraxEngine, "unigaze": UniGazeEngine, "kkrausse": KKrausseEngine,
-           "gazetorch_mobilenet": GazeTorchMobileNet, "gazetorch_vit": GazeTorchViT, "gaze3d": Gaze3DEngine}
+           "gazetorch_mobilenet": GazeTorchMobileNet, "gazetorch_vit": GazeTorchViT, "gaze3d": Gaze3DEngine,
+           "mobilegaze": MobileGazeEngine}
 
 # 웹에서 고를 때 보여 줄 정보. needs: 있어야 하는 파이썬 패키지. gpu: GPU가 있어야 쓸 만한 속도
 ENGINE_INFO = {
     "eyetrax": dict(title="eyetrax", gpu=False, needs=["eyetrax"], desc="지금까지 쓰던 방식. 눈 주변 점 + 머리 자세", lic="MIT"),
     "gazetorch_mobilenet": dict(title="GazeTorch MobileNet", gpu=False, needs=["torch", "torchvision"], desc="2026. 작은 모델(15MB)로 UniGaze-H에 가까운 범용 정확도", lic="비상업(CC BY-NC-ND)"),
+    "mobilegaze": dict(title="MobileGaze (Gaze360)", gpu=False, needs=["onnxruntime"], real=True,
+                       desc="실제 물건 보기용. 주변 사물을 보는 영상(Gaze360)으로만 학습, 아래·옆을 크게 봐도 됨. 10MB, CPU",
+                       lic="코드 MIT, 학습 데이터 Gaze360(연구용)"),
     "kkrausse": dict(title="kkrausse", gpu=True, needs=["onnxruntime"], desc="Sapiens2 기반. 보정 점을 직접 기억. 고개 돌림 보정 포함", lic="비상업"),
     "unigaze": dict(title="UniGaze", gpu=True, needs=["torch", "unigaze"], desc="WACV 2026. 얼굴 → 3D 시선 (ViT-H)", lic="비상업"),
     "gazetorch_vit": dict(title="GazeTorch ViT-B/16", gpu=True, needs=["torch", "torchvision", "timm"], desc="2026. GazeTorch의 큰 모델(344MB)", lic="비상업(CC BY-NC-ND)"),
-    "gaze3d": dict(title="Gaze3D GaT", gpu=True, needs=["torch", "einops"], desc="CVPR 2025. 머리 영상으로 보는 모델. 고개를 많이 돌려도 강함", lic="비상업(CC BY-NC)"),
+    "gaze3d": dict(title="Gaze3D GaT", gpu=True, needs=["torch", "einops"], real=True,
+                   desc="실제 물건 보기용. CVPR 2025, Gaze360 + 사람이 사물을 보는 사진(GazeFollow)으로 학습. 고개를 많이 돌려도 강함",
+                   lic="비상업(CC BY-NC)"),
 }
 
 
@@ -699,4 +756,6 @@ def add_args(p):
                    help="unigaze_b16_joint / unigaze_l16_joint / unigaze_h14_joint / unigaze_h14_cross_X")
     p.add_argument("--kk-repo", default="kkrausse/gaze-nc", help="kkrausse/gaze-nc (보정 9점) 또는 kkrausse/gaze (4점)")
     p.add_argument("--kk-precision", default="fp16", choices=["fp16", "fp32", "q8", "q8.fp32"])
+    p.add_argument("--mg-model", default="mobilenetv2", choices=MG_VARIANTS,
+                   help="MobileGaze 크기: mobilenetv2(10MB, 기본) / mobileone_s0(5MB) / resnet18·34·50 (크고 조금 정확)")
     p.add_argument("--focal", type=float, default=0.8, help="얼굴 카메라 초점거리 / 영상 가로 (대략 0.7~1.0)")
