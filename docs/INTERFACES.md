@@ -41,7 +41,7 @@
 `nurse_call`은 TRANSIENT_LOCAL(최근 10개)이라 늦게 켜진 backend도 받는다.
 
 ## 간호사 화면 서버 (HTTP)
-`backend/app/main.py`가 `127.0.0.1:8770`에서 받는다. `GET /state`, `PUT /card`, `POST /calls/{id}/ack`, `POST /release`는 머리글 `X-Nurse-Password`가 있어야 한다. `POST /alerts {"kind", "reason"}`은 표정 프로그램(`gaze_ui/gaze/expression.py`)과 로봇 서버가 부른다 (다른 PC면 `X-Alert-Token`).
+`backend/app/main.py`가 `127.0.0.1:8775`에서 받는다. `GET /state`, `PUT /card`, `POST /calls/{id}/ack`, `POST /release`는 머리글 `X-Nurse-Password`가 있어야 한다. `POST /alerts {"kind", "reason"}`은 표정 프로그램(`gaze_ui/gaze/expression.py`)과 로봇 서버가 부른다 (다른 PC면 `X-Alert-Token`).
 
 ## 로봇 서버 (HTTP)
 `tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.

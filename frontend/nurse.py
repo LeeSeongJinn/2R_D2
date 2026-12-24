@@ -1,7 +1,7 @@
 """간호사 화면. 환자 상태 카드를 고치고 호출과 로봇 상태를 본다. 서버는 backend/app/main.py.
 
   ./frontend/run_nurse.sh                                            # http://localhost:8501
-  NURSE_BACKEND=http://192.168.1.10:8770 ./frontend/run_nurse.sh     # 서버가 다른 PC일 때
+  NURSE_BACKEND=http://192.168.1.10:8775 ./frontend/run_nurse.sh     # 서버가 다른 PC일 때
 
 비밀번호는 이 화면에서 한 번 넣고, 새로 고치면 다시 묻는다.
 """
@@ -17,7 +17,7 @@ import zlib
 
 import streamlit as st
 
-BACKEND = os.environ.get("NURSE_BACKEND", "http://127.0.0.1:8770").rstrip("/")
+BACKEND = os.environ.get("NURSE_BACKEND", "http://127.0.0.1:8775").rstrip("/")
 UNKNOWN = "모름"
 YESNO = {UNKNOWN: None, "아니오": False, "예": True}
 SWALLOW = {UNKNOWN: None, "정상": "normal", "삼키기 어려움": "impaired"}

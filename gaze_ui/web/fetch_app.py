@@ -265,7 +265,7 @@ def main():
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
     p.add_argument("--no-browser", action="store_true")
-    p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8770)")
+    p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
     a = p.parse_args()
 
     calib_cmd = f"./run_real.sh --engine {a.engine} --setup --calib --grid 45 45 --eye 55 60"

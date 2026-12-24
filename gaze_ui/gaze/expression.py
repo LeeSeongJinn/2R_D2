@@ -5,10 +5,10 @@
 영상과 표정 값은 저장하지 않고 보내지도 않는다. 간호사 화면에는 "표정이 평소와 달라요"만 간다.
 
 시선 프로그램과 함께 (카메라를 같이 쓴다):
-  ./run_real.sh --engine gazetorch_vit --publish http://127.0.0.1:8766 --expression http://127.0.0.1:8770
-  ./run_fetch.sh --expression http://127.0.0.1:8770
+  ./run_real.sh --engine gazetorch_vit --publish http://127.0.0.1:8766 --expression http://127.0.0.1:8775
+  ./run_fetch.sh --expression http://127.0.0.1:8775
 따로:
-  python gaze/expression.py --cam 0 --url http://127.0.0.1:8770        # --url을 빼면 값만 보여 준다
+  python gaze/expression.py --cam 0 --url http://127.0.0.1:8775        # --url을 빼면 값만 보여 준다
 간호사 화면 서버가 다른 PC면 ALERT_TOKEN(그 서버의 .env와 같은 값)을 환경변수로 준다.
 
 값은 MediaPipe Face Landmarker의 표정 값(0~1). 볼 올림(cheekSquint)과 코 찡그림(noseSneer)은 이 모델에서 늘 0이라 쓰지 않는다 (2026-12-25 사진 2장).

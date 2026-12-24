@@ -823,7 +823,7 @@ def main():
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (예: http://127.0.0.1:8765). 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--publish", default="", metavar="URL", help="보는 물건을 로봇 쪽 gaze 노드로 계속 보낸다 (예: http://127.0.0.1:8766). 로봇을 부르지 않는다")
-    p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8770). expression.py")
+    p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775). expression.py")
     a = p.parse_args()
 
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", ""))
