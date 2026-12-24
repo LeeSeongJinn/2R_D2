@@ -1,0 +1,13 @@
+# 가상환경 smolvla: SmolVLA 학습·채점용 (LeRobot). ACT 환경(venvs/act)과 따로 둔다: 그쪽은 로봇 시험의 모델 서버가 쓴다. 로봇을 움직이는 데 쓰지 않는다.
+# 만들기:
+#   env -u PYTHONPATH python3 -m venv --without-pip venvs/smolvla
+#   env -u PYTHONPATH ~/leash_venv/bin/python -m pip --python venvs/smolvla/bin/python install pip
+#   env -u PYTHONPATH venvs/smolvla/bin/python -m pip install -r venvs/smolvla.requirements.txt
+lerobot[dataset,training,smolvla]==0.7.1
+torch==2.15.0
+torchvision==0.29.2
+torchcodec==0.17.0
+numpy==2.5.5
+datasets==5.2.0
+accelerate==1.16.0
+opencv-python-headless==4.14.0.94
