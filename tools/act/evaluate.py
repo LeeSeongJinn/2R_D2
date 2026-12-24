@@ -1,5 +1,5 @@
 """배우지 않은 5회로 채점한다. 이 스크립트는 로봇을 움직이지 않는다.
-  venvs/act/bin/python tools/act/evaluate.py legacy/data/act/runs/first/checkpoints/last/pretrained_model
+  venvs/act/bin/python tools/act/evaluate.py ros2_ws/src/bedside_robot/handover/data/act/runs/first/checkpoints/last/pretrained_model
 녹화된 사진을 보여 주고, 모델이 답한 앞으로의 관절각이 사람이 모은 실제 움직임과 얼마나 다른지 잰다.
 """
 import json

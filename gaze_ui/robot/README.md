@@ -1,6 +1,6 @@
 # robot
 
-> 2026-12-23: 저장소 구조가 바뀌어 이 문서의 `tools/`, `leash_arm/`, `tests/`, `config.yaml` 경로는 `legacy/` 폴더 안에 있다. 로봇 쪽 명령은 `cd legacy` 후 실행한다.
+> 2026-12-23: 저장소 구조가 바뀌어 이 문서의 `tools/`, `leash_arm/`, `tests/`, `config.yaml` 경로는 `ros2_ws/src/bedside_robot/handover/` 폴더 안에 있다. 로봇 쪽 명령은 `cd ros2_ws/src/bedside_robot/handover` 후 실행한다.
 
 
 로봇 쪽 코드는 저장소 위쪽에 있습니다: `tools/serve_robot.py`(웹 요청을 받아 집고 건네줌), `leash_arm/hw/wrist.py`.

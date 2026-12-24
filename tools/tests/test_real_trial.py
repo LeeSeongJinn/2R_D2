@@ -103,7 +103,7 @@ def _depth(q, box, hand, k, shape=(480, 848)):
 
 
 def test_box_is_measured_and_outside_distance_is_right():
-    hand, k = np.load(rt.ROOT / "legacy/config/flange_to_cam.npy"), (603.0, 603.0, 423.0, 247.0)
+    hand, k = np.load(rt.ROOT / "ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy"), (603.0, 603.0, 423.0, 247.0)
     q = rt.joint_path.line(TOP, [0.42, 0.05, 0.34], LINKS)[-1]
     corners, short = rt.measure_box(_depth(q, (0.45, 0.02, 0.5), hand, k), k, q, hand, 0.213, CFG)
     off = rt.outside(corners, short, CFG)

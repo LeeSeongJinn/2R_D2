@@ -49,8 +49,8 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     venvs/bedside/bin/python -m pytest -q ros2_ws/src/bedside_{voice,robot,manager,bringup}/test
 
 ## 테스트 (이전 코드)
-    cd legacy
-    env -u PYTHONPATH ../venvs/bedside/bin/python -m pytest -q tests
+    cd ros2_ws/src/bedside_robot/handover
+    env -u PYTHONPATH ../../../../venvs/bedside/bin/python -m pytest -q tests
 
 ## 확인한 환경 (2026-12-23)
 ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
@@ -61,7 +61,7 @@ ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
 - `.env`: DB 접속 정보, Anthropic·OpenAI API 키, Langfuse 키
 
 ## 로봇
-장비 연결과 안전 설정은 `docs/HW_SETUP.md`, 로봇 터미널 설정은 `legacy/tools/robot_env.sh`. 움직이는 명령은 사람이 실행한다.
+장비 연결과 안전 설정은 `docs/HW_SETUP.md`, 로봇 터미널 설정은 `ros2_ws/src/bedside_robot/handover/tools/robot_env.sh`. 움직이는 명령은 사람이 실행한다.
 
 ## 실물 평가
 로봇은 사람이 따로 실행하고, 이 도구는 자리 안내·시간·결과 기록만 한다. 조건은 `tools/config/eval.yaml`, 결과는 `data/eval/`(git 제외).

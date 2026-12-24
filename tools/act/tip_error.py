@@ -1,5 +1,5 @@
 """잡는 순간의 손끝이 실제와 몇 mm 다른지 잰다. 이 스크립트는 로봇을 움직이지 않는다.
-  venvs/act/bin/python tools/act/tip_error.py legacy/data/act/runs/first/checkpoints/last/pretrained_model [val|train]
+  venvs/act/bin/python tools/act/tip_error.py ros2_ws/src/bedside_robot/handover/data/act/runs/first/checkpoints/last/pretrained_model [val|train]
 녹화된 장면을 보여 주고 잰 값이다. 실제로는 앞의 오차가 쌓이므로 이보다 나쁠 수 있다.
 """
 import json

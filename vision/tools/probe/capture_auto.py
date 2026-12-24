@@ -1,7 +1,7 @@
 """이 스크립트는 로봇을 움직이지 않는다. 학습용 사진을 자동으로 연속 저장한다.
 
 물건을 옮기고 손을 빼면 저장하고 삑 소리를 낸다. 같은 배치는 다시 찍지 않는다.
-  source legacy/tools/robot_env.sh                                       # 로봇 PC, 저장소 루트에서
+  source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh                                       # 로봇 PC, 저장소 루트에서
   python vision/tools/probe/capture_auto.py --list
   python vision/tools/probe/capture_auto.py --scene train_bottle_lying
   python vision/tools/probe/capture_auto.py --scene train_bottle_lying --val   # 검증용. 다른 시간에 찍는다

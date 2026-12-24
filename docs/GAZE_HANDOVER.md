@@ -2,7 +2,7 @@
 
 > 2026-12-24: 로봇 서버는 `ros2_ws/src/bedside_robot/handover/`에서 실행한다 (그 폴더의 README). 아래 `tools/...` 경로는 그 폴더 기준이다.
 
-> 2026-12-23: 저장소 구조가 바뀌어 이 문서의 `tools/`, `leash_arm/`, `tests/`, `config.yaml` 경로는 `legacy/` 폴더 안에 있다. 로봇 쪽 명령은 `cd legacy` 후 실행한다.
+> 2026-12-23: 저장소 구조가 바뀌어 이 문서의 `tools/`, `leash_arm/`, `tests/`, `config.yaml` 경로는 `ros2_ws/src/bedside_robot/handover/` 폴더 안에 있다. 로봇 쪽 명령은 `cd ros2_ws/src/bedside_robot/handover` 후 실행한다.
 
 
 환자가 시선 웹(`gaze_ui/`)에서 물건을 3초 보고 "예"를 고르면, 로봇이 손목 카메라로 그 물건을 찾아 집은 뒤 손에 건네준다.

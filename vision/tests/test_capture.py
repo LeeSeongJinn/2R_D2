@@ -88,7 +88,7 @@ def test_zyz_matches_team_definition():
     import sys
     from pathlib import Path
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "legacy"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_robot/handover"))
     from leash_arm.geom import zyz_to_R as team
     for abc in ([0, 0, 0], [30, 120, -45], [-170, 179, 90]):
         assert np.allclose(io.zyz_to_R(abc), team(abc))

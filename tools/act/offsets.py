@@ -27,7 +27,7 @@ class Scene:
         k = np.array(json.loads((d / "meta.json").read_text(encoding="utf-8"))["camera_K"])
         self.k = np.diag([self.wh[0] / 848, self.wh[1] / 480, 1.0]) @ k
         self.k_full = k
-        self.hand = np.load(ROOT / "legacy/config/flange_to_cam.npy")
+        self.hand = np.load(ROOT / "ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy")
         self.tip = [_frame(np.radians(r["joint"])) for r in self.rows]
 
     def image(self, i: int) -> np.ndarray:

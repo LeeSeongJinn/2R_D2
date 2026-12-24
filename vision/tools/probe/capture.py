@@ -1,7 +1,7 @@
 """이 스크립트는 로봇을 움직이지 않는다. 손목 D435i의 RGB-D 장면과 로봇 자세를 읽어 저장한다.
 
 로봇 PC, 팀 환경에서 (vision/.venv 아님 — ROS와 pyrealsense2가 필요):
-  source legacy/tools/robot_env.sh
+  source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh
   python vision/tools/probe/capture.py --list
   python vision/tools/probe/capture.py --scene cup_single            # 미리보기: Space/S 저장, Q/Esc 종료
   python vision/tools/probe/capture.py --verify vision/datasets/raw/20261224/cup_single/01

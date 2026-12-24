@@ -186,7 +186,7 @@ def open_source(cap: dict, kind: str):
 
 class DsrPose:
     """두산 드라이버에서 플랜지·TCP 자세를 읽는다. 이동·정지·출력 함수는 부르지 않는다.
-    도메인은 환경 변수(ROS_DOMAIN_ID, 팀 legacy/tools/robot_env.sh = 61)를 따른다."""
+    도메인은 환경 변수(ROS_DOMAIN_ID, 팀 ros2_ws/src/bedside_robot/handover/tools/robot_env.sh = 61)를 따른다."""
 
     READ_ONLY = ("get_current_tool_flange_posx", "get_current_posx")
 
@@ -194,9 +194,9 @@ class DsrPose:
         import sys
         from pathlib import Path
 
-        legacy = Path(__file__).resolve().parents[2] / "legacy"   # 팀 이전 코드 (2026-12-23 legacy/로 이동)
-        if str(legacy) not in sys.path:
-            sys.path.insert(0, str(legacy))
+        handover = Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_robot/handover"   # 팀 집기 프로그램 (leash_arm)
+        if str(handover) not in sys.path:
+            sys.path.insert(0, str(handover))
         from leash_arm.config import load_config
         from leash_arm.robot import RobotError, init_dsr
 

@@ -11,7 +11,7 @@
   - 2026-12-23 결정: 물통에 파란 자갈을 채우고 충전기도 학습한다. 시험 10장에서 학습 없는 YOLOE로는 둘 다 안정적으로 못 찾음
   - 2026-12-24 자동 연속 촬영 도구 추가 (`tools/probe/capture_auto.py`, 실물 미확인). 다음: 로봇 PC에서 5장 시험 → 촬영 → 라벨 → 학습
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
-- [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
+- [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`ros2_ws/src/bedside_robot/handover/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
 - [ ] 6. Neo4j
   - [x] 6-1. 물건 지식 그래프: 용도 → 물체 → 속성·부위·상태 → 동작 이름 (2026-12-23, `scene_graph/`). 속성과 동작은 제안값, 실물 미확인. manager·로봇 연결 안 함
   - [ ] 6-2. 지금 장면의 관계, 치울 순서, 되돌리기용 장면 저장 (4단계 뒤)
@@ -21,7 +21,7 @@
 
 - 데이터: 로봇 PC `~/leash_arm/vision/datasets/raw/20261223/` (23장, 36MB). **git에 없다.** 로봇 PC에서 직접 복사해 개인 PC의 같은 위치에 둔다. 옆 사람 몸이 여러 장에 보이므로(얼굴 없음) 공개된 곳에 올리지 않는다
 - 받은 뒤 확인: `python vision/tools/probe/capture.py --list --session 20261223` → 합계 23/23
-- 촬영 자세: 23장 모두 같음 (`legacy/config/config.yaml`의 `wrist.view_j`). 비스듬히 내려다보는 자세다
+- 촬영 자세: 23장 모두 같음 (`ros2_ws/src/bedside_robot/handover/config/config.yaml`의 `wrist.view_j`). 비스듬히 내려다보는 자세다
 - 유효 깊이 97%, 작업 구역 테이블 높이 -2.6~-4.4mm, 경고 없음
 - meta.json에 없는 물통 자세: cup_bottle_far/01·02, cup_bottle_near/01·02, bottle_between/01은 세움. cup_bottle_far/03, bottle_between/02는 눕힘
 - bottle_standing은 02, 03만 있다. 눕힌 두 장이 잘못 들어가 bottle_lying/01·02로 옮겼다 (meta의 `relabeled`)
@@ -38,7 +38,7 @@
    - 펜던트로 로봇을 책상 전체가 보이는 촬영 자세로 둔다. 모든 장면을 같은 자세로 찍는다. 로봇을 움직이는 일은 사람이 한다
    - 두산 드라이버가 켜져 있으면 자세가 같이 저장된다. 꺼져 있으면 `--pose none`을 붙인다 (대신 베이스 좌표를 만들 수 없음)
    - 컵·물통·곽티슈 크기를 줄자로 재서 `config/config.yaml`의 `capture.objects.*.size_mm`에 `[가로, 세로, 높이]`로 적는다
-2. 환경: 저장소 루트에서 `source legacy/tools/robot_env.sh`
+2. 환경: 저장소 루트에서 `source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh`
 3. 빈 책상 1장 찍고 확인 (가장 먼저)
    ```bash
    python vision/tools/probe/capture.py --scene empty_table          # Space/S 저장, Q/Esc 종료
@@ -65,7 +65,7 @@
 
 # RGB 사진에서 물통 파지 후보와 컵 마스크 확인
 
-이 도구는 로봇, 그리퍼, ROS 2에 연결하지 않는다. `legacy/leash_arm/hw/wrist.py`의 깊이 기반 컵 측정과 `grasp_plan.py`의 실제 파지 계획은 그대로 둔다.
+이 도구는 로봇, 그리퍼, ROS 2에 연결하지 않는다. `ros2_ws/src/bedside_robot/handover/leash_arm/hw/wrist.py`의 깊이 기반 컵 측정과 `grasp_plan.py`의 실제 파지 계획은 그대로 둔다.
 
 ## 바로 실행
 
@@ -113,7 +113,7 @@ python tools/probe/vision_test.py --target cup --camera 0
 `tools/probe/capture.py`는 로봇을 움직이지 않는다. 손목 D435i의 컬러, 컬러에 정렬된 깊이 원본(uint16), K, 왜곡 계수, depth scale, 플랜지 자세, 팀 hand-eye(내용과 해시)를 장면마다 저장한다. ROS와 pyrealsense2가 필요하므로 로봇 PC의 팀 환경에서 실행한다. 로봇은 사람이 펜던트나 팀 도구로 미리 옮겨 둔다.
 
 ```bash
-source legacy/tools/robot_env.sh                           # 저장소 루트에서
+source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh                           # 저장소 루트에서
 python vision/tools/probe/capture.py --list                # 오늘 세션 진행 상황
 python vision/tools/probe/capture.py --scene cup_single    # Space/S 저장, Q/Esc 종료
 python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_single/01
@@ -122,7 +122,7 @@ python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_s
 - 카메라는 켜진 `realsense2_camera` 노드(도메인 60)를 먼저 쓰고, 없으면 직접 연다(`--source`).
 - 자세는 드라이버의 읽기 함수만 쓴다(`--pose dsr`). 드라이버가 없으면 `--pose none`, 펜던트 값을 적으려면 `--posx "x,y,z,a,b,c"`.
 - 찍는 동안 플랜지가 0.5mm 넘게 움직이면 저장하지 않는다. 유효 깊이가 70% 미만이거나 자세 또는 hand-eye가 없으면 meta.json의 warnings에 남긴다.
-- 팀 hand-eye는 `legacy/config/flange_to_cam.npy`를 읽는다. 팀이 새 구조로 옮기면 `capture.hand_eye_file`만 바꾼다.
+- 팀 hand-eye는 `ros2_ws/src/bedside_robot/handover/config/flange_to_cam.npy`를 읽는다. 팀이 새 구조로 옮기면 `capture.hand_eye_file`만 바꾼다.
 - 저장 위치: `datasets/raw/<세션>/<장면>/<번호>/`의 color.png, depth.png(16bit 중앙값), frames.npz(원본 프레임), depth_view.jpg, meta.json. 불러오기와 점군 변환은 `dataset/scene_io.py`의 `load_capture`, `iter_captures`, `Capture.points(frame="base")`.
 - 장면과 물체를 늘리려면 `config/config.yaml`의 `capture.scenes`, `capture.objects`에 항목을 추가한다. 물체 실제 크기는 줄자로 재서 `size_mm`에 적는다.
 
@@ -131,7 +131,7 @@ python vision/tools/probe/capture.py --verify vision/datasets/raw/<세션>/cup_s
 `tools/probe/capture_auto.py`는 로봇을 움직이지 않는다. 물건을 옮기고 손을 빼면 약 1초 뒤 한 장 저장하고 삑 소리를 낸다. 같은 배치는 다시 찍지 않는다. **실물 카메라로는 아직 확인 안 함** (`capture.auto`의 기준값은 임시값).
 
 ```bash
-source legacy/tools/robot_env.sh                                              # 저장소 루트에서
+source ros2_ws/src/bedside_robot/handover/tools/robot_env.sh                                              # 저장소 루트에서
 python vision/tools/probe/capture_auto.py --list
 python vision/tools/probe/capture_auto.py --scene train_bottle_lying --count 5 --session trial   # 처음에는 5장만
 python vision/tools/probe/capture_auto.py --scene train_bottle_lying          # 학습용
@@ -182,7 +182,7 @@ python tools/knowledge_graph.py plan 충전기
 - `config/config.yaml`은 이 폴더의 실험 전용이다. 팀 설정과 로봇 제어 코드는 불러오지 않는다.
 - `datasets/`, `models/`, `results/`, `.venv/`는 로컬에만 둔다. 개인 데이터에는 식별 가능한 화면이나 환자 정보를 포함하지 않는다.
 - `calibration/`, `experiments/`는 후속 작업용 빈 폴더다. 이 프로젝트의 작업 기록은 팀 저장소의 `work_logs/`에 남긴다.
-- 개인 테스트와 팀 테스트는 분리되어 있다. 팀 테스트는 `legacy/`에서 `env -u PYTHONPATH ../vision/.venv/bin/python -m pytest -q tests`로 실행한다 (팀 기준 환경은 venvs/bedside).
+- 개인 테스트와 팀 테스트는 분리되어 있다. 팀 테스트는 `ros2_ws/src/bedside_robot/handover/`에서 `env -u PYTHONPATH ../../../../vision/.venv/bin/python -m pytest -q tests`로 실행한다 (팀 기준 환경은 venvs/bedside).
 
 ## 재현과 파일 위치
 

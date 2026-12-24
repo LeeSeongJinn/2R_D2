@@ -1,11 +1,11 @@
 # 장비 설정과 실행 순서 (Day 1)
 
-> 이전 코드 기준 문서다. 아래의 `tools/`, `config/`, `leash_arm` 경로와 명령은 저장소의 `legacy/` 폴더에서 실행한다.
+> 이전 코드 기준 문서다. 아래의 `tools/`, `config/`, `leash_arm` 경로와 명령은 저장소의 `ros2_ws/src/bedside_robot/handover/` 폴더에서 실행한다.
 
 ## 매번 시작하는 순서 (이 PC의 다른 브링업은 먼저 끈다)
 
 ```bash
-cd ~/project/2R_D2/legacy && source tools/robot_env.sh   # 터미널 1, 3 모두
+cd ~/project/2R_D2/ros2_ws/src/bedside_robot/handover && source tools/robot_env.sh   # 터미널 1, 3 모두
 ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:=real host:=192.168.1.100 port:=12345 model:=m0609   # 터미널 1
 python tools/set_tool_tcp.py      # 터미널 3, 30초 뒤: 툴 무게·TCP 켜기 (드라이버를 켤 때마다)
 python tools/probe/preflight.py   # 터미널 3: OK일 때만 로봇을 움직인다
