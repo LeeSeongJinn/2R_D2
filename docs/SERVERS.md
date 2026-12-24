@@ -44,5 +44,5 @@ MLFLOW_TRACKING_URI=http://192.168.1.5:5500
 
 - 다른 PC는 `192.168.1.x/24` 주소를 쓰고, `.env`의 `NEO4J_URI`, `POSTGRES_HOST`, `MLFLOW_TRACKING_URI`, `MINIO_URL`에 옛 주소가 있으면 바꾼다.
 - DB PC의 `.env`: `POSTGRES_BIND`, `MINIO_BIND`, `MLFLOW_ALLOWED_HOSTS`를 바꾸고 `docker/`에서 `docker compose up -d` (데이터 볼륨은 그대로).
-- 로봇 PC에 따로 만든 `~/net_env.sh`, `roboton_net`에 옛 주소가 있으면 고친다 (저장소 밖, 확인 안 함).
+- 로봇 PC에 따로 만든 `roboton` 설정(`~/.bashrc`, `~/.config/cyclonedds/`)에 옛 주소가 있으면 고친다 (저장소 밖, 확인 안 함).
 - 로봇 제어기와 같은 망이라, 이 망의 PC는 DB 서버에 접속을 시도할 수 있다.
