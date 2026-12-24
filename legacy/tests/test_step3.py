@@ -218,7 +218,7 @@ def test_keypose_outside_workspace_refused(cfg):
 def test_segment_through_forbidden_box_refused(cfg):
     w, per, *_ = rig(cfg)
     plan = plan_for(cfg, "빨간 컵 A에 놔", w)
-    plan.keyposes.insert(4, Keypose([700, 0, 250], list(plan.keyposes[3].abc), vel=100, tag="x", holding="red_cup_0"))
+    plan.keyposes.insert(4, Keypose([950, 0, 250], list(plan.keyposes[3].abc), vel=100, tag="x", holding="red_cup_0"))
     a = ActionGate(cfg).check(plan, per.sense())
     assert a.decision == Decision.REFUSE and "forbidden" in a.flags
 
@@ -250,6 +250,7 @@ def test_receiving_hand_at_handover_point_is_ok(cfg):
 
 def test_detour_impossible_refused(cfg):
     c = copy.deepcopy(cfg)
+    c["safety"]["forbidden_boxes"][0][0] = 680
     c["safety"]["workspace_min"][0] = 300              # 로봇 쪽으로 비킬 공간 없음 (사람 쪽은 금지 구역)
     w = MockWorld(c)
     a = ActionGate(c).check(plan_for(c, "물컵 A로 옮겨", w), MockPerception(w).sense())

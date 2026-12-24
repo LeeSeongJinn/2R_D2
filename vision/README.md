@@ -10,7 +10,9 @@
 - [ ] 3. 누운 투명 물통 대응 ← **지금 여기.** 2026-12-23 YOLOE 시각 프롬프트 시험(`tools/probe/visual_prompt_test.py`): 글자 + 누운 물통 예시 2장 평균을 추가 클래스로 쓰면 세운 7/7, 누운 3/3 (두 쌍), 엉뚱 0. 시험 장 수가 너무 적음 → 누운 물통을 다른 방향·위치로 약 10장 새로 찍어 검증. 안 되면 불투명 물통으로 4단계를 먼저, 학습은 충전기와 묶음
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
 - [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
-- [ ] 6. 장면 그래프(Neo4j): 관계, 치울 순서, 되돌리기용 장면 저장
+- [ ] 6. Neo4j
+  - [x] 6-1. 물건 지식 그래프: 용도 → 물체 → 속성·부위·상태 → 동작 이름 (2026-12-23, `scene_graph/`). 속성과 동작은 제안값, 실물 미확인. manager·로봇 연결 안 함
+  - [ ] 6-2. 지금 장면의 관계, 치울 순서, 되돌리기용 장면 저장 (4단계 뒤)
 - 통합 출력 형식은 새 구조의 `DetectedObjects`(m, rad). 연결은 통합 담당이 한다
 
 ### 이어받는 사람에게 (2026-12-23 수집분)
@@ -135,11 +137,33 @@ python tools/probe/compare_detectors.py --from-cache # 추론 없이 지표만 �
 - 정답은 장면별 물체 목록뿐이라 사진 단위로 센다. 깊이로 검출 위치를 베이스 좌표로 바꿔 작업 구역(`capture.table.area`) 밖의 검출(노트북, 사람)은 따로 센다
 - 한 물체에 이름이 바뀌어 붙는 경우는 숫자로 다 잡히지 않는다. `sheets/*.jpg`를 눈으로 확인한다
 
+## 물건 지식 그래프 (Neo4j)
+
+로봇을 움직이지 않는다. "마실 거" 같은 용도로 물체를 찾고, 어떤 동작이 필요하고 금지인지와 그 이유를 돌려준다. 동작은 이름뿐이며, 로봇 코드에 같은 동작이 없으면 실행할 수 없다. 환자 정보는 넣지 않고 안전 판단에도 쓰지 않는다.
+
+```bash
+cd vision && unset PYTHONPATH && source .venv/bin/activate
+pip install -r requirements.txt
+# 저장소 루트의 .env에 NEO4J_PASSWORD=<8자 이상> 을 적는다 (git 제외)
+# 서버: 저장소의 docker/compose.yaml 하나를 쓴다 (docs/SETUP.md "DB PC 서버"). DB PC에서는 이미 켜져 있다
+(cd ../docker && docker compose up -d neo4j)               # 끄기: docker compose stop neo4j
+python tools/knowledge_graph.py load                      # 처음과 knowledge.yaml을 고친 뒤
+python tools/knowledge_graph.py find "마실 거"
+python tools/knowledge_graph.py state 충전기 plug plugged   # 지금 상태 기록 (plugged | unplugged)
+python tools/knowledge_graph.py plan 충전기
+```
+
+- 그림으로 보기: http://localhost:7474, 사용자 `neo4j`, 비밀번호는 `.env`. 조회문 `MATCH p=(:Item)-[*1..3]->() RETURN p`
+- 원본은 `scene_graph/knowledge.yaml`이다. 고친 뒤 `load`하면 다시 만들어지고, 기록해 둔 지금 상태는 남는다. 브라우저에서 직접 고친 물건 지식은 `load` 때 사라진다
+- 결과: `ok`, `needs_check`(내용물이나 꽂힘 여부를 모르거나 오래됨), `conflict`(필요와 금지가 겹침), `unknown_item`, `unavailable`(Neo4j 꺼짐). `ok`가 아니면 동작을 고르지 않는다
+- 비밀번호는 처음 켤 때 데이터에 저장된다. 나중에 `.env`만 바꾸면 로그인되지 않는다
+- 팀과 공유할 때: `.env`의 `NEO4J_BIND`와 `NEO4J_ADVERTISED`를 그 PC의 내부망 IP로 바꾸고 다시 `up -d`. 다른 PC는 환경변수 `NEO4J_URI=bolt://<IP>:7687`. Docker가 연 포트는 ufw 규칙을 우회할 수 있고, 접속한 사람은 모두 수정할 수 있다
+
 ## 개인 개발 영역
 
 - `config/config.yaml`은 이 폴더의 실험 전용이다. 팀 설정과 로봇 제어 코드는 불러오지 않는다.
 - `datasets/`, `models/`, `results/`, `.venv/`는 로컬에만 둔다. 개인 데이터에는 식별 가능한 화면이나 환자 정보를 포함하지 않는다.
-- `calibration/`, `scene_graph/`, `experiments/`는 후속 작업용 빈 폴더다. 이 프로젝트의 작업 기록은 팀 저장소의 `work_logs/`에 남긴다.
+- `calibration/`, `experiments/`는 후속 작업용 빈 폴더다. 이 프로젝트의 작업 기록은 팀 저장소의 `work_logs/`에 남긴다.
 - 개인 테스트와 팀 테스트는 분리되어 있다. 팀 테스트는 `legacy/`에서 `env -u PYTHONPATH ../vision/.venv/bin/python -m pytest -q tests`로 실행한다 (팀 기준 환경은 venvs/bedside).
 
 ## 재현과 파일 위치

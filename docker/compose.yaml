@@ -1,0 +1,60 @@
+# DB PC의 서버 세 개. 이 폴더(docker/)에서: docker compose up -d / ps / down (데이터는 남는다)
+# .env는 저장소 루트에 두고 처음 한 번 연결한다: ln -s ../.env docker/.env (루트에서)
+# 비밀번호와 주소는 .env에 둔다. 설명은 docs/SETUP.md.
+# vision/scene_graph/compose.yaml과 같은 Neo4j 데이터를 쓰므로 둘을 함께 켜지 않는다.
+name: bedside
+
+services:
+  neo4j:
+    image: neo4j:5.26.35-community
+    restart: unless-stopped
+    ports:
+      - "${NEO4J_BIND:-127.0.0.1}:7474:7474"
+      - "${NEO4J_BIND:-127.0.0.1}:7687:7687"
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:?.env에 NEO4J_PASSWORD를 적으세요}"
+      NEO4J_server_default__advertised__address: "${NEO4J_ADVERTISED:-localhost}"
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 128m
+      NEO4J_dbms_usage__report_enabled: "false"
+    mem_limit: 1200m
+    volumes:
+      - neo4j:/data
+
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    ports:
+      # 유선망에만 연다. 5432·5433은 이 PC의 다른 PostgreSQL이 쓴다.
+      - "${POSTGRES_BIND:-127.0.0.1}:5434:5432"
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-rokey}"
+      POSTGRES_DB: bedside
+      # 따로 적지 않으면 Neo4j와 같은 비밀번호. 처음 만들 때만 적용된다.
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-${NEO4J_PASSWORD}}"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "${MLFLOW_BIND:-127.0.0.1}:5500:5000"
+    environment:
+      HOME: /tmp
+      MLFLOW_DISABLE_TELEMETRY: "true"   # 사용 정보 전송 끄기
+    volumes:
+      - ../data/mlflow:/data
+    # 로그인이 없다. 접속에 쓰는 주소:포트를 .env의 MLFLOW_ALLOWED_HOSTS에 모두 적어야 열린다.
+    command: >
+      mlflow server --host 0.0.0.0 --port 5000
+      --allowed-hosts "${MLFLOW_ALLOWED_HOSTS:-localhost:5500,127.0.0.1:5500}"
+      --backend-store-uri sqlite:////data/mlflow.db
+      --artifacts-destination /data/artifacts
+
+volumes:
+  neo4j:
+    name: bedside-knowledge_data   # 팀 vision compose로 처음 만든 볼륨을 그대로 쓴다
+  postgres:

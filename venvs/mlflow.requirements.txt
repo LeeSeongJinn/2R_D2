@@ -1,0 +1,2 @@
+# tools/model_register.py 실행용. 서버는 compose.yaml의 mlflow 컨테이너.
+mlflow==3.18.0

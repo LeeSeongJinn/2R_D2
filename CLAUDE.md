@@ -29,9 +29,17 @@ ros2_ws/src/
   bedside_robot/        로봇·그리퍼 명령은 여기서만
   bedside_vla/          VLA PC와 잇는 연결부 (모델은 담당자 범위)
   bedside_bringup/      mock / real launch
+docker/    DB PC 서버 (Neo4j, PostgreSQL, MLflow)
 backend/  frontend/  tools/  docs/  venvs/  work_logs/
 legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 ```
+
+## legacy 규칙 (2026-12-23 결정)
+`legacy/`는 없앨 코드다. **`legacy/`에서 작업하지 않는다.**
+- 새 기능, 개선, 리팩터링, 새 파일은 모두 새 구조(`ros2_ws/src/`, `backend/`, `frontend/`, `tools/`, `vision/`)에 만든다. 옮길 위치는 docs/INTEGRATION.md.
+- `legacy/`의 코드를 새 코드에서 import하거나 새로 참조하지 않는다. 필요하면 새 구조로 옮겨 온다.
+- `legacy/`를 고칠 수 있는 경우는 둘뿐이다: 안전 문제 수정, 새 구조로 옮긴 뒤의 삭제. 안전 문제를 고치면 회귀 테스트를 남긴다.
+- 사용자가 `legacy/` 작업을 요청하면 이 규칙을 알리고 새 구조에서 할 방법을 먼저 제안한다.
 
 ## 설계 원칙
 - 로봇·그리퍼 명령은 `bedside_robot`만 낸다. 이동 중에도 정지를 받아야 한다.
@@ -63,6 +71,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 6. 장비가 예상과 다르게 움직이면(방향 반대, 너무 빠름, 엉뚱한 위치) 즉시 멈추라고 말하고, 그 원인이 풀릴 때까지 다음 움직임을 제안하지 않는다.
 
 ## 코드 규칙
+- 로봇 쪽 `ROS_DOMAIN_ID`는 **60**이다 (2026-12-23 결정, 전에는 61). 로봇 PC와 로봇 토픽을 받는 PC는 60을 쓴다. mock은 77 그대로.
 - 숫자는 각 기능 폴더의 config/에만 (새 구조는 `ros2_ws/src/bedside_bringup/config/common.yaml`·`mock.yaml`, `bedside_robot/config/real.yaml`, `bedside_voice/config/voice.yaml`, `tools/config/eval.yaml`) (이전 코드는 legacy/config/config.yaml). 장비에서 확인한 값은 config에 쓰고, 바꾼 이유를 주석과 docs/RESULTS.md에 남긴다.
 - 코드에서 `★확인` 표시를 해결하면 표시를 지우고 "확인함: 날짜, 측정값"으로 바꾼다.
 - 무엇을 고치든 끝나면 `legacy/`에서 테스트(약 2분)와 모의 데모가 그대로 통과해야 한다.
@@ -79,6 +88,28 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
   ```
 - 인터페이스를 바꾸면 docs/INTERFACES.md와 설계서도 같이 고친다.
 - 한 번에 한 단계만. 단계가 끝나면 결과 표를 쓰고 멈춰서 사람 확인을 기다린다.
+
+## 동시 작업 규칙
+한 PC에서 여러 AI 세션이나 사람이 같이 작업할 수 있다.
+- 시작할 때 `git status`와 실행 중인 `pytest`·`colcon`을 확인한다. 내가 만들지 않은 커밋 안 된 변경이나 실행 중인 작업이 있으면 고치기 전에 사용자에게 알린다.
+- 동시에 작업해야 하면 세션마다 `git worktree`를 따로 쓴다. 한 작업 폴더를 같이 고치지 않는다.
+- 작업 중에 내가 만들지 않은 변경이 생기면 코드 수정을 멈추고 알린다. 남의 변경은 되돌리거나 같이 커밋하지 않는다.
+- ROS 시험은 로봇 도메인(60, 예전 61)과 mock 도메인(77)을 피해 프로세스마다 다른 `ROS_DOMAIN_ID`를 쓴다 (각 패키지의 `test/conftest.py`).
+- 동시에 돌린 시험에서 난 실패는 원인 판단 근거로 쓰지 않는다. 혼자 다시 돌려 확인한다.
+
+## Docker 규칙
+- Docker 파일(compose, Dockerfile, .dockerignore)은 모두 `docker/`에 둔다. 다른 폴더에 만들지 않는다.
+- 서버는 `docker/compose.yaml` 하나에 서비스로 추가한다. 같은 서버를 다른 compose로 또 정의하지 않는다.
+- 이미지 버전을 고정한다 (`latest` 금지). 비밀번호는 `.env`에서만 읽는다.
+- `docker compose down -v`와 볼륨 삭제는 데이터가 지워지므로 사람이 요청할 때만 한다.
+- `up`·`down`은 `docker/`에서 한다. 다른 프로젝트의 컨테이너는 건드리지 않는다.
+
+## 모델 버전 규칙
+- **모델을 만들면 반드시 MLflow에 올린다. 올리기 전에는 그 학습 작업을 끝난 것으로 보지 않는다.** 학습은 `tools/train_register.py`로 실행하면 끝난 뒤 자동으로 올라간다. 다른 방법으로 만든 모델(외부에서 받은 것 포함)은 `tools/model_register.py add`로 올린다. 올리지 못하면 작업 로그에 "올리지 못함"과 이유를 적는다.
+- 올릴 때 **이전과 무엇이 달라졌는지(`--change`)와 학습 데이터(`--data`)를 적지 않으면 올리지 않는다.** AI가 올릴 때 내용을 모르면 지어내지 말고 사용자에게 묻는다.
+- 같은 버전을 덮어쓰지 않는다. 모델이 바뀌면 새 버전을 만든다.
+- 로봇은 실물 평가 뒤 `approve`한 버전만 쓴다. "최신" 버전을 자동으로 받지 않는다. `approve`는 사람이 평가 결과를 확인한 뒤 요청했을 때만 한다.
+- 변경 기록은 `docs/MODELS.md`에 남는다. 커밋한다.
 
 ## 남은 안전 과제 (설계에 반영됨, 구현·실물 확인 전)
 실물 로봇을 움직이기 전에 사용자에게 먼저 알린다.

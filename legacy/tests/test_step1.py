@@ -48,7 +48,7 @@ def test_config_handover_speed_over_250_rejected(cfg):
 
 
 def test_config_zone_in_forbidden_box_rejected(cfg):
-    errs = bad(cfg, lambda c: c["zones"].__setitem__("A", [700, 0, 0]))
+    errs = bad(cfg, lambda c: c["zones"].__setitem__("A", [950, 0, 0]))
     assert any("zones.A" in e for e in errs)
 
 

@@ -65,7 +65,7 @@ def test_jog_targets_skip_unsafe(cfg):
     js = jog_targets(cfg, [400, ymax - 10, 250])               # y 끝 근처
     yplus = next(j for j in js if j["axis"] == "y" and j["sign"] == "+")
     assert not yplus["safe"] and all(j["safe"] for j in js if j is not yplus)
-    js_f = jog_targets(cfg, [660, 0, 250])                     # x+30이면 사람 쪽 금지 구역(680~)
+    js_f = jog_targets(cfg, [900, 0, 250])                     # x+30이면 금지 구역(920~)
     assert not next(j for j in js_f if j["axis"] == "x" and j["sign"] == "+")["safe"]
     js2 = jog_targets(cfg, [400, 0, cfg["safety"]["min_z"] + 10])
     assert not next(j for j in js2 if j["axis"] == "z" and j["sign"] == "-")["safe"]

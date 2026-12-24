@@ -1,0 +1,79 @@
+# 물건 지식의 원본. Neo4j는 이 파일로 언제든 다시 만든다.
+# ★확인: 속성과 동작은 모두 제안값이며 실물로 시험하지 않았다.
+# 동작은 이름뿐이다. 로봇 코드에 같은 동작이 있어야 실행할 수 있다. 좌표·속도·힘과 환자 정보는 적지 않는다.
+
+actions:
+  carry_upright_slow: 세워서 천천히 옮기기
+  check_slip: 들어 올린 뒤 미끄러짐 확인
+  grip_gently: 약하게 잡기
+  measure_without_depth: 깊이값만 믿지 않고 위치 재기
+  grasp_connector: 단자 몸통 잡기
+  deliver_connector_only: 어댑터는 두고 단자 쪽만 전달
+  deliver_whole: 통째로 전달
+  check_snag: 선 걸림 확인
+  # 아래는 금지에만 쓰는 동작
+  tilt: 기울이기
+  pass_over_power: 전기 제품 위로 지나가기
+  squeeze_hard: 세게 쥐기
+  pull_cable: 선 잡아당기기
+  unplug: 멀티탭에서 뽑기
+
+properties:             # 성질 → 필요한 동작, 하면 안 되는 동작
+  transparent: {name: 투명함, requires: [measure_without_depth]}
+  heavy: {name: 무거움, requires: [check_slip]}
+  shifting: {name: 안에서 쏠림, requires: [carry_upright_slow], forbids: [tilt]}
+  spills: {name: 쏟아짐, requires: [carry_upright_slow], forbids: [tilt, pass_over_power]}
+  crushable: {name: 눌리면 찌그러짐, requires: [grip_gently], forbids: [squeeze_hard]}
+  graspable: {name: 잡는 부위, requires: [grasp_connector]}
+  flexible: {name: 늘어짐, requires: [check_snag], forbids: [pull_cable]}
+  powered: {name: 전원에 연결됨, requires: [deliver_connector_only], forbids: [unplug]}
+  loose: {name: 연결 안 됨, requires: [deliver_whole]}
+
+states:                 # 바뀔 수 있는 것. 지금 값을 모르면 동작을 고르지 않는다
+  contents:
+    name: 내용물
+    values:
+      gravel: {name: 자갈, properties: [heavy, shifting]}     # 테스트용. 액체 대신 쓴다
+      water: {name: 물, properties: [spills]}
+      empty: {name: 비어 있음, properties: []}
+  plug:
+    name: 꽂힘 여부
+    values:
+      plugged: {name: 꽂힘, properties: [powered]}
+      unplugged: {name: 빠짐, properties: [loose]}
+
+uses:
+  drink: {name: 마시기, aliases: [마실 거]}
+  wipe: {name: 닦기, aliases: [닦을 거]}
+  charge: {name: 충전하기, aliases: [충전할 거]}
+
+devices:
+  phone_usb_c: USB-C 휴대폰
+
+items:                  # 이름은 vision 검출 이름. aliases에 팀 items.yaml의 이름(water, tissue)도 넣는다
+  bottle:
+    name: 물통
+    aliases: [water, 물, 생수, 병]
+    uses: [drink]
+    properties: [transparent]
+    states: [contents]
+    now: {contents: gravel}        # 2026-12-23 사용자 결정: 테스트는 자갈로 한다. 기록된 상태가 없을 때만 쓴다
+  cup:
+    name: 컵
+    uses: [drink]
+    states: [contents]
+  tissue_box:
+    name: 곽티슈
+    aliases: [tissue, 휴지, 티슈]
+    uses: [wipe]
+    properties: [crushable]
+  charger:
+    name: 충전기
+    aliases: [충전선]
+    uses: [charge]
+    states: [plug]
+    compatible: [phone_usb_c]      # ★확인: 실제 충전기 단자 종류
+    parts:
+      connector: {name: 단자, properties: [graspable]}
+      cable: {name: 선, properties: [flexible]}
+      adapter: {name: 어댑터, properties: []}

@@ -1,0 +1,13 @@
+# 가상환경 act: ACT 학습용 (LeRobot). numpy 2가 필요해 ROS·로봇 환경과 따로 둔다. 로봇을 움직이는 데 쓰지 않는다.
+# 만들기 (python3-venv가 없는 PC에서는 --without-pip 뒤 다른 환경의 pip으로 pip을 넣는다):
+#   env -u PYTHONPATH python3 -m venv --without-pip venvs/act
+#   env -u PYTHONPATH ~/leash_venv/bin/python -m pip --python venvs/act/bin/python install pip
+#   env -u PYTHONPATH venvs/act/bin/python -m pip install -r venvs/act.requirements.txt
+lerobot[dataset,training]==0.7.1
+torch==2.15.0
+torchvision==0.29.2
+torchcodec==0.17.0
+numpy==2.5.5
+datasets==5.2.0
+accelerate==1.16.0
+opencv-python-headless==4.14.0.94

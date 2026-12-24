@@ -299,5 +299,9 @@ pytest 2415개 통과, 데모 7/7.
 | 조그 오차 | 0.05~0.12mm (기준 2mm) | check_robot.py |
 | D435i | 30.8 FPS, 유효 깊이 87% | check_camera.py |
 | 실물 잡기 | 오렌지 4번 중 3번, 바나나 1번 중 0번, 컵 0번 | logs/pick_by_voice.jsonl |
+| 금지 구역·작업 공간 앞쪽 경계 | 680·750 → 920mm | 사용자 확인: 사람이 서는 자리가 아님. 테이블은 x 940까지 (사진 23장) |
 
 미확인: 카메라 좌표 정확도, 손가락 방향(grasp_yaw_offset), 10번 반복 시험
+
+## 2026-12-23 ROS 도메인 변경
+- 로봇 쪽 `ROS_DOMAIN_ID` 61 → 60 (사용자 결정). `legacy/tools/robot_env.sh`를 바꿨다. 로봇 PC에서 아직 확인 안 함.
