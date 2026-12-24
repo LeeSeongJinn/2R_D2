@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..korean import josa
 from .joint_path import frame, split
 
 
@@ -54,11 +55,44 @@ def room(now, points, links, body: dict, post: Post | None = None, step: float =
     return out
 
 
-def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0) -> str:
-    """안전하면 "", 아니면 이유. floor보다 낮아지거나 물건과 gap보다 가까워지면 안 된다."""
+def shell(post: Post, table: float, step: float = 0.010) -> np.ndarray:
+    """물건의 겉면을 덮는 점들 (N, 3), 로봇 기준. table: 물건 밑면의 높이."""
+    z = np.linspace(table, post.top, int(np.ceil((post.top - table) / step)) + 1)
+    if post.round:
+        a = np.linspace(0, 2 * np.pi, int(np.ceil(2 * np.pi * post.half / step)) + 1)[:-1]
+        side = np.array([[post.half * np.cos(t), post.half * np.sin(t), h] for t in a for h in z])
+        r = np.linspace(0, post.half, int(np.ceil(post.half / step)) + 1)[:-1]
+        ends = np.array([[k * np.cos(t), k * np.sin(t), h] for k in r for t in a for h in (table, post.top)])
+        return np.concatenate([side, ends]) + [post.x, post.y, 0]
+    b = post.half2 or post.half
+    p = skin([[-post.half, -b, table], [post.half, b, post.top]], step)
+    c, s = np.cos(post.yaw), np.sin(post.yaw)
+    return p @ np.array([[c, s, 0], [-s, c, 0], [0, 0, 1.0]]) + [post.x, post.y, 0]
+
+
+def in_hand(pts: np.ndarray, q, links) -> np.ndarray:
+    """로봇 기준의 점들을 손끝 좌표계로. 자세 q에서 쥔 물건은 그 뒤로 손과 함께 움직인다."""
+    p, r = frame(q, links)
+    return (np.asarray(pts, float) - p) @ r
+
+
+def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None) -> str:
+    """안전하면 "", 아니면 이유. floor보다 낮아지거나 물건(post)과 gap보다 가까워지면 안 된다.
+    others: 테이블의 다른 물건들. 그리퍼도, 쥔 물건(held, in_hand의 점들)도 space보다 가까이 지나가지 않는다."""
     for name, (low, near) in room(now, points, links, body, post).items():
         if not low >= floor:
             return f"테이블에 너무 가까워요 ({name}, 높이 {low * 1000:.0f}mm)"
         if not near >= gap:
             return f"{post.name}에 너무 가까워요 ({name}, 틈 {near * 1000:.0f}mm)"
+    if not others:
+        return ""
+    parts = [(name, np.concatenate([skin(b, 0.015) for b in boxes])) for name, boxes in body.items()] + ([("든 물건", held)] if held is not None else [])
+    for q in split(now, points, 0.035):
+        p, r = frame(q, links)
+        for name, pts in parts:
+            at = pts @ r.T + p
+            for o in others:
+                near = float(distance(at, o).min())
+                if not near >= space:
+                    return f"가는 길에 {josa(o.name, '이가')} 있어요 ({name}, 틈 {near * 1000:.0f}mm)"
     return ""

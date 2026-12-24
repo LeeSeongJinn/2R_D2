@@ -49,6 +49,7 @@ class Plan:
     grasp: np.ndarray     # 멈춰서 닫을 때의 손끝 자리
     legs: dict            # LEGS마다 관절 점들. 첫 점은 그 구간을 시작하는 자리
     down: np.ndarray      # 내려놓는 자리의 관절
+    table: float = -0.005
 
 
 def merge(act: dict, side: dict) -> dict:
@@ -163,25 +164,38 @@ def _paths(spot: Spot, turn: float, tilt: float, cfg: dict, far=None):
         return None
     come, rest = [home, *come], {"near": [come[-1], *near], "up": [near[-1], *up]}
     if far is not None:
-        return Plan(turn, tilt, grasp, {"far": list(far), "front": come, **rest}, down)
+        return Plan(turn, tilt, grasp, {"far": list(far), "front": come, **rest}, down, spot.table)
     tips = [joint_path.pose(q, links)[0] for q in come]
     low = [i for i, p in enumerate(tips) if p[2] < s["split_z"] or np.linalg.norm(p - mid) < s["look"]]
     cut = low[0] - 1 if low else len(come) - 2                                              # come[cut]에서 멈춰 다시 잰다. 거기까지는 높은 길
     if cut < 1:
         return None
-    return Plan(turn, tilt, grasp, {"far": come[:cut + 1], "front": come[cut:], **rest}, down)
+    return Plan(turn, tilt, grasp, {"far": come[:cut + 1], "front": come[cut:], **rest}, down, spot.table)
 
 
 def post_of(spot: Spot, thing: dict) -> body.Post:
     return body.Post(thing["name"], spot.x, spot.y, thing.get("widest", thing["half"]), spot.yaw, spot.top, thing.get("half2", 0.0), thing.get("round", False))
 
 
+def guard(now, points, cfg: dict, post=None, held=None) -> str:
+    """그리퍼·카메라·손목이 테이블, 잡을 물건, 옆의 다른 물건(cfg["others"])에 닿는지. held: 쥔 물건의 점들 (body.in_hand)."""
+    s = cfg["side"]
+    return body.check(now, points, cfg["limits"]["links"], cfg["body"], s["floor"], post, s["gap"], cfg.get("others", ()), s["space"], held)
+
+
+def held_by(p: Plan, spot: Spot, thing: dict, links) -> np.ndarray:
+    """닫은 뒤 손과 함께 움직이는 물건의 점들."""
+    return body.in_hand(body.shell(post_of(spot, thing), spot.table), p.legs["up"][0], links)
+
+
 def _why_not(p: Plan, post: body.Post, cfg: dict, legs=LEGS) -> str:
     """앞으로 갈 길(legs) 전부의 검사. 들어 올리는 동안은 물건과의 틈을 보지 않는다. 돌아올 때는 같은 길이라 따로 보지 않는다."""
-    c, s = cfg["limits"], cfg["side"]
+    c, held = cfg["limits"], None
     for name in legs:
         now, points = p.legs[name][0], p.legs[name][1:]
-        why = joint_path.check(now, points, c) or body.check(now, points, c["links"], cfg["body"], s["floor"], None if name == "up" else post, s["gap"])
+        if name == "up" and cfg.get("others"):
+            held = body.in_hand(body.shell(post, p.table), now, c["links"])
+        why = joint_path.check(now, points, c) or guard(now, points, cfg, None if name == "up" else post, held)
         if why:
             return why
     return ""
@@ -204,14 +218,22 @@ def ways(spot: Spot, s: dict, near=None, free: bool = False) -> list:
 
 def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
     """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay(처음 고른 방향의 이유)."""
-    first = ""
+    whys = []
     for turn, tilt in ways(spot, cfg["side"], old and old.turn, thing.get("round", False)):
         p = _paths(spot, turn, tilt, cfg, old and old.legs["far"])
         why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS) if p else "팔이 닿지 않아요"
         if not why:
             return p
-        first = first or why
-    raise NoWay(f"{first or '들어갈 방향이 없어요'}. {josa(thing['name'], '을를')} 조금 돌리거나 옮겨 주세요")
+        whys.append(why)
+    raise no_way(whys, thing["name"])
+
+
+def no_way(whys: list, name: str) -> NoWay:
+    """못 가는 이유들에서 사람이 풀 수 있는 것을 먼저 말한다: 다른 물건이 막으면 그 물건, 아니면 처음 고른 방향의 이유."""
+    block = next((w for w in whys if w.startswith("가는 길에")), "")
+    if block:
+        return NoWay(f"{block}. 조금 떨어뜨려 주세요")
+    return NoWay(f"{whys[0] if whys else '들어갈 방향이 없어요'}. {josa(name, '을를')} 조금 돌리거나 옮겨 주세요")
 
 
 def widen(cfg: dict, now) -> dict:
@@ -238,7 +260,7 @@ def way_home(now, cfg: dict):
         legs, at, bad = [first] if first else [], now, ""
         legs.append(list(joint_path.split(first[-1] if first else now, [cfg["start_joints"]], 0.05)[1:]))
         for leg in legs:
-            bad = bad or joint_path.check(at, leg, c) or body.check(at, leg, c["links"], cfg["body"], s["floor"])
+            bad = bad or joint_path.check(at, leg, c) or guard(at, leg, cfg)
             at = leg[-1]
         if not bad:
             return legs
@@ -255,6 +277,7 @@ class SideRun(ActRun):
         """rec: 녹화기 (event). aim(관절): 가까이 간 자리에서 다시 잰 Spot, 못 재면 RuntimeError. ahead(관절): 물건이 손가락 사이로 들어올 자리에 없으면 그 이유."""
         super().__init__(cfg, arm, None, None, watch, say, before, aim=aim)
         self.p, self.spot, self.post, self.thing, self.rec, self.ahead = p, spot, post_of(spot, thing), thing, rec, ahead
+        self.load = None                                                        # 쥔 물건의 점들 (옆의 다른 물건과 부딪히는지 볼 때)
         self.leg, self.held, self.lost, self.why = "", False, False, None      # 지금 있는 구간, 쥐고 있는지, 올리다 놓쳤는지, 멈춘 이유
 
     def pick(self) -> str:
@@ -281,7 +304,7 @@ class SideRun(ActRun):
 
     def _move(self, now, points) -> None:
         c = self.c
-        why = body.check(now, points, c["limits"]["links"], c["body"], c["side"]["floor"], None if self.held else self.post, c["side"]["gap"])
+        why = guard(now, points, c, None if self.held else self.post, self.load if self.held else None)
         if why:
             raise Halt(why)
         super()._move(now, points)
@@ -357,7 +380,7 @@ class SideRun(ActRun):
         self._stop_if()
         self.r.closed_at = self._tip(self.arm.joints())[0].tolist()
         self._event("close")
-        self.held = True
+        self.held, self.load = True, held_by(self.p, self.spot, self.thing, self.c["limits"]["links"])
         self.arm.close_gripper()
         self._check_held("close_done", "빈손이에요")
         self._to("up", "들어 올리기")

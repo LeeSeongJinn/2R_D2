@@ -106,11 +106,13 @@ class Station:
         self.names, self.keep = pick["names"], pick["eyes"]["keep_px"]
         self.pcfg = load_config(ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml")["objects"]
         self.k = cam.depth()[1]
+        self.all_things = {**load_config(config_path(ROOT, "side.yaml"))["things"], **load_config(config_path(ROOT, "top.yaml"))["things"]}
         self.rec = Recorder(self.root, cam.read, self.c["fps"], stream=stream, fk=lambda q: tcp_of(q, self.links), info={
             "camera_K": [[self.k[0], 0.0, self.k[2]], [0.0, self.k[1], self.k[3]], [0.0, 0.0, 1.0]], "depth_unit_mm": 1, "camera_clock": "capture"})
         if hasattr(arm, "g"):
             arm.g.on_width = lambda m: self.rec.width(m * 1000)
         self.watch, self.spots = rt.Watch(cam), self._old_spots()
+        self.alone = mode != "fetch"                       # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
     def _old_spots(self) -> list:
         return [json.loads((d / "meta.json").read_text(encoding="utf-8"))["xy"] for d in usable(self.root)]
@@ -124,10 +126,12 @@ class Station:
             img, mm, t = self.cam.read()
             if t > since:
                 found, d = self.eyes.find(img), mm * 0.001
-                out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c))
+                out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
         s = sp.steady(out, self.c["same"], 2 if self.kind is top_pick else 4)
-        if sp.beside(next(f.mask for f in found if f.label == self.label), d, self.k, pose, s, self.thing, self.c) > self.c["around_points"]:
+        known = np.any([np.asarray(f.mask) for f in found], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label)
+        if sp.beside(known, d, self.k, pose, s, self.thing, self.c) > self.c["around_points"]:
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
+        self.cfg["others"] = [] if self.alone else sp.around(found, d, self.k, pose, self.label, self.names, self.all_things, self.pcfg)
         hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
         if hint:
             raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")

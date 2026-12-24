@@ -13,7 +13,7 @@ from bedside_core.korean import josa
 from bedside_core.safety import joint_path
 
 from .act_run import over
-from .side_pick import LEGS, NoWay, Plan, SideRun, Spot, _why_not, merge, post_of
+from .side_pick import LEGS, NoWay, Plan, SideRun, Spot, _why_not, merge, no_way, post_of
 from .vla_side import VlaSideRun
 
 
@@ -64,7 +64,7 @@ def _above(home, spot: Spot, h: float, angle: float, links, step: float):
 def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
     """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay."""
     s, links, home = cfg["side"], cfg["limits"]["links"], np.asarray(cfg["start_joints"], float)
-    across, grasp, first = spot.yaw + np.pi / 2, np.array([spot.x, spot.y, spot.z]), ""
+    across, grasp, whys = spot.yaw + np.pi / 2, np.array([spot.x, spot.y, spot.z]), []
     if old:
         now = old.legs["far"][-1]
         front = over(now, SimpleNamespace(x=spot.x, y=spot.y, angle=across), cfg)
@@ -84,14 +84,14 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
         up = down and joint_path.line(down[-1], grasp + [0, 0, s["lift"]], links)
         put = down and joint_path.reach(down[-1], grasp + [0, 0, s["drop"]], joint_path.frame(down[-1], links)[1], links)
         if not up or put is None:
-            first = first or "팔이 닿지 않아요"
+            whys.append("팔이 닿지 않아요")
             continue
-        p = Plan(0.0, np.pi / 2, grasp, {"far": far, "front": front, "near": [front[-1], *down], "up": [down[-1], *up]}, put)
+        p = Plan(0.0, np.pi / 2, grasp, {"far": far, "front": front, "near": [front[-1], *down], "up": [down[-1], *up]}, put, spot.table)
         why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS)
         if not why:
             return p
-        first = first or why
-    raise NoWay(f"{first or '팔이 닿지 않아요'}. {josa(thing['name'], '을를')} 조금 돌리거나 옮겨 주세요")
+        whys.append(why)
+    raise no_way(whys or ["팔이 닿지 않아요"], thing["name"])
 
 
 class TopRun(SideRun):

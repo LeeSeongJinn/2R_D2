@@ -18,7 +18,7 @@ import record_pick as rp  # noqa: E402
 import spot as sp  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 
-MAKE = {"bottle": fs.bottle, "cup": fs.cup, "charger": fs.charger, "airpods": fs.airpods}
+MAKE = {"bottle": fs.bottle, "cup": fs.cup, "charger": fs.charger, "airpods": fs.airpods, "tissue_box": fs.tissue_box}
 
 
 def config(label: str) -> dict:

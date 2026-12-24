@@ -87,21 +87,36 @@ def wait_lift(arm, cfg: dict, stop_if, base) -> float | None:
 
 class Straight:
     """수직으로 잡은 것 (티슈, 충전기, 에어팟): 곧게 옮기고, 놓은 뒤 위로 올라가 홈으로."""
+    held = None
+
+    def _clear(self, now, legs, cfg: dict, held=None) -> str:
+        """옆에 다른 물건이 있다고 알려졌으면(cfg["others"]) 부딪히는지 본다."""
+        if not cfg.get("others"):
+            return ""
+        from .side_pick import guard
+        for leg in legs:
+            why = guard(now, leg, cfg, None, held)
+            if why:
+                return why
+            now = leg[-1]
+        return ""
 
     def ready(self, cfg: dict) -> str:
         return reachable(cfg)
 
     def lifted(self, plan, cfg: dict) -> str:
         """잡으러 가기 전에: 들어 올린 자세(plan.legs["up"]의 끝)에서 건네줄 곳까지, 거기서 홈까지 길이 있는지. 괜찮으면 ""."""
-        pts = carry_path(plan.legs["up"][-1], cfg)
-        back = home_paths(pts[-1], cfg) if not isinstance(pts, str) else pts
+        pts = self.there(plan.legs["up"][-1], cfg)
+        back = self.home(pts[-1], cfg) if not isinstance(pts, str) else pts
         return back if isinstance(back, str) else ""
 
     def there(self, now, cfg: dict):
-        return carry_path(now, cfg)
+        pts = carry_path(now, cfg)
+        return pts if isinstance(pts, str) else self._clear(now, [pts], cfg, self.held) or pts
 
     def home(self, now, cfg: dict):
-        return home_paths(now, cfg)
+        legs = home_paths(now, cfg)
+        return legs if isinstance(legs, str) else self._clear(now, legs, cfg) or legs
 
 
 def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None, way=None, clear=lambda: "") -> GiveResult:

@@ -54,3 +54,28 @@ def test_the_middle_of_the_way_is_looked_at_too():
     post = body.Post("병", p[0] - 0.1, 0.0, 0.031, 0.0, p[2] + 0.2)
     assert body.check(a, [a], LINKS, BODY, -1.0, post, 0.008) == "" and body.check(b, [b], LINKS, BODY, -1.0, post, 0.008) == ""
     assert "병" in body.check(a, [b], LINKS, BODY, -1.0, post, 0.008)
+
+
+def test_shell_moves_with_the_hand_and_others_stop_the_way():
+    a, b = np.radians([0, 10, 110, 0, 0, 90]), np.radians([40, 10, 110, 0, 0, 90])
+    p, r = frame(a, LINKS)
+    mine = body.Post("병", p[0], p[1], 0.031, 0.0, p[2] + 0.05)
+    held = body.in_hand(body.shell(mine, p[2] - 0.05), a, LINKS)
+    p2, r2 = frame(b, LINKS)
+    assert np.linalg.norm((held @ r2.T + p2).mean(0) - p2) == pytest.approx(np.linalg.norm((held @ r.T + p).mean(0) - p))
+    mid = frame(np.radians([20, 10, 110, 0, 0, 90]), LINKS)[0]
+    # 손끝에서 바깥쪽으로 7cm: 그리퍼는 비켜 가지만 쥔 병은 스친다
+    out = mid[:2] * (1 + 0.075 / np.hypot(*mid[:2]))
+    cup = body.Post("컵", *out, 0.03, 0.0, mid[2] + 0.02, round=True)
+    assert "가는 길에 컵이 있어요 (든 물건" in body.check(a, [b], LINKS, BODY, -1.0, others=[cup], space=0.015, held=held)
+    assert body.check(a, [b], LINKS, {"없음": [[[0, 0, -0.01], [0.001, 0.001, 0]]]}, -1.0, others=[cup], space=0.015) == ""
+    wall = body.Post("티슈 갑", mid[0], mid[1], 0.06, 0.0, mid[2] + 0.3)
+    assert "티슈 갑이 있어요 (손바닥" in body.check(a, [b], LINKS, BODY, -1.0, others=[wall], space=0.015)
+
+
+@pytest.mark.parametrize("round_", [True, False])
+def test_shell_points_sit_on_the_surface(round_):
+    post = body.Post("물건", 0.5, 0.1, 0.04, 0.6, 0.12, 0.025, round=round_) if not round_ else body.Post("물건", 0.5, 0.1, 0.04, 0.0, 0.12, round=True)
+    s = body.shell(post, 0.0)
+    assert np.abs(body.distance(s[(s[:, 2] > 0.02) & (s[:, 2] < 0.09)], post)).max() < 0.0405     # 안쪽 점(윗면·밑면)은 음수로 나온다
+    assert body.distance(s, post).max() < 1e-6 and s[:, 2].min() == 0.0 and s[:, 2].max() == pytest.approx(0.12)

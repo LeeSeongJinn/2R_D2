@@ -10,7 +10,7 @@ import math
 import cv2
 import numpy as np
 
-from bedside_core.safety import joint_path
+from bedside_core.safety import body, joint_path
 from bedside_core.korean import josa
 from bedside_perception import objects
 from bedside_robot.side_pick import Spot
@@ -48,16 +48,16 @@ def square(xy, side: float, c0, step: float = 2.0) -> tuple:
     return best
 
 
-def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None) -> Spot:
+def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None, alone: bool = True) -> Spot:
     """찾은 물건들(eyes.Seen) → 잡을 물건의 자리. 출발하면 안 되는 상황이면 NotYet. k: (fx, fy, cx, cy), t: camera_pose, c: side.yaml의 record.
-    yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다."""
+    yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다. alone: 다른 물건이 보이면 출발하지 않는다 (시연 녹화)."""
     name, mine = thing["name"], [s for s in found if s.label == label]
     others = [names.get(s.label, s.label) for s in found if s.label != label]
     if not mine:
         raise NotYet(f"{josa(name, '이가')} 안 보여요")
     if len(mine) > 1:
         raise NotYet(f"{josa(name, '이가')} {len(mine)}개 보여요. 하나만 두세요")
-    if others:
+    if others and alone:
         raise NotYet(f"{', '.join(others)}도 보여요. 팔이 지나가니 {name}만 두세요")
     m = np.asarray(mine[0].mask)
     inner = np.zeros(m.shape, np.uint8)
@@ -90,12 +90,12 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     v, u = np.nonzero(cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)))
     z = depth_m[v, u]
     p = np.c_[(u - cx) / fx * z, (v - cy) / fy * z, z][z > 0] @ t[:3, :3].T + t[:3, 3]
-    body = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
-    seen, miss = square(body[:, :2], 2 * thing["half"], (f.x, f.y)) if len(body) >= c["body_points"] else (None, 0.0)
+    part = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
+    seen, miss = square(part[:, :2], 2 * thing["half"], (f.x, f.y)) if len(part) >= c["body_points"] else (None, 0.0)
     if seen is not None and miss <= c["yaw_miss"]:
         yaw = seen
     elif yaw is None:
-        raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(body)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
+        raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(part)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
     return Spot(f.x, f.y, table + thing["height"] / 2, yaw, table + thing["height"], table)
 
 
@@ -113,6 +113,31 @@ def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: di
             return s
         why = f"{josa(thing['name'], '이가')} 너무 멀리 옮겨졌어요"
     raise NotYet(why)
+
+
+def around(found: list, depth_m, k, t, label: str, names: dict, things: dict, pcfg: dict) -> list:
+    """label 말고 테이블에 같이 있는 물건들 (body.Post). 피해서 지나갈 수 있게 크기까지 재야 한다. 하나라도 못 재면 NotYet.
+    things: side.yaml·top.yaml의 물건들. 몸통이 뚜껑보다 넓은 병과 컵은 자로 잰 폭을 쓴다."""
+    rest = [s for s in found if s.label != label]
+    if not rest:
+        return []
+    fx, fy, cx, cy = k
+    try:
+        got, skipped = objects.locate([(s.label, s.conf, np.asarray(s.mask)) for s in found], depth_m, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), t, pcfg)
+    except objects.NotGraspable as why:
+        raise NotYet(str(why)) from why
+    bad = [(n, why) for n, _, why in skipped if n != label and "테이블 구역 밖" not in why and "더 확실한" not in why]
+    if bad:
+        raise NotYet(f"옆에 있는 {josa(names.get(bad[0][0], bad[0][0]), '을를')} 못 쟀어요 ({bad[0][1]})")
+    out = []
+    for f in (f for f in got if f.label != label):
+        name, mine = names.get(f.label, f.label), things.get(f.label, {})
+        if f.posture == "standing" and "half" in mine and not from_top(mine):
+            wide = mine.get("widest", mine["half"]) * (1.0 if mine.get("round") else math.sqrt(2))        # 네모난 병은 어느 쪽을 보는지 모르니 모서리까지
+            out.append(body.Post(name, f.x, f.y, wide, 0.0, f.top_z, round=True))
+        else:
+            out.append(body.Post(name, f.x, f.y, f.length / 2, f.yaw, f.top_z, f.width / 2))
+    return out
 
 
 def _points(depth_m, use, k, t) -> np.ndarray:

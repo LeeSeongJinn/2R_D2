@@ -41,7 +41,6 @@ def _measure(st, watch, looks: int) -> tuple:
 def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, waiting=lambda: None, clear=lambda: "") -> tuple:
     """(결과, 글). 결과: handed 건넴 / refused 출발 안 함 / missed 못 집고 홈에 있음 (직원 알림) / halted 그 자리에 섬 (직원 알림)."""
     name, way, why = st.thing["name"], Straight() if st.kind is top_pick else Sideways(), ""
-    slow = slow_cfg(st.cfg)
     for k in range(tries):
         got, why = _measure(st, watch, looks)
         if watch():
@@ -51,6 +50,8 @@ def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, w
                 break
             return "refused", why
         spot, plan = got
+        slow = slow_cfg(st.cfg)                    # 잴 때 함께 본 옆 물건들(cfg["others"])까지 들어 있다
+        way.held = side_pick.held_by(plan, spot, st.thing, st.links)
         bad = way.ready(slow) or way.lifted(plan, slow)
         if bad:
             return ("refused" if not k else "missed"), f"집어도 건네줄 수 없는 자리예요: {bad}"
@@ -58,6 +59,7 @@ def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, w
         run = st.runner(spot, plan, watch=watch, say=say, before=lambda text: "")
         why = run.pick()
         if not why:
+            way.held = run.load
             state("handover")
             r = give(st.arm, st.cfg, watch, say, waiting, way, clear)
             return ("handed", r.reason) if r.ok else ("halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''}). {CALL}")

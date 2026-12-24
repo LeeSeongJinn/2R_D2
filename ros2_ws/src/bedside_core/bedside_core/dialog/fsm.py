@@ -147,7 +147,7 @@ class Dialog:
         if ok:
             return [Say("가져다 드렸어요")]
         if self.cancelled:
-            return [Say("그만뒀어요")]
+            return [Say("네, 취소했어요")]
         return [Say("가져다 드리지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:

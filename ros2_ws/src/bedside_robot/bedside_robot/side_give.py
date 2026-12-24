@@ -9,17 +9,18 @@ import math
 
 import numpy as np
 
-from bedside_core.safety import body, joint_path
+from bedside_core.safety import joint_path
 
-from .side_pick import way_home
+from .side_pick import guard, way_home
 
 
-def _ok(now, pts, cfg: dict) -> str:
-    c = cfg["limits"]
-    return joint_path.check(now, pts, c) or body.check(now, pts, c["links"], cfg["body"], cfg["side"]["floor"])
+def _ok(now, pts, cfg: dict, held=None) -> str:
+    return joint_path.check(now, pts, cfg["limits"]) or guard(now, pts, cfg, None, held)
 
 
 class Sideways:
+    held = None                                            # 쥔 물건의 점들 (side_pick.held_by). 옆의 다른 물건에 부딪히는지 볼 때
+
     def ready(self, cfg: dict) -> str:
         return ""                                          # 잡은 자세를 알아야 정할 수 있다. 출발 전에는 lifted()로 본다
 
@@ -33,6 +34,21 @@ class Sideways:
         return back if isinstance(back, str) else ""
 
     def there(self, now, cfg: dict):
+        """곧바로 도는 길. 다른 물건이 막으면 그 위로 넘어가게 더 든 다음 돈다."""
+        first = self._turn(now, cfg)
+        if not isinstance(first, str) or not cfg.get("others"):
+            return first
+        links = cfg["limits"]["links"]
+        p = joint_path.frame(now, links)[0]
+        for z in cfg["side"]["give"]["over"]:
+            up = joint_path.line(now, [p[0], p[1], z], links) if z > p[2] + 0.005 else None
+            if up and not _ok(now, up, cfg, self.held):
+                rest = self._turn(up[-1], cfg)
+                if not isinstance(rest, str):
+                    return [*up, *rest]
+        return first
+
+    def _turn(self, now, cfg: dict):
         now, links, goal = np.asarray(now, float), cfg["limits"]["links"], np.array(cfg["side"]["give"]["xyz"], float)
         p, r = joint_path.frame(now, links)
         turn = (math.atan2(goal[1], goal[0]) - math.atan2(p[1], p[0]) + math.pi) % (2 * math.pi) - math.pi
@@ -41,7 +57,7 @@ class Sideways:
         if q is None:
             return "건네줄 곳에 팔이 닿지 않아요 (side.give.xyz)"
         pts = list(joint_path.split(now, [q], 0.05)[1:])
-        why = _ok(now, pts, cfg)
+        why = _ok(now, pts, cfg, self.held)
         return f"건네줄 곳까지 갈 수 없어요: {why}" if why else pts
 
     def home(self, now, cfg: dict):
