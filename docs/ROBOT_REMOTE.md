@@ -1,0 +1,53 @@
+# 다른 PC에서 로봇 조작하기
+
+로봇 PC에서 드라이버를 켜고, 유선망의 다른 PC(조작 PC)에서 명령한다.
+
+> **주의:** 이렇게 켜면 같은 스위치에서 도메인 60을 쓰는 PC는 누구나 로봇에 명령할 수 있다. 끝나면 드라이버를 끄고 평소의 `roboton`으로 돌아간다.
+> 움직일 때는 **사람이 로봇 옆 비상정지에** 있어야 한다. 조작 PC에서는 누를 수 없다.
+
+## 준비
+- 두 PC를 같은 스위치에 꽂고 `10.10.0.x/24` 주소를 쓴다 (로봇 PC 10.10.0.1).
+- 두 PC 모두 `cobot2_ws`(두산 드라이버)가 빌드돼 있어야 한다. 위치가 다르면 `COBOT_WS=<경로>`.
+
+## 1. 로봇 PC: 드라이버 켜기
+이미 켜진 드라이버가 있으면 `Ctrl+C`로 끈다.
+```bash
+roboton_net                      # 로봇 PC에 만들어 둔 alias
+# 또는 저장소가 최신이면: tools/robot/roboton_net.sh
+```
+`roboton`은 로봇 PC 안에서만 통신해서 다른 PC에서 보이지 않는다.
+
+- `roboton_net`으로 켜면 로봇 PC에서 드라이버를 쓰는 **다른 터미널도 모두** `source ~/net_env.sh`를 해야 드라이버가 보인다 (`robot_env.sh`는 루프백만 쓴다).
+- `roboton_net`은 그리퍼 드라이버(OnRobot, 192.168.1.1:502)도 켠다. `tools/act/real_trial.py`는 그리퍼에 직접 접속하므로 **같이 쓰지 않는다.** ACT 시험 때는 `source ~/net_env.sh` 뒤에 팔만 켜는 `ros2 launch dsr_bringup2 dsr_bringup2_rviz.launch.py mode:=real host:=192.168.1.100 port:=12345 model:=m0609`를 쓴다.
+
+## 2. 조작 PC: 연결 확인 (안 움직임)
+저장소 최상위에서:
+```bash
+source tools/robot/net_env.sh
+ros2 service list | grep dsr01 | head
+ros2 topic echo --once /dsr01/joint_states
+```
+```bash
+ros2 service call /dsr01/dsr_controller2/system/get_robot_state dsr_msgs2/srv/GetRobotState "{}"
+```
+**이 호출에 응답이 오고 `robot_state=1`(대기)일 때만 3번으로 간다.** 목록과 관절값만으로는 명령이 전달되는지 알 수 없다.
+
+## 3. 조작 PC: 움직이기 (⚠ 실제 로봇)
+**정지 명령을 다른 터미널에 먼저 쳐 두고** (Enter만 누르면 되게), 비상정지 옆 사람에게 알린 뒤 실행한다.
+
+정지 (터미널 B, `source` 한 뒤):
+```bash
+ros2 service call /dsr01/dsr_controller2/motion/move_stop dsr_msgs2/srv/MoveStop "{stop_mode: 1}"
+```
+작은 움직임 (터미널 A): 끝 관절(6번)만 지금 자리에서 5도, 초당 10도.
+```bash
+ros2 service call /dsr01/dsr_controller2/motion/move_joint dsr_msgs2/srv/MoveJoint "{pos: [0, 0, 0, 0, 0, 5], vel: 10, acc: 10, mode: 1, sync_type: 1}"
+```
+- `mode: 1`은 상대 이동, `sync_type: 1`은 응답을 바로 돌려준다(움직이는 중에도 정지를 보낼 수 있다).
+- 되돌리려면 `pos`의 5를 -5로.
+- 이 시험의 **실제 정지 수단은 비상정지다.** 5도 이동은 1초 안팎이라, `ros2 service call` 정지는 서비스를 찾는 사이에 늦을 수 있다. 정지 명령보다 **비상정지가 먼저**다. 방향이나 속도가 예상과 다르면 바로 누른다.
+
+## 안 보일 때
+- 로봇 PC에서 `roboton`(닫힌 설정)으로 켜지 않았는지 확인한다.
+- `ping 10.10.0.1`이 되는지, 조작 PC에 `10.10.0.x` 주소가 있는지 본다.
+- 조작 PC에서 `ros2 daemon stop` 뒤 다시 조회한다.
