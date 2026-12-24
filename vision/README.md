@@ -163,7 +163,7 @@ env -u PYTHONPATH venvs/label/bin/labelme vision/datasets/labels/20261224_train 
 
 ## 검출기 학습 (GPU PC)
 
-두 모델(YOLO11s-seg, RF-DETR-Seg Small)을 같은 데이터로 학습하고 같은 방법으로 채점한다. 설정은 `config/config.yaml`의 `train`. **GPU에서는 아직 안 돌려 봄** (노트북 CPU에서 사진 3장으로 끝까지 도는 것만 확인).
+두 모델(YOLO11s-seg, RF-DETR-Seg Small)을 같은 데이터로 학습하고 같은 방법으로 채점한다. 설정은 `config/config.yaml`의 `train`. 2026-12-24 RTX 4060 8GB에서 desk4_v1로 두 모델을 학습함 (v1, approve 안 함).
 
 ```bash
 # 1. 라벨이 있는 PC, vision/ 에서: 폴더 하나로 내보내고 묶는다. 라벨을 고치면 _v2처럼 새 이름을 쓴다
