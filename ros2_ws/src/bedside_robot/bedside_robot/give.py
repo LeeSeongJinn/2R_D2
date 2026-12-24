@@ -104,8 +104,9 @@ class Straight:
         return home_paths(now, cfg)
 
 
-def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None, way=None) -> GiveResult:
+def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None, way=None, clear=lambda: "") -> GiveResult:
     """way: 어떤 길로 옮기고 돌아올지. 없으면 Straight, 옆으로 잡은 것은 side_give.Sideways. watch(): 밖에서 멈춰야 할 이유 (정지 명령, 화면 끊김, 사람 감시). waiting(): 들고 기다리기 시작할 때 한 번 (모의에서 당김 흉내).
+    clear(): 놓은 뒤 아직 물러나면 안 되는 이유 (손이 가까이 있음). 비켜날 때까지 그 자리에서 기다린다.
     무엇이 잘못되든 먼저 arm.stop()을 부르고 그 자리에 선다."""
     c, r, way = slow_cfg(cfg), GiveResult(False, ""), way or Straight()
     mover = ActRun(c, arm, None, None, watch)          # 이동과 감시(_move, _stop_if)만 빌려 쓴다
@@ -138,6 +139,13 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
         while time.monotonic() < end:
             mover._stop_if()
             time.sleep(c["loop"]["poll_s"])
+        end, near = time.monotonic() + c["give"]["clear_s"], clear()
+        while near:
+            mover._stop_if()
+            if time.monotonic() > end:
+                raise Halt(f"{near}. 물러나지 않고 그 자리에 있어요")
+            time.sleep(c["loop"]["poll_s"])
+            near = clear()
         r.stage = "home"
         paths = way.home(np.asarray(arm.joints(), float), c)
         if isinstance(paths, str):

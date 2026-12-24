@@ -1,0 +1,162 @@
+"""집어서 건네는 일을 로봇 서버(tools/act/fetch_server.py)에 맡기는 팔. 두산 드라이버를 import하지 않는다.
+
+음성으로 온 전달도 화면으로 온 것과 같은 코드(재기, 모델, 길 검사, 건네기)로 움직이게 한다. 환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 맡는다.
+서버의 상태를 poll_s마다 물어 손끝 위치와 남은 길을 받는다. 이 물음이 끊기면 서버가 스스로 멈춘다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from .real_arm import RobotError
+
+RUNNING = ("working", "handover", "returning", "stopping")
+
+
+class FetchArm:
+    can_deliver = fetches = True
+
+    def __init__(self, c: dict, mode: str, token: str = ""):
+        """c: common.yaml의 fetch_link. mode: "mock" 또는 "real". 서버가 다른 쪽이면 전달을 거부한다."""
+        self.c, self.mode, self.token = c, mode, token or os.environ.get("ROBOT_TOKEN", "")
+        self.lock, self.wake, self.closed = threading.Lock(), threading.Event(), False
+        self.last, self.at = {}, 0.0                 # 마지막으로 받은 상태와 받은 시각
+        self.near = False                            # robot 노드가 정한 '손이 가까이 있음'. 서버가 물러나지 않고 기다린다
+        self.stops = 0                               # 아직 전하지 못한 정지
+        self.why = ""                                # 전달이 안 된 이유
+        threading.Thread(target=self._watch, daemon=True).start()
+        threading.Thread(target=self._stopper, daemon=True).start()
+
+    # ── 서버와 주고받기 ──
+    def _call(self, path: str, body=None, timeout: float | None = None) -> tuple:
+        """(HTTP 코드, JSON). 연결이 안 되면 (0, {})."""
+        h = {"Content-Type": "application/json", **({"X-Robot-Token": self.token} if self.token else {})}
+        req = urllib.request.Request(self.c["url"] + path, None if body is None else json.dumps(body, ensure_ascii=False).encode(), h)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self.c["timeout_s"]) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {}
+        except (OSError, ValueError):
+            return 0, {}
+
+    def _ask(self) -> dict:
+        t = time.monotonic()                         # 물은 때의 위치로 친다 (답이 늦으면 그만큼 오래된 값)
+        code, d = self._call(f"/state?who=robot&where=1&near={int(self.near)}")
+        if code == 200:
+            with self.lock:
+                self.last, self.at = d, t
+        return d if code == 200 else {}
+
+    def _watch(self) -> None:
+        while not self.closed:
+            self._ask()
+            time.sleep(self.c["poll_s"])
+
+    def _stopper(self) -> None:
+        """정지는 전해질 때까지 다시 보낸다."""
+        while not self.closed:
+            self.wake.wait(0.5)
+            self.wake.clear()
+            n = self.stops
+            if n and self._call("/stop", {})[0] == 200:
+                with self.lock:
+                    self.stops -= n
+            elif n:
+                time.sleep(self.c["poll_s"])
+                self.wake.set()
+
+    def state(self) -> dict:
+        """지금 상태. 오래됐으면 {}."""
+        with self.lock:
+            return dict(self.last) if time.monotonic() - self.at <= self.c["stale_s"] else {}
+
+    def close(self) -> None:
+        self.closed = True
+        self.wake.set()
+
+    # ── robot 노드가 쓰는 것 ──
+    @property
+    def fault(self) -> str:
+        """비어 있지 않으면 정지를 풀 수 없고 새 일을 받지 않는다."""
+        if self.stops:
+            return "로봇 서버에 정지를 전하지 못했어요. 비상정지를 누르세요"
+        d = self.state()
+        if not d:
+            return "로봇 서버와 연결이 끊겼어요"
+        if d.get("mode") != self.mode:
+            return f"로봇 서버가 {d.get('mode')}로 켜져 있어요 ({self.mode}이어야 함)"
+        return "" if d.get("state") == "idle" else "로봇 터미널에서 확인이 필요해요"
+
+    @property
+    def still(self) -> bool:
+        """물건을 들고 서서 환자가 받기를 기다리는 중."""
+        return bool(self.state().get("waiting"))
+
+    def position(self):
+        with self.lock:
+            tip = self.last.get("tip")
+            return None if tip is None else (tuple(tip), self.at)
+
+    def remaining(self) -> list:
+        with self.lock:
+            return [tuple(p) for p in self.last.get("ahead", [])]
+
+    def can_look(self, place: str) -> bool:
+        return False                                 # 서버는 홈 자세에서만 일을 받는다. 홈에서는 카메라가 이미 테이블을 본다
+
+    def can_look_at(self, point) -> bool:
+        return False
+
+    def stop(self) -> None:
+        """정지 요청만 남긴다 (기다리지 않는다)."""
+        with self.lock:
+            self.stops += 1
+        self.wake.set()
+
+    def refuse(self, label: str, destination: str) -> str:
+        if destination != self.c["destination"]:
+            return "모르는 자리"
+        if label not in self.c["items"]:
+            return "아직 가져올 수 없는 물건"
+        return self.fault
+
+    def deliver(self, label: str, halt: threading.Event, note=lambda phase, holding: None) -> bool:
+        """집어서 건넨다. 건넸으면 True, 정지·취소·못 집음은 False (이유는 why). 로봇이 멈춰 선 채로 끝났으면 예외.
+        note(단계 이름, 쥐고 있는지): 단계가 바뀔 때."""
+        self.why, self.near = "", False
+        code, d = self._call("/fetch", {"item": self.c["items"][label], "who": "robot"}, self.c["timeout_s"] * 4)
+        if code != 202:
+            self.why = d.get("error") or "로봇 서버에 연결이 안 돼요"
+            if not code:
+                self.stop()                          # 답만 잃어버렸을 수 있다. 서버가 일을 시작했더라도 멈추게 한다
+                raise RobotError(self.why)
+            return False
+        job, told, halted_at = d["job"], None, 0.0
+        while True:
+            d = self.state()
+            if d.get("job") == job:
+                now = (self.c["phases"].get(d["state"], d["state"]), d["state"] == "handover")
+                if now != told:
+                    note(*now)
+                    told = now
+                if d.get("done", {}).get("job") == job:
+                    break
+            if halt.is_set():
+                halted_at = halted_at or time.monotonic()
+                if time.monotonic() - halted_at > self.c["stop_timeout_s"]:
+                    raise RobotError("정지가 확인되지 않습니다. 비상정지 버튼을 누르세요")
+            time.sleep(self.c["poll_s"] / 2)
+        self.why = d["done"]["message"]
+        if d["done"]["result"] == "handed":
+            return True
+        if d["done"]["result"] == "halted" and not halt.is_set():
+            raise RobotError(self.why)
+        return False

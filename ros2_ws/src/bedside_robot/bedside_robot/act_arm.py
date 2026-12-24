@@ -16,6 +16,7 @@ class ActArm:
     def __init__(self, arm, gripper, speed: dict):
         """arm: RealArm (정지와 멈춤 확인을 쓴다), gripper: Rg2."""
         self.arm, self.g, self.speed, self.dr, self.start_by = arm, gripper, speed, arm.dr, 0.0
+        self.goal: list = []                   # 마지막으로 지나가라고 한 관절 점들
         self._last = None                      # 토픽으로 받은 마지막 (잰 시각, 관절값)
 
     def joints(self):
@@ -55,6 +56,7 @@ class ActArm:
         if not self.arm.stop_client.service_is_ready():
             raise RobotError("정지 서비스가 없어 출발하지 않습니다")
         self.ready()
+        self.goal = [np.array(p, float) for p in points]
         d, a = self.dr, self.arm.a
         pts = [d.posj(*[float(v) for v in np.degrees(p)]) for p in points]
         vel, acc = math.degrees(self.speed["joint"]), math.degrees(a["joint_acc"])

@@ -32,6 +32,7 @@ class Rig:
         cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
         store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
         self.node = RobotNode(cfg, store, MockArm(PHASE_S, cfg["mock"]["start"]))
+        self.node.start()
         self.probe = rclpy.create_node("probe")
         p = self.probe
         self.pub = {t: p.create_publisher(m, t, 10) for m, t in (

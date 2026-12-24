@@ -19,7 +19,7 @@
 | 음성 | `leash_arm/voice.py`, `hw/listen.py` | `bedside_voice` | - | 옮김. 실제 마이크 미확인 |
 | 긴급·정지, 대화 | `llm.py`, `patient.py` | `bedside_core`, `bedside_manager` | choongman.choi | 일부. `patient.py` 규칙은 일부만 |
 | 경로·사람 거리 검사 | `gates.py`, `executor.py` | `bedside_core/safety`, `bedside_robot` | choongman.choi | 일부 (가짜 팔). 잡기 확인, 손 근처 감속은 안 옮김 |
-| 팔·그리퍼 | `robot.py` | `bedside_robot/real_arm.py`, `rg2.py` | choongman.choi | 바라보기만. 실물 미확인 |
+| 팔·그리퍼 | `robot.py` | `bedside_robot/real_arm.py`, `rg2.py` | choongman.choi | 바라보기만. 전달은 `fetch_arm.py`가 로봇 서버(`tools/act/fetch_server.py`)에 맡긴다. 실물 미확인 |
 | 집기·건네주기 | `hw/wrist.py`, `tools/serve_robot.py`, `tools/pick_by_voice.py` | `bedside_robot` | Kim Seon Woo | `bedside_robot/handover/`로 코드 그대로 복사 (2026-12-24, 모의 시험만). 원본은 삭제함 (2026-12-24). 실물 확인 필요 |
 | 물체 인식 | `perception.py`, `vision/` | `bedside_perception` | WooSeung00 | 손목 카메라의 컵 위치 계산만 옮김(`locate.py`, choongman.choi). 노드·검출 모델은 안 옮김 |
 | 보정값 | `config/flange_to_cam.npy`, `geom.py` | `bedside_perception/config` | - | 보정값 파일 옮김 (2026-12-24). `geom.py`는 handover 안에서만 씀. `vision/`은 `leash_arm`을 더 안 씀 |

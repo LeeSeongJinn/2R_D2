@@ -38,7 +38,7 @@ def _measure(st, watch, looks: int) -> tuple:
     return None, why
 
 
-def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, waiting=lambda: None) -> tuple:
+def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, waiting=lambda: None, clear=lambda: "") -> tuple:
     """(결과, 글). 결과: handed 건넴 / refused 출발 안 함 / missed 못 집고 홈에 있음 (직원 알림) / halted 그 자리에 섬 (직원 알림)."""
     name, way, why = st.thing["name"], Straight() if st.kind is top_pick else Sideways(), ""
     slow = slow_cfg(st.cfg)
@@ -59,7 +59,7 @@ def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, w
         why = run.pick()
         if not why:
             state("handover")
-            r = give(st.arm, st.cfg, watch, say, waiting, way)
+            r = give(st.arm, st.cfg, watch, say, waiting, way, clear)
             return ("handed", r.reason) if r.ok else ("halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''}). {CALL}")
         if not isinstance(run.why, side_pick.Miss) or run.lost:
             return "halted", f"집다가 멈춤: {why}. {CALL}"

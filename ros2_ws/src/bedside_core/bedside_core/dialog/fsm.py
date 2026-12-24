@@ -82,7 +82,7 @@ class Dialog:
         self.ray_cfg, self.ray = ray, None   # ray: "저거"라고 할 때 보던 곳. 이름으로 찾는 중이면 None
         self.look_wait_s, self.look_until = look_wait_s, None    # 카메라를 돌린 뒤 새로 본 것이 올 때까지 기다린다
         self.deadline = 0.0
-        self.record_failed = False
+        self.record_failed = self.cancelled = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
         self.called: set = set()
 
@@ -115,6 +115,7 @@ class Dialog:
             if self.llm.interpret(text, self.store.items()).kind == "cancel":
                 if self.state == LOOKING:
                     self.state = IDLE
+                self.cancelled = True
                 return [Cancel(), Say("취소할게요")]
             return [Say("지금 하는 중이에요")]
         if self.state == CONFIRMING:
@@ -143,7 +144,11 @@ class Dialog:
         if self.state != DELIVERING:
             return []
         self.state = IDLE
-        return [Say("가져다 드렸어요" if ok else "가져다 드리지 못했어요")]
+        if ok:
+            return [Say("가져다 드렸어요")]
+        if self.cancelled:
+            return [Say("그만뒀어요")]
+        return [Say("가져다 드리지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
         out: list = []
@@ -284,5 +289,5 @@ class Dialog:
         if reason:
             return self._refuse(reason, self.said)
         self.candidates = []
-        self.state, self.pending = DELIVERING, item
+        self.state, self.pending, self.cancelled = DELIVERING, item, False
         return [Say("가져다 드릴게요"), Deliver(self.request_id, obj.id, item.label, "delivery")]

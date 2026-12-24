@@ -1,6 +1,8 @@
-"""robot 노드. 로봇·그리퍼 명령은 여기서만 낸다. arm:=mock | real (real은 바라보기만, 실물 미검증).
+"""robot 노드. 로봇·그리퍼 명령은 여기서만 낸다. arm:=mock | real (real은 바라보기만, 실물 미검증) | fetch | fetch_real.
+fetch는 집어서 건네는 일을 로봇 서버(tools/act/fetch_server.py)에 맡긴다 (fetch_arm.py). fetch_real은 서버가 --real일 때만 받는다. 실물 미검증.
 
-"멈춰"·"아파"는 manager를 거치지 않고 여기서 직접 받는다. 이동은 별도 콜백 그룹이라 이동 중에도 정지를 받는다.
+"멈춰"·"아파"는 manager를 거치지 않고 여기서 직접 받는다. 정지·감시 신호는 동작과 다른 노드(robot_ears)와 스레드에서 받는다:
+한 실행기에 같이 두면 배달 중에 신호가 0.9~1.6초 늦게 와서 헛정지했다 (2026-12-24 work_logs, 40회 중 18회).
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ from pathlib import Path
 import rclpy
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 
@@ -42,25 +44,50 @@ class RobotNode(Node):
         self.lock = threading.RLock()
         self.halt = threading.Event()         # 지금 동작을 끊는다
         self.armed = False                    # 신호가 한 번 다 들어온 뒤부터 끊김을 정지로 본다
-        self.busy = False
+        self.busy = self.deaf = False
         self.phase = self.request_id = self.holding = ""
         self.objects, self.frame, self.objects_at = {}, "", 0.0
         self.people, self.people_frame, self.people_at, self.people_lag = [], "", 0.0, 0.0
         self.grasp = None                     # (object_id, 잡을 점): 잡기 전까지 물체를 지켜본다
-        g = ReentrantCallbackGroup()
-        self.pub_status = self.create_publisher(RobotStatus, "robot_status", 10)
-        self.create_subscription(Emergency, "emergency", self._on_emergency, 10, callback_group=g)
-        self.create_subscription(Heartbeat, "heartbeat", self._on_heartbeat, 10, callback_group=g)
-        self.create_subscription(HumanState, "human_state", self._on_human, 10, callback_group=g)
-        self.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10, callback_group=g)
-        self.create_service(ReleaseStop, "release_stop", self._on_release, callback_group=g)
-        self.create_timer(0.05, self._check, callback_group=g)
-        self.create_timer(0.1, self._publish, callback_group=g)
+        g, self.ears = ReentrantCallbackGroup(), rclpy.create_node("robot_ears")
+        self.pub_status = self.ears.create_publisher(RobotStatus, "robot_status", 10)
+        self.ears.create_subscription(Emergency, "emergency", self._on_emergency, 10)
+        self.ears.create_subscription(Heartbeat, "heartbeat", self._on_heartbeat, 10)
+        self.ears.create_subscription(HumanState, "human_state", self._on_human, 10)
+        self.ears.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10)
+        self.ears.create_service(ReleaseStop, "release_stop", self._on_release)
+        self.ears.create_timer(0.05, self._check)
+        self.ears.create_timer(0.1, self._publish)
         self.servers_ = [
             ActionServer(self, Deliver, "deliver", self._deliver, goal_callback=self._accept_deliver,
                          cancel_callback=self._on_cancel, callback_group=g),
             ActionServer(self, LookAt, "look_at", self._look, goal_callback=self._accept_look,
                          cancel_callback=self._on_cancel, callback_group=g)]
+        self.listening = SingleThreadedExecutor()
+        self.listening.add_node(self.ears)
+        self.listener = threading.Thread(target=self._listen, daemon=True)
+
+    def _listen(self) -> None:
+        try:
+            self.listening.spin()
+        except ExternalShutdownException:
+            pass
+        except Exception as e:                # 듣지 못하면 움직이면 안 된다. 살아 있는 척하지 않고 정지로 남긴다
+            if rclpy.ok():
+                self.get_logger().fatal(f"정지·감시 신호를 받는 스레드가 죽었습니다: {e!r}")
+                self._trip(safety.LOST, "정지 신호를 받을 수 없음")
+                self.deaf = True
+
+    def start(self) -> None:
+        """신호를 받기 시작한다. 팔(arm)이 준비된 뒤에 부른다."""
+        self.listener.start()
+
+    def destroy_node(self) -> None:
+        self.listening.shutdown(timeout_sec=1.0)
+        if self.listener.is_alive():
+            self.listener.join(2.0)
+        self.ears.destroy_node()
+        super().destroy_node()
 
     # ── 입력 ──
     def _trip(self, cause: int, reason: str) -> None:
@@ -128,6 +155,9 @@ class RobotNode(Node):
         position, stamp = where
         if time.monotonic() - stamp > self.cfg["safety"]["position_stale_s"]:
             return "팔 위치가 끊겼어요"
+        if getattr(self.arm, "still", False):      # 들고 서서 기다리는 중. 움직이지 않으므로 손이 와도 된다. 놓은 뒤에는 비켜날 때까지 물러나지 않는다
+            self.arm.near = bool(self._people_check([position]))
+            return ""
         points = [position, *(self.arm.remaining() if targets is None else targets)]
         ok, why = path.check_path(points, self.cfg)
         if not ok:
@@ -146,7 +176,11 @@ class RobotNode(Node):
                 faults.append(self.arm.fault)
             if self.busy:
                 faults.append("정지 확인 중")
+            if self.deaf:
+                faults.append("정지 신호를 받을 수 없음. robot 노드를 다시 켜세요")
             response.success, response.reason = self.latch.release(faults)
+        if response.success and getattr(self.arm, "fetches", False):
+            self.holding = ""                  # 서버는 그리퍼를 열고 홈에 돌아와야 다시 받는다 (fault가 비었다는 뜻)
         self.get_logger().info(f"정지 해제 요청({request.released_by}): {response.success} {response.reason}")
         return response
 
@@ -177,6 +211,8 @@ class RobotNode(Node):
         fresh = time.monotonic() - self.objects_at <= self.cfg["objects_stale_s"]
         where = self.arm.position()
         objects = self.objects if fresh else {}
+        if getattr(self.arm, "fetches", False):
+            return self._fetch_refusal(goal, objects, where)
         ok, why = safety.precheck(goal.object_id, goal.label, goal.destination, objects, self.frame, self.cfg,
                                   None if where is None else where[0])
         if not ok:
@@ -186,6 +222,21 @@ class RobotNode(Node):
             for points in self._plan(goal).values():
                 route += points
         return self._people_check(route) or self._card_refusal(goal.label)
+
+    def _fetch_refusal(self, goal, objects: dict, where) -> str:
+        """길은 서버가 물건을 잰 뒤에 정하고 검사한다. 여기서는 무엇을 누구에게 주는지와 지금 자리를 본다. 가는 동안에는 _check가 남은 길을 본다."""
+        if self.frame != self.cfg["frames"]["base"]:
+            return f"좌표 기준이 달라요: {self.frame}"
+        if goal.object_id not in objects:
+            return "물체가 보이지 않아요"
+        if objects[goal.object_id][0] != goal.label:
+            return "물체와 이름이 달라요"
+        why = self.arm.refuse(goal.label, goal.destination)
+        if why:
+            return why
+        if where is None:
+            return "팔 위치를 몰라요"
+        return path.check_path([where[0]], self.cfg)[1] or self._people_check([where[0]]) or self._card_refusal(goal.label)
 
     def _plan(self, goal) -> dict:
         return path.waypoints(self.objects[goal.object_id][1], self.cfg["places"][goal.destination],
@@ -273,13 +324,16 @@ class RobotNode(Node):
         goal, self.request_id = handle.request, handle.request.request_id
         with self.lock:                        # 출발 직전에 카드와 길을 다시 확인
             why = self._deliver_refusal(goal)
-            if not why:
+            fetches = getattr(self.arm, "fetches", False)
+            if not why and not fetches:
                 plan = self._plan(goal)
                 self.grasp = (goal.object_id, self.objects[goal.object_id][1])
         if why:
             r = self._finish(handle, Deliver.Result(), False)
             r.reason = why
             return r
+        if fetches:
+            return self._fetch(handle, goal)
         for name in path.PHASES:
             targets = plan[name]
             if name == "잡기":
@@ -289,6 +343,22 @@ class RobotNode(Node):
                               lambda halt, n=name, t=targets: self._grip_phase(goal.object_id, n, halt, t), targets):
                 return self._finish(handle, Deliver.Result(), False)
         return self._finish(handle, Deliver.Result(), True)
+
+    def _fetch(self, handle, goal):
+        def note(phase: str, holding: bool) -> None:
+            with self.lock:
+                self.phase = phase
+                self.holding = goal.object_id if holding else self.holding
+            handle.publish_feedback(Deliver.Feedback(phase=phase))
+        ok = self._step(handle, Deliver.Feedback(), "가져오기", lambda halt: self.arm.deliver(goal.label, halt, note))
+        with self.lock:
+            stopped = self.latch.stopped or self.halt.is_set()
+            if ok:
+                self.holding = ""
+        r = self._finish(handle, Deliver.Result(), ok)
+        if not ok and not stopped:
+            r.reason = self.arm.why
+        return r
 
     def _grip_phase(self, object_id: str, name: str, halt, targets) -> bool:
         if name == "잡기":
@@ -329,8 +399,7 @@ def _real_arm(cfg: dict, node: Node, root: Path):
 
     from . import real_arm
     a = cfg["arm"]
-    client = node.create_client(MoveStop, f"/{a['id']}/dsr_controller2/motion/move_stop",
-                                callback_group=ReentrantCallbackGroup())
+    client = node.ears.create_client(MoveStop, f"/{a['id']}/dsr_controller2/motion/move_stop")
     dr = real_arm.connect(a)
     real_arm.check_startup(a, dr, client, node.count_services)
     return real_arm.RealArm(a, dr, client, MoveStop.Request, _aim(a, root))
@@ -379,16 +448,21 @@ def main() -> None:
     store_kind = boot.declare_parameter("store", "file").value
     patient_id = boot.declare_parameter("patient_id", "").value
     boot.destroy_node()
-    if kind not in ("mock", "real"):
-        raise SystemExit("arm은 mock 또는 real")
-    cfg = load_config(config_path(root, "common.yaml"), config_path(root, f"{kind}.yaml"))
-    if kind == "mock":
+    if kind not in ("mock", "real", "fetch", "fetch_real"):
+        raise SystemExit("arm은 mock, real, fetch, fetch_real 중 하나")
+    mode = "real" if kind.endswith("real") else "mock"
+    cfg = load_config(config_path(root, "common.yaml"), config_path(root, f"{mode}.yaml"))
+    if kind.startswith("fetch"):
+        from .fetch_arm import FetchArm
+        node = RobotNode(cfg, make_store(cfg, root, store_kind, patient_id), FetchArm(cfg["fetch_link"], mode))
+    elif kind == "mock":
         node = RobotNode(cfg, make_store(cfg, root, store_kind, patient_id),
                          MockArm(cfg["mock"]["phase_s"], cfg["mock"]["start"]))
     else:
         store = None if store_kind == "file" else make_store(cfg, root, store_kind, patient_id)
         node = RobotNode(cfg, store, None)          # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
         node.arm = _real_arm(cfg, node, root)
+    node.start()
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     try:

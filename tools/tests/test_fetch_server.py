@@ -23,6 +23,10 @@ def service(**kw):
     return fs.FetchService(c, b), b
 
 
+def b_status(b):
+    return fs.Status([], b.mode)
+
+
 def keep_polling(svc, until):
     """화면처럼 /state를 계속 묻는다."""
     def run():
@@ -163,7 +167,7 @@ def test_a_thing_dropped_while_lifting_is_not_tried_again():
     """떨어진 물건이 어디 있는지 모른다: 그 자리에 서서 직원을 부른다."""
     svc, b = service()
     b.cfg["fetch"]["mock"]["slip"] = "lift"
-    res, msg = b.run("charger", lambda: "", lambda t: None, lambda s: None)
+    res, msg = b.run("charger", lambda: "", lambda t: None, lambda s: None, fs.Hold(b_status(b), lambda: False))
     assert res == "halted" and "놓쳤어요" in msg and "직원" in msg and b.world.grips == ["close"]
 
 

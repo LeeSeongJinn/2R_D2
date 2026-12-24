@@ -12,6 +12,7 @@ class MockJointArm:
     def __init__(self, start, held_width: float = 0.0012, fast: float = 1.0):
         self.q, self.w, self.held, self.fast = np.array(start, float), 0.1, held_width, fast
         self.path, self.t0, self.seconds, self.stops, self.push = None, 0.0, 1.0, 0, np.zeros(3)
+        self.goal: list = []         # 마지막으로 지나가라고 한 관절 점들
         self.log: list = []          # 보낸 이동 명령 (시작 관절, 점들, 초)
         self.grips: list = []        # 보낸 그리퍼 명령 ("close" / "open")
 
@@ -34,6 +35,7 @@ class MockJointArm:
 
     def start_path(self, points, seconds: float) -> None:
         self.path, self.t0, self.seconds = split(self.joints(), points, 0.002), time.monotonic(), seconds
+        self.goal = [np.array(p, float) for p in points]
         self.log.append((self.q.copy(), np.array(points), seconds))
 
     def moving(self) -> bool:

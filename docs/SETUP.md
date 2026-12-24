@@ -27,6 +27,16 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파, 되돌려줘
                                                         # 시선: "보기 water"를 치고 2초 뒤 "저거 줘"
 
+## 음성 요청을 로봇 서버까지 (모의)
+음성으로 온 전달을 시선 화면과 같은 로봇 서버(`tools/act/fetch_server.py`)가 집어서 건네게 한다. 터미널 세 개:
+
+    python tools/act/fetch_server.py                    # 터미널 1 (모의, 장비를 안 움직인다)
+    ros2 launch bedside_bringup mock.launch.py arm:=fetch    # 터미널 2
+    ros2 run bedside_bringup fake_inputs                # 터미널 3: 물 줘, 응
+
+환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.
+실제 팔(`arm:=fetch_real`, 서버는 `--real`)은 `HumanState`를 보내는 곳과 `common.yaml`의 `workspace`, `forbidden_boxes`, 머리·몸 크기가 있어야 움직인다.
+
 ## DB의 환자 상태로 실행 (팔은 가짜)
 `.env`에 `NEO4J_PASSWORD`가 있어야 하고 `neo4j` 드라이버가 필요하다 (`venvs/bedside.requirements.txt`).
 

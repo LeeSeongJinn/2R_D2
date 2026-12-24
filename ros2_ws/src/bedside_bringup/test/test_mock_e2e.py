@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class Stack:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, arm: str = "mock"):
         self.root = root
         self.procs = {}
         for name, module in (("robot", "bedside_robot.robot_node"), ("manager", "bedside_manager.manager_node"),
                              ("inputs", "bedside_bringup.fake_inputs")):
             self.procs[name] = subprocess.Popen(
-                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}"],
+                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else [])],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
         self.node = rclpy.create_node("probe")
         self.prompts, self.calls, self.states = [], [], []
@@ -150,3 +150,31 @@ def test_gaze_line_from_the_gaze_program_picks_the_object(stack):
     stack.say("응")
     assert stack.wait(lambda: any(s.holding_object_id == "3" for s in stack.states))
     assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts))
+
+
+def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tmp_path):
+    """음성 → 되묻기 → 환자 카드 → 로봇 서버(모의: 만들어 낸 카메라로 재고 옆에서 잡아 건넨다) → 전달 완료."""
+    import socket
+    shutil.copytree(config_path(ROOT, "mock.yaml").parent, config_path(tmp_path, "mock.yaml").parent)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    f = config_path(tmp_path, "common.yaml")
+    f.write_text(f.read_text(encoding="utf-8").replace("http://127.0.0.1:8765", f"http://127.0.0.1:{port}"), encoding="utf-8")
+    prepare_mock(tmp_path)
+    server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rclpy.init()
+    stack = Stack(tmp_path, "fetch")
+    try:
+        stack.spin(3.0)                                          # 서버가 켜질 시간
+        stack.request_water()
+        assert stack.wait(lambda: any(s.phase == "집기" for s in stack.states), 20), [p.question for p in stack.prompts]
+        assert stack.wait(lambda: any(s.phase == "건네기" and s.holding_object_id == "1" for s in stack.states), 60)
+        assert stack.wait(lambda: any(p.question == "가져다 드렸어요" for p in stack.prompts), 40), [s.reason for s in stack.states[-1:]]
+        assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE) and not stack.calls
+        assert (tmp_path / "logs/mock/intakes.jsonl").exists()   # 마신 양이 기록된다
+    finally:
+        stack.close()
+        server.kill()
+        server.wait()
+        rclpy.shutdown()

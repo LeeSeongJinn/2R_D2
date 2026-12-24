@@ -38,6 +38,15 @@ gaze_ray:                # 물건 이름을 모를 때 시선 직선으로 고�
   desk_max_err: 0.012    # 책상 위치를 잴 때(tools/probe/desk_to_robot.py) 마커가 이보다 어긋나면 저장하지 않는다
 look:                    # 시선이 닿는 곳으로 손목 카메라를 돌릴 때
   table_z: 0.001         # 시선이 닿는 높이. 확인함: 2026-12-23 맨 테이블 약 1mm
+fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서버 tools/act/fetch_server.py
+  url: http://127.0.0.1:8765     # 다른 PC면 그 주소. 토큰은 환경변수 ROBOT_TOKEN
+  poll_s: 0.1            # 손끝 위치를 묻는 간격. 서버는 2초(act.yaml fetch.link_timeout_s) 넘게 묻지 않으면 멈춘다
+  timeout_s: 0.5
+  stale_s: 1.0           # 이보다 오래된 상태는 없는 것으로 친다
+  stop_timeout_s: 3.0    # 정지를 보낸 뒤 이 안에 일이 끝나지 않으면 비상정지를 누르라고 한다
+  destination: delivery  # 서버가 건네는 곳 (act.yaml give.xyz, side.yaml side.give.xyz)
+  items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, airpods: 에어팟}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
+  phases: {working: 집기, handover: 건네기, returning: 돌아오기, stopping: 멈추는 중}
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5

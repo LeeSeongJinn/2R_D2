@@ -195,6 +195,20 @@ def test_release_goes_idle_without_resume():
     assert d.on_released() == [] and d.state == "IDLE"
 
 
+def test_failed_delivery_calls_the_nurse_but_a_cancelled_one_does_not():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    out = d.on_deliver_done(False, "2번 시도했지만 집지 못했어요")
+    assert "집지 못했어요" in of(out, CallNurse)[0].reason and not of(out, CallNurse)[0].urgent and d.state == "IDLE"
+    d.on_objects([WATER1])
+    ask(d)
+    d.on_utterance("r3", "응")
+    assert of(d.on_utterance("r4", "취소"), Cancel)
+    out = d.on_deliver_done(False, "취소")
+    assert not of(out, CallNurse) and of(out, Say) and d.state == "IDLE"
+
+
 def test_record_failure_blocks_next_drink():
     d = dialog()
     d.store.fail = True
