@@ -6,8 +6,11 @@
   $P tools/train_detect.py yolo   --data desk4_v1 --change "첫 버전. ..." --note "촬영 20261224_train 210장"
   $P tools/train_detect.py rfdetr --data desk4_v1 --change "첫 버전. ..." --note "촬영 20261224_train 210장"
   $P tools/train_detect.py score  --run runs/detect/<폴더>     # 학습 없이 채점만 다시
+  $P tools/train_detect.py score  --run models/objects-yolo_v1 models/objects-rfdetr_v1 --data desk4_v2 --device cpu
+                                                               # 만들어 둔 모델을 새 검증 사진으로 비교 (노트북 CPU도 됨)
 
 결과: runs/detect/<데이터>_<모델>_<시각>/model/ (가중치, info.json, score.json) 와 val/ (확인용 사진에 그린 결과)
+score에 --data를 주면 모델 폴더는 그대로 두고 runs/detect/score_<데이터>/<모델 폴더>/ 에 쓴다
 """
 import argparse
 import json
@@ -85,22 +88,24 @@ def predictor(kind: str, weights: Path, info: dict, device: str):
     return run
 
 
-def score(kind: str, run_dir: Path, data: Path, info: dict, device: str, conf: dict) -> dict:
+def score(kind: str, model: Path, data: Path, info: dict, device: str, conf: dict, out: Path, save: Path) -> dict:
+    """model: 가중치와 info.json이 있는 폴더. 그림은 out/val, 점수는 save에 쓴다."""
     import cv2
     import numpy as np
     from pycocotools import mask as M
     from vision.dataset import score as S
     classes = info["dataset"]["classes"]
+    note = json.loads((data / "info.json").read_text(encoding="utf-8"))["val_note"]
     doc = json.loads((data / "coco/valid/_annotations.coco.json").read_text(encoding="utf-8"))
     truth = {}
     for a in doc["annotations"]:
         h, w = a["segmentation"]["size"]
         m = M.decode(M.frPyObjects(a["segmentation"], h, w)) > 0
         truth.setdefault(a["image_id"], []).append((a["category_id"] - 1, m))
-    run = predictor(kind, run_dir / "model" / info["weights"], info, device)
-    shots = run_dir / "val"
+    run = predictor(kind, model / info["weights"], info, device)
+    shots = out / "val"
     shutil.rmtree(shots, ignore_errors=True)
-    shots.mkdir()
+    shots.mkdir(parents=True)
     colors = [(0, 255, 255), (0, 0, 255), (0, 200, 0), (255, 0, 255)]
     results, ms = [], []
     for i, im in enumerate(doc["images"]):
@@ -120,10 +125,10 @@ def score(kind: str, run_dir: Path, data: Path, info: dict, device: str, conf: d
                     cv2.putText(img, f"{classes[c]} {s:.2f}", tuple(int(v) for v in cs[0][0][0]), cv2.FONT_HERSHEY_SIMPLEX, 0.5, col, 1)
         cv2.imwrite(str(shots / im["file_name"].replace(".png", ".jpg")), img)
     s = S.summarize(results, classes, conf["conf"], conf["iou"])
-    s.update(ms_per_photo=round(float(np.median(ms)), 1), photos=len(results), device=device, note=info["dataset"]["val_note"],
+    s.update(ms_per_photo=round(float(np.median(ms)), 1), photos=len(results), device=device, note=note,
              by_conf={c: {n: [r["found"], r["total"], r["wrong"]] for n, r in S.summarize(results, classes, c, conf["iou"])["classes"].items()}
                       for c in (0.25, 0.5, 0.75)})
-    (run_dir / "model/score.json").write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
+    save.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
     print("\n" + S.table(s))
     print(f"사진 한 장 {s['ms_per_photo']}ms ({device}), 확인용 {len(results)}장")
     if s["note"]:
@@ -132,6 +137,35 @@ def score(kind: str, run_dir: Path, data: Path, info: dict, device: str, conf: d
         print("  틀림", n, ", ".join(why))
     print("그림:", shots)
     return s
+
+
+def rescore(runs, data_name, device: str, conf: dict) -> None:
+    import cv2
+    import numpy as np
+    from vision.dataset import score as S
+    jobs = []
+    for r in runs:                          # 채점 전에 모두 확인한다
+        r = r.resolve()
+        model = r / "model" if (r / "model/info.json").exists() else r      # 학습 결과 폴더 또는 MLflow에서 받은 폴더
+        info = json.loads((model / "info.json").read_text(encoding="utf-8"))
+        data = ROOT / conf["export"] / (data_name or info["dataset"]["name"])
+        why = S.unfair(info["dataset"], json.loads((data / "info.json").read_text(encoding="utf-8")))
+        if why:
+            raise SystemExit(f"{r.name}을 {data.name}으로 채점할 수 없다: {why}")
+        out = ROOT / conf["output"] / f"score_{data_name}" / r.name if data_name else r
+        jobs.append((info, model, data, out))
+    if len({j[3] for j in jobs}) < len(jobs):
+        raise SystemExit("모델 폴더 이름이 같으면 결과가 겹친다")
+    for info, model, data, out in jobs:
+        print(f"\n=== {model.parent.name if model.name == 'model' else model.name} ({info['kind']}) / {data.name}")
+        score(info["kind"], model, data, info, device, conf["score"], out, (out if data_name else model) / "score.json")
+    if data_name and len(jobs) > 1:
+        side = jobs[0][3].parent / "side"   # --run 순서대로 왼쪽부터
+        shutil.rmtree(side, ignore_errors=True)
+        side.mkdir()
+        for f in sorted((jobs[0][3] / "val").glob("*.jpg")):
+            cv2.imwrite(str(side / f.name), np.hstack([cv2.imread(str(j[3] / "val" / f.name)) for j in jobs]))
+        print("\n나란히 놓은 그림:", side)
 
 
 # ---------------------------------------------------------------- MLflow
@@ -158,11 +192,11 @@ def can_register(kind: str, env: dict) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("kind", choices=["yolo", "rfdetr", "score"])
-    ap.add_argument("--data", help="datasets/export/ 안의 데이터셋 이름")
+    ap.add_argument("--data", help="datasets/export/ 안의 데이터셋 이름. score에서 빼면 학습한 데이터셋")
     ap.add_argument("--change", type=text, help="이전 버전과 무엇이 달라졌는지 (MLflow, docs/MODELS.md에 남음)")
     ap.add_argument("--note", type=text, help="어떤 데이터인지 한 줄")
     ap.add_argument("--smoke", action="store_true", help="1바퀴만. 끝까지 되는지 확인용이고 올리지 않는다")
-    ap.add_argument("--run", type=Path, help="score: 학습 결과 폴더")
+    ap.add_argument("--run", type=Path, nargs="+", help="score: 학습 결과 폴더나 받은 모델 폴더. 여러 개면 비교")
     ap.add_argument("--device", default=None, help="기본 cuda. 시험은 cpu도 됨")
     ap.add_argument("--epochs", type=int)
     ap.add_argument("--batch", type=int, help="메모리가 모자라면 줄인다")
@@ -177,9 +211,7 @@ def main() -> int:
     if a.kind == "score":
         if not a.run:
             ap.error("score에는 --run이 필요하다")
-        run_dir = a.run.resolve()
-        info = json.loads((run_dir / "model/info.json").read_text(encoding="utf-8"))
-        score(info["kind"], run_dir, ROOT / conf["export"] / info["dataset"]["name"], info, device, conf["score"])
+        rescore(a.run, a.data, device, conf)
         return 0
 
     if not a.data:
@@ -210,7 +242,7 @@ def main() -> int:
             "device": torch.cuda.get_device_name() if device.startswith("cuda") else device,
             "versions": {p: md.version(p) for p in ("torch", "ultralytics", "rfdetr")}}
     (run_dir / "model/info.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
-    score(a.kind, run_dir, data, info, device, conf["score"])
+    score(a.kind, run_dir / "model", data, info, device, conf["score"], run_dir, run_dir / "model/score.json")
     print(f"모델: {run_dir / 'model'} (학습 {info['minutes']}분)")
     if a.smoke:
         print("시험이라 MLflow에 올리지 않았다.")
