@@ -62,7 +62,7 @@ ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
 
 ## DB PC 서버 (Neo4j, PostgreSQL, MLflow)
 
-`docker/compose.yaml` 하나로 띄운다. 재부팅 뒤 자동으로 켜진다.
+`docker/compose.yaml` 하나로 띄운다. MinIO는 이미지 배포가 끝나 처음 한 번 `docker/minio.Dockerfile`로 빌드한다 (`docker compose build minio`, 저장소가 보관 처리되어 보안 수정은 더 없다). 재부팅 뒤 자동으로 켜진다.
 
 ```bash
 ln -s ../.env docker/.env  # 처음 한 번 (저장소 루트에서)
@@ -79,6 +79,7 @@ docker compose down       # 끄기 (데이터는 남는다. -v를 붙이면 지�
 | `NEO4J_PASSWORD` | 필수. `POSTGRES_PASSWORD`를 안 적으면 PostgreSQL도 이 값 |
 | `NEO4J_BIND`, `NEO4J_ADVERTISED` | 여는 주소, 다른 PC에 알려 줄 주소 |
 | `POSTGRES_BIND` | 여는 주소 (유선) |
+| `MINIO_ROOT_PASSWORD` | 필수 (8자 이상). 계정 이름은 `MINIO_ROOT_USER`(기본 `bedside`), 여는 주소는 `MINIO_BIND`(유선만) |
 | `MLFLOW_BIND`, `MLFLOW_ALLOWED_HOSTS` | 여는 주소, 접속을 허용할 `주소:포트` 목록 |
 
 적지 않으면 이 PC에서만 접속된다. Wi-Fi 주소가 바뀌면 `NEO4J_ADVERTISED`, `MLFLOW_ALLOWED_HOSTS`를 고치고 `docker/`에서 `docker compose up -d`.
@@ -88,5 +89,6 @@ docker compose down       # 끄기 (데이터는 남는다. -v를 붙이면 지�
 | Neo4j | 7474 (화면), 7687 (bolt) |
 | PostgreSQL | 5434, DB `bedside`, 계정 `rokey` |
 | MLflow | 5500 |
+| MinIO | 9000 (S3), 9001 (화면) |
 
 시연용 환자 데이터: `tools/seed/demo_patients.cypher` (가짜 데이터, 12시간 지나면 거부되므로 다시 넣는다).
