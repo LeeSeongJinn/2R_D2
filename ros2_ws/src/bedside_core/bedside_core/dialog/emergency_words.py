@@ -10,6 +10,8 @@ EMERGENCY_WORDS = ("아파", "아프", "아퍼", "숨차", "숨이차", "숨막"
                    "숨쉬기힘", "숨이안", "가슴이답답", "살려")
 STOP_WORDS = ("멈춰", "멈추", "멈쳐", "정지", "그만", "스톱", "스탑")
 IGNORE = ("아파트",)
+# 정지할 일은 아니지만 사람의 도움이 필요해 보이는 말 → 간호사 호출. "아니"가 섞여도 부르는 쪽으로 본다
+HELP_WORDS = ("어지러", "어지럽", "토할", "토나", "도와", "불편")
 
 
 def compact(text: Optional[str]) -> str:
@@ -23,3 +25,7 @@ def classify(text: Optional[str]) -> Optional[str]:
     if any(w in t for w in EMERGENCY_WORDS):
         return EMERGENCY
     return STOP if any(w in t for w in STOP_WORDS) else None
+
+
+def wants_help(text: Optional[str]) -> bool:
+    return any(w in compact(text) for w in HELP_WORDS)
