@@ -1,0 +1,8 @@
+# 가상환경 detect: 검출기 학습 (vision/tools/train_detect.py). GPU PC용
+# 만들기: python3 -m venv venvs/detect && env -u PYTHONPATH venvs/detect/bin/pip install -r venvs/detect.requirements.txt
+# GPU 없는 PC에서 시험만 할 때는 torch를 먼저: pip install torch==2.16.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0
+torchvision==0.29.2
+ultralytics==8.4.254
+rfdetr[train,augment]==1.14.0
+pytest==8.4.2

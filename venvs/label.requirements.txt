@@ -1,0 +1,3 @@
+# 가상환경 label: 학습 사진 라벨 고치기 (labelme). vision/.venv와 Qt·numpy 버전이 달라 따로 둔다
+# 만들기: python3 -m venv venvs/label && venvs/label/bin/pip install -r venvs/label.requirements.txt
+labelme==7.11.1
