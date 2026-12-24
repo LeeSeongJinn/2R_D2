@@ -1,5 +1,6 @@
 """학습한 모델 실행: 모델이나 장비가 이상할 때 멈추는지. 가짜 팔만 쓴다."""
 import copy
+import threading
 import time
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 from bedside_core.config import config_path, load_config
 from bedside_core.safety import joint_path as jp
 from bedside_robot.act_mock import MockJointArm
-from bedside_robot.act_run import ActRun, choose, plan
+from bedside_robot.act_run import ActRun, Halt, choose, plan
 from bedside_robot.tissue import Grasp, NoTissue
 
 CFG = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))
@@ -287,3 +288,147 @@ def test_joint_values_that_are_not_numbers_stop_instead_of_passing(rig, when, wo
     arm.start_path = go
     r = run.run()
     assert not r.ok and word in r.reason and arm.stops == 1 and len(arm.log) == 1
+
+
+def test_a_bad_path_is_never_sent_even_if_the_caller_forgot_to_check(rig):
+    arm, p, run = rig
+    run.end, run.force0 = time.monotonic() + 9, arm.force()
+    with pytest.raises(Halt, match="배운 범위"):
+        run._move(HOME, [HOME + 0.5])
+    assert arm.log == []
+
+
+@pytest.mark.parametrize("change,word", [
+    (lambda c: c["loop"].update(max_s=0.0), "너무 오래"), (lambda c: c["loop"].update(max_segments=2), "정한 횟수")])
+def test_running_out_of_time_or_turns_is_a_failure(rig, change, word):
+    arm, p, run = rig
+    change(run.c)
+    r = run.run()
+    assert not r.ok and word in r.reason and arm.stops == 1
+
+
+def test_a_stop_that_comes_while_asking_is_seen_before_anything_moves_or_closes(rig):
+    """사진을 기다릴 때, 구간을 보내기 직전, 그리퍼를 닫기 직전에 온 정지."""
+    arm, p, run = rig
+    run.watch = lambda: "정지"
+    assert run.run().reason == "정지" and p.asked == 0 and arm.log == []                  # 사진도 보내지 않는다
+
+    a, said = MockJointArm(HOME, fast=2000.0), []
+    run = ActRun(copy.deepcopy(CFG), a, lambda: (np.zeros((2, 2, 3), np.uint8), time.monotonic()), Policy(a), lambda: "정지" if said else "", before=lambda t: said.append(t) or "")
+    assert run.run().reason == "정지" and a.log == []                                     # 물어본 사이에 왔다
+
+    a = MockJointArm(LOW)
+    run = ActRun(copy.deepcopy(CFG), a, None, None, lambda: "정지")
+    run.end = time.monotonic() + 9
+    with pytest.raises(Halt, match="정지"):
+        run._close()
+    assert a.width() == 0.1
+
+
+def _mover(q=HIGH, **arm_kw):
+    arm = MockJointArm(q, **{"fast": 2000.0, **arm_kw})
+    run = ActRun(copy.deepcopy(CFG), arm, None, None)
+    run.end, run.force0 = time.monotonic() + 9, arm.force()
+    return arm, run
+
+
+def test_an_arm_that_starts_late_is_waited_for_and_watched():
+    """진짜 로봇은 명령을 받고 조금 뒤에 움직인다. 그동안 끝난 것으로 보면 감시 없이 움직이게 된다."""
+    arm, run = _mover(fast=3.0)
+    run.c["loop"]["start_wait_s"] = 0.3
+    start, real, at = arm.start_path, arm.moving, []
+
+    def late(points, seconds):
+        at.append(time.monotonic())
+        threading.Timer(0.1, lambda: start(points, seconds)).start()
+    arm.start_path, arm.moving = late, lambda: real()
+    goal = HIGH + [0.1, 0, 0, 0, 0, 0]
+    run._move(HIGH, [goal])
+    assert np.abs(arm.joints() - goal).max() < 0.01 and time.monotonic() - at[0] > 0.1
+
+    arm.start_path = lambda points, seconds: None                                          # 끝내 움직이지 않는 로봇
+    with pytest.raises(Halt, match="도착하지 못하고"):
+        run._move(goal, [HIGH])
+
+
+def test_a_move_that_never_ends_and_joints_that_stop_coming_halt():
+    arm, run = _mover(fast=0.001)
+    with pytest.raises(Halt, match="끝나지 않아요"):
+        run._move(HIGH, [HIGH + [0.02, 0, 0, 0, 0, 0]])
+    arm, run = _mover(fast=0.05)
+    run.c["loop"]["joints_late_s"] = 0.2
+    old = time.monotonic()
+    arm.joints_at = lambda: (old, HIGH)
+    with pytest.raises(Halt, match="관절값이 오지"):
+        run._move(HIGH, [HIGH + [0.1, 0, 0, 0, 0, 0]])
+
+
+def test_pushing_down_onto_the_box_stops_at_the_low_limit():
+    """낮은 곳으로 내려갈 때는 total(40N)이 아니라 down(8N)에서 선다."""
+    arm, run = _mover(_straight(0.20), fast=0.5)
+    start = arm.start_path
+    arm.start_path = lambda points, seconds: (start(points, seconds), setattr(arm, "push", np.array([0, 0, CFG["force"]["down"] + 1])))
+    with pytest.raises(Halt, match="닿은"):
+        run._move(arm.joints(), [_straight(0.19)])
+
+
+@pytest.mark.parametrize("q,box,ok", [
+    (LOW, None, True), (HIGH, None, False), (LOW + [0, 0, 0, 0, np.radians(7), 0], None, False), (LOW, 0.0, True), (LOW, 0.03, False)])
+def test_it_closes_only_low_upright_and_over_the_box(q, box, ok):
+    arm, run = _mover(q)
+    if box is not None:
+        run.box, run.outside = lambda q: None, lambda xy: box
+    if ok:
+        run._close()
+    else:
+        with pytest.raises(Halt):
+            run._close()
+    assert arm.grips == (["close"] if ok else [])
+
+
+def test_a_path_made_by_rule_is_checked_and_asked_like_the_models():
+    for points, before, word in ((None, "", "갈 수 없는"), ([HIGH + 0.5], "", "첫 움직임|범위"), ([HIGH + 0.01], "그만", "그만")):
+        arm, run = _mover()
+        run.before = lambda text, w=before: w
+        with pytest.raises(Halt, match=word):
+            run._go(points, "옮기기")
+        assert arm.log == []
+
+
+def test_it_measures_only_from_the_right_height_and_upright():
+    for q in (_straight(0.31), HIGH + [0, 0, 0, 0, np.radians(14), 0]):
+        arm, run = _mover(q)
+        run.aim = lambda q: pytest.fail("이 자세에서는 재면 안 된다")
+        z = jp.pose(q, LINKS)[0][2]
+        if z < CFG["aim"]["turn_z"] + 0.01:
+            with pytest.raises(Halt, match="바로 서지"):
+                run._try_aim(q)
+        else:
+            assert run._try_aim(q) is False and "바로 서지" in run.unseen
+
+
+@pytest.mark.parametrize("box,word", [(lambda q: None, "보이지 않아요"), (lambda q: lambda xy: 0.05, "갑 밖으로")])
+def test_the_measured_spot_is_compared_with_the_box_before_going_there(box, word):
+    arm, run = _mover()
+    run.aim, run.box = lambda q: _grasp(), box
+    with pytest.raises(Halt, match=word):
+        run._try_aim(HIGH)
+    assert arm.log == []
+
+
+def test_no_way_up_after_closing_holds_still(monkeypatch):
+    import bedside_robot.act_run as ar
+    arm, run = _mover()
+    run.aim = lambda q: _grasp()
+    monkeypatch.setattr(ar, "rise", lambda now, cfg: None)
+    with pytest.raises(Halt, match="위로 올릴 길"):
+        run._try_aim(HIGH)
+    assert arm.grips == ["close"]
+
+
+def test_ctrl_c_stops_the_arm_and_is_not_swallowed(rig):
+    arm, p, run = rig
+    p.bad = lambda a, b: (_ for _ in ()).throw(KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run.run()
+    assert arm.stops == 1

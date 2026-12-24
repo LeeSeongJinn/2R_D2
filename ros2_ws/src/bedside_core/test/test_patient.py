@@ -79,3 +79,20 @@ def test_unchecked_item_ingredients_refuse_food_and_drink_only():
 def test_forbidden_by_condition_or_medication_has_its_own_reason():
     v = check_delivery(card(forbidden=("sugar",)), Item("juice", ("주스",), "drink", 100, ("sugar",)), 0, NOW, 12)
     assert not v.allowed and "질환" in v.reason and not classify(v.reason)
+
+
+@pytest.mark.parametrize("kw,item,word", [
+    (dict(npo=True), WATER, "금식 중"), (dict(npo=None), WATER, "입력되지"), (dict(swallow="impaired"), WATER, "삼키기 어려운"),
+    (dict(swallow=None), WATER, "입력되지"), (dict(fluid_limit_ml=float("nan")), WATER, "입력되지"), (dict(fluid_limit_ml=-1), WATER, "입력되지"),
+    (dict(fluid_limit_ml=True), WATER, "입력되지"), (dict(head_up=None), RICE, "상체"), (dict(), Item("x", (), "gas", 0, ()), "물건 정보"),
+    (dict(allergies=None), Item("patch", (), "none", 0, ("라텍스",)), "알레르기 정보"),
+])
+def test_each_refusal_says_its_own_reason(kw, item, word):
+    """이유가 바뀌면 간호사가 엉뚱한 것을 확인한다. nan 한도는 어떤 양과 비교해도 넘지 않아 그냥 통과할 뻔한 값이다."""
+    v = check_delivery(card(**kw), item, 0, NOW, 12)
+    assert not v.allowed and word in v.reason
+
+
+def test_food_is_given_when_sitting_up_and_exactly_the_limit_is_fine():
+    assert ok(card(head_up=True), RICE)
+    assert ok(card(fluid_limit_ml=200), used=100) and not ok(card(fluid_limit_ml=200), used=101)

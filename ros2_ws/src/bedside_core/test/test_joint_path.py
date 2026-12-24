@@ -144,3 +144,32 @@ def test_elbow_above_the_table():
     c, q = copy.deepcopy(C), np.radians([0, 88, 60, 0, 30, 0])
     c["joint_min"], c["joint_max"], c["first_jump"], c["low"]["min"], c["low"]["max"], c["low"]["tilt"] = [-7] * 6, [7] * 6, 7, [-2] * 3, [2, 2, 1.0], 7
     assert "팔꿈치" in jp.check(q, [q], c)
+
+
+def test_every_joint_is_held_to_both_ends_of_its_range():
+    for k in range(6):
+        for end, sign in (("joint_max", 1), ("joint_min", -1)):
+            c, q = copy.deepcopy(C), DOWN.copy()
+            c[end] = list(c[end])
+            c[end][k] = q[k] - sign * 0.001
+            assert f"{k + 1}번 관절" in jp.check(q, [q], c)
+
+
+def test_every_side_of_the_zone_is_held():
+    p = jp.pose(DOWN, C["links"])[0]
+    for k in range(3):
+        for end, sign in (("max", 1), ("min", -1)):
+            c = copy.deepcopy(C)
+            for zone in ("low", "high"):
+                c[zone][end] = list(c[zone][end])
+                if (k, end) != (2, "max") or zone == "high":           # low의 위 끝은 두 구역의 경계다
+                    c[zone][end][k] = p[k] - sign * 0.001
+            if (k, end) == (2, "max"):
+                c["low"]["max"][2] = p[2] - 0.01
+            assert "허용 범위" in jp.check(DOWN, [DOWN], c), (k, end)
+
+
+@pytest.mark.parametrize("now,word", [([math.nan] * 6, "숫자"), ([0.0] * 5, "모양"), (None, "모양")])
+def test_a_broken_present_pose_is_refused(now, word):
+    assert word in jp.check(now, [HOME], C)
+    assert "모양" in jp.check(HOME, np.zeros((0, 6)), C)
