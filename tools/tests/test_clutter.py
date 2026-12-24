@@ -138,3 +138,24 @@ def test_undo_stops_where_it_is():
     say = lambda s: stop.append(1) if "원래 자리로 옮겨요" in s else None  # noqa: E731
     out = ft.put_back(st, goal, lambda: "중지" if stop else "", say, lambda s: None)
     assert out[0] == "halted" and "중지" in out[1] and w.grips == ["close"] and not w.moving()
+
+
+@pytest.mark.parametrize("read", ["joints", "force"])
+def test_undo_calls_the_nurse_when_the_robot_cannot_be_read_while_holding(monkeypatch, read):
+    """든 채로 옮기기 직전에 값 읽기가 실패하면 예외가 밖으로 나갔다 (고장 넣기에서 찾음). 세우고 직원을 부른다."""
+    st, w, _ = station("bottle", {"bottle": (0.62, 0.12, 0.9)})
+    goal, grab, stop, stops = spot_of({"bottle": (0.68, -0.10, 0.4)}, "bottle"), ft._grab, w.stop, []
+
+    def broken():
+        raise RuntimeError("로봇 값을 읽지 못했어요")
+
+    def then_broken(*a, **kw):
+        out = grab(*a, **kw)
+        setattr(w, read, broken)
+        w.stop = lambda: (stops.append(1), stop())
+        return out
+    monkeypatch.setattr(ft, "_grab", then_broken)
+    n = []
+    out = ft.put_back(st, goal, lambda: "", lambda s: n.append(len(w.log)), lambda s: None)
+    assert out[0] == "halted" and "읽지 못했어요" in out[1] and ft.CALL in out[1] and stops
+    assert w.grips == ["close"] and len(w.log) == n[-1] and not w.moving()

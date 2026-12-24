@@ -119,17 +119,24 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
     run, out = _grab(st, watch, say, state, tries, looks, ready, note)
     if out:
         return ("already", out[1]) if here else out
-    slow = slow_cfg(st.cfg)
+    slow, now = slow_cfg(st.cfg), []
+    why = run.then(lambda: now.append(st.arm.joints()))      # 든 채로 로봇 값을 읽지 못하면 세우고 직원을 부른다
+    if why:
+        return "halted", f"옮기기 전에 멈춤: {why}. {CALL}"
     try:                                            # 가까이에서 다시 재어 잡은 자세로 길을 새로 만든다
-        path, plan = way.plan(st.arm.joints(), run.p.tilt, goal, st.thing, slow, run.load)
+        path, plan = way.plan(now[0], run.p.tilt, goal, st.thing, slow, run.load)
     except side_pick.NoWay as e:
         state("returning")
         back = run.leave()
         return ("halted", f"{e}. 도로 내려놓다가 멈춤: {back}. {CALL}") if back else ("missed", f"원래 자리로 옮길 길이 없어 도로 내려놓았어요: {e}")
     state("returning")
     say(f"{josa(name, '을를')} 원래 자리로 옮겨요")
-    run.c, run.force0 = slow, np.asarray(st.arm.force(), float)
-    why = run.then(lambda: run._go(path, "원래 자리로 옮기기"))
+    run.c = slow
+
+    def carry() -> None:
+        run.force0 = np.asarray(st.arm.force(), float)
+        run._go(path, "원래 자리로 옮기기")
+    why = run.then(carry)
     if why:
         return "halted", f"옮기다가 멈춤: {why}. {CALL}"
     run.c, run.p, run.spot, run.post = st.cfg, plan, goal, side_pick.post_of(goal, st.thing)
