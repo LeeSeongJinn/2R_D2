@@ -163,7 +163,8 @@ class FetchArm:
         while True:
             d = self.state()
             if d.get("job") == job:
-                now = (self.c["phases"].get(d["state"], d["state"]), d["state"] == "handover")
+                step = "waiting" if d["state"] == "handover" and d.get("waiting") else d["state"]
+                now = (self.c["phases"].get(step, step), d["state"] == "handover")
                 if now != told:
                     note(*now)
                     told = now

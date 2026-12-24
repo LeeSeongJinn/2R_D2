@@ -68,6 +68,15 @@ def test_line_goes_straight_and_keeps_direction():
     assert np.all(np.diff([a[2] for a, _ in ps]) > 0) and jp.line(q, [p[0], p[1], 1.5], C["links"]) is None
 
 
+def test_line_can_turn_the_wrist_on_the_way_without_tilting():
+    q = DOWN + np.radians([10, 12, 0, 0, -12, 5])
+    p, r = jp.frame(q, C["links"])
+    out = [jp.frame(x, C["links"]) for x in jp.line(q, p + [0.0, 0.05, 0.0], C["links"], turn=0.5)]
+    turned = out[-1][1] @ r.T
+    assert np.arctan2(turned[1, 0], turned[0, 0]) == pytest.approx(0.5, abs=1e-3)
+    assert all(np.abs(b[:, 2] - r[:, 2]).max() < 1e-3 for _, b in out) and np.allclose(out[-1][0], p + [0.0, 0.05, 0.0], atol=1e-4)
+
+
 def test_low_segments_use_the_slow_speed():
     sp = {"joint": 9.0, "tip": 0.1, "min_s": 0.0, "margin": 1.0, "low": {"below": 0.24, "tip": 0.05}}
     p = jp.frame(DOWN, C["links"])[0]

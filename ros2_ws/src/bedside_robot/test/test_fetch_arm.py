@@ -72,7 +72,7 @@ def test_voice_request_is_picked_and_handed_over_by_the_server(make):
     assert handle.accepted
     r = result(rig, handle)
     assert r.success, r.reason
-    assert rig.back.arm.grips == ["close", "open"] and {"집기", "건네기"} <= set(rig.phases)
+    assert rig.back.arm.grips == ["close", "open"] and {"집기", "건네기", "받기 기다림"} <= set(rig.phases)
     assert rig.wait(lambda: rig.state().state == RobotStatus.IDLE and not rig.state().holding_object_id)
     assert any(s.holding_object_id == "1" for s in rig.states)
 

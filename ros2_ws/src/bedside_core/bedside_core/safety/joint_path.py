@@ -84,13 +84,13 @@ def reach(q, goal, turn, links):
     return None
 
 
-def line(q, target, links, step: float = 0.01):
-    """방향을 그대로 두고 손끝을 target까지 곧게 옮기는 관절 점들. 닿지 않으면 None."""
+def line(q, target, links, step: float = 0.01, turn: float = 0.0):
+    """손끝을 target까지 곧게 옮기는 관절 점들. 기울기는 그대로 두고, turn이 있으면 가면서 손목을 세로축 둘레로 그만큼 돌린다. 닿지 않으면 None."""
     p0, r0 = frame(q, links)
     out, target = [], np.asarray(target, float)
     n = max(1, math.ceil(float(np.linalg.norm(target - p0)) / step))
     for i in range(1, n + 1):
-        q = reach(q, p0 + (target - p0) * i / n, r0, links)
+        q = reach(q, p0 + (target - p0) * i / n, _turn(np.array([0, 0, turn * i / n])) @ r0 if turn else r0, links)
         if q is None:
             return None
         out.append(q)

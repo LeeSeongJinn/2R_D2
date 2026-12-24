@@ -9,7 +9,7 @@ import numpy as np
 from bedside_core.config import config_path, load_config
 from bedside_core.safety import joint_path as jp
 from bedside_robot.act_mock import MockJointArm
-from bedside_robot.give import DOWN, give, reachable, slow_cfg
+from bedside_robot.give import DOWN, Straight, carry_path, give, reachable, slow_cfg
 
 CFG = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))
 CFG["loop"].update(poll_s=0.001, start_wait_s=0.02)
@@ -52,6 +52,19 @@ def test_hands_over_when_pulled_then_goes_home():
     assert np.allclose(tip, CFG["give"]["xyz"], atol=0.005)          # 첫 이동이 건네줄 곳에서 끝난다
 
 
+def test_wrist_turns_a_little_when_it_would_run_out_of_range():
+    """물건의 방향에 따라 손목이 끝 가까이 돌아간 채 집는다. 그대로 옮기면 범위를 벗어나는 자세에서도 건넨다."""
+    lo, hi = (np.array(CFG["limits"][k]) for k in ("joint_min", "joint_max"))
+    q = jp.reach(np.array(CFG["start_joints"]), [0.45, 0.18, 0.16], DOWN, LINKS)
+    tight = [q + [0, 0, 0, 0, 0, d - q[5]] for d in (lo[5] + 0.03, hi[5] - 0.03)]
+    stuck = [t for t in tight if isinstance(carry_path(t, CFG), str)]
+    assert stuck
+    for now in stuck:
+        pts = Straight().there(now, CFG)
+        assert not isinstance(pts, str) and jp.check(now, pts, CFG["limits"]) == ""
+        assert np.allclose(jp.frame(pts[-1], LINKS)[0], CFG["give"]["xyz"], atol=1e-3)
+
+
 def test_small_or_sideways_push_does_not_open():
     arm = held_arm()
     c = copy.deepcopy(CFG)
@@ -69,6 +82,15 @@ def test_wrong_sign_does_not_open():
     pull_after(arm, 0.0, n=-(c["give"]["lift_n"] + 2))                 # 아래로 누름
     r = give(arm, c)
     assert not r.ok and not r.released and arm.grips == []
+
+
+def test_a_gripper_that_does_not_open_never_pulls_the_hand_along():
+    """열라고 했는데 안 열리면 그 자리에 선다. 전에는 쥔 채로 홈으로 가며 "건네드렸어요"라고 했다 (2026-12-25 고장 넣기 시험)."""
+    arm = held_arm()
+    arm.open_gripper = lambda: arm.grips.append("open")
+    pull_after(arm, 0.3)
+    r = give(arm, CFG)
+    assert not r.ok and not r.released and "열리지 않" in r.reason and r.stage == "open" and len(arm.log) == 1
 
 
 def test_stop_while_waiting_keeps_holding():

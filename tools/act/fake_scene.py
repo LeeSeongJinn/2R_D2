@@ -190,9 +190,19 @@ class FakeWorld(MockJointArm):
         super().start_path(points, seconds)
         self.seen, self.was = 0, None
 
+    def _inside(self, b, p) -> bool:
+        part = self._part(b, p[2])
+        if part is None:
+            return False
+        c, s = np.cos(b.yaw), np.sin(b.yaw)
+        return bool((np.abs(np.array([[c, s], [-s, c]]) @ (p[:2] - [b.x, b.y])) < np.array(part[1:3]) + 0.010).all())
+
     def _shove(self, p) -> None:
         """닫은 손가락으로 옆에서 밀면 물건이 밀려간다."""
         was, self.was = p if self.was is None else self.was, p
+        if self.stuck and any(self._inside(b, p) for b in self.bodies):          # 막힌 것은 누르는 동안 힘이 계속 남는다
+            self.hit = 30.0
+            return
         step, self.hit = p[:2] - was[:2], 0.0
         far = float(np.linalg.norm(step))
         if far < 1e-6:
@@ -211,9 +221,8 @@ class FakeWorld(MockJointArm):
                 deep = float(np.where(np.abs(e) > 1e-9, (half + np.sign(e) * q) / np.abs(e), np.inf).min())      # 들어온 면까지 되짚은 거리
             if deep > far + 0.005:                          # 방금 들어온 것이 아니다: 닿아 있다가 떨어지는 중
                 continue
-            self.hit = 30.0 if self.stuck else 1.5
-            if not self.stuck:
-                b.x, b.y, b.yaw = b.x + d[0] * deep, b.y + d[1] * deep, b.yaw + self.swerve * deep
+            self.hit = 1.5
+            b.x, b.y, b.yaw = b.x + d[0] * deep, b.y + d[1] * deep, b.yaw + self.swerve * deep
 
     def force(self):
         self._update()

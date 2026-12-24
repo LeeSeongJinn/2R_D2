@@ -70,6 +70,16 @@ def test_it_does_not_start_when_it_cannot_finish():
     assert state == "refused" and not w.log and not w.grips, text
 
 
+def test_no_way_home_after_a_push_says_why(monkeypatch):
+    """민 뒤에 홈으로 갈 길이 없으면 그 이유를 말하고 선다. 전에는 이유 글자를 길로 알고 오류가 났다 (2026-12-25 코드 점검)."""
+    st, w, _ = station("tissue_box", {"tissue_box": (0.45, 0.06, 0.2)})
+    real = push.home_paths
+    monkeypatch.setattr(push, "home_paths", lambda now, cfg: "여기서는 위로 올라갈 수 없어요" if w.log else real(now, cfg))
+    (state, text), _ = shove(st)
+    assert state == "halted" and "올라갈 수 없어요" in text and "직원" in text, text
+    assert not w.moving() and w.stops >= 1 and "open" not in w.grips
+
+
 def test_stop_while_pushing():
     st, w, _ = station("tissue_box", {"tissue_box": (0.45, 0.06, 0.2)})
     (state, text), said = shove(st, watch=lambda: "멈춰 달라고 했어요" if w.hit else "")

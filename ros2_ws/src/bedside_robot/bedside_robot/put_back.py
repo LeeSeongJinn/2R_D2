@@ -82,6 +82,12 @@ def plan(now, tilt: float, goal: Spot, thing: dict, cfg: dict, held) -> tuple:
     raise no_way(whys, thing["name"])
 
 
+def leans(goal: Spot, thing: dict, cfg: dict) -> list:
+    """goal에 내려놓을 수 있는 기울기들 (side.tilt 가운데). 옆에서 잡는 물건은 집을 때의 기울기로만 내려놓으므로 이 안에서 골라 집는다. 하나도 없으면 원래 값 그대로."""
+    out = [t for t in cfg["side"]["tilt"] if next(_places(goal, t, thing, cfg, []), None)]
+    return out or list(cfg["side"]["tilt"])
+
+
 def _places(goal: Spot, tilt: float, thing: dict, cfg: dict, whys: list):
     """goal에 있는 물건을 같은 기울기로 잡는 길들, 좋은 것부터."""
     if top_pick.from_top(thing):

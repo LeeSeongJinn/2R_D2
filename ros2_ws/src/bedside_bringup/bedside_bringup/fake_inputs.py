@@ -34,7 +34,7 @@ class FakeInputs(Node):
         self.create_timer(0.2, self._beat)
         if objects:
             self.create_timer(0.5, self._objects)
-        self.last_status = None
+        self.last_status, self.still = None, cfg["fetch_link"]["phases"]["waiting"]
         self.create_subscription(PatientPrompt, "patient_prompt", lambda m: print(f"  로봇: {m.question}"), 10)
         self.create_subscription(
             NurseCall, "nurse_call",
@@ -87,7 +87,8 @@ class FakeInputs(Node):
             if len(self.ray_to) != 2:
                 self.ray_to = None
             return
-        kind = classify(text)
+        moving = bool(self.last_status) and self.last_status[0] == RobotStatus.MOVING and self.last_status[1] != self.still
+        kind = classify(text, moving)                    # voice_node와 같은 규칙
         if kind:
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
                           event_id=uuid.uuid4().hex, source="fake", text=text)

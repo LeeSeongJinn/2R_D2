@@ -17,7 +17,7 @@ from rclpy.node import Node
 
 from bedside_core.dialog.emergency_words import EMERGENCY, classify, compact, wants_help
 from bedside_core.env import load_env
-from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, Utterance
+from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
 
 from .mic import MicHealth
 from .stt import clean_transcript
@@ -34,6 +34,7 @@ class VoiceNode(Node):
         self.endpointer = Endpointer(prob, cfg["vad"])
         self.gate, self.detect = Gate(cfg["wake"]), detect
         self.speaking = False
+        self.moving = False                     # 로봇이 움직이는 중인가. "잠깐만"·"안 돼"를 정지로 받는다
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
         self.jobs: queue.Queue = queue.Queue()
@@ -42,6 +43,7 @@ class VoiceNode(Node):
         self.pub_utterance = self.create_publisher(Utterance, "utterance", 10)
         self.pub_heartbeat = self.create_publisher(Heartbeat, "heartbeat", 10)
         self.create_subscription(PatientPrompt, "patient_prompt", lambda m: self.says.put(m.question), 10)
+        self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)
         self.create_timer(cfg["mic"]["heartbeat_s"], self._heartbeat)
         self.threads = [threading.Thread(target=self._work, daemon=True),
                         threading.Thread(target=self._talk, daemon=True)]
@@ -81,7 +83,7 @@ class VoiceNode(Node):
             return
         took = f"변환 {time.monotonic() - started:.1f}초, 소리 {len(audio) / 16000:.1f}초"
         heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f})"
-        kind = classify(text)
+        kind = classify(text, self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
         if kind:                                # 안내 중에도, 긴 말 속에서도 보낸다
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
                           event_id=uuid.uuid4().hex, source="voice", text=text)
@@ -111,6 +113,10 @@ class VoiceNode(Node):
         m.header.stamp = self.get_clock().now().to_msg()
         self.pub_utterance.publish(m)
         self.show(f"{heard} → 보냄")
+
+    def _on_status(self, m) -> None:
+        """물건을 들고 서서 받기를 기다릴 때는 움직이는 중이 아니다. 그때 "잠깐만"으로 멈추면 환자가 받을 수 없다."""
+        self.moving = m.state == RobotStatus.MOVING and m.phase not in self.cfg["stop"]["still"]
 
     def _heartbeat(self) -> None:
         if self.failed or not self.health.ok(time.monotonic()):

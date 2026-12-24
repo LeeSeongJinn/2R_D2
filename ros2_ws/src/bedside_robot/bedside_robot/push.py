@@ -174,7 +174,10 @@ class PushRun(SideRun):
             self.arm.front = None
         self._leg("off", "떨어지기")
         self._leg("up", "올라가기")
-        for path in home_paths(np.asarray(self.arm.joints(), float), self.c):
+        paths = home_paths(np.asarray(self.arm.joints(), float), self.c)
+        if isinstance(paths, str):
+            raise Halt(paths)
+        for path in paths:
             self._go(path, "홈으로")
         self.arm.open_gripper()
         if self.arm.width() < self.c["gripper"]["open_min"]:

@@ -50,9 +50,9 @@ def reachable(cfg: dict) -> str:
     return f"건네줄 곳이 검사를 통과하지 못해요: {why}" if why else ""
 
 
-def carry_path(now, cfg: dict):
-    """지금 자세에서 건네줄 곳까지 손끝을 곧게 옮기는 관절 점들 (방향은 그대로). 못 가면 이유(str)."""
-    pts = joint_path.line(np.asarray(now, float), cfg["give"]["xyz"], cfg["limits"]["links"])
+def carry_path(now, cfg: dict, turn: float = 0.0):
+    """지금 자세에서 건네줄 곳까지 손끝을 곧게 옮기는 관절 점들 (기울기는 그대로, 손목은 turn만큼 돌린다). 못 가면 이유(str)."""
+    pts = joint_path.line(np.asarray(now, float), cfg["give"]["xyz"], cfg["limits"]["links"], turn=turn)
     if not pts:
         return "건네줄 곳까지 곧게 갈 수 없어요"
     return joint_path.check(now, pts, cfg["limits"]) or pts
@@ -111,8 +111,15 @@ class Straight:
         return back if isinstance(back, str) else ""
 
     def there(self, now, cfg: dict):
-        pts = carry_path(now, cfg)
-        return pts if isinstance(pts, str) else self._clear(now, [pts], cfg, self.held) or pts
+        """손목이 범위를 벗어나면 옮기면서 조금 돌린다 (give.turns). 아래를 보고 있어 어느 쪽으로 돌아가 있어도 건네는 데는 같다."""
+        first = ""
+        for turn in cfg["give"]["turns"]:
+            pts = carry_path(now, cfg, turn)
+            why = pts if isinstance(pts, str) else self._clear(now, [pts], cfg, self.held)
+            if not why:
+                return pts
+            first = first or why
+        return first
 
     def home(self, now, cfg: dict):
         legs = home_paths(now, cfg)
@@ -148,12 +155,14 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
         r.lift_n, r.stage = round(lift, 2), "open"
         mover._stop_if()
         arm.open_gripper()
-        r.released = True
-        say("놓았어요")
         end = time.monotonic() + c["give"]["after_open_s"]
         while time.monotonic() < end:
             mover._stop_if()
             time.sleep(c["loop"]["poll_s"])
+        if arm.width() < c["gripper"]["open_min"]:         # 쥔 채로 물러나면 받던 사람의 손이 끌려간다
+            raise Halt("그리퍼가 열리지 않았어요. 그 자리에 있어요")
+        r.released = True
+        say("놓았어요")
         end, near = time.monotonic() + c["give"]["clear_s"], clear()
         while near:
             mover._stop_if()

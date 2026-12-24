@@ -1,4 +1,5 @@
 """LLM 대신 쓰는 단어 맞추기. 실제 LLM(Claude·GPT)은 같은 interpret를 구현해 바꿔 넣는다."""
+import re
 from dataclasses import dataclass
 
 from ..dialog.commands import points_at, wants_closer, wants_undo
@@ -27,7 +28,10 @@ class FakeLLM:
             return Intent("closer", wants_closer(text, items))
         names = sorted(((n, label) for label, i in items.items() for n in i.names),
                        key=lambda x: -len(x[0]))
+        if any(w in t for w in ("치워", "치우", "가져가", "버려")):          # 갖다 달라는 말이 아니다
+            return Intent("unknown")
         for name, label in names:
-            if compact(name) in t:
+            # 한 글자 이름("물")은 낱말의 처음에 있을 때만 ("콧물", "선물", "물건"은 아니다)
+            if compact(name) in t if len(name) > 1 else re.search(rf"(?:^|\s){name}(?!건|어|론|리)", text):
                 return Intent("deliver", label)
         return Intent("unknown")

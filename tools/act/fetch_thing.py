@@ -114,6 +114,8 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
             return f"원래 자리로 옮길 길이 없어요: {e}"
         return ""
 
+    if st.kind is not top_pick:
+        st.cfg["side"]["tilt"] = way.leans(goal, st.thing, st.cfg)      # 이 작업에만 쓰는 설정이다 (Station마다 새로 읽는다)
     run, out = _grab(st, watch, say, state, tries, looks, ready, note)
     if out:
         return ("already", out[1]) if here else out

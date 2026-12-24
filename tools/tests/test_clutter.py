@@ -95,6 +95,23 @@ def test_undo_puts_it_back_with_the_same_turn(label, was, now):
     assert len(notes) == 1 and notes[0][2] == 0 and notes[0][1][0]["label"] == label                 # 기록은 움직이기 전에
 
 
+def test_undo_grasps_with_a_tilt_that_also_fits_the_old_place():
+    """옆에서 잡는 물건은 집은 기울기로만 내려놓는다. 전에는 20도로 집고 나서 원래 자리에는 15도만 된다고 거부했다."""
+    from bedside_robot import put_back, side_pick
+    cfg = fs.thing_config("bottle", moves=False)
+    th, now, was = cfg["things"]["bottle"], side_pick.Spot(0.56, -0.11, 0.0975, 2.52, 0.195), side_pick.Spot(0.68, -0.16, 0.0975, 1.36, 0.195)
+
+    def undo(c):
+        p = side_pick.plan(now, th, c)
+        return put_back.plan(p.legs["up"][-1], p.tilt, was, th, c, side_pick.held_by(p, now, th, c["limits"]["links"]))
+    with pytest.raises(side_pick.NoWay):
+        undo(cfg)
+    fit = put_back.leans(was, th, cfg)
+    assert 0 < len(fit) < len(cfg["side"]["tilt"])
+    cfg["side"]["tilt"] = fit
+    assert undo(cfg)[0]
+
+
 def test_undo_with_other_things_on_the_table():
     out, w, goal, _ = undo("bottle", TABLE["bottle"], (0.62, 0.02, 0.9), {"cup": (0.60, 0.17), "charger": (0.44, -0.12, 0.4)})
     assert out[0] in ("returned", "refused"), out

@@ -8,7 +8,7 @@ pytest.importorskip("bedside_interfaces")
 import yaml                                                     # noqa: E402
 from pathlib import Path                                        # noqa: E402
 
-from bedside_interfaces.msg import Emergency, Heartbeat, Utterance   # noqa: E402
+from bedside_interfaces.msg import Emergency, Heartbeat, RobotStatus, Utterance   # noqa: E402
 from bedside_voice.vad import CHUNK                             # noqa: E402
 from bedside_voice.voice_node import VoiceNode                  # noqa: E402
 
@@ -59,6 +59,23 @@ def test_stop_is_heard_even_while_robot_speaks(node):
     node.process(AUDIO, speaking=True)
     node.spin()
     assert [m.kind for m in of(node, Emergency)] == [Emergency.STOP]
+
+
+def test_wait_is_a_stop_only_while_the_arm_moves(node):
+    """"잠깐만"은 부르지 않아도, 움직이는 중에만 정지. 들고 서서 기다릴 때나 안내 음성과 겹칠 때는 아니다."""
+    node.said["text"] = "잠깐만"
+    for state, phase, speaking, stops in ((RobotStatus.IDLE, "", False, 0), (RobotStatus.MOVING, "집기", False, 1), (RobotStatus.MOVING, "집기", True, 0),
+                                          (RobotStatus.MOVING, CFG["stop"]["still"][0], False, 0)):
+        node.got.clear()
+        node._on_status(RobotStatus(state=state, phase=phase))
+        node.process(AUDIO, speaking=speaking)
+        node.spin()
+        assert [m.kind for m in of(node, Emergency)] == [Emergency.STOP] * stops, (state, phase, speaking)
+
+
+def test_still_phase_is_the_one_the_robot_sends():
+    common = yaml.safe_load((Path(__file__).resolve().parents[2] / "bedside_bringup/config/common.yaml").read_text(encoding="utf-8"))
+    assert common["fetch_link"]["phases"]["waiting"] in CFG["stop"]["still"]
 
 
 def test_utterance(node):

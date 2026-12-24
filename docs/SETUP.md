@@ -135,7 +135,7 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 
 ## 호출어
 음성 노드는 "로봇아"라고 부른 뒤 8초, 로봇이 말을 마친 뒤 10초 동안만 명령을 받는다 (`bedside_voice/config/voice.yaml`의 `wake`).
-"멈춰", "아파", "도와줘", "간호사"는 부르지 않아도 받는다. 모든 말을 받으려면 `engine: off`.
+"멈춰", "아파", "도와줘", "간호사"는 부르지 않아도 받는다. "잠깐만", "하지 마", "안 돼"는 로봇이 움직이는 중이면 정지로 받는다. 모든 말을 받으려면 `engine: off`.
 소리에서 바로 찾으려면(`engine: porcupine`) Picovoice Console에서 한국어 호출어 `.ppn`을 만들어 `keyword_file`, `porcupine_params_ko.pv`를 `model_file`에 적고, `.env`에 `PICOVOICE_ACCESS_KEY`를 넣는다. 없으면 글자로만 찾는다.
 
 ## GPT로 해석하기

@@ -64,7 +64,7 @@ colcon은 `ros2_ws`에서만 돌린다.
 | 바라보기 | action `LookAt` (시선 또는 자리 이름) | manager → robot |
 | 전달하기 | action `Deliver` | manager → robot |
 | 정지 해제 | srv `ReleaseStop` | backend → robot |
-| 로봇 상태 | `RobotStatus` | robot → manager, backend |
+| 로봇 상태 | `RobotStatus` | robot → manager, backend, voice |
 | 간호사 호출 | `NurseCall` | manager → backend |
 | 환자용 질문 | `PatientPrompt` | manager → backend, voice |
 
@@ -112,6 +112,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 
 ```
 "멈춰"            → 정지 (호출 없음)
+"잠깐만"/"안 돼"  → 로봇이 움직이는 중에만 정지
 "아파" / "숨차"   → 정지 + 간호사 호출
 검사 위반, 연결·생존 신호 끊김, 시간 초과 → 정지 + 이유 기록
 정지됨 → 해제 → 대기

@@ -14,7 +14,7 @@
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
 | `HumanState` | human (고정 카메라) → robot | valid, heads[], bodies[], hands[]. 점 하나가 아니라 멀고 가까움을 모르는 만큼 시선 방향으로 늘어놓은 점들이다. valid=false: 아무도 안 보임, 자리를 못 잼, 영상이 멈춤, 카메라가 움직임 |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
-| `RobotStatus` | robot → manager, backend | state, phase, reason, stop_cause, needs_release, holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
+| `RobotStatus` | robot → manager, backend, voice (움직이는 중인지: "잠깐만"도 정지로) | state, phase, reason, stop_cause, needs_release, holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
 | `NurseCall` | manager → backend | call_id, urgent, reason, said |
 | `PatientPrompt` | manager → backend, voice | question, object_id |
 

@@ -279,3 +279,19 @@ def test_llm_answer_for_closer_is_checked():
     assert "closer" in schema(ITEMS)["properties"]["intent"]["enum"]
     assert to_intent({"intent": "closer", "item": "tissue", "options": []}, ITEMS) == Intent("closer", "tissue")
     assert to_intent({"intent": "closer", "item": "bed", "options": []}, ITEMS).kind == "unknown"
+
+
+@pytest.mark.parametrize("text", ["저거 좀 갖다 줄래?", "저기 있는 거 줘", "그거 줘 봐"])
+def test_more_ways_to_point(text):
+    assert points_at(text)
+
+
+@pytest.mark.parametrize("text", ["돌려놔", "다시 갖다 놔", "도로 갖다 놔 줘"])
+def test_more_ways_to_undo(text):
+    assert wants_undo(text)
+
+
+@pytest.mark.parametrize("text, kind", [("콧물이 나", "unknown"), ("물건 좀 봐 줘", "unknown"), ("선물 왔어?", "unknown"), ("물통 치워 줘", "unknown"), ("시원한 물 좀", "deliver")])
+def test_one_letter_names_match_only_as_a_word(text, kind):
+    items = {"water": ITEMS["water"]}
+    assert FakeLLM().interpret(text, items).kind == kind

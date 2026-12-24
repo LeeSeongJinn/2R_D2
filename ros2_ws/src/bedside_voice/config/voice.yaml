@@ -10,6 +10,8 @@ vad:
   end_silence_s: 0.7
   min_speech_s: 0.25
   max_s: 8
+stop:                   # "멈춰"·"그만"은 언제나 정지. "잠깐만"·"하지마"·"안 돼"는 로봇이 움직이는 중에만 (emergency_words.py)
+  still: [받기 기다림]  # RobotStatus.phase가 이것이면 서 있는 것 (common.yaml fetch_link.phases.waiting과 같게)
 wake:                   # 호출어. 정지어·긴급어·"도와줘"·"간호사"는 부르지 않아도 받는다
   engine: text          # text: 글자로 바꾼 말 맨 앞에서 찾음 | porcupine: 소리에서 바로 찾음(글자로도 찾음) | off: 모든 말을 받음
   names: [로봇아, 로봇 야, 로보트야, 로봇, 로보다, 로보사]   # 뒤의 둘은 잘못 받아 적은 경우를 짐작한 것. ★확인: 실제 목소리로 받아 적힌 글을 보고 고친다
