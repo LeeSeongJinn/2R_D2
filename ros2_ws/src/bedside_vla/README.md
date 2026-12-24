@@ -11,5 +11,5 @@
 
 모의 시험 (로봇을 움직이지 않는다):
 
-    env -u PYTHONPATH venvs/act/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --model <pretrained_model 폴더>
+    env -u PYTHONPATH venvs/act/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --port 8791 --model <pretrained_model 폴더>      # ACT. SmolVLA는 venvs/smolvla에서 --port 8790
     env -u PYTHONPATH venvs/act/bin/python tools/act/mock_run.py val 5

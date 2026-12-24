@@ -25,7 +25,7 @@ def modbus_kw(unit: int, fn, *args, **kw):
 
 class Rg2:
     def __init__(self, g: dict, client=None):
-        self.g = g
+        self.g, self.on_width = g, None              # on_width(m): 여닫는 동안 잰 폭을 받을 함수 (녹화용)
         if client is None:
             from pymodbus.client import ModbusTcpClient
             client = ModbusTcpClient(g["ip"], port=g["port"])
@@ -53,6 +53,8 @@ class Rg2:
         while self._read(REG_STATUS) & 0x1:
             if time.monotonic() > end:
                 raise RobotError("그리퍼 동작 시간 초과")
+            if self.on_width:
+                self.on_width(self.width())
             time.sleep(self.g["poll_s"])
 
     def open(self) -> None:

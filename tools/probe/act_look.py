@@ -3,6 +3,7 @@
   (모델 서버와 로봇 브링업을 켠 뒤)  python tools/probe/act_look.py
   python tools/probe/act_look.py --show     찾은 물체를 표시한 카메라 창도 띄운다 (창에서 q로 끝)
   python tools/probe/act_look.py --home     로봇 없이: 로봇이 홈 자세라고 치고 카메라와 모델만 확인
+  --smolvla 를 붙이면 SmolVLA로 본다 (모델 서버도 SmolVLA로 켜 둔다)
 사진은 저장하지 않는다. 끝내기: Ctrl+C
 """
 import argparse
@@ -15,10 +16,11 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 for p in ("bedside_core", "bedside_robot", "bedside_vla"):
     sys.path.insert(0, str(ROOT / "ros2_ws/src" / p))
+sys.path.insert(0, str(ROOT / "tools/act"))
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_run import plan  # noqa: E402
-from bedside_vla.client import PolicyClient  # noqa: E402
+from bedside_vla.client import PolicyClient, pick_model  # noqa: E402
 
 SIZE, WARMUP = (848, 480, 30), 15        # 녹화 때와 같은 크기와 장수
 FRESH_S = 0.5
@@ -60,7 +62,22 @@ def open_camera():
     return pipe
 
 
+def open_any():
+    """카메라 토픽이 켜져 있으면 그것을, 아니면 카메라를 직접 연다."""
+    from cam import topic_camera
+    return topic_camera() or open_camera()
+
+
+def shut(pipe) -> None:
+    pipe.stop() if hasattr(pipe, "stop") else pipe.close()
+
+
 def newest(pipe) -> np.ndarray:
+    if callable(pipe):                       # 토픽: 늘 가장 새 사진을 들고 있다
+        img, t = pipe()
+        if time.monotonic() - t > 2.0:
+            raise SystemExit("카메라 토픽이 끊겼습니다. camera_topic.sh가 켜져 있는지 확인하세요")
+        return img.copy()
     f = pipe.wait_for_frames()
     while True:                              # 쌓인 것은 버리고 가장 새 사진
         g = pipe.poll_for_frames()
@@ -112,9 +129,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--home", action="store_true")
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--smolvla", action="store_true")
     ap.add_argument("--count", type=int, default=0, help="이만큼만 보고 끝낸다")
     a = ap.parse_args()
     cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
+    cfg["model"] = pick_model(cfg, a.smolvla)
     policy = PolicyClient(cfg["model"], cfg["limits"]["links"])
     if a.home:
         read = lambda: (np.array(cfg["start_joints"]), 0.1)  # noqa: E731
@@ -126,7 +145,7 @@ def main() -> int:
         off = np.degrees(np.abs(read()[0] - cfg["start_joints"]).max())
         print(f"홈 자세와 차이 {off:.1f}도" + ("" if off <= 1 else " (홈이 아닙니다)"))
     det = open_detector() if a.show else None
-    pipe, n = open_camera(), 0
+    pipe, n = open_any(), 0
     try:
         while not a.count or n < a.count:
             now, width = read()
@@ -150,7 +169,7 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        pipe.stop()
+        shut(pipe)
     return 0
 
 

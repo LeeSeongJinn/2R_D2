@@ -110,3 +110,27 @@ def test_box_is_measured_and_outside_distance_is_right():
     assert np.allclose(corners.mean(0), [0.45, 0.02], atol=0.006) and off((0.45, 0.02)) == 0
     assert off((0.45 + 0.149 * np.cos(0.5), 0.02 + 0.149 * np.sin(0.5))) == pytest.approx(0.09, abs=0.012)
     assert rt.measure_box(_depth(q, (3.0, 3.0, 0.0), hand, k), k, q, hand, 0.213, CFG) is None
+
+
+def test_slow_only_lowers_the_speed():
+    v, s = CFG["speed"], rt.pick_speed(CFG["speed"], True)
+    assert s["tip"] < v["tip"] and s["joint"] < v["joint"] and s["tip"] <= v["low"]["tip"]
+    assert (s["tip_max"], s["low"], s["margin"]) == (v["tip_max"], v["low"], v["margin"]) and rt.pick_speed(v, False) == v
+    a = np.array(CFG["start_joints"])
+    b = [a + [0.6, 0, 0, 0, 0, 0]]           # 너무 짧으면 가장 짧은 시간(min_s)에 걸려 비교가 안 된다
+    assert rt.joint_path.duration(a, b, CFG["limits"], s) > 1.9 * rt.joint_path.duration(a, b, CFG["limits"], v)
+
+
+def test_smolvla_changes_only_the_model_not_the_checks():
+    m = rt.pick_model(CFG, True)
+    assert m["name"] == "tissue-smolvla" and m["sha256"] != CFG["model"]["sha256"] and m["port"] != CFG["model"]["port"] and m["task"]      # 두 서버를 함께 켜 둔다
+    assert all(m[k] == CFG["model"][k] for k in ("answer", "host", "timeout_s", "chunk")) and rt.pick_model(CFG, False) == CFG["model"]
+
+
+def test_topic_picture_becomes_the_same_bgr_as_the_camera():
+    from cam import to_bgr
+    rgb = np.random.default_rng(0).integers(0, 255, (4, 6, 3), np.uint8)
+    padded = np.concatenate([rgb.reshape(4, 18), np.zeros((4, 2), np.uint8)], 1).tobytes()        # 줄 끝에 빈칸이 있어도
+    assert (to_bgr(padded, 4, 6, 20, "rgb8") == rgb[:, :, ::-1]).all() and (to_bgr(padded, 4, 6, 20, "bgr8") == rgb).all()
+    with pytest.raises(ValueError):
+        to_bgr(padded, 4, 6, 20, "mono8")

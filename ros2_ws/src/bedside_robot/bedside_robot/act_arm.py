@@ -16,9 +16,27 @@ class ActArm:
     def __init__(self, arm, gripper, speed: dict):
         """arm: RealArm (정지와 멈춤 확인을 쓴다), gripper: Rg2."""
         self.arm, self.g, self.speed, self.dr, self.start_by = arm, gripper, speed, arm.dr, 0.0
+        self._last = None                      # 토픽으로 받은 마지막 (잰 시각, 관절값)
 
     def joints(self):
         return np.radians(np.asarray(self.dr.get_current_posj(), float))
+
+    def listen(self, node) -> None:
+        """관절값 토픽을 받는다 (초당 100번, 잰 시각이 붙어 있다). get_current_posj는 0.1초마다만 새 값이라
+        그것으로 속도를 재면 1초에 한 번꼴로 두 배로 나와 헛멈춤이 난다 (2026-12-24 기록으로 확인)."""
+        from sensor_msgs.msg import JointState
+        node.create_subscription(JointState, f"/{self.arm.a['id']}/joint_states", self._heard, 10)
+
+    def _heard(self, m) -> None:
+        p = dict(zip(m.name, m.position, strict=False))
+        age = time.time() - (m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
+        self._last = (time.monotonic() - age, np.array([p[f"joint_{i}"] for i in range(1, 7)], float))
+
+    def joints_at(self) -> tuple:
+        """(잰 시각, 관절값). 토픽을 받지 않으면 지금 읽은 값."""
+        if self._last is None:
+            return time.monotonic(), self.joints()
+        return self._last
 
     def width(self) -> float:
         return self.g.width()

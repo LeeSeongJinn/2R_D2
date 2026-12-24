@@ -1,5 +1,5 @@
 """진짜 모델을 가짜 팔에 연결해 뽑기를 처음부터 끝까지 해 본다. 이 스크립트는 로봇을 움직이지 않는다.
-  (먼저 policy_server.py를 켠 뒤)  venvs/act/bin/python tools/act/mock_run.py [val|train] [회 수]
+  (먼저 policy_server.py를 켠 뒤)  venvs/act/bin/python tools/act/mock_run.py [val|train] [회 수] [smolvla]
 카메라 사진은 녹화에서 지금 자세와 가장 비슷한 장면으로 대신한다. 실제 화면과 다르므로 성공률이 아니라 연결과 안전 검사 확인용이다.
 """
 import json
@@ -17,11 +17,12 @@ from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_mock import MockJointArm, ReplayCamera  # noqa: E402
 from bedside_robot.act_run import ActRun  # noqa: E402
-from bedside_vla.client import PolicyClient  # noqa: E402
+from bedside_vla.client import PolicyClient, pick_model  # noqa: E402
 
 
-def main(split: str = "val", count: str = "5") -> int:
+def main(split: str = "val", count: str = "5", kind: str = "act") -> int:
     c, cfg = settings(), load_config(config_path(ROOT, "act.yaml"))
+    cfg["model"] = pick_model(cfg, kind == "smolvla")
     sp = json.loads((ROOT / c["out"] / "split.json").read_text(encoding="utf-8"))
     done, cfg["loop"]["settle_s"], cfg["speed"]["tip_max"], cfg["speed"]["low"]["tip_max"] = 0, 0.0, 1e9, 1e9
     for e in sp[split][:int(count)]:

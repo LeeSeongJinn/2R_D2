@@ -20,6 +20,10 @@ class Halt(RuntimeError):
     """그만둔 이유."""
 
 
+class Touch(Halt):
+    """무언가에 닿아 멈춤."""
+
+
 @dataclass
 class Result:
     ok: bool
@@ -134,6 +138,14 @@ class ActRun:
                 raise Halt("카메라 사진이 오지 않아요")
             time.sleep(c["poll_s"])
 
+    def _joints_at(self) -> tuple:
+        """(잰 시각, 관절값). 시각을 모르는 팔이면 읽는 데 걸린 시간의 가운데."""
+        if hasattr(self.arm, "joints_at"):
+            return self.arm.joints_at()
+        a = time.monotonic()
+        q = self.arm.joints()
+        return (a + time.monotonic()) / 2, q
+
     def _move(self, now, points) -> None:
         c, f = self.c, self.c["force"]
         points = joint_path.even(now, points, c["limits"], c["speed"])
@@ -163,11 +175,14 @@ class ActRun:
             self.r.peak_n = max(self.r.peak_n, total)
             seg["push"], seg["total"] = round(max(seg["push"], push), 2), round(max(seg["total"], total), 2)
             if not np.isfinite(total) or push > limit or total > f["total"]:
-                raise Halt(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")
+                raise Touch(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")
             if time.monotonic() - seen_t >= 0.1:         # 예상보다 빠르면 멈춘다
-                a = time.monotonic()
-                p = self._tip(self.arm.joints())[0]
-                t = (a + time.monotonic()) / 2           # 관절값을 읽는 데 걸린 시간의 가운데
+                t, q = self._joints_at()
+                if time.monotonic() - t > c["loop"]["joints_late_s"]:
+                    raise Halt("관절값이 오지 않아요")
+                if t - seen_t < 0.05:                    # 아직 새 값이 아니다
+                    continue
+                p = self._tip(q)[0]
                 v = float(np.linalg.norm(p - seen_p)) / (t - seen_t)
                 seg["tip"] = round(max(seg["tip"], v), 3)
                 seg["speeds"].append([round(t - t0, 2), round(v * 1000)])

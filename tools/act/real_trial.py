@@ -6,6 +6,8 @@
   python tools/act/real_trial.py --auto        구간마다 묻지 않고 이어서 간다 (위의 것이 된 뒤에)
 
   python tools/act/real_trial.py --model-only  마지막 맞추기도 모델에 맡긴다 (비교용. 옆을 집을 수 있다)
+  --smolvla 를 붙이면 ACT 대신 SmolVLA로 한다 (모델 서버도 SmolVLA로 켜 둔다)
+  --slow    를 붙이면 절반 속도로 간다. 처음 해 보는 모델은 이것부터
 기본은 갑 위까지 모델이 가고, 집기는 깊이로 잰 티슈에 맞춘다.
 
 시험 전용이다: 사람 감시가 없으므로 테이블 근처에 아무도 없을 때만 쓴다 (사용자 결정, 2026-12-24).
@@ -24,16 +26,17 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-for p in ("tools/probe", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla"):
+for p in ("tools/act", "tools/probe", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla"):
     sys.path.insert(0, str(ROOT / p))
 from act_look import FRESH_S, open_camera, open_detector  # noqa: E402
+from cam import topic_camera  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot import real_arm, tissue  # noqa: E402
 from bedside_robot.act_arm import ActArm  # noqa: E402
 from bedside_robot.act_run import ActRun, plan, rise  # noqa: E402
 from bedside_robot.rg2 import Rg2  # noqa: E402
-from bedside_vla.client import PolicyClient  # noqa: E402
+from bedside_vla.client import PolicyClient, pick_model  # noqa: E402
 
 LOG = ROOT / "logs/act_trials.jsonl"
 
@@ -201,6 +204,11 @@ def aimer(cam, cfg: dict):
     return aim
 
 
+def pick_speed(speed: dict, slow: bool) -> dict:
+    """slow면 가는 속도만 줄인다. 멈추는 한계(tip_max)는 그대로다."""
+    return {**speed, **speed["slow"]} if slow else speed
+
+
 def ask(text: str) -> bool:
     return input(text + " (Enter = 예, q = 아니오) ").strip() == ""
 
@@ -341,17 +349,12 @@ def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool 
     return 0
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--stop-test", "--auto", "--model-only"):
-        ap.add_argument(k, action="store_true")
-    a = ap.parse_args()
-    cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
+def connect(cfg: dict, real: dict) -> ActArm:
+    """로봇과 그리퍼에 연결한다. 움직이지 않는다. 로봇 설정이나 상태가 맞지 않으면 예외."""
     import rclpy
     from dsr_msgs2.srv import MoveStop
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.signals import SignalHandlerOptions
-    policy = None if a.stop_test else PolicyClient(cfg["model"], cfg["limits"]["links"])
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)      # Ctrl+C 때 정지 명령을 보낼 수 있게
     node = rclpy.create_node("act_trial")
     client = node.create_client(MoveStop, f"/{real['arm']['id']}/dsr_controller2/motion/move_stop")
@@ -361,8 +364,24 @@ def main() -> int:
     dr = real_arm.connect(real["arm"])
     real_arm.check_startup(real["arm"], dr, client, node.count_services)
     arm = ActArm(real_arm.RealArm(real["arm"], dr, client, MoveStop.Request), Rg2(real["gripper"]), cfg["speed"])
+    arm.listen(node)
     arm.ready()
-    cam = Camera()
+    return arm
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for k in ("--check", "--stop-test", "--auto", "--model-only", "--smolvla", "--slow"):
+        ap.add_argument(k, action="store_true")
+    a = ap.parse_args()
+    cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
+    cfg["model"] = pick_model(cfg, a.smolvla)
+    cfg["speed"] = pick_speed(cfg["speed"], a.slow)
+    print(f"모델 {cfg['model']['name']} v{cfg['model']['version']}, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
+    policy = None if a.stop_test else PolicyClient(cfg["model"], cfg["limits"]["links"])
+    arm = connect(cfg, real)
+    cam = topic_camera() or Camera()
+    print("카메라: " + ("토픽으로 받음 (다른 PC와 같이 봄)" if not isinstance(cam, Camera) else "직접 엶"))
     try:
         print(f"연결됨: 홈과 차이 {np.degrees(np.abs(arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {arm.width() * 1000:.0f}mm, 힘 {np.round(arm.force(), 1).tolist()}N")
         if a.stop_test:

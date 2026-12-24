@@ -22,6 +22,11 @@ class PolicyError(RuntimeError):
     pass
 
 
+def pick_model(cfg: dict, smolvla: bool) -> dict:
+    """act.yaml에서 쓸 모델 설정. SmolVLA면 이름, 파일, 할 일 글만 바뀐다."""
+    return {**cfg["model"], **cfg["smolvla"]} if smolvla else cfg["model"]
+
+
 class PolicyClient:
     def __init__(self, m: dict, links=None):
         """m["answer"]가 moves면 손끝 움직임으로 답하는 모델이라, 관절 길로 바꾸는 데 links(act.yaml limits.links)가 필요하다."""
@@ -46,7 +51,7 @@ class PolicyClient:
             self.sock.settimeout(self.m["timeout_s"])
             shut = float(width) < CLOSED
             state = [float(shut), float(not shut)] if self.moves else [*np.degrees(joints).tolist(), min(float(width) / WIDTH_MAX, 1.0)]
-            wire.send(self.sock, {"n": self.n, "shape": list(image_bgr.shape), "state": state}, np.ascontiguousarray(image_bgr).tobytes())
+            wire.send(self.sock, {"n": self.n, "shape": list(image_bgr.shape), "state": state, "task": self.m.get("task", "")}, np.ascontiguousarray(image_bgr).tobytes())
             head, _ = wire.recv(self.sock)
             if time.monotonic() > end:
                 raise PolicyError("모델의 답이 늦습니다")

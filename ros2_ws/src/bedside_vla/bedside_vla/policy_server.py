@@ -1,8 +1,10 @@
 """학습한 모델을 켜 두고 물으면 답한다. 이 스크립트는 로봇을 움직이지 않는다. 이 PC 안에서만 접속된다.
-  cd ~/leash_arm && env -u PYTHONPATH venvs/act/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --model <pretrained_model 폴더>
+  cd ~/leash_arm && env -u PYTHONPATH venvs/act/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --port 8791 --model <pretrained_model 폴더>
+ACT와 SmolVLA를 켤 수 있다. SmolVLA는 venvs/smolvla/bin/python, --port 8790으로 켠다. 포트는 act.yaml과 같아야 한다.
 """
 import argparse
 import hashlib
+import json
 import os
 import socket
 import sys
@@ -19,22 +21,31 @@ SIZE = (424, 240)        # 학습한 그림 크기. tools/config/act.yaml의 ima
 class Policy:
     def __init__(self, path: str):
         import torch
-        from lerobot.policies.act.modeling_act import ACTPolicy
-        from lerobot.policies.factory import make_pre_post_processors
+        from lerobot.policies.factory import get_policy_class, make_pre_post_processors
+        self.kind = json.loads((Path(path) / "config.json").read_text(encoding="utf-8"))["type"]
+        if self.kind not in ("act", "smolvla"):
+            raise SystemExit(f"이 프로그램이 모르는 모델입니다: {self.kind}")
         self.torch, self.sha256 = torch, hashlib.sha256((Path(path) / "model.safetensors").read_bytes()).hexdigest()
-        self.net = ACTPolicy.from_pretrained(path).eval().cuda()
+        self.net = get_policy_class(self.kind).from_pretrained(path).eval().cuda()
         self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=path)
-        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.net.config.input_features["observation.state"].shape[0])       # 첫 답은 느리다
+        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.net.config.input_features["observation.state"].shape[0], "warm up")       # 첫 답은 느리다
 
-    def __call__(self, image_bgr, state) -> np.ndarray:
-        """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py)."""
+    def __call__(self, image_bgr, state, task: str = "") -> np.ndarray:
+        """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py). task: SmolVLA에게 줄 할 일 글. ACT는 쓰지 않는다."""
         import cv2
         rgb = cv2.cvtColor(cv2.resize(image_bgr, SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
         t = self.torch
         x = {"observation.images.wrist": t.from_numpy(rgb).permute(2, 0, 1)[None].float() / 255.0,
              "observation.state": t.tensor([state], dtype=t.float32)}
+        more = {}
+        if self.kind == "smolvla":
+            if not task:
+                raise ValueError("SmolVLA에는 할 일 글(task)이 있어야 합니다")
+            x["task"] = [task]
+            c = self.net.config                  # 무작위 대신 늘 0에서 시작한다: 같은 사진이면 같은 답 (2026-12-24 비교에서 정함)
+            more["noise"] = t.zeros((1, c.chunk_size, c.max_action_dim), device="cuda")
         with t.inference_mode():
-            return self.post(self.net.predict_action_chunk(self.pre(x))).cpu().numpy()[0]
+            return self.post(self.net.predict_action_chunk(self.pre(x), **more)).float().cpu().numpy()[0]
 
 
 def answer(policy, head: dict, body: bytes) -> dict:
@@ -44,7 +55,7 @@ def answer(policy, head: dict, body: bytes) -> dict:
         shape, state = head["shape"], head["state"]
         if len(shape) != 3 or shape[2] != 3 or len(state) not in (2, 7):
             raise ValueError(f"입력 모양이 다릅니다: 그림 {shape}, 상태 {len(state)}")
-        return {"n": head["n"], "action": policy(np.frombuffer(body, np.uint8).reshape(shape), state).tolist()}
+        return {"n": head["n"], "action": policy(np.frombuffer(body, np.uint8).reshape(shape), state, head.get("task", "")).tolist()}
     except Exception as e:
         return {"n": head.get("n"), "error": f"{type(e).__name__}: {e}"}
 
