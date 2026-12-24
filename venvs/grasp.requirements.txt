@@ -1,0 +1,6 @@
+# tools/grasp/pick.py 용 (카메라와 점 처리). 학습 모델은 쓰지 않는다. rclpy는 저장소의 direnv 환경에서 가져온다
+numpy==1.26.4
+open3d==0.20.0
+opencv-python-headless==5.1.0.95
+pyrealsense2==2.59.2.11152
+PyYAML==6.0.5
