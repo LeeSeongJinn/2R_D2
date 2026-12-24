@@ -214,10 +214,14 @@ class Camera(FakeCamera):
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self) -> None:
+        drawn = None
         while self.run:
             t = time.monotonic()
             if not self.off:
-                got = super()._shot()
+                w = self.arm                                     # 그리기가 느려(0.2초) 바쁜 컴퓨터에서 "카메라 끊김"이 된다. 움직이는 동안과 아무것도 안 바뀐 동안은 앞의 그림에 시각만 새로 붙인다
+                key = (w.joints().round(6).tolist(), [(b.x, b.y, b.yaw, b.up) for b in w.bodies])
+                got = (*self.shot[:2], t, *self.shot[3:]) if w.running() or key == drawn else super()._shot()
+                drawn = drawn if w.running() else key
                 with self.new:
                     self.shot = got
                     self.new.notify_all()

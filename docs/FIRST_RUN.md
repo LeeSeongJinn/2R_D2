@@ -7,6 +7,7 @@
 - 예상과 다르게 움직이면 바로 비상정지. 원인을 알기 전에는 다시 움직이지 않는다.
 - 명령은 저장소 최상위에서, ROS와 `ros2_ws/install/setup.bash`를 source한 터미널에서 실행한다. `python`은 `venvs/bedside/bin/python`이다.
 - 인터페이스가 바뀌었으므로 먼저 `cd ros2_ws && colcon build`.
+- 패키지도 늘었으므로 `venvs/bedside/bin/pip install -r venvs/bedside.requirements.txt`를 다시 한다 (그리퍼용 pymodbus가 없으면 `fetch_server.py --real`이 그리퍼에 연결하지 못한다).
 
 ## A. 로봇 없이
 
