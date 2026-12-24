@@ -70,6 +70,12 @@ venvs/bedside/bin/python tools/act/record_pick.py --thing cup --test       # 구
 ```
 빈 컵 → 에어팟 → 충전기 → 병 순서로, 자리를 바꿔 5번씩. 병은 먼저 저울로 2kg보다 가벼운지 잰다. 4번 이상 잡히면 다음.
 
+병은 사람에게 건넬 때의 힘 한계로도 본다. 이 시험은 병에만 40N을 쓰지만 9번부터는 8N이다. 2026-12-24 실물에서 닿은 것 없이 출발할 때 9.1N이 튄 적이 있어, **9번에서 "무언가에 닿은 것 같아요"로 헛멈춤이 날 수 있다.**
+```bash
+venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --test --near
+```
+닿은 것이 없는데 멈추면 `logs/pick_trials.jsonl`의 `trace`에서 구간마다 잰 힘(`push`)과 한계(`limit`)를 보고, 한계를 올릴지 출발을 더 천천히 할지 사람이 정한다. 로봇 서버도 같은 것을 `logs/fetch_server.jsonl`에 남긴다.
+
 ### 9. ⚠ 전체를 이어서, 사람은 말만
 ```bash
 venvs/bedside/bin/python tools/act/fetch_server.py --real                  # 1

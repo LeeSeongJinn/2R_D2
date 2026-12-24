@@ -18,6 +18,8 @@ torch==2.16.0+cpu
 # 글자 변환을 GPU로 (voice.yaml stt.device: cuda). 없으면 CPU로 동작
 nvidia-cublas-cu12==12.9.3.13
 nvidia-cudnn-cu12==9.29.0.40
+# 실제 그리퍼 (fetch_server.py --real, real_trial.py, record_pick.py)
+pymodbus==3.6.9
 # 간호사 화면 서버 (backend)
 fastapi==0.168.4
 uvicorn==0.58.0

@@ -456,3 +456,21 @@ def test_people_guard_stops_the_arm_and_blind_monitoring_refuses():
     st = wait_idle(svc)
     stop.set()
     assert st["done"]["result"] in ("halted", "refused") and "사람" in st["done"]["message"]
+
+
+def test_stop_goes_out_even_while_the_job_is_waiting_for_the_driver():
+    """드라이버가 답하지 않아 작업 스레드가 묶여 있어도 정지는 요청을 받은 스레드에서 바로 나간다."""
+    svc, b = service()
+    stuck, sent = threading.Event(), []
+    b.halt = lambda: sent.append(time.monotonic())
+    b.run = lambda *a, **k: (stuck.wait(5), ("halted", "멈춤", None))[1]
+    assert svc.fetch("휴지")[0] == 202
+    t0 = time.monotonic()
+    svc.stop()
+    assert sent and sent[0] - t0 < 0.05 and svc.watch()
+    stuck.set()
+
+    def broken():
+        raise RuntimeError("정지 서비스 없음")
+    b.halt = broken
+    assert svc.stop()["ok"] and svc.stop_ev.is_set()          # 바로 보내지 못해도 작업 스레드는 멈춘다

@@ -17,6 +17,7 @@ class ActArm:
         """arm: RealArm (정지와 멈춤 확인을 쓴다), gripper: Rg2."""
         self.arm, self.g, self.speed, self.dr, self.start_by = arm, gripper, speed, arm.dr, 0.0
         self.goal: list = []                   # 마지막으로 지나가라고 한 관절 점들
+        self.trace: list = []                  # 구간마다 잰 힘과 속도, 그 한계 (ActRun이 넣고, 일을 맡은 쪽이 비운다)
         self._last = None                      # 토픽으로 받은 마지막 (잰 시각, 관절값)
 
     def joints(self):

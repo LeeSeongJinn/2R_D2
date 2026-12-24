@@ -161,6 +161,8 @@ class ActRun:
         seg = {"to": [round(float(v), 3) for v in self._tip(points[-1])[0]], "s": round(seconds, 2), "push": 0.0, "total": 0.0, "tip": 0.0, "limit": [limit, f["total"], fastest],
                "path": np.round(np.degrees([now, *points]), 2).tolist(), "speeds": []}         # 멈추면 원인을 찾을 수 있게 남긴다
         self.r.trace.append(seg)
+        if hasattr(self.arm, "trace"):
+            self.arm.trace.append(seg)                   # 집기·건네기·돌아오기가 저마다 다른 ActRun이라, 한 번의 일을 통째로 남기려면 팔에 모은다
         t0 = time.monotonic()
         self.arm.start_path(points, seconds)
         started, seen_t, seen_p = False, time.monotonic(), self._tip(now)[0]
@@ -184,6 +186,8 @@ class ActRun:
                     continue
                 p = self._tip(q)[0]
                 v = float(np.linalg.norm(p - seen_p)) / (t - seen_t)
+                if not np.isfinite(v):
+                    raise Halt("관절값이 숫자가 아니에요")
                 seg["tip"] = round(max(seg["tip"], v), 3)
                 seg["speeds"].append([round(t - t0, 2), round(v * 1000)])
                 if v > fastest:
@@ -192,7 +196,7 @@ class ActRun:
             if time.monotonic() - t0 > seconds * 2 + c["loop"]["start_wait_s"]:
                 raise Halt("이동이 끝나지 않아요")
             time.sleep(c["loop"]["poll_s"])
-        if np.abs(np.asarray(self.arm.joints()) - points[-1]).max() > c["loop"]["start_tol"]:
+        if not np.abs(np.asarray(self.arm.joints()) - points[-1]).max() <= c["loop"]["start_tol"]:      # NaN도 도착이 아니다
             raise Halt("목표에 도착하지 못하고 멈췄어요")
 
     def _near_box(self, tip) -> None:
@@ -265,7 +269,7 @@ class ActRun:
 
     def _loop(self) -> None:
         c, lc, closed, still = self.c, self.c["loop"], False, 0
-        if np.abs(np.asarray(self.arm.joints()) - c["start_joints"]).max() > lc["start_tol"]:
+        if not np.abs(np.asarray(self.arm.joints()) - c["start_joints"]).max() <= lc["start_tol"]:
             raise Halt("홈 자세가 아니에요")
         if self.arm.width() < c["gripper"]["open_min"]:
             raise Halt("그리퍼가 열려 있지 않아요")

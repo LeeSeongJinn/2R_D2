@@ -204,6 +204,9 @@ class MockBackend:
         """손목 카메라가 끊겼으면 이유."""
         return ""
 
+    def halt(self) -> None:
+        """모의 팔은 드라이버를 기다리지 않는다. 작업 스레드의 감시가 멈춘다."""
+
     def commands(self) -> int:
         """지금까지 보낸 이동·그리퍼 명령 수 (시험용)."""
         return len(self.arm.log) + len(self.arm.grips)
@@ -411,6 +414,10 @@ class RealBackend:
 
     def where(self) -> dict:
         return where(self.arm, self.cfg["limits"]["links"])
+
+    def halt(self) -> None:
+        """정지만 보낸다 (기다리지 않는다). 정지 클라이언트는 따로 도는 노드의 것이라 다른 스레드에서 불러도 된다."""
+        self.arm.arm.stop()
 
     def blind(self) -> str:
         return "손목 카메라가 끊겼어요" if time.monotonic() - self.cam()[1] > self.cfg["fetch"]["camera_lost_s"] else ""
@@ -654,6 +661,10 @@ class FetchService:
         if st in ("working", "handover", "returning"):
             self.status.set(state="stopping", message="멈추는 중")
         print("⛔ 화면에서 중지", flush=True)
+        try:                                             # 작업 스레드가 드라이버 응답을 기다리고 있어도 정지는 바로 보낸다. 멈춤 확인은 작업 스레드가 한다
+            self.backend.halt()
+        except Exception as e:                           # noqa: BLE001 작업 스레드가 다시 보낸다
+            print(f"정지를 바로 보내지 못함 ({e!r}). 작업 스레드가 보냅니다", flush=True)
         return {"ok": True, "state": self.status.get()["state"]}
 
     def _say(self, text: str) -> None:
@@ -662,6 +673,7 @@ class FetchService:
 
     def _job(self, name: str, todo) -> None:
         t0, past = time.monotonic(), []
+        self.trace.clear()
         try:
             res, msg, to = todo(past.append)
         except Exception as e:                           # 생각 못 한 오류도 멈춘 상태로 남긴다
@@ -700,13 +712,18 @@ class FetchService:
                 self.status.set(state="idle", result="recovered", message="다시 고를 수 있어요")
                 return
 
+    @property
+    def trace(self) -> list:
+        """구간마다 잰 힘(push, total)과 속도(tip), 그 한계(limit). 실제 팔에만 있다. 헛멈춤이 나면 이것을 보고 고친다."""
+        return getattr(self.backend.arm, "trace", [])
+
     def _write_log(self, item, res, msg, s) -> None:
         if not self.log_dir:
             return
         self.log_dir.mkdir(parents=True, exist_ok=True)
         with (self.log_dir / "fetch_server.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%F %T"), "mode": self.backend.mode, "item": item, "result": res,
-                                "message": msg, "s": round(s, 1)}, ensure_ascii=False) + "\n")
+                                "message": msg, "s": round(s, 1), **({"trace": self.trace} if self.trace else {})}, ensure_ascii=False) + "\n")
 
 
 def make_handler(svc: FetchService, token: str):

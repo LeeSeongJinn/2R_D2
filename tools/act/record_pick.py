@@ -5,6 +5,7 @@
   python tools/act/record_pick.py --check    로봇을 움직이지 않는다: 병 찾기, 자리 재기, 길 검사
   python tools/act/record_pick.py --mock     가짜 팔과 진짜 카메라로 녹화까지 (임시 폴더에 저장)
   python tools/act/record_pick.py --test     실제로 한 번, 천천히, 구간마다 Enter. 처음에는 이것부터 (학습에는 안 쓴다)
+  python tools/act/record_pick.py --test --near    위와 같되 힘 한계는 사람에게 건넬 때의 것(내려갈 때 8N)으로. 병을 건네기 전에 헛멈춤이 없는지 본다
   python tools/act/record_pick.py --vla      모델(SmolVLA)이 가까이까지 데려가고 재어서 잡는다. 천천히, 구간마다 Enter. 모델 서버(8790)를 먼저 켠다 (학습에는 안 쓴다)
   python tools/act/record_pick.py            녹화: 병을 놓고 Enter → 잡아 올린다(여기까지 저장) → 제자리에 내려놓고 홈으로
 
@@ -338,6 +339,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ("--check", "--mock", "--test", "--vla"):
         ap.add_argument(k, action="store_true")
+    ap.add_argument("--near", action="store_true", help="힘 한계를 fetch_server.py(사람에게 건네기)와 같게 낮춘다")
     ap.add_argument("--thing", default="bottle")
     a = ap.parse_args()
     mode = "check" if a.check else "mock" if a.mock else "test" if a.test else "vla" if a.vla else "record"
@@ -345,6 +347,9 @@ def main() -> int:
         cfg = top_pick.setup(*(load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")), a.thing, moves=mode not in ("check", "mock"))
     except (KeyError, top_pick.NotApproved) as e:
         raise SystemExit(e.args[0]) from e
+    if a.near:
+        from fetch_thing import near_people
+        near_people(cfg, load_config(config_path(ROOT, "act.yaml")))
     if "push" in cfg["things"][a.thing]:
         raise SystemExit("미는 물건은 녹화하지 않습니다. tools/act/fetch_server.py에서 '휴지 상자'를 고르세요")
     if mode in ("record", "vla") and not tested(a.thing):
@@ -359,7 +364,7 @@ def main() -> int:
     eyes = stream = None
     try:
         gap = np.median(np.diff([cam.read()[2] for _ in range(9)]))
-        print(f"카메라 {1 / gap:.0f}장/초, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
+        print(f"카메라 {1 / gap:.0f}장/초, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s, 내려갈 때 힘 한계 {cfg['force']['down']:.0f}N")
         if gap > 0.045 and mode in ("test", "record", "vla"):
             raise SystemExit("카메라가 느립니다. 녹화하려면 30장/초로 다시 켜 주세요: CAM_FPS=30 tools/robot/camera_topic.sh")
         eyes = open_eyes(settings()["eyes"])

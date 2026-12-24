@@ -270,3 +270,20 @@ def test_measured_spot_outside_the_box_is_refused(rig):
     run.aim, run.box = lambda q: _grasp(0.05), lambda q: lambda xy: 0.05
     r = run.run()
     assert "갑 밖으로" in r.reason and not r.closed_at
+
+
+@pytest.mark.parametrize("when,word", [("moving", "숫자"), ("arrived", "도착하지")])
+def test_joint_values_that_are_not_numbers_stop_instead_of_passing(rig, when, word):
+    """NaN은 어떤 비교도 거짓이라, '크면 멈춤'으로 쓰면 그대로 지나간다."""
+    arm, p, run = rig
+    arm.fast, start, joints = 1.0 if when == "moving" else arm.fast, arm.start_path, arm.joints
+
+    def go(points, seconds):
+        start(points, seconds)
+        if when == "moving":
+            arm.joints_at = lambda: (time.monotonic(), np.full(6, np.nan))
+        else:
+            arm.joints = lambda: joints() * np.nan
+    arm.start_path = go
+    r = run.run()
+    assert not r.ok and word in r.reason and arm.stops == 1 and len(arm.log) == 1
