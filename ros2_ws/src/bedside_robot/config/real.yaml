@@ -30,3 +30,4 @@ gripper:                       # OnRobot RG2 (Compute Box Modbus TCP). 아직 �
   settle_s: 0.15
   poll_s: 0.05
   cmd_timeout_s: 3.0
+  publish_hz: 10               # tools/robot/gripper_values.py가 폭을 토픽으로 내는 횟수. 한 번 읽는 데 11ms (2026-12-24)
