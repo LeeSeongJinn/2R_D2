@@ -293,6 +293,18 @@ def test_no_card_or_fasting_is_refused_and_the_nurse_is_told(ward):
     assert do(svc, lambda: svc.fetch("휴지"))["result"] == "handed"                  # 마실 것이 아니면 된다
 
 
+def test_stop_pressed_while_the_request_is_being_checked_is_not_lost():
+    svc, b = service()
+    ask = svc.gate.refuse
+    svc.gate.refuse = lambda task: svc.stop() and "" or ask(task)        # 카드를 보는 사이에 중지를 눌렀다
+    code, body = svc.fetch("휴지")
+    assert code == 409 and "중지" in body["error"] and b.commands() == 0 and svc.status.get()["state"] == "idle"
+    svc.gate.refuse = ask
+    assert svc.fetch("휴지")[0] == 202                                    # 앞서 누른 중지는 다음 일을 막지 않는다
+    svc.stop()
+    svc.thread.join(20)
+
+
 def test_without_a_gate_only_the_robot_node_is_served():
     svc, b = service()
     svc.gate = None

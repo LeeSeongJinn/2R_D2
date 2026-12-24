@@ -261,7 +261,7 @@ def test_nurse_screen_gets_the_call_changes_the_card_and_releases_the_stop(stack
     edit(npo=False)
     stack.prompts.clear()
     stack.request_water()
-    assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts), 20)
+    assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts), 20), ([p.question for p in stack.prompts], state()["robot"])
 
     stack.say("아파")
     assert stack.wait(lambda: any(c["urgent"] for c in waiting())) and stack.wait(lambda: state()["robot"]["needs_release"])

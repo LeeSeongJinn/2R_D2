@@ -159,6 +159,8 @@ class FetchArm:
                 self.stop()                          # 답만 잃어버렸을 수 있다. 서버가 일을 시작했더라도 멈추게 한다
                 raise RobotError(self.why)
             return False
+        if halt.is_set():
+            self.stop()                              # 요청보다 먼저 닿은 정지는 서버가 새 일을 시작하며 지웠다. 다시 보낸다
         job, told, halted_at = d["job"], None, 0.0
         while True:
             d = self.state()

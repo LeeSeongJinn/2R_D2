@@ -552,6 +552,7 @@ class FetchService:
         self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"])       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
         self._tell_undo()
         self.gate, self.giving = gate, ""                # giving: 화면이 시켜 환자에게 가져다주는 중인 물건
+        self.stopped_at = 0.0                            # 마지막으로 중지를 받은 때
         self.who, self.near = "", False                  # 일을 맡긴 쪽, 그쪽이 본 '손이 가까이 있음'
 
     def poll(self, who: str = "", near: bool = False, where: bool = False) -> dict:
@@ -580,7 +581,7 @@ class FetchService:
 
     def fetch(self, item: str, who: str = "") -> tuple:
         """(HTTP 코드, 몸). 202일 때만 일을 시작한다. 그 밖에는 명령을 하나도 내지 않는다."""
-        name = str(item or "").strip()
+        asked, name = time.monotonic(), str(item or "").strip()
         task = self.items.get(name) or self.items.get(name.replace(" ", ""))
         with self.lock:
             st = self.status.get()["state"]
@@ -593,12 +594,13 @@ class FetchService:
                 return 400, {"ok": False, "error": why}
             why = "" if who == "robot" else self.gate.refuse(task) if self.gate else "환자 정보를 확인할 수 없어요"
             if not why:
-                return self._begin(name, who, f"{name} 가지러 가요", lambda note: self._fetch(name, task, note), "" if who == "robot" else task)
+                return self._begin(asked, name, who, f"{name} 가지러 가요", lambda note: self._fetch(name, task, note), "" if who == "robot" else task)
         told = bool(self.gate) and self.gate.tell(f"{name}: {why}")          # 로봇을 잡아 두지 않게 lock 밖에서
         return 403, {"ok": False, "error": why + (". 간호사에게 알렸어요" if told else ". 직원을 불러 주세요")}
 
     def undo(self, i: str = "", who: str = "") -> tuple:
         """마지막으로 건넨 것을 원래 자리로. i: 물어볼 때의 id. 그 사이 다른 일을 했으면 거부한다. (HTTP 코드, 몸)."""
+        asked = time.monotonic()
         with self.lock:
             st, e = self.status.get()["state"], self.past.last()
             if st != "idle":
@@ -607,11 +609,13 @@ class FetchService:
                 return 400, {"ok": False, "error": "되돌릴 것이 없어요"}
             if i and i != e["id"]:
                 return 409, {"ok": False, "error": "그 사이 다른 일을 했어요. 다시 말씀해 주세요"}
-            return self._begin(e["name"], who, f"{josa(e['name'], '을를')} 원래 자리로 돌려놓을게요", lambda note: self._undo(e, note))
+            return self._begin(asked, e["name"], who, f"{josa(e['name'], '을를')} 원래 자리로 돌려놓을게요", lambda note: self._undo(e, note))
 
-    def _begin(self, name: str, who: str, message: str, todo, giving: str = "") -> tuple:
-        """lock을 잡고 부른다."""
+    def _begin(self, asked: float, name: str, who: str, message: str, todo, giving: str = "") -> tuple:
+        """lock을 잡고 부른다. asked: 요청을 받은 때. 그 뒤에 온 중지는 지우지 않는다 (지운 다음에 본다. stop()은 반대 순서로 적는다)."""
         self.stop_ev.clear()
+        if self.stopped_at >= asked:
+            return 409, {"ok": False, "error": "중지 버튼을 눌렀어요"}
         self.last_poll, self.who, self.near, self.giving = time.monotonic(), who, False, giving
         job = self.status.get()["job"] + 1
         self.status.set(state="working", item=name, message=message, result="", job=job, waiting=False)
@@ -644,6 +648,7 @@ class FetchService:
         return res, msg, e["from"] if res in ("returned", "already") else None
 
     def stop(self) -> dict:
+        self.stopped_at = time.monotonic()
         self.stop_ev.set()
         st = self.status.get()["state"]
         if st in ("working", "handover", "returning"):

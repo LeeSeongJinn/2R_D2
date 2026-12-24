@@ -37,6 +37,8 @@ class FetchRig(Rig):
         super().__init__(tmp_path)
         c = copy.deepcopy(self.node.cfg["fetch_link"])
         c.update(url=f"http://127.0.0.1:{self.http.server_port}", poll_s=0.03, items={"water": "휴지"}, **link)
+        # 이 시험에서만 늘린다. 서버와 노드가 한 프로세스라 서로 밀려 0.5초를 넘기도 한다 (따로 띄우면 최대 0.38초, 2026-12-25). 끊겼을 때 멈추는지는 test_robot_node.py가 원래 값으로 본다
+        self.node.cfg["safety"]["position_stale_s"] = self.node.cfg["timeouts"]["monitor_stale_s"] = self.node.watch.stale_s = 1.5
         self.node.arm = FetchArm(c, "mock", "t")
         assert self.wait(lambda: self.node.arm.position() is not None)
         self.ready()
@@ -94,6 +96,25 @@ def test_stop_word_halts_the_server_and_needs_release(make):
     assert rig.wait(lambda: rig.state().state == RobotStatus.STOPPED) and not rig.deliver().accepted
     assert rig.wait(lambda: rig.release().success, 5)                    # 모의 서버는 바로 홈으로 되돌린다
     assert rig.wait(lambda: rig.state().state == RobotStatus.IDLE and not rig.state().holding_object_id)
+
+
+def test_stop_that_arrives_just_before_the_job_still_stops_it(make):
+    """"멈춰"가 가져오기 요청보다 먼저 서버에 닿으면, 서버는 새 일을 시작하며 그 정지를 지운다. 그래도 멈춰야 한다 (2026-12-25 코드 점검)."""
+    rig = make(lift_s=60.0)
+    arm, halt, call = rig.node.arm, threading.Event(), rig.node.arm._call
+
+    def late(path, *a):
+        if path == "/fetch":
+            halt.set()                                                   # robot 노드의 _trip과 같은 순서
+            arm.stop()
+            end = time.monotonic() + 5
+            while arm.stops and time.monotonic() < end:
+                time.sleep(0.01)
+            assert not arm.stops
+        return call(path, *a)
+    arm._call = late
+    assert not arm.deliver("water", halt)
+    assert rig.svc.status.get()["done"]["result"] == "halted" and rig.back.arm.grips == []
 
 
 def test_person_near_the_path_stops_it(make):
