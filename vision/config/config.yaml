@@ -108,6 +108,7 @@ label:
     20261224_train: [train_charger/22, train_charger/33, train_empty/02, train_empty/03, train_empty/04, train_empty/05,
                      train_empty/06, train_empty/07, train_empty/09, train_empty/10, train_empty/11, train_empty/12,
                      train_empty/13, train_empty/14, train_empty/15]
+    20261224_val: [train_cup/04, train_empty/02, train_empty/03]
 
 # 학습 데이터 내보내기(tools/export_dataset.py)와 학습(tools/train_detect.py)
 train:

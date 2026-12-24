@@ -77,3 +77,12 @@ def test_score_counts_hits_misses_and_wrong_ones():
     assert (c["bottle"]["found"], c["bottle"]["total"]) == (0, 1)      # 점수 0.3은 기준 0.5 아래
     assert c["charger"]["wrong"] == 1
     assert set(s["bad"]["x"]) == {"cup 엉뚱함", "bottle 놓침", "charger 엉뚱함"}
+
+
+def test_photos_used_for_training_cannot_be_scored():
+    ds = {"classes": ["cup"], "keep_px": [[0, 0]], "mask_gray": 114, "train_sessions": ["a"], "val_names": ["a__cup_10"]}
+    assert S.unfair(ds, ds) is None
+    assert S.unfair(ds, {**ds, "val_names": ["b_val__cup_01"]}) is None
+    assert "1장" in S.unfair(ds, {**ds, "val_names": ["a__cup_10", "a__cup_01"]})
+    assert S.unfair(ds, {**ds, "classes": ["bottle"]})
+    assert S.unfair(ds, {**ds, "keep_px": [[1, 1]]})

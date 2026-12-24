@@ -9,7 +9,7 @@
 - [x] 2. 검출기 비교 (2026-12-23, `tools/probe/compare_detectors.py`, 결과 `results/detect_eval/`). 선택: YOLOE-11m-seg + 설명형 프롬프트, 기준값 0.1 → 컵 15/15, 곽티슈 5/5, 세운 물통 7/7, 작업 구역 안 오검출 0. **누운 투명 물통은 모든 모델 0/5.** 같은 23장으로 기준값을 골라 따로 떼어 둔 검증 데이터는 없음
 - [ ] 3. 누운 투명 물통 대응 ← **지금 여기.** 2026-12-23 YOLOE 시각 프롬프트 시험(`tools/probe/visual_prompt_test.py`): 글자 + 누운 물통 예시 2장 평균을 추가 클래스로 쓰면 세운 7/7, 누운 3/3 (두 쌍), 엉뚱 0. 시험 장 수가 너무 적음 → 누운 물통을 다른 방향·위치로 약 10장 새로 찍어 검증. 안 되면 불투명 물통으로 4단계를 먼저, 학습은 충전기와 묶음
   - 2026-12-23 결정: 물통에 파란 자갈을 채우고 충전기도 학습한다. 시험 10장에서 학습 없는 YOLOE로는 둘 다 안정적으로 못 찾음
-  - 2026-12-24 자동 연속 촬영 도구(`tools/probe/capture_auto.py`)로 학습 사진 225장 촬영 (세션 20261224_train), 초벌 라벨 도구(`tools/prelabel.py`) 추가. 라벨 210장 고침, 내보내기(`tools/export_dataset.py`)와 학습(`tools/train_detect.py`) 추가. 다음: GPU PC에서 두 모델 학습 → 검증 사진 촬영(`--val`)과 라벨 → 모델 고르기
+  - 2026-12-24 자동 연속 촬영 도구(`tools/probe/capture_auto.py`)로 학습 사진 225장 촬영 (세션 20261224_train), 초벌 라벨 도구(`tools/prelabel.py`) 추가. 라벨 210장 고침, 내보내기(`tools/export_dataset.py`)와 학습(`tools/train_detect.py`) 추가. GPU PC에서 두 모델 학습(v1), 검증 사진 53장(세션 20261224_val)으로 비교: 눕힌 컵과 세운 충전기는 쓰지 않기로 하고 빼면 둘 다 90/90. RF-DETR를 제안함 (확정, approve 전). 다음: 모델 확정 → 4단계 3D 위치
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
 - [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`ros2_ws/src/bedside_robot/handover/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
 - [ ] 6. Neo4j
@@ -185,6 +185,7 @@ $P tools/train_detect.py rfdetr --data desk4_v1 --change "<이전 버전과 다�
 
 - 결과: `runs/detect/<데이터>_<모델>_<시각>/`의 `model/`(가중치, 설정, 점수)과 `val/`(확인용 사진에 그린 결과). `model/`이 MLflow에 `objects-yolo`, `objects-rfdetr`로 올라간다. 못 올리면 다시 올릴 명령이 나온다
 - 확인용 세션(`--val`)이 없으면 학습 세션의 장면마다 마지막 15%로 채점한다. 같은 날 사진이라 점수가 좋게 나오므로 **모델 고르기는 따로 찍은 확인용으로** 한다
+- 새 검증 사진으로 비교: `tools/export_dataset.py --name desk4_v2 --train 20261224_train --val <날짜>_val`로 내보낸 뒤 `$P tools/train_detect.py score --run models/objects-yolo_v1 models/objects-rfdetr_v1 --data desk4_v2` (GPU가 없으면 `--device cpu`). `--run`에는 학습 결과 폴더나 MLflow에서 받은 `model` 폴더를 준다. 결과와 나란히 놓은 그림은 `runs/detect/score_<데이터>/`. 학습에 쓴 사진이 섞여 있으면 채점하지 않는다
 - 추론할 때도 `info.json`의 `keep_px` 밖을 회색(114)으로 가린다
 - 로봇 PC에서 학습하면 로봇을 쓰지 않는 시간에 돌린다
 
