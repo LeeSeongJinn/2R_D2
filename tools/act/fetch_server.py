@@ -1,0 +1,463 @@
+"""⚠ --real 일 때 이 프로그램은 로봇과 그리퍼를 움직인다. 사람이 비상정지 버튼 옆에서 직접 실행한다. 기본은 모의 (장비를 안 움직임).
+
+시선 화면(gaze_ui/web/fetch_app.py)이 환자의 '예'를 받은 뒤 보낸 물건을, 학습한 모델(ACT)로 뽑아 환자에게 건넨다.
+
+  python tools/act/fetch_server.py                                  # 모의: 가짜 팔. 장비 없이 화면 흐름 시험 (127.0.0.1:8765)
+  ROBOT_TOKEN=아무글자 python tools/act/fetch_server.py --host 0.0.0.0    # 다른 PC(시선 PC)에서 받는다. 토큰 필수
+  python tools/act/fetch_server.py --real                           # 실제 팔. 먼저 브링업과 모델 서버(bedside_vla/policy_server.py)
+
+순서: 이름 → 배운 모델 찾기 (act.yaml fetch.items. 없으면 거부하고 명령을 하나도 안 낸다) → 건네줄 곳에 팔이 닿는지 미리 검사
+     → 홈 자세·그리퍼 열림 확인 → 손목 카메라로 갑 확인 (학습한 RF-DETR, fetch.detector. 못 찾으면 출발 안 함) → ACT로 뽑기 (bedside_robot/act_run.py, real_trial.py와 같은 검사)
+     → 건네줄 곳(give.xyz)으로 천천히 → 위로 3N 당기면 열기 → 홈 (bedside_robot/give.py)
+멈춤: POST /stop (화면의 [중지] 버튼), 이 터미널의 Ctrl+C, 비상정지 버튼. 화면이 /state를 link_timeout_s 넘게 안 물어도 멈춘다.
+      화면의 중지 버튼은 비상정지 버튼을 대신하지 않는다.
+멈추거나 실패하면 로봇은 그 자리에 선다. 이 터미널에서 사람이 확인하고 Enter를 눌러야 다시 받는다 (실제 팔). 모의는 바로 되돌린다.
+사람 감시(HumanState)는 쓰지 않는다 (2026-12-24 사용자 결정): HumanGuard가 빈 자리다 (나중에 여기에 붙인다). 실제 팔은 이 점을 알고 쓰는 시험 전용이다.
+
+HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
+  GET  /state        → {"state": idle|working|handover|returning|stopping|stopped|error, "item", "message", "result", "seq", "items", "mode"}
+  POST /fetch {"item": "휴지"} → 202 시작 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
+  POST /stop         → 200 (언제나 받는다)
+  GET  /camera.jpg   → 손목 카메라 최신 사진 (저장하지 않음. 모의는 503)
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+for p in ("ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla"):
+    sys.path.insert(0, str(ROOT / p))
+from bedside_core.config import config_path, load_config  # noqa: E402
+from bedside_core.safety import joint_path  # noqa: E402
+from bedside_robot.act_mock import MockJointArm  # noqa: E402
+from bedside_robot.act_run import ActRun, Halt  # noqa: E402
+from bedside_robot.give import DOWN, give, home_paths, reachable  # noqa: E402
+
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+BUSY = ("working", "handover", "returning", "stopping")
+
+
+class HumanGuard:
+    """사람 감시 자리. 지금은 감시가 없어 늘 "" (멈출 이유 없음). 나중에 HumanState를 받아 사람이 가까우면 이유를 돌려주게 바꾼다."""
+    ready = False
+
+    def __call__(self) -> str:
+        return ""
+
+
+class Status:
+    def __init__(self, items, mode):
+        self.lock = threading.Lock()
+        self.d = {"state": "idle", "item": "", "message": "기다리는 중", "result": "", "seq": 0, "items": items, "mode": mode}
+
+    def set(self, **kw) -> None:
+        with self.lock:
+            self.d.update(kw)
+            self.d["seq"] += 1
+
+    def get(self) -> dict:
+        with self.lock:
+            return dict(self.d)
+
+
+# ───────── 팔 쪽 (모의 / 실제). 둘 다 run(작업, watch, say, state) → (결과, 글) 을 낸다 ─────────
+
+class MockBackend:
+    """가짜 팔 (MockJointArm). 뽑기는 모델 대신 '갑 위로 가서 닫고 올라옴'을 흉내 내고, 건네기는 실제 give()를 그대로 쓴다.
+    가짜 팔은 fast배 빨리 움직이므로 잰 속도 검사만 끈다 (실제 팔 설정은 건드리지 않는다)."""
+    mode = "mock"
+
+    def __init__(self, cfg: dict):
+        self.cfg = copy.deepcopy(cfg)
+        m = cfg["fetch"]["mock"]
+        for s in (self.cfg["speed"], self.cfg["speed"]["low"], self.cfg["give"]):
+            s["tip_max"] = 1e9
+        self.cfg["loop"]["poll_s"] = 0.01
+        self.arm = MockJointArm(cfg["start_joints"], fast=m["fast"])
+
+    def commands(self) -> int:
+        """지금까지 보낸 이동·그리퍼 명령 수 (시험용)."""
+        return len(self.arm.log) + len(self.arm.grips)
+
+    def camera_jpg(self):
+        return None
+
+    def run(self, task: str, watch, say, state) -> tuple:
+        c, m = self.cfg, self.cfg["fetch"]["mock"]
+        mover = ActRun(c, self.arm, None, None, watch)
+        mover.end, mover.force0 = time.monotonic() + c["loop"]["max_s"], np.asarray(self.arm.force(), float)
+        now = self.arm.joints()
+        if np.abs(now - c["start_joints"]).max() > c["loop"]["start_tol"]:
+            return "refused", "홈 자세가 아니에요"
+        q = joint_path.reach(now, m["box"], DOWN, c["limits"]["links"])
+        pts = list(joint_path.split(now, [q], c["limits"]["first_jump"] * 0.9)[1:]) if q is not None else []
+        why = "갑 위에 팔이 닿지 않아요" if not pts else joint_path.check(now, pts, c["limits"])
+        if why:
+            return "refused", why
+        say("(모의) 갑 위로 가서 티슈를 뽑아요")
+        try:
+            mover._move(now, pts)
+            mover._stop_if()
+            self.arm.close_gripper()
+        except BaseException as e:
+            self.arm.stop()
+            if not isinstance(e, Exception):
+                raise
+            return "halted", str(e)
+        state("handover")
+        lift = lambda: threading.Timer(m["lift_s"], lambda: setattr(self.arm, "push", np.array([0, 0, (c["give"]["lift_n"] + 1) * c["give"]["up_sign"]], float))).start()  # noqa: E731
+        r = give(self.arm, c, watch, say, waiting=lift)
+        self.arm.push = np.zeros(3)
+        return ("handed", r.reason) if r.ok else ("halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''})")
+
+    def recover(self, ask, stopped) -> bool:
+        """모의: 그 자리에서 바로 홈으로 되돌린다 (가짜 팔)."""
+        self.arm.stop()
+        self.arm.q, self.arm.w, self.arm.push = np.array(self.cfg["start_joints"], float), 0.1, np.zeros(3)
+        return True
+
+
+class Found:
+    """real_trial.see_box가 읽는 모양 (label, conf)."""
+    def __init__(self, label, conf):
+        self.label, self.conf = label, conf
+
+
+class TrainedGate:
+    """학습한 검출기(train_detect.py 결과 폴더)로 손목 사진에서 물건 찾기. 채점 때와 같은 predictor를 쓴다."""
+
+    def __init__(self, run: Path, conf: float):
+        sys.path.insert(0, str(ROOT))
+        sys.path.insert(0, str(ROOT / "vision" / "tools"))
+        from train_detect import predictor
+        info = json.loads((run / "model" / "info.json").read_text(encoding="utf-8"))
+        import torch
+        self.run = predictor(info["kind"], run / "model" / info["weights"], info, "cuda" if torch.cuda.is_available() else "cpu")
+        self.classes, self.conf, self.title = info["dataset"]["classes"], conf, f"{info['kind']} ({run.name})"
+
+    def predict(self, img, conf):
+        t = time.monotonic()
+        out = [Found(self.classes[c], s) for c, s, _ in self.run(img) if s >= conf and 0 <= c < len(self.classes)]
+        return out, (time.monotonic() - t) * 1000
+
+
+def open_gate_detector(cfg: dict):
+    """fetch.detector에 적힌 검출기. conf는 갑 확인 기준값."""
+    d = cfg["fetch"]["detector"]
+    if d["kind"] == "yoloe":
+        import real_trial as rt
+        det = rt.open_detector()
+        det.conf = cfg["gate"]["conf"]
+        return det
+    run = Path(d["run"]).expanduser() if d["run"] else None
+    if run is None:
+        runs = sorted((p for p in (ROOT / "vision/runs/detect").glob(f"*_{d['kind']}_*")
+                       if not p.name.endswith("_smoke") and (p / "model/info.json").is_file()), key=lambda p: p.name.rsplit("_", 2)[-2:])
+        if not runs:
+            raise SystemExit(f"학습한 {d['kind']} 결과가 없어요 (vision/runs/detect/*_{d['kind']}_*). act.yaml fetch.detector.run에 폴더를 적어 주세요")
+        run = runs[-1]
+    det = TrainedGate(run, d["conf"])
+    print("갑 확인 검출기:", det.title, f"기준 {d['conf']}", flush=True)
+    return det
+
+
+class RealBackend:
+    """실제 팔 (M0609 + RG2 + 손목 D435). real_trial.py의 연결·카메라·갑 확인·깊이 맞추기를 그대로 쓴다."""
+    mode = "real"
+
+    def __init__(self, cfg: dict):
+        import real_trial as rt
+        import rclpy
+        from dsr_msgs2.srv import MoveStop
+        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.signals import SignalHandlerOptions
+        from bedside_robot import real_arm
+        from bedside_robot.act_arm import ActArm
+        from bedside_robot.rg2 import Rg2
+        from bedside_vla.client import PolicyClient
+        self.rt, self.cfg = rt, cfg
+        real = load_config(config_path(ROOT, "real.yaml"))
+        self.policy = PolicyClient(cfg["model"], cfg["limits"]["links"])
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+        node = rclpy.create_node("fetch_server")
+        client = node.create_client(MoveStop, f"/{real['arm']['id']}/dsr_controller2/motion/move_stop")
+        ex = SingleThreadedExecutor()
+        ex.add_node(node)
+        threading.Thread(target=ex.spin, daemon=True).start()
+        dr = real_arm.connect(real["arm"])
+        real_arm.check_startup(real["arm"], dr, client, node.count_services)
+        self.arm = ActArm(real_arm.RealArm(real["arm"], dr, client, MoveStop.Request), Rg2(real["gripper"]), cfg["speed"])
+        self.arm.ready()
+        self.cam = rt.Camera()
+        self.det = open_gate_detector(cfg)
+        print(f"연결됨: 홈과 차이 {np.degrees(np.abs(self.arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {self.arm.width() * 1000:.0f}mm", flush=True)
+
+    def camera_jpg(self):
+        import cv2
+        img, t = self.cam()
+        if img is None or time.monotonic() - t > 2.0:
+            return None
+        return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+
+    def run(self, task: str, watch, say, state) -> tuple:
+        c, rt = copy.deepcopy(self.cfg), self.rt
+        if not rt.at_home(self.arm, c):
+            return "refused", "홈 자세가 아니에요. 로봇 터미널에서 확인해 주세요"
+        if self.arm.width() < c["gripper"]["open_min"]:
+            return "refused", "그리퍼가 열려 있지 않아요. 로봇 터미널에서 확인해 주세요"
+        seen = rt.see_box(self.cam, self.det, {**c["gate"], "conf": self.det.conf})
+        if not seen:
+            return "refused", "손목 카메라에서 티슈 갑을 찾지 못해 출발하지 않았어요"
+        say("티슈 갑을 찾았어요 (확신 " + ", ".join(f"{v:.2f}" for v in seen) + ")")
+        r = ActRun(c, self.arm, self.cam, self.policy, watch, say, lambda text: "", rt.box_finder(self.cam, c), rt.aimer(self.cam, c)).run()
+        if not r.ok:
+            return "halted", f"뽑다가 멈춤: {r.reason}"
+        state("handover")
+        g = give(self.arm, c, watch, say)
+        return ("handed", g.reason) if g.ok else ("halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
+
+    def recover(self, ask, stopped) -> bool:
+        """멈춘 뒤: 사람이 확인하고, 원하면 그리퍼를 열고 홈으로 간다. 홈이 아니면 받지 않는다.
+        stopped(): 홈으로 가는 중에 멈출 이유 (중지 버튼, Ctrl+C). 일하는 스레드에서 불리므로 real_trial.Watch(신호 처리)는 쓰지 않는다."""
+        if self.arm.width() < self.cfg["gripper"]["open_min"] and ask("그리퍼를 열까요? (벌어질 자리에 손이 없을 때만)"):
+            self.arm.open_gripper()
+        if not self.rt.at_home(self.arm, self.cfg):
+            if not ask("비상정지 옆에 있고 로봇 근처에 아무도 없습니까? 홈으로 갑니다"):
+                return False
+            paths = home_paths(self.arm.joints(), self.cfg)
+            if isinstance(paths, str):
+                print("홈으로 갈 수 없어요:", paths)
+                return False
+            why = self.rt.go_home(self.arm, self.cfg, _Watch(stopped))
+            if why:
+                print("홈으로 가지 못함:", why, "— 로봇은 그 자리에 있습니다. 더 움직이지 말고 알려 주세요")
+                return False
+        return self.rt.at_home(self.arm, self.cfg) and self.arm.width() >= self.cfg["gripper"]["open_min"]
+
+
+class _Watch:
+    """real_trial.go_home이 쓰는 감시 모양 (with 문, why, 부르면 이유). 신호 처리기를 바꾸지 않는다."""
+    why = ""
+
+    def __init__(self, stopped):
+        self.stopped = stopped
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def __call__(self) -> str:
+        return self.why or self.stopped()
+
+
+# ───────── 일 하나를 맡아 하는 곳 ─────────
+
+class FetchService:
+    def __init__(self, cfg: dict, backend, human=None, ask=None, log_dir: Path | None = None):
+        self.cfg, self.backend, self.human = cfg, backend, human or HumanGuard()
+        self.items = cfg["fetch"]["items"]
+        self.status = Status(sorted(k for k in self.items if not k.isascii()), backend.mode)
+        self.stop_ev, self.last_poll, self.lock = threading.Event(), time.monotonic(), threading.Lock()
+        self.ask = ask or (lambda text: input(text + " (Enter = 예, n = 아니오) ").strip().lower() not in ("n", "no", "아니오"))
+        self.log_dir, self.thread = log_dir, None
+
+    def poll(self) -> dict:
+        self.last_poll = time.monotonic()
+        return self.status.get()
+
+    def watch(self) -> str:
+        """멈춰야 할 이유. 정지 명령 > 화면 끊김 > 사람 감시."""
+        if self.stop_ev.is_set():
+            return "중지 버튼을 눌렀어요"
+        if time.monotonic() - self.last_poll > self.cfg["fetch"]["link_timeout_s"]:
+            return "화면과 연결이 끊겼어요"
+        return self.human()
+
+    def _stopped(self) -> str:
+        return "중지 버튼을 눌렀어요" if self.stop_ev.is_set() else ""
+
+    def fetch(self, item: str) -> tuple:
+        """(HTTP 코드, 몸). 202일 때만 일을 시작한다. 그 밖에는 명령을 하나도 내지 않는다."""
+        name = str(item or "").strip()
+        task = self.items.get(name) or self.items.get(name.replace(" ", ""))
+        with self.lock:
+            st = self.status.get()["state"]
+            if st != "idle":
+                return 409, {"ok": False, "error": "로봇이 기다리는 상태가 아니에요" + (" (직원 확인이 필요해요)" if st in ("stopped", "error") else "")}
+            if not task:
+                return 400, {"ok": False, "error": f"'{name}'은(는) 아직 가져올 수 없어요 (배운 모델이 없어요)"}
+            why = reachable(self.cfg)
+            if why:
+                return 400, {"ok": False, "error": why}
+            self.stop_ev.clear()
+            self.last_poll = time.monotonic()
+            self.status.set(state="working", item=name, message=f"{name} 가지러 가요", result="")
+            self.thread = threading.Thread(target=self._job, args=(name, task), daemon=True)
+            self.thread.start()
+        return 202, {"ok": True}
+
+    def stop(self) -> dict:
+        self.stop_ev.set()
+        st = self.status.get()["state"]
+        if st in ("working", "handover", "returning"):
+            self.status.set(state="stopping", message="멈추는 중")
+        print("⛔ 화면에서 중지", flush=True)
+        return {"ok": True, "state": self.status.get()["state"]}
+
+    def _say(self, text: str) -> None:
+        print("  " + text, flush=True)
+        self.status.set(message=text)
+
+    def _job(self, name: str, task: str) -> None:
+        t0 = time.monotonic()
+        try:
+            res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s))
+        except Exception as e:                           # 생각 못 한 오류도 멈춘 상태로 남긴다
+            res, msg = "halted", f"오류: {e!r}"
+        stopped = self.stop_ev.is_set()
+        if res == "handed":
+            self.status.set(state="idle", result="handed", message=msg)
+        elif res == "refused":                           # 출발 전에 막힘: 명령을 내지 않았다
+            self.status.set(state="idle", result="refused", message=msg)
+        else:
+            self.status.set(state="stopped" if stopped else "error", result="stopped" if stopped else "failed", message=msg)
+        print(f"결과: {res} · {msg} ({time.monotonic() - t0:.0f}초)", flush=True)
+        self._write_log(name, res, msg, time.monotonic() - t0)
+        if res not in ("handed", "refused"):
+            self._recover()
+
+    def _recover(self) -> None:
+        """멈춘 뒤 다시 받을지 사람이 정한다 (모의는 바로)."""
+        if self.backend.mode == "mock":
+            self.backend.recover(self.ask, self._stopped)
+            self.status.set(state="idle", result="recovered", message="(모의) 다시 고를 수 있어요")
+            return
+        while True:
+            print("👉 로봇이 멈춘 자리에서 상태를 확인하세요. 원인을 알기 전에는 다시 움직이지 마세요", flush=True)
+            if not self.ask("다시 받을 준비를 할까요?"):
+                continue
+            self.stop_ev.clear()
+            if self.backend.recover(self.ask, self._stopped):
+                self.status.set(state="idle", result="recovered", message="다시 고를 수 있어요")
+                return
+
+    def _write_log(self, item, res, msg, s) -> None:
+        if not self.log_dir:
+            return
+        self.log_dir.mkdir(parents=True, exist_ok=True)
+        with (self.log_dir / "fetch_server.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"t": time.strftime("%F %T"), "mode": self.backend.mode, "item": item, "result": res,
+                                "message": msg, "s": round(s, 1)}, ensure_ascii=False) + "\n")
+
+
+def make_handler(svc: FetchService, token: str):
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, body):
+            b = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def _ok(self) -> bool:
+            if token and not hmac.compare_digest(self.headers.get("X-Robot-Token", ""), token):
+                self._send(401, {"ok": False, "error": "토큰이 달라요"})
+                return False
+            return True
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                return json.loads(self.rfile.read(min(n, 4096)) or b"{}")
+            except ValueError:
+                return {}
+
+        def do_GET(self):
+            if not self._ok():
+                return
+            if self.path == "/state":
+                return self._send(200, svc.poll())
+            if self.path == "/camera.jpg":
+                jpg = svc.backend.camera_jpg()
+                if jpg is None:
+                    return self._send(503, {"ok": False, "error": "손목 카메라 사진 없음"})
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(jpg)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(jpg)
+                return
+            self._send(404, {"ok": False})
+
+        def do_POST(self):
+            if self.path == "/stop":                     # 멈춤은 토큰이 틀려도 받는다 (멈추는 것은 언제나 안전한 쪽)
+                return self._send(200, svc.stop())
+            if not self._ok():
+                return
+            if self.path == "/fetch":
+                code, body = svc.fetch(self._body().get("item"))
+                return self._send(code, body)
+            self._send(404, {"ok": False})
+
+        def log_message(self, *_):
+            pass
+    return H
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--real", action="store_true", help="실제 팔을 쓴다 (없으면 모의)")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    a = ap.parse_args()
+    token = os.environ.get("ROBOT_TOKEN", "")
+    if a.host not in LOOPBACK and not token:
+        print("다른 PC에서 받으려면 ROBOT_TOKEN이 필요해요")
+        return 2
+    cfg = load_config(config_path(ROOT, "act.yaml"))
+    why = reachable(cfg)
+    if why:
+        print("시작하지 않음:", why)
+        return 1
+    if a.real:
+        print("⚠ 실제 팔을 씁니다. 사람 감시(HumanState)가 없어 사람 손을 보지 못합니다.")
+        print(f"  모델 {cfg['model']['name']} v{cfg['model']['version']} (승인 전), 건네줄 곳 {[round(v * 1000) for v in cfg['give']['xyz']]}mm (★확인 전)")
+        ok = input("비상정지 옆에 사람이 있고, 건네줄 곳 근처에는 비상정지를 누를 수 있는 사람만 있습니까? (yes 입력) ").strip()
+        if ok != "yes":
+            print("시작하지 않음")
+            return 0
+        backend = RealBackend(cfg)
+    else:
+        backend = MockBackend(cfg)
+    svc = FetchService(cfg, backend, log_dir=ROOT / "logs")
+    srv = ThreadingHTTPServer((a.host, a.port), make_handler(svc, token))
+    print(f"{'실제 팔' if a.real else '모의 (장비 안 움직임)'} · http://{a.host}:{a.port} · 물건: {', '.join(svc.status.get()['items'])}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        svc.stop()
+        if svc.thread:
+            svc.thread.join(5)
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

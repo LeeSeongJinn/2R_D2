@@ -58,7 +58,7 @@ backend/  frontend/  tools/  docs/  venvs/  work_logs/
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
-   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), `tools/act/fetch_server.py --real`, real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.

@@ -142,6 +142,7 @@ GPU 모델(`kkrausse`·`unigaze`·`gazetorch_vit`·`gaze3d`)을 시험할 때. *
 ├── run_select.sh          # 4칸에서 고르기
 ├── run_desk.sh            # 책상 화면에서 고르기
 ├── run_real.sh            # 실제 물건을 바라봐서 고르기 (gaze/gaze_real.py, gaze_desk.py)
+├── run_fetch.sh           # 시선으로 고른 물건을 ACT로 건네기 웹 (web/fetch_app.py, flow.py, confirm.py, desk_seg.py, mock_robot.py)
 └── requirements.txt
 ```
 
@@ -203,6 +204,39 @@ python gaze/gaze_select.py
 화면 왼쪽은 책상, 오른쪽은 얼굴 카메라(거울처럼, 테두리 초록 = 시선 잡힘 · 노랑 = 눈 감음 · 빨강 = 얼굴 없음, 저장 안 함)이고 1.4배로 키워 보여 줍니다. 얼굴을 빼려면 `--no-face-view`(이때 1.8배).
 이전 설명: 화면은 카메라 640×480을 1.8배로 키워 보여 줍니다 (`--zoom 1.5`처럼 바꿈. 카메라·물건 좌표는 그대로).
 보정 파일은 `gaze/models/gaze_real_model.pkl`, `gaze_real_setup.json` (얼굴 영상은 저장하지 않음).
+
+## 시선으로 고른 물건을 ACT로 건네기 (웹, 기본 모의)
+
+웹 [시작] → 책상 웹캠에서 물건 윤곽 찾기 → `gazetorch_vit`로 3초 응시해 고르기 → "이걸 가져다드릴까요?" → 예/아니오 카드 응시
+→ "예"일 때만 로봇 서버로 보냄 → 학습한 ACT(`tissue-act`)로 티슈를 뽑아 건네줄 곳(`give.xyz`)에서 들고 기다림 → 위로 3N 당기면 놓음 → 홈.
+"아니오"·무응답이면 로봇에 아무것도 보내지 않고 다시 고르기로 돌아간다. **실물 미검증.**
+
+```
+ GPU PC (환자 앞)                                         로봇 PC
+ 얼굴 웹캠 + 책상 웹캠(C270)                               tools/act/fetch_server.py  (기본 모의, --real일 때만 팔이 움직임)
+ ./run_fetch.sh --robot http://<로봇PC>:8765  ── /fetch, /stop, /state ──▶  ACT 뽑기(act_run.py) + 건네기(give.py)
+```
+
+1. 처음 한 번 (GPU PC): 책상 점과 시선 보정. 실측값 `--grid 45 45 --eye 55 60` (60x30은 틀린 값). 웹과 동시에 켜지 않는다
+   ```bash
+   ./run_real.sh --engine gazetorch_vit --setup --calib --grid 45 45 --eye 55 60
+   ```
+2. 모의로 화면 흐름 보기 (로봇 서버 없이, 화면 안의 가짜 로봇): `./run_fetch.sh` → http://127.0.0.1:5001
+3. 로봇 서버 모의(가짜 팔이지만 건네기 경로 검사는 실제 코드): 로봇 PC에서 `python tools/act/fetch_server.py`, GPU PC에서 `./run_fetch.sh --robot http://...:8765`
+   (다른 PC면 양쪽에 같은 토큰: 로봇 PC `ROBOT_TOKEN=...`, GPU PC `GAZE_ROBOT_TOKEN=...`, 로봇 서버는 `--host 0.0.0.0`)
+4. 실제 팔: 로봇 PC에서 사람이 직접 `python tools/act/fetch_server.py --real` (브링업과 `bedside_vla/policy_server.py`를 먼저). 비상정지 옆에서
+
+- 물건 찾기 `--seg`: `rfdetr`(기본, 학습한 RF-DETR `objects-rfdetr`) / `manual`(웹에서 손으로 그린 상자) / `yoloe`(학습 안 함) / `trained:<폴더>`.
+  폴더는 `GAZE_SEG_RUN`, 없으면 `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 이 PC에 없으면 학습한 PC에서 복사한다. 필요한 패키지 `rfdetr==1.14.0`
+  RF-DETR은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점하지 않았다. 채점·재학습은 vision 담당
+- 로봇 쪽 출발 전 갑 확인도 같은 RF-DETR (`act.yaml`의 `fetch.detector`, 기준 0.5)
+- 배운 모델이 있는 물건만 가져온다 (`bedside_robot/config/act.yaml`의 `fetch.items`, 지금은 휴지뿐). 다른 물건은 거부하고 명령을 내지 않는다
+- 로봇은 손목 카메라로 갑을 다시 찾는다 (책상 웹캠은 무엇을 골랐는지만 정함. ACT·검출기는 손목 카메라로 학습)
+- [중지] 버튼·Space: 실행 중이면 로봇 서버에 멈춤을 먼저 보낸다. 화면이 로봇 서버를 2초 넘게 안 물으면 로봇 서버가 스스로 멈춘다. **비상정지 버튼을 대신하지 않는다**
+- 사람 감시(HumanState)는 쓰지 않는다 (2026-12-24 사용자 결정, `fetch_server.py`의 `HumanGuard` 자리만 있음). 고개 끄덕임 확인도 자리만 있다 (`web/confirm.py`의 `HeadNod`)
+- 건네줄 곳 `[0.45, -0.25, 0.25]m`(-y 쪽, 관절 범위 검사를 계산으로 통과)와 위로 당기는 힘의 부호는 ★확인 전. 실물에서 느린 속도로 먼저 확인한다
+- 얼굴 영상은 메모리에서만 쓰고 저장하지 않는다
+- 시험 (장비 없이): `cd gaze_ui && ~/gaze_env/bin/python -m pytest -q tests`, 로봇 쪽 `tools/tests/test_fetch_server.py`, `bedside_robot/test/test_give.py`
 
 ## 다음 단계
 
