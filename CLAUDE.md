@@ -39,6 +39,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
 - 새 기능, 개선, 리팩터링, 새 파일은 모두 새 구조(`ros2_ws/src/`, `backend/`, `frontend/`, `tools/`, `vision/`)에 만든다. 옮길 위치는 docs/INTEGRATION.md.
 - `legacy/`의 코드를 새 코드에서 import하거나 새로 참조하지 않는다. 필요하면 새 구조로 옮겨 온다.
 - `legacy/`를 고칠 수 있는 경우는 둘뿐이다: 안전 문제 수정, 새 구조로 옮긴 뒤의 삭제. 안전 문제를 고치면 회귀 테스트를 남긴다.
+- 집기·건네주기는 `ros2_ws/src/bedside_robot/handover/`로 복사했다 (2026-12-24). 고칠 것은 그쪽에서 고친다. 원본은 실물 확인 뒤 지운다.
 - 사용자가 `legacy/` 작업을 요청하면 이 규칙을 알리고 새 구조에서 할 방법을 먼저 제안한다.
 
 ## 설계 원칙
@@ -59,6 +60,7 @@ legacy/   이전 코드 (leash_arm, tools, tests, config 등)
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
+   - 옮긴 집기 프로그램: `ros2_ws/src/bedside_robot/handover/tools/`의 `serve_robot.py`(`--dry-run` 제외), `pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외)
    - 새 코드: `tools/act/real_trial.py`(`--check` 제외), real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,

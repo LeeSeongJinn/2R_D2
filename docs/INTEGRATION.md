@@ -18,7 +18,7 @@
 | 긴급·정지, 대화 | `llm.py`, `patient.py` | `bedside_core`, `bedside_manager` | choongman.choi | 일부. `patient.py` 규칙은 일부만 |
 | 경로·사람 거리 검사 | `gates.py`, `executor.py` | `bedside_core/safety`, `bedside_robot` | choongman.choi | 일부 (가짜 팔). 잡기 확인, 손 근처 감속은 안 옮김 |
 | 팔·그리퍼 | `robot.py` | `bedside_robot/real_arm.py`, `rg2.py` | choongman.choi | 바라보기만. 실물 미확인 |
-| 집기·건네주기 | `hw/wrist.py`, `tools/serve_robot.py`, `tools/pick_by_voice.py` | `bedside_robot` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
+| 집기·건네주기 | `hw/wrist.py`, `tools/serve_robot.py`, `tools/pick_by_voice.py` | `bedside_robot` | Kim Seon Woo | `bedside_robot/handover/`로 코드 그대로 복사 (2026-12-24, 모의 시험만). 실물 확인 뒤 `legacy` 원본 삭제 |
 | 물체 인식 | `perception.py`, `vision/` | `bedside_perception` | WooSeung00 | 손목 카메라의 컵 위치 계산만 옮김(`locate.py`, choongman.choi). 노드·검출 모델은 안 옮김 |
 | 보정값 | `config/flange_to_cam.npy`, `geom.py` | `bedside_perception/config` | - | 안 옮김. `vision/`이 읽음 |
 | 시선 | `gaze_ui/gaze` | `bedside_gaze` | LeeSeongJinn | 안 옮김 |
