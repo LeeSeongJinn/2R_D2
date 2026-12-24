@@ -7,4 +7,5 @@ setup(
     data_files=[("share/ament_index/resource_index/packages", ["resource/bedside_perception"]),
                 ("share/bedside_perception", ["package.xml"])],
     install_requires=["setuptools"],
+    entry_points={"console_scripts": ["perception = bedside_perception.perception_node:main"]},
 )

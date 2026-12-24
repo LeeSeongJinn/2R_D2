@@ -6,6 +6,10 @@
   <maintainer email="noreply@example.com">2R_D2</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>bedside_core</exec_depend>
+  <exec_depend>bedside_interfaces</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <export><build_type>ament_python</build_type></export>

@@ -1,0 +1,49 @@
+"""검출기: 잘못된 모델·영상은 거부하고, 학습 때처럼 화면 밖을 가린다. 모델 없이 확인한다."""
+import json
+
+import numpy as np
+import pytest
+
+pytest.importorskip("cv2")
+from bedside_perception.detector import Detector  # noqa: E402
+
+KEEP = [[125, 0], [530, 0], [625, 480], [0, 480]]
+
+
+def model_dir(tmp_path, kind="yolo"):
+    (tmp_path / "best.pt").write_bytes(b"weights")
+    (tmp_path / "info.json").write_text(json.dumps({
+        "kind": kind, "weights": "best.pt", "train": {"imgsz": 864},
+        "dataset": {"classes": ["cup", "bottle"], "keep_px": KEEP, "mask_gray": 114}}), encoding="utf-8")
+    return tmp_path
+
+
+class FakeModel:
+    def __init__(self):
+        self.seen = []
+
+    def __call__(self, image, imgsz, conf):
+        self.seen.append((image.copy(), imgsz, conf))
+        return [(1, 0.9, np.zeros((480, 848), bool))]
+
+
+def test_outside_of_keep_area_is_gray_and_class_names_are_returned(tmp_path):
+    model = FakeModel()
+    detector = Detector(model_dir(tmp_path), 0.5, model=model)
+    image = np.zeros((480, 848, 3), np.uint8)
+    out = detector.detect(image)
+    seen, imgsz, conf = model.seen[0]
+    assert (seen[10, 800] == 114).all() and (seen[240, 300] == 0).all()
+    assert (imgsz, conf) == (864, 0.5) and out[0][:2] == ("bottle", 0.9)
+    assert not image.any()                        # 받은 영상은 바꾸지 않는다
+    assert len(detector.sha256) == 64
+
+
+def test_other_image_size_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="848"):
+        Detector(model_dir(tmp_path), 0.5, model=FakeModel()).detect(np.zeros((720, 1280, 3), np.uint8))
+
+
+def test_other_kind_of_model_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="yolo"):
+        Detector(model_dir(tmp_path, "rfdetr"), 0.5, model=FakeModel())

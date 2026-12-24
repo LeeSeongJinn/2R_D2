@@ -42,11 +42,28 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 대기 중에 들은 문장과 물건 이름이 OpenAI로 전송된다. 환자 정보는 보내지 않는다.
 
+## 물체 인식 (손목 D435, 로봇을 움직이지 않음)
+`venvs/detect`(`venvs/detect.requirements.txt`)와 `perception.yaml`의 `model_dir`에 모델이 있어야 한다.
+카메라 드라이버와 두산 드라이버(TF)를 따로 켠 뒤, 저장소 최상위에서 빌드하고 실행한다.
+
+    source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+    venvs/detect/bin/python -m bedside_perception.perception_node --ros-args -p root:=$PWD
+
+드라이버, 카메라, 이 노드는 **같은 ROS 설정**이어야 서로 보인다. 팀 설정은 `source tools/robot/camera_env.sh`(도메인 60, 유선망, CycloneDDS)이고,
+카메라는 `tools/robot/camera_topic.sh`로 켠다. 토픽은 `/wrist_camera/...`이다. 두산 서비스는 `/dsr01/dsr_controller2/...` 아래에 있다.
+노드는 압축하지 않은 영상을 읽으므로 **카메라가 꽂힌 PC에서 실행한다** (유선망 너머에서는 거의 안 들어온다, 2026-12-24).
+
+가려진 곳(`info.json`의 `keep_px` 밖: 화면 위쪽 양옆과 오른쪽)의 물건은 검출되지 않고, 경계에 걸리면 뺀다.
+
+드라이버 없이 개발할 때는 `-p fixed_pose:="[x,y,z,qx,qy,qz,qw]"`(base_T_flange)를 더한다. 실물 도메인(60)에서는 거부한다.
+`fake_inputs`와 같이 쓸 때는 `ros2 run bedside_bringup fake_inputs --ros-args -p objects:=false`.
+실물에서는 아직 확인 안 함.
+
 ## 테스트 (새 구조)
 위처럼 source한 터미널에서 실행한다. 코드를 고치면 먼저 다시 빌드한다.
 
     venvs/bedside/bin/python -m pytest -q ros2_ws/src/bedside_core/test
-    venvs/bedside/bin/python -m pytest -q ros2_ws/src/bedside_{voice,robot,manager,bringup}/test
+    venvs/bedside/bin/python -m pytest -q ros2_ws/src/bedside_{voice,robot,manager,bringup,perception}/test
 
 ## 테스트 (이전 코드)
     cd ros2_ws/src/bedside_robot/handover

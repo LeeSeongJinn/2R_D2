@@ -1,10 +1,10 @@
 # 여러 노드가 함께 쓰는 값. null은 아직 재지 않은 값이며, 필요한 값이 null이면 robot은 움직이지 않는다.
 # 길이 m, 각도 rad.
 frames:
-  base: base_link                                  # ★확인: 두산 드라이버의 베이스 프레임 이름
-  flange: link_6                                   # ★확인
+  base: base_link                                  # 확인함: 2026-12-24 드라이버 TF
+  flange: link_6                                   # 확인함: 2026-12-24 플랜지 서비스와 1.1mm, 0.22도 (자세 1개)
   fixed_camera: fixed_camera_color_optical_frame   # ★확인: 카메라 드라이버 설정
-  wrist_camera: wrist_camera_color_optical_frame   # ★확인
+  wrist_camera: wrist_camera_color_optical_frame   # 확인함: 2026-12-24 camera_info
 places:                  # 놓는 자리. 실물에서 잰 뒤 [x, y, z]로 적는다
   table: null            # 협탁 (LookAt 자리)
   delivery: null         # 환자에게 놓는 자리

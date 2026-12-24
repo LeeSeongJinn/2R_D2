@@ -22,11 +22,15 @@ class FakeInputs(Node):
         self.cfg = cfg
         self.voice_alive = self.declare_parameter("voice_alive", True).value
         self.human_valid = self.declare_parameter("human_valid", True).value
+        objects = self.declare_parameter("objects", True).value     # perception 노드를 쓸 때는 false
         self.pubs = {t: self.create_publisher(t, n, 10) for t, n in (
-            (Heartbeat, "heartbeat"), (HumanState, "human_state"), (DetectedObjects, "detected_objects"),
+            (Heartbeat, "heartbeat"), (HumanState, "human_state"),
             (Emergency, "emergency"), (Utterance, "utterance"))}
+        if objects:
+            self.pubs[DetectedObjects] = self.create_publisher(DetectedObjects, "detected_objects", 10)
         self.create_timer(0.2, self._beat)
-        self.create_timer(0.5, self._objects)
+        if objects:
+            self.create_timer(0.5, self._objects)
         self.last_status = None
         self.create_subscription(PatientPrompt, "patient_prompt", lambda m: print(f"  로봇: {m.question}"), 10)
         self.create_subscription(

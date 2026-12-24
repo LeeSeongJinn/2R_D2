@@ -305,3 +305,9 @@ pytest 2415개 통과, 데모 7/7.
 
 ## 2026-12-23 ROS 도메인 변경
 - 로봇 쪽 `ROS_DOMAIN_ID` 61 → 60 (사용자 결정). `legacy/tools/robot_env.sh`를 바꿨다. 로봇 PC에서 아직 확인 안 함.
+
+## 2026-12-24 손목 카메라·TF 확인 (읽기만, 로봇 안 움직임)
+- 토픽: `/wrist_camera/color`, `aligned_depth_to_color`, 848×480, depth 16UC1, frame `wrist_camera_color_optical_frame`.
+- TF `base_link` → `link_6`와 `get_current_tool_flange_posx`: 위치 1.1mm, 회전 0.22도 차이. **자세 1개만** (계획은 3개).
+- 서비스 이름: `/dsr01/dsr_controller2/aux_control/get_current_tool_flange_posx`.
+- 유선망 너머에서 받은 영상: 15초에 압축 컬러 2장, 원본 컬러 0장, depth 0~1장. 그때 이 PC에는 카메라가 꽂혀 있지 않았다.
