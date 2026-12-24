@@ -133,3 +133,80 @@ def test_bump_while_carrying_stops():
     t = time.monotonic()
     r = give(arm, CFG)
     assert not r.ok and "닿은" in r.reason and r.stage == "carry" and arm.grips == [] and time.monotonic() - t < 5
+
+
+def test_a_stop_at_the_very_moment_of_the_pull_keeps_holding():
+    arm, why = held_arm(), {"v": ""}
+
+    def waiting():
+        force = arm.force
+
+        def pulled():
+            why["v"] = "정지"                                          # 당김을 읽는 사이에 정지가 왔다
+            return np.array([0, 0, (CFG["give"]["lift_n"] + 1) * CFG["give"]["up_sign"]], float)
+        n = []
+        arm.force = lambda: pulled() if len(n) else (n.append(1), force())[1]        # 처음 한 번은 기준값
+    r = give(arm, CFG, watch=lambda: why["v"], waiting=waiting)
+    assert r.reason == "정지" and arm.grips == [] and not r.released
+
+
+def test_a_broken_force_sensor_while_waiting_stops():
+    arm = held_arm()
+    r = give(arm, CFG, waiting=lambda: threading.Timer(0.05, lambda: setattr(arm, "push", np.full(3, np.nan))).start())
+    assert not r.ok and "힘 센서" in r.reason and arm.grips == [] and r.stage == "wait"
+
+
+@pytest.mark.parametrize("stop", [False, True])
+def test_it_waits_for_the_hand_to_leave_and_never_backs_into_it(stop):
+    c = copy.deepcopy(CFG)
+    c["give"]["clear_s"] = 5.0 if stop else 0.15
+    arm, asked = held_arm(), []
+    r = give(arm, c, watch=lambda: "정지" if stop and len(asked) > 3 else "", waiting=lambda: pull_after(arm, 0.02), clear=lambda: asked.append(1) or "손이 가까이 있어요")
+    assert not r.ok and r.released and len(arm.log) == 1 and len(asked) > 1        # 건네줄 곳까지만 갔고 물러나지 않았다
+    assert r.reason == "정지" if stop else "물러나지 않고" in r.reason
+    left = iter(["손이 가까이 있어요"] * 5)
+    arm = held_arm()
+    r = give(arm, CFG, waiting=lambda: pull_after(arm, 0.02), clear=lambda: next(left, ""))
+    assert r.ok and next(left, None) is None
+
+
+class Blocked(Straight):
+    def __init__(self, **kw):
+        self.kw = kw
+
+    def ready(self, cfg):
+        return self.kw.get("ready") or super().ready(cfg)
+
+    def there(self, now, cfg):
+        return self.kw.get("there") or super().there(now, cfg)
+
+    def home(self, now, cfg):
+        return self.kw.get("home") or super().home(now, cfg)
+
+
+@pytest.mark.parametrize("kw,moves,released", [(dict(ready="막힘"), 0, False), (dict(there="막힘"), 0, False), (dict(home="막힘"), 1, True), (dict(home=[[np.full(6, 9.0)]]), 1, True)])
+def test_a_blocked_way_is_never_forced(kw, moves, released):
+    arm = held_arm()
+    r = give(arm, CFG, waiting=lambda: pull_after(arm, 0.02), way=Blocked(**kw))
+    assert not r.ok and r.released is released and len(arm.log) == moves and ("막힘" in r.reason or "home" in kw)
+
+
+def test_other_things_block_the_straight_way_both_ways():
+    from bedside_core.safety.body import Post
+    arm, c = held_arm(), copy.deepcopy(CFG)
+    side = load_config(config_path(Path(__file__).resolve().parents[4], "side.yaml"))
+    c.update({k: v for k, v in side.items() if k not in c})
+    now = arm.joints()
+    pts = Straight().there(now, c)
+    x, y, _ = jp.pose(pts[len(pts) // 2], LINKS)[0]
+    c["others"] = [Post("컵", float(x), float(y), 0.05, 0.0, 0.40, round=True)]
+    assert isinstance(Straight().there(now, c), str)
+    r = give(arm, c)
+    assert not r.ok and arm.log == [] and arm.grips == []
+
+
+def test_ctrl_c_while_handing_over_stops_and_is_not_swallowed():
+    arm = held_arm()
+    with pytest.raises(KeyboardInterrupt):
+        give(arm, CFG, waiting=lambda: (_ for _ in ()).throw(KeyboardInterrupt))
+    assert arm.stops == 1 and arm.grips == []

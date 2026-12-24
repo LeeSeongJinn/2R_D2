@@ -3,8 +3,10 @@ import time
 from types import SimpleNamespace as N
 
 import numpy as np
+import pytest
 
 from bedside_robot.act_arm import ActArm
+from bedside_robot.real_arm import RobotError
 
 
 def test_joint_values_carry_the_time_they_were_measured():
@@ -19,3 +21,79 @@ def test_joint_values_carry_the_time_they_were_measured():
     heard["/dsr01/joint_states"](N(name=names, position=[1, 2, 4, 5, 3, 6], header=N(stamp=N(sec=int(at), nanosec=int(at % 1 * 1e9)))))
     t, q = arm.joints_at()
     assert abs(time.monotonic() - t - 0.3) < 0.05 and q.tolist() == [1, 2, 3, 4, 5, 6]
+
+
+class Dr:
+    state, ret, motion = 1, 0, 0
+
+    def __init__(self):
+        self.sent = []
+
+    def posj(self, *j):
+        return list(j)
+
+    def amovej(self, p, vel, acc, time):
+        self.sent.append(("j", [p], vel, acc, time))
+        return self.ret
+
+    def amovesj(self, pts, vel, acc, time):
+        self.sent.append(("sj", pts, vel, acc, time))
+        return self.ret
+
+    def get_robot_state(self):
+        return self.state
+
+    def check_motion(self):
+        return self.motion
+
+
+def rig(stop_ready=True):
+    dr, halted, grips = Dr(), [], []
+    real = N(dr=dr, a={"id": "dsr01", "joint_acc": 1.0, "start_wait_s": 0.5}, stop_client=N(service_is_ready=lambda: stop_ready), _halt_and_confirm=halted.append)
+    return ActArm(real, N(open=lambda: grips.append("open"), close=lambda: grips.append("close")), {"joint": 0.5}), dr, halted, grips
+
+
+def test_a_path_is_sent_in_degrees_with_its_time():
+    arm, dr, _, _ = rig()
+    a, b = np.full(6, 0.1), np.full(6, 0.2)
+    arm.start_path([a, b], 2.0)
+    arm.start_path([b], 1.0)                                                  # 점 하나는 amovesj가 받지 않는다
+    assert [s[0] for s in dr.sent] == ["sj", "j"] and [s[4] for s in dr.sent] == [2.0, 1.0]
+    assert np.allclose(dr.sent[0][1], np.degrees([a, b])) and np.allclose(dr.sent[1][1], np.degrees([b])) and np.allclose(arm.goal, [b])
+    assert np.allclose(dr.sent[0][2:4], np.degrees([0.5, 1.0]))
+
+
+@pytest.mark.parametrize("state", [0, 3, 5, 6, 7, 9])
+def test_a_robot_that_stopped_by_itself_gets_no_command(state):
+    arm, dr, _, grips = rig()
+    dr.state = state
+    for do in (lambda: arm.start_path([np.zeros(6)], 1.0), arm.close_gripper):
+        with pytest.raises(RobotError, match="스스로 멈춘"):
+            do()
+    assert not dr.sent and not grips
+    arm.open_gripper()                                                        # 끼인 손을 빼는 여는 명령은 막지 않는다
+    assert grips == ["open"]
+
+
+def test_it_does_not_start_without_a_way_to_stop_and_notices_a_refused_command():
+    arm, dr, _, _ = rig(stop_ready=False)
+    with pytest.raises(RobotError, match="정지 서비스"):
+        arm.start_path([np.zeros(6)], 1.0)
+    assert not dr.sent
+    arm, dr, _, _ = rig()
+    dr.ret = -1
+    with pytest.raises(RobotError, match="받지 않았습니다"):
+        arm.start_path([np.zeros(6)], 1.0)
+
+
+def test_moving_and_stop_ask_the_driver():
+    arm, dr, halted, grips = rig()
+    assert not arm.moving()
+    dr.motion = 2
+    assert arm.moving()
+    t = time.monotonic()
+    arm.start_path([np.zeros(6)], 1.0)
+    arm.stop()
+    assert len(halted) == 1 and halted[0] >= t + 0.5                          # 출발이 늦을 수 있는 동안은 계속 서 있는지 본다
+    arm.close_gripper()
+    assert grips == ["close"]

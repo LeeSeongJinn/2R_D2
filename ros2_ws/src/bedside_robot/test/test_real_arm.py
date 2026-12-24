@@ -1,6 +1,7 @@
 """가짜 DSR·Modbus로만 시험한다. 드라이버와 장비를 쓰지 않는다."""
 import math
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -197,3 +198,128 @@ def test_rg2_units_and_width():
 def test_rg2_write_error():
     with pytest.raises(RobotError):
         Rg2(CFG["gripper"], Modbus(error=True)).open()
+
+
+@pytest.mark.parametrize("status,bad", [(0, False), (2, False), (4, True), (8, True), (16, True), (32, True), (64, True)])
+def test_rg2_safety_switch_is_an_error(status, bad):
+    """상태 bit1은 '잡음'이라 괜찮고, bit2~6(안전 스위치)이 걸리면 명령이 먹지 않는다."""
+    cli = Modbus()
+    read = cli.read_holding_registers
+    cli.read_holding_registers = lambda reg, count=1, slave=0: Reply(value=status) if reg == 268 else read(reg, count, slave)
+    grip = Rg2(dict(CFG["gripper"], settle_s=0), cli)
+    if bad:
+        with pytest.raises(RobotError, match="안전 오류"):
+            grip.close()
+    else:
+        assert grip.close()
+
+
+def test_rg2_that_stays_busy_or_cannot_be_read_is_an_error():
+    cli, seen = Modbus(), []
+    read = cli.read_holding_registers
+    cli.read_holding_registers = lambda reg, count=1, slave=0: Reply(value=1) if reg == 268 else read(reg, count, slave)
+    grip = Rg2(dict(CFG["gripper"], settle_s=0, cmd_timeout_s=0.05, poll_s=0.01), cli)
+    grip.on_width = seen.append
+    with pytest.raises(RobotError, match="시간 초과"):
+        grip.close()
+    assert seen and set(seen) == {0.05}
+    cli.read_holding_registers = lambda reg, count=1, slave=0: Reply(error=True)
+    with pytest.raises(RobotError, match="읽기 실패"):
+        grip.width()
+
+
+def test_rg2_width_below_zero_is_not_65_metres():
+    assert Rg2(CFG["gripper"], Modbus(width=65530)).width() == pytest.approx(-0.0006)
+
+
+@pytest.mark.parametrize("tool,ok", [("same", True), ("other", False)])
+def test_startup_checks_the_tool_on_the_pendant(tool, ok):
+    from types import SimpleNamespace as N
+    a, asked = dict(CFG["arm"], discovery_settle_s=0), []
+    dr = N(check_motion=lambda: asked.append(1) or 0, get_current_posx=lambda: ([0, 0, a["tcp_length"] * 1000], 0), get_tcp=lambda: a["tcp_name"],
+           get_tool=lambda: a["tool_name"] if tool == "same" else "", get_current_tool_flange_posx=lambda: [0, 0, 0])
+    if ok:
+        check_startup(a, dr, Startup(True), lambda name: 1)
+        assert asked                                       # 서비스가 보여도 답하는지 물어본다
+    else:
+        with pytest.raises(RobotError, match="툴"):
+            check_startup(a, dr, Startup(True), lambda name: 1)
+
+
+def test_a_driver_that_never_answers_is_given_up():
+    from types import SimpleNamespace as N
+
+    from bedside_robot.real_arm import TimedRclpy
+    spins, r = [], None
+    r = TimedRclpy(N(spin_until_future_complete=lambda n, f, timeout_sec: spins.append(timeout_sec) or time.sleep(timeout_sec), ok=lambda: "그대로"), 0.05, 0.01)
+    never = N(done=lambda: False)
+    with pytest.raises(RobotError, match="응답하지 않습니다"):
+        r.spin_until_future_complete(None, never)
+    r.spin_until_future_complete(None, never, timeout_sec=0.02)            # 부른 쪽이 시간을 정했으면 원래처럼 조용히 끝난다
+    assert set(spins) == {0.01} and r.ok() == "그대로"
+
+
+def test_looking_at_a_gazed_point_uses_the_aim_checks():
+    from types import SimpleNamespace as N
+
+    from bedside_robot.aim import CannotAim
+
+    def none(p):
+        raise CannotAim("닿지 않음")
+    dr = Dr()
+    dr.get_current_posj = lambda: dr.moves[-1][0] if dr.moves else [0.0] * 6
+    real, goal = arm(dr), [0.1] * 6
+    assert not real.can_look_at((0.5, 0, 0))                                # 시선으로 보기가 준비되지 않음
+    real.aim = N(joints=none, refuse=lambda now, q: "")
+    assert not real.can_look_at((0.5, 0, 0))
+    real.aim = N(joints=lambda p: goal, refuse=lambda now, q: "배운 범위 밖")
+    assert real.can_look_at((0.5, 0, 0))
+    with pytest.raises(RobotError, match="배운 범위"):
+        real.look_at((0.5, 0, 0), threading.Event())
+    assert not dr.moves
+    real.aim = N(joints=lambda p: goal, refuse=lambda now, q: "")
+    assert real.look_at((0.5, 0, 0), threading.Event()) and dr.moves[0][0] == pytest.approx([math.degrees(0.1)] * 6)
+
+
+def test_stop_without_the_service_is_a_fault_and_a_set_stop_never_starts():
+    real = arm(Dr(), ready=False)
+    real.stop()
+    assert "정지 서비스" in real.fault
+    dr, halt = Dr(), threading.Event()
+    halt.set()
+    assert not arm(dr).look("table", halt) and not dr.moves
+
+
+class SlowReply(Client):
+    """정지 명령의 답이 늦거나 오지 않는다."""
+
+    def __init__(self, dr, after):
+        super().__init__(dr)
+        self.after = after
+
+    def call_async(self, req):
+        self.at = time.monotonic()
+        super().call_async(req)
+        return type("R", (), {"done": lambda s: self.after is not None and time.monotonic() - self.at > self.after})()
+
+
+def test_a_stop_counts_only_after_the_driver_answered():
+    """서 있는 것처럼 읽혀도, 드라이버가 정지를 받았다고 답하기 전에는 멈춘 것으로 치지 않는다."""
+    dr = Dr(ticks=0)
+    real = arm(dr)
+    real.stop_client, t = SlowReply(dr, 0.03), time.monotonic()
+    real._halt_and_confirm(t)
+    assert time.monotonic() - t >= 0.03
+    real.stop_client = SlowReply(dr, None)
+    with pytest.raises(RobotError, match="비상정지"):
+        real._halt_and_confirm(time.monotonic())
+    real.stop_client = Client(dr, ready=False)                               # 답을 받을 길이 아예 없다
+    real._stop_reply = None
+    with pytest.raises(RobotError, match="비상정지"):
+        real._halt_and_confirm(time.monotonic())
+
+
+def test_places_need_six_measured_joints():
+    real = arm(Dr())
+    real.a["look_joints"] = {"table": [0.0] * 6, "half": [0.0] * 3, "none": None}
+    assert [real.can_look(p) for p in ("table", "half", "none", "nowhere")] == [True, False, False, False]
