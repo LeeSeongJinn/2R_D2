@@ -71,6 +71,11 @@ class Desk:
                 raise RuntimeError("책상 카메라(C270) 영상을 읽지 못했어요")
         return frame
 
+    def live(self):
+        """실시간 화면용 한 장 (버퍼를 비우지 않아 빠르다)."""
+        ok, frame = self.cap.read()
+        return frame if ok else self.shoot()
+
     def find(self, frame):
         try:
             with open(self.items_file) as f:

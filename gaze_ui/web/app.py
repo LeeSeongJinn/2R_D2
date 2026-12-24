@@ -531,7 +531,8 @@ def adapt_mark():
 @app.post("/api/test")
 def save_test():
     d = request.get_json()
-    save_status(last_test={"hit": int(d["hit"]), "total": int(d["total"]), "at": time.strftime("%Y-%m-%d %H:%M")},
+    save_status(last_test={"hit": int(d["hit"]), "total": int(d["total"]), "cells": int(d.get("cells") or 4),
+                           "sec": num(d.get("sec")), "at": time.strftime("%Y-%m-%d %H:%M")},
                 fps=round(face.fps, 1))
     return jsonify(ok=True)
 

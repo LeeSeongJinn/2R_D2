@@ -79,7 +79,7 @@
       <p class="hint">엔진을 골라 <b>보정 → 비교 테스트</b>를 하면 아래 표에 쌓여요. 보정은 엔진마다 따로 저장돼서, 바꿨다가 돌아와도 그대로예요.</p>
       <ul class="eng-list" id="engList"><li class="empty">불러오는 중…</li></ul>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>시선 엔진</th><th title="보정 점에서 잰 오차">보정 오차</th><th title="4칸 × 20번">4칸 테스트</th>
+        <thead><tr><th>시선 엔진</th><th title="보정 점에서 잰 오차">보정 오차</th><th title="12칸 × 24번 (예전 기록은 4칸 × 20번)">정확도 테스트</th>
           <th title="9점을 볼 때 시선 점과 목표의 거리 (화면 대각선 대비)">시선 오차</th><th title="한 점을 볼 때 시선 점이 떨리는 정도 (대각선 대비)">흔들림</th>
           <th title="9칸 중 맞는 칸에 들어간 점">9칸</th><th title="눈을 감았다 뜬 뒤 시선이 다시 자리 잡는 시간 (중앙값)">깜빡임 복귀</th>
           <th title="환자 화면처럼 응시해서 맞게 고른 비율">응시 선택</th><th title="머리를 옮긴 뒤 5점 오차">자세 바꾼 뒤</th><th>속도</th></tr></thead>
@@ -160,6 +160,7 @@
   <div class="result" id="testResult" hidden>
     <div class="score" id="testScore"></div>
     <p id="testVerdict"></p>
+    <div class="test-map" id="testMap"></div>
     <button class="btn primary big" id="testDone">대시보드로</button>
   </div>
 </section>

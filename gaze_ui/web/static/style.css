@@ -241,3 +241,14 @@ code { background: #f3f4f6; padding: 1px 6px; border-radius: 5px; font-size: 13p
 .r-cam:not([data-ok="1"]) { visibility: hidden; }
 .r-hint { order: 2; }
 .cam-row:has(#robFig:not([hidden])) { grid-template-columns: 1fr 1fr; }
+
+/* 정확도 테스트 12칸 (4×3) */
+.twelve { position: absolute; inset: 80px 30px 30px; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(3, 1fr); gap: 22px; }
+.twelve .cell { font-size: 44px; border-radius: 16px; }
+.twelve .cell.goal::after { width: 32px; height: 32px; bottom: 14%; }
+.test-map { display: grid; grid-template-columns: repeat(4, 64px); gap: 6px; justify-content: center; margin: 4px 0 18px; }
+.test-map div { border-radius: 8px; padding: 6px 0; font-weight: 700; color: #fff; display: grid; line-height: 1.1; }
+.test-map small { font-weight: 400; font-size: 12px; opacity: .85; }
+.test-map .ok { background: rgba(22,163,74,.55); }
+.test-map .half { background: rgba(234,179,8,.55); }
+.test-map .bad { background: rgba(220,38,38,.6); }

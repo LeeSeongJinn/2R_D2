@@ -42,6 +42,15 @@ ROBOT_NAME = {"idle": "기다리는 중", "working": "가져오는 중", "handov
               "stopped": "멈춤", "error": "멈춤(오류)"}
 
 
+ZOOM = [1.8]          # 보여 주기만 키우는 배율 (--zoom). 카메라와 좌표는 640x480 그대로
+
+
+def show(img):
+    """영상을 ZOOM배로 키워서 보여 준다. 창 설정(Wayland·Qt)에 상관없이 크게 보이도록 직접 키운다."""
+    z = ZOOM[0]
+    cv2.imshow(WIN, img if z == 1 else cv2.resize(img, None, fx=z, fy=z, interpolation=cv2.INTER_LINEAR))
+
+
 def say(text, wait=True):
     """환자는 화면을 안 보므로 소리로 안내한다. wait면 말이 끝날 때까지 기다린다.
     로봇이 움직이는 동안에는 wait=False로 불러 멈춤 키를 막지 않는다."""
@@ -191,31 +200,35 @@ class Gaze:
 def click_corners(desk, grid, eye):
     """C270 화면에서 1, 3, 9, 7번 점을 차례로 클릭해 책상 좌표를 맞춘다."""
     clicks = []
-    cv2.setMouseCallback(WIN, lambda e, x, y, *_: e == cv2.EVENT_LBUTTONDOWN
-                         and len(clicks) < 4 and clicks.append((x, y)))
+    cv2.setMouseCallback(WIN, lambda e, x, y, *_: e == cv2.EVENT_LBUTTONDOWN   # 키운 화면 좌표 → 영상 좌표
+                         and len(clicks) < 4 and clicks.append((round(x / ZOOM[0]), round(y / ZOOM[0]))))
     names = ["1번(먼 왼쪽)", "3번(먼 오른쪽)", "9번(환자 쪽 오른쪽)", "7번(환자 쪽 왼쪽)"]
-    base = desk.shoot()
-    drawn, img = None, None
-    while True:
-        if drawn != len(clicks):
-            drawn = len(clicks)
-            title = (f"{names[drawn]} 점을 클릭하세요. 왼쪽/오른쪽은 환자 기준" if drawn < 4 else
-                     "번호가 실제 점 위에 있으면 ENTER, 아니면 R")
-            texts = [(title, base.shape[1] // 2, 35, 32)]
-            if drawn == 4:
+    table = None
+    while True:                                          # 실시간 C270 화면 위에 클릭한 점을 그린다
+        base = desk.live()
+        n = len(clicks)
+        title = ([f"{names[n]} 점을 클릭하세요", "왼쪽/오른쪽은 환자 기준"] if n < 4 else
+                 ["번호가 실제 점 위에 있으면 ENTER", "아니면 R (다시 클릭)"])
+        texts = [(t, base.shape[1] // 2, 28 + 32 * k, 24) for k, t in enumerate(title)]
+        if n == 4:
+            if table is None:
                 table = Table(grid, eye, list(clicks))
-                texts += [(str(i + 1), *table.px(*p), 30) for i, p in enumerate(table.points)]
-            img = write(base, texts)
-            for c in clicks:
-                cv2.circle(img, c, 5, GREEN, -1)
-        cv2.imshow(WIN, img)
-        key = cv2.waitKey(20) & 0xFF
+            texts += [(str(i + 1), *table.px(*p), 30) for i, p in enumerate(table.points)]
+        img = write(base, texts)
+        for i, c in enumerate(clicks):
+            cv2.circle(img, c, 5, GREEN, -1)
+            if i:
+                cv2.line(img, clicks[i - 1], c, GREEN, 1)
+        if n == 4:
+            cv2.line(img, clicks[3], clicks[0], GREEN, 1)
+        show(img)
+        key = cv2.waitKey(1) & 0xFF
         if key == 27:
             raise KeyboardInterrupt
         if key in (ord("r"), ord("R")):
             clicks.clear()
-            base, drawn = desk.shoot(), None
-        if key in (10, 13) and len(clicks) == 4:
+            table = None
+        if key in (10, 13) and n == 4:
             cv2.setMouseCallback(WIN, lambda *_: None)
             return table
 
@@ -238,7 +251,7 @@ def look(desk, table):
 
 def draw(frame, table, items, skipped, title, target=None):
     """보호자가 보는 화면. 환자는 볼 필요가 없다."""
-    texts = [(title, frame.shape[1] // 2, 35, 32)]
+    texts = [(title, frame.shape[1] // 2, 30, 26)]
     img = frame.copy()
     for n, it in enumerate(items):
         a, b, c, d = it["box"]
@@ -285,7 +298,7 @@ def dwell(gaze, table, base, targets, hold, limit, timeout, keys=""):
             cv2.rectangle(img, (0, 0), (img.shape[1] - 1, img.shape[0] - 1), RED, 12)
         full = score.max(initial=0) / hold
         cv2.rectangle(img, (0, 58), (int(img.shape[1] * min(full, 1)), 66), YELLOW, -1)
-        cv2.imshow(WIN, img)
+        show(img)
         key = chr(cv2.waitKey(1) & 0xFF).lower()
         if key == "\x1b":
             raise KeyboardInterrupt
@@ -314,9 +327,10 @@ def confirm(gaze, table, base, item, hold=2.0):
 def wait_start(desk, gaze, table):
     """SPACE를 누를 때까지 책상을 보여 준다."""
     while True:
-        base = write(desk.shoot(), [("SPACE 시작   C 어긋남 바로잡기   ESC 종료", 640, 35, 32)])
-        cv2.imshow(WIN, base)
-        key = cv2.waitKey(30) & 0xFF
+        frame = desk.live()
+        base = write(frame, [("SPACE 시작   C 어긋남 바로잡기   ESC 종료", frame.shape[1] // 2, 30, 22)])
+        show(base)
+        key = cv2.waitKey(1) & 0xFF
         if key == 27:
             raise KeyboardInterrupt
         if key in (ord("c"), ord("C")):
@@ -374,7 +388,7 @@ def follow_robot(robot, desk, label):
             return
         img = write(desk.shoot(), [(f"로봇 {ROBOT_NAME.get(st, st)} · {d.get('message', '')}", 320, 35, 24),
                                    ("S / SPACE 멈춤   ESC 멈추고 끝냄", 320, 450, 22)])
-        cv2.imshow(WIN, img)
+        show(img)
         key = cv2.waitKey(100) & 0xFF
         if key in (ord("s"), ord("S"), 32) and st in ("working", "handover"):
             robot_stop(robot, "키")
@@ -466,6 +480,28 @@ def test(desk, gaze, table, hold=3.0, rounds=10):
     return hit
 
 
+def cam_name(n):
+    """/dev/videoN의 카메라 이름 (없으면 빈 글자)."""
+    try:
+        with open(f"/sys/class/video4linux/video{n}/name") as f:
+            return f.read().strip()
+    except (OSError, TypeError):
+        return ""
+
+
+def check_cams(face, desk):
+    """책상 카메라가 C270이 아니면(못 찾아서 노트북 카메라로 바뀌는 경우) 멈춘다. 어떤 카메라를 쓰는지 출력."""
+    fn, dn = cam_name(face), cam_name(desk)
+    print(f"얼굴 카메라: /dev/video{face} {fn or '(없음)'}   책상 카메라: /dev/video{desk} {dn or '(없음)'}", flush=True)
+    if face == desk:
+        sys.exit("얼굴과 책상이 같은 카메라예요. C270이 꽂혀 있는지 확인하거나 --desk 번호를 정해 주세요")
+    want = os.environ.get("GAZE_DESK_CAM", "").strip()
+    if not want and "c270" not in dn.lower():
+        sys.exit(f"책상 카메라(C270)를 못 찾았어요 (지금 {dn or '없음'}). USB를 다시 꽂거나, "
+                 "다른 카메라를 쓰려면 GAZE_DESK_CAM=이름 또는 --desk 번호로 정해 주세요\n"
+                 "  카메라 목록: v4l2-ctl --list-devices")
+
+
 def cam_arg(v):
     return int(v) if str(v).isdigit() else v
 
@@ -479,6 +515,7 @@ def main():
     p.add_argument("--eye", type=float, nargs=2, default=[60, 45], metavar=("거리", "높이"),
                    help="7-8-9번 줄에서 눈까지 수평 거리와, 책상에서 눈까지 높이 cm (--setup 때 저장)")
     p.add_argument("--hold", type=float, default=3.0, help="물건 응시 시간(초)")
+    p.add_argument("--zoom", type=float, default=1.8, help="화면을 키우는 배율 (카메라는 640x480 그대로). 화면보다 크면 낮추기")
     p.add_argument("--conf", type=float, default=0.15, help="(검출 모델을 쓸 때만) 낮추면 물건을 더 많이 찾음")
     p.add_argument("--setup", action="store_true", help="책상 점 클릭. C270을 움직였으면 다시")
     p.add_argument("--calib", action="store_true", help="시선 보정. 사람이 바뀌거나 다시 앉으면 다시")
@@ -488,9 +525,14 @@ def main():
     a = p.parse_args()
 
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", ""))
+    if "--desk" not in sys.argv[1:]:                       # 번호를 직접 정했으면 그대로 쓴다
+        check_cams(a.face, a.desk)
     desk = Desk(a.desk, None, a.conf)
     gaze = Gaze(a.face)
-    cv2.namedWindow(WIN, cv2.WINDOW_AUTOSIZE)
+    # 카메라는 640x480 그대로 (웹에서 등록한 물건 상자가 이 크기·비율 기준. 1280x720으로 바꾸면 화각이 달라져 어긋남).
+    # 보여 주기만 --zoom배로 직접 키운다 (창 크기 설정은 이 노트북 Qt에서 무시됨). 클릭 좌표는 ZOOM으로 나눠 되돌린다
+    ZOOM[0] = a.zoom
+    cv2.namedWindow(WIN, cv2.WINDOW_AUTOSIZE | cv2.WINDOW_GUI_NORMAL)
     try:
         if a.setup or not os.path.exists(SETUP):
             table = click_corners(desk, a.grid, a.eye)
@@ -503,12 +545,12 @@ def main():
         if a.calib or not os.path.exists(MODEL):
             photo = desk.shoot()
 
-            def show(i):
+            def show_point(i):                       # 이름이 show면 위의 화면 함수 show를 가려서 자기 자신을 부른다
                 img = photo.copy()
                 cv2.circle(img, table.px(*table.points[i]), 16, GREEN, -1)
-                cv2.imshow(WIN, img)
+                show(img)
                 cv2.waitKey(1)
-            gaze.calibrate(table, show)
+            gaze.calibrate(table, show_point)
         else:
             gaze.est.load_model(MODEL)
         if a.test:

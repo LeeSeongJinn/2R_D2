@@ -208,8 +208,9 @@ function renderDash() {
       state.aligned_at ? `위치 맞춤 ${state.aligned_at.slice(11)}` : "",
       state.adapted ? `쓰면서 보정 ${state.adapted}회` : ""].filter(Boolean).join(" · ") : "아직 안 했어요");
   const t = state.last_test;
-  step("#stTest", t ? (t.hit >= 18 ? "done" : "warn") : "",
-    t ? `${t.hit}/${t.total}${t.hit >= 18 ? " · 좋아요" : " · 18 이상이 목표예요"}` : "목표 18/20 이상");
+  const good = t && t.hit >= TEST_GOOD * t.total;   // 예전 4칸(20번) 기록도 같은 90% 기준
+  step("#stTest", t ? (good ? "done" : "warn") : "",
+    t ? `${t.hit}/${t.total}${t.cells ? ` (${t.cells}칸)` : ""}${good ? " · 좋아요" : " · 90% 이상이 목표예요"}` : "목표 90% 이상 (12칸)");
   const b = state.last_bench;
   step("#stBench", b ? "done" : "",
     b ? [`오차 ${b.err_pct ?? "–"}%`, `흔들림 ${b.jit_pct ?? "–"}%`, `깜빡임 ${b.blink_ms != null ? (b.blink_ms / 1000).toFixed(2) + "초" : "–"}`,
@@ -482,17 +483,31 @@ async function startAlign() {
   if (on) goBack();
 }
 
-// ───────── 정확도 테스트 (4칸 × 20번) ─────────
+// ───────── 정확도 테스트 (12칸 × 24번) ─────────
+// 4칸은 쉬워서 금방 20/20이 나와, 4×3 = 12칸으로 칸마다 2번씩(섞어서) 잰다. 칸별 결과로 약한 자리(가장자리 등)를 본다.
+// 빨리 끝나도록 응시 시간과 쉬는 시간을 줄였다 (환자 화면의 응시 시간 S.dwell과는 따로).
+const TEST_COLS = 4, TEST_ROWS = 3, TEST_REP = 2, TEST_HOLD = 1.0, TEST_IGNORE = 400, TEST_PAUSE = 300, TEST_GOOD = 0.9;
+function testOrder() {                               // 칸마다 TEST_REP번, 같은 칸이 연달아 나오지 않게 섞음
+  const n = TEST_COLS * TEST_ROWS;
+  for (;;) {
+    const a = Array.from({ length: n * TEST_REP }, (_, i) => i % n);
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    if (a.every((v, i) => i === 0 || v !== a[i - 1])) return a;
+  }
+}
 async function startTest() {
   await refreshState();
   if (!state.calibrated) { toast("먼저 시선 보정을 하세요"); startDash(); return; }
-  const TOTAL = 20; let n = 0, hit = 0, goal = 0, dw = null, wait = false;
+  const N = TEST_COLS * TEST_ROWS, order = testOrder(), TOTAL = order.length;
+  const per = Array.from({ length: N }, () => ({ hit: 0, n: 0 })), secs = [];
+  let n = 0, hit = 0, goal = 0, dw = null, wait = false, t0 = 0;
   const grid = $("#testGrid");
-  grid.innerHTML = [1, 2, 3, 4].map(i => `<div class="cell target">${i}<div class="ring"></div></div>`).join("");
+  grid.className = "twelve";
+  grid.innerHTML = Array.from({ length: N }, (_, i) => `<div class="cell target">${i + 1}<div class="ring"></div></div>`).join("");
   const cells = $$(".cell", grid);
-  $("#testResult").hidden = true; grid.hidden = false;
+  $("#testResult").hidden = true; $("#testMap").innerHTML = ""; grid.hidden = false;
   const next = () => {
-    goal = Math.floor(Math.random() * 4); dw = new Dwell(S.hold);
+    goal = order[n]; dw = new Dwell(TEST_HOLD, TEST_IGNORE); t0 = performance.now();
     cells.forEach((c, i) => { c.className = "cell target" + (i === goal ? " goal" : ""); });
     $("#testBar").innerHTML = `초록 점이 있는 칸을 바라보세요 · <b>${n + 1}</b> / ${TOTAL}`;
   };
@@ -502,16 +517,21 @@ async function startTest() {
       if (wait) return;
       const done = dw.update(hitTest(gazePoint(), cells), gaze.blink); paint(cells, dw);
       if (done === null) return;
-      wait = true; n++; if (done === goal) hit++;
+      wait = true; n++; per[goal].n++;
+      if (done === goal) { hit++; per[goal].hit++; secs.push((performance.now() - t0) / 1000); }
       cells[done].classList.add(done === goal ? "hit" : "miss");
-      await sleep(500);
+      await sleep(TEST_PAUSE);
       if (n < TOTAL) { next(); wait = false; return; }
       grid.hidden = true; $("#testBar").textContent = "";
+      const sec = secs.length ? secs.reduce((a, b) => a + b, 0) / secs.length : null;
       $("#testScore").textContent = `${hit} / ${TOTAL}`;
-      $("#testVerdict").textContent = hit >= 18 ? "좋아요. 환자 화면을 써도 됩니다."
-        : "조금 부족해요. 밝기와 거리를 확인하고 다시 보정해 보세요.";
+      $("#testVerdict").textContent = (hit >= TEST_GOOD * TOTAL ? "좋아요. 환자 화면을 써도 됩니다."
+        : "조금 부족해요. 밝기와 거리를 확인하고 다시 보정해 보세요.")
+        + (sec ? ` 맞힌 칸까지 평균 ${sec.toFixed(1)}초.` : "");
+      $("#testMap").innerHTML = per.map((c, i) =>
+        `<div class="${c.hit === c.n ? "ok" : c.hit ? "half" : "bad"}">${i + 1}<small>${c.hit}/${c.n}</small></div>`).join("");
       $("#testResult").hidden = false; $("#test").style.cursor = "default";
-      api("/api/test", { hit, total: TOTAL });
+      api("/api/test", { hit, total: TOTAL, cells: N, sec: sec == null ? null : Math.round(sec * 100) / 100 });
     },
     stop() { $("#test").style.cursor = ""; }
   };
@@ -520,7 +540,7 @@ async function startTest() {
 $("#testDone").addEventListener("click", () => go("dash"));
 
 // ───────── 비교 테스트 (약 2분): 엔진끼리 숫자로 비교 ─────────
-// 4칸 테스트는 금방 20/20이 나와 엔진 차이가 안 보여서 따로 잽니다.
+// 정확도 테스트(12칸)와 따로, 오차·흔들림·깜빡임·자세를 숫자로 잽니다.
 // 환자 화면과 똑같이 브라우저 필터(중앙값 + OneEuro)를 거친 점으로 잽니다. 이 테스트 중에는 쓰면서 보정을 하지 않아요.
 const B9 = [0.15, 0.5, 0.85].flatMap(y => [0.15, 0.5, 0.85].map(x => [x, y]));
 const B5 = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]];
