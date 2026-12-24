@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from convert import ROOT, settings  # noqa: E402
 
-FILES = ("policy_preprocessor", "policy_postprocessor", "model")       # 시작점에 가져갈 파일 이름의 앞부분. train_config.json은 옛 학습의 설정이라 뺀다
+SKIP = ("config.json", "train_config.json")       # 시작점에 가져가지 않는 것: config.json은 고쳐서 새로 쓰고, train_config.json은 옛 학습의 설정이다
 
 
 def start(c: dict, base: Path, to: Path) -> Path:
@@ -28,7 +28,7 @@ def start(c: dict, base: Path, to: Path) -> Path:
         if f.is_symlink():
             f.unlink()                                                 # 지난번에 다른 모델을 가리켰을 수 있다
     for f in base.iterdir():
-        if f.suffix in (".json", ".safetensors") and f.name.startswith(FILES):
+        if f.name not in SKIP:                                         # tokenizer 같은 폴더도 함께 (배운 모델에는 있고, 없으면 LeRobot이 시작하지 못한다)
             (to / f.name).symlink_to(f.resolve())
     conf = json.loads((base / "config.json").read_text(encoding="utf-8"))
     w, h = c["image_wh"]

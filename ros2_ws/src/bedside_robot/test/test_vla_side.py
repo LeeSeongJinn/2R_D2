@@ -140,3 +140,13 @@ def test_approach_keeps_everything_when_still_far(way):
     q = np.array([HOME + (way[1].legs["far"][3] - HOME) * i / 50 for i in range(1, 51)])
     pts, there = approach(q, np.ones(50), HOME, way[0], CFG)
     assert not there and len(pts) > 1 and np.allclose(pts[-1], q[CFG["loop"]["far_steps"] - 1])
+
+
+def test_a_wild_answer_is_not_taken_as_having_arrived(way):
+    """첫 점부터 물건 옆이라고 답하면 도착이 아니라 튄 답이다 (2026-12-24 배운 것 없는 모델의 채점에서 발견)."""
+    s, p = way
+    grasp = np.repeat(p.legs["near"][-1][None], 50, 0)
+    points, there = approach(grasp, np.ones(50), HOME, s, CFG)
+    assert not there and "첫 움직임" in joint_path.check(HOME, points, CFG["limits"])
+    run, arm, rec, _ = run_of(way, bend=lambda path, grip, n: (grasp, np.ones(50)))
+    assert "첫 움직임" in run.pick() and rec.names == [] and np.abs(arm.joints() - HOME).max() < 1e-6

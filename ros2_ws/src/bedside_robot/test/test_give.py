@@ -97,7 +97,8 @@ def test_bump_while_carrying_stops():
     arm = held_arm()
     arm.fast = 2.0
     arm.seconds = 1.0
-    threading.Timer(0.05, lambda: setattr(arm, "push", np.array([CFG["give"]["force_n"] + 5, 0, 0], float))).start()
+    go = arm.start_path                                               # 출발한 바로 뒤에 부딪힌다. 시간으로 맞추면 길 계산이 느린 날에 출발 전 힘이 기준이 되어 못 잡는다
+    arm.start_path = lambda *a: (go(*a), setattr(arm, "push", np.array([CFG["give"]["force_n"] + 5, 0, 0], float)))
     t = time.monotonic()
     r = give(arm, CFG)
     assert not r.ok and "닿은" in r.reason and r.stage == "carry" and arm.grips == [] and time.monotonic() - t < 5

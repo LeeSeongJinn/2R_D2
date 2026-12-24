@@ -13,7 +13,7 @@
 
 | 단계 | 하는 일 | 도구 |
 |---|---|---|
-| 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병: 만드는 중 |
+| 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병·컵·충전기·에어팟: `tools/act/record_pick.py --thing` (실물 확인 전) |
 | 2. 변환 | 문제 있는 녹화를 빼고 학습 형식(LeRobot)으로 바꿈 | `tools/act/episodes.py`, `tools/act/convert.py` |
 | 3. 학습 | 45회로 배우고 5회는 확인용으로 남김 | `tools/act/train.py` (ACT), `tools/act/train_smolvla.py` |
 | 4. 채점 | 안 배운 5회로 오차를 잼 | `tools/act/evaluate.py`, `tip_error.py`, `compare.py` |
@@ -103,11 +103,30 @@
 
 ## 9. 다음 할 일
 
-1. 병: 느린 확인 시험 → 50회 녹화
-2. 컵 50회, 충전기 50회
-3. 티슈와 합쳐 지금의 SmolVLA에 이어서 학습 (처음부터 다시 배우지 않는다)
-4. 안 배운 회로 채점하고 MLflow에 등록
-5. 실물에서 자리를 바꿔 여러 번 시험해 성공률 재기. 승인한 버전만 로봇에 쓴다
+아래 도구는 2026-12-24에 만들었고 합성 데이터와 가짜 팔로만 확인했다. **진짜 녹화, 진짜 학습, 실물은 아직이다.**
+
+1. **사람이 한계값을 보고 승인한다.** `config/side.yaml`의 `cup`, `config/top.yaml`의 `limits`·`charger`·`airpods`. 맞으면 `approved: true`로 바꾼다. 그 전에는 실제 팔이 거부한다.
+2. **녹화** (로봇이 움직인다. 사람이 비상정지 옆에서). 물건마다 먼저 `--check`, 다음에 `--test`, 그다음 녹화 50회.
+   ```bash
+   venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --check
+   ```
+   `--thing`은 `bottle`, `cup`, `charger`, `airpods`.
+3. **합치기.** 물건별 묶음은 `tools/config/act.yaml`의 `many:`에 있다.
+   ```bash
+   venvs/smolvla/bin/python tools/act/convert.py --many
+   ```
+4. **이어 배우기.** 로봇이 지금 쓰는 티슈 모델에서 시작한다. `--show`는 무엇을 할지만 보여 준다.
+   ```bash
+   venvs/smolvla/bin/python tools/act/train_smolvla.py --many --name many_v1 --show
+   ```
+   실제 학습은 `tools/train_register.py`로 감싸 MLflow에 바로 올린다 (`--change`, `--data`를 적어야 한다).
+5. **물건별 채점.**
+   ```bash
+   venvs/smolvla/bin/python tools/act/score_things.py --out logs/many_v1.json <pretrained_model 폴더>
+   ```
+6. 배운 물건을 `config/act.yaml`의 `smolvla.knows`에 더한다. 없는 물건은 모델에 묻지 않는다.
+7. **실물 확인:** `record_pick.py --thing <물건> --vla` (모델이 가까이까지, 재어서 잡기). 자리를 바꿔 여러 번 해서 성공률을 잰다. 승인한 버전만 로봇에 쓴다.
+8. **환자에게 건네기까지:** 화면에서 고르면 `tools/act/fetch_server.py`가 집고, 두 번까지 시도하고, 건네준다. 실제 팔은 `--real`, 티슈를 SmolVLA로 하려면 `--smolvla`. 녹화 때 병에만 쓴 힘 한계 40N은 여기서 쓰지 않는다(8N).
 
 ## 10. 알게 된 것
 

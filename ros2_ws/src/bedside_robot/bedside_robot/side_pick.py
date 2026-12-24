@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from bedside_core.korean import josa
 from bedside_core.safety import body, joint_path
 
 from .act_run import ActRun, Halt, Touch
@@ -210,7 +211,7 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
         if not why:
             return p
         first = first or why
-    raise NoWay(f"{first or '들어갈 방향이 없어요'}. {thing['name']}을 조금 돌리거나 옮겨 주세요")
+    raise NoWay(f"{first or '들어갈 방향이 없어요'}. {josa(thing['name'], '을를')} 조금 돌리거나 옮겨 주세요")
 
 
 def widen(cfg: dict, now) -> dict:
@@ -375,7 +376,7 @@ class SideRun(ActRun):
 
     def _leave(self) -> None:
         if self.lost:                          # 떨어진 물건이 어디 있는지 모른다
-            raise Halt(f"놓친 {self.thing['name']}을 먼저 치워 주세요")
+            raise Halt(f"놓친 {josa(self.thing['name'], '을를')} 먼저 치워 주세요")
         if self.held:
             if self.leg == "up":
                 self._set_down()

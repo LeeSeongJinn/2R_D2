@@ -1,6 +1,7 @@
 """⚠ --real 일 때 이 프로그램은 로봇과 그리퍼를 움직인다. 사람이 비상정지 버튼 옆에서 직접 실행한다. 기본은 모의 (장비를 안 움직임).
 
-시선 화면(gaze_ui/web/fetch_app.py)이 환자의 '예'를 받은 뒤 보낸 물건을, 학습한 모델(ACT)로 뽑아 환자에게 건넨다.
+시선 화면(gaze_ui/web/fetch_app.py)이 환자의 '예'를 받은 뒤 보낸 물건을 환자에게 건넨다.
+티슈는 학습한 모델(ACT, --smolvla면 SmolVLA)로 뽑고, 병·컵·충전기·에어팟은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
 
   python tools/act/fetch_server.py                                  # 모의: 가짜 팔. 장비 없이 화면 흐름 시험 (127.0.0.1:8765)
   ROBOT_TOKEN=아무글자 python tools/act/fetch_server.py --host 0.0.0.0    # 다른 PC(시선 PC)에서 받는다. 토큰 필수
@@ -46,6 +47,8 @@ from bedside_robot.act_mock import MockJointArm  # noqa: E402
 from bedside_robot.act_run import ActRun, Halt  # noqa: E402
 from bedside_robot.give import DOWN, give, home_paths, reachable  # noqa: E402
 
+TISSUE = "tissue"
+
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 BUSY = ("working", "handover", "returning", "stopping")
 
@@ -87,6 +90,7 @@ class MockBackend:
             s["tip_max"] = 1e9
         self.cfg["loop"]["poll_s"] = 0.01
         self.arm = MockJointArm(cfg["start_joints"], fast=m["fast"])
+        self.world = None                                # 병·컵·충전기를 집는 동안의 가짜 테이블 (fake_scene.FakeWorld)
 
     def commands(self) -> int:
         """지금까지 보낸 이동·그리퍼 명령 수 (시험용)."""
@@ -95,7 +99,29 @@ class MockBackend:
     def camera_jpg(self):
         return None
 
+    def _thing(self, label: str, watch, say, state) -> tuple:
+        """병·컵·충전기·에어팟: 만들어 낸 카메라와 테이블에서, 실제 팔과 같은 코드(fetch_thing.py)를 그대로 돌린다."""
+        import fake_episodes as fe
+        import fake_scene as fs
+        import fetch_thing as ft
+        cfg, m = thing_config(label, moves=False), self.cfg["fetch"]["mock"]
+        for v in (cfg["speed"], cfg["speed"]["low"], cfg["give"]):
+            v["tip_max"] = 1e9
+        cfg["loop"].update(settle_s=0.0, poll_s=0.01)
+        for k in ("wait_s", "after_open_s"):
+            cfg["give"][k] = self.cfg["give"][k]
+        links, x = cfg["limits"]["links"], m["things"][label]
+        self.world = w = fs.FakeWorld(cfg["start_joints"], links, [fe.MAKE[label](*x)], fast=30.0 * m["fast"] / 4.0, slip=m.get("slip", ""))
+        w.log, w.grips = self.arm.log, self.arm.grips
+        pose = ft.rp.eye_of(links)
+        st = ft.rp.Station(w, fs.FakeCamera(w, pose, w.scene), fs.FakeEyes(w, pose, w.scene), cfg, label, None, ROOT / "logs/mock", "fetch")
+        lift = lambda: threading.Timer(m["lift_s"], lambda: setattr(w, "push", np.array([0, 0, (cfg["give"]["lift_n"] + 1) * cfg["give"]["up_sign"]], float))).start()  # noqa: E731
+        say("(모의) 만들어 낸 테이블에서 찾아요")
+        return ft.fetch(st, watch, say, state, waiting=lift)
+
     def run(self, task: str, watch, say, state) -> tuple:
+        if task != TISSUE:
+            return self._thing(task, watch, say, state)
         c, m = self.cfg, self.cfg["fetch"]["mock"]
         mover = ActRun(c, self.arm, None, None, watch)
         mover.end, mover.force0 = time.monotonic() + c["loop"]["max_s"], np.asarray(self.arm.force(), float)
@@ -125,7 +151,8 @@ class MockBackend:
 
     def recover(self, ask, stopped) -> bool:
         """모의: 그 자리에서 바로 홈으로 되돌린다 (가짜 팔)."""
-        self.arm.stop()
+        (self.world or self.arm).stop()
+        self.world = None
         self.arm.q, self.arm.w, self.arm.push = np.array(self.cfg["start_joints"], float), 0.1, np.zeros(3)
         return True
 
@@ -194,6 +221,13 @@ def open_gate_detector(cfg: dict):
     return det
 
 
+def thing_config(label: str, moves: bool) -> dict:
+    """병·컵·충전기·에어팟의 설정 (사람에게 건네는 일이라 낮은 곳 힘 한계는 act.yaml 값). moves: 실제 팔이면 True (승인 안 된 물건은 거부)."""
+    import fetch_thing as ft
+    act, side, top = (load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml"))
+    return ft.near_people(ft.top_pick.setup(act, side, top, label, moves=moves), act)
+
+
 class RealBackend:
     """실제 팔 (M0609 + RG2 + 손목 D435). real_trial.py의 연결·카메라·갑 확인·깊이 맞추기를 그대로 쓴다."""
     mode = "real"
@@ -220,7 +254,9 @@ class RealBackend:
         dr = real_arm.connect(real["arm"])
         real_arm.check_startup(real["arm"], dr, client, node.count_services)
         self.arm = ActArm(real_arm.RealArm(real["arm"], dr, client, MoveStop.Request), Rg2(real["gripper"]), cfg["speed"])
+        self.arm.listen(node)                            # 잰 시각이 붙은 관절값. 없으면 속도를 두 배로 잘못 재어 헛멈춤이 난다 (real_trial.py와 같게)
         self.arm.ready()
+        self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
         self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
         self.det = open_gate_detector(cfg)
         print(f"연결됨: 홈과 차이 {np.degrees(np.abs(self.arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {self.arm.width() * 1000:.0f}mm", flush=True)
@@ -233,7 +269,11 @@ class RealBackend:
         return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
     def run(self, task: str, watch, say, state) -> tuple:
-        c, rt = copy.deepcopy(self.cfg), self.rt
+        rt = self.rt
+        self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
+        if task != TISSUE:
+            return self._thing(task, watch, say, state)
+        c = copy.deepcopy(self.cfg)
         if not rt.at_home(self.arm, c):
             return "refused", "홈 자세가 아니에요. 로봇 터미널에서 확인해 주세요"
         if self.arm.width() < c["gripper"]["open_min"]:
@@ -249,6 +289,29 @@ class RealBackend:
         g = give(self.arm, c, watch, say)
         return ("handed", g.reason) if g.ok else ("halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
 
+    def _thing(self, label: str, watch, say, state) -> tuple:
+        import fetch_thing as ft
+        from bedside_vla.client import PolicyClient, PolicyError, model_for
+        from eyes import open_eyes, settings
+        try:
+            cfg = thing_config(label, moves=True)
+        except (KeyError, ft.top_pick.NotApproved) as e:
+            return "refused", str(e.args[0])
+        if not hasattr(self.cam, "read"):                 # 직접 연 카메라는 찍힌 시각과 깊이를 함께 주지 않는다
+            return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
+        if not self.rt.at_home(self.arm, cfg) or self.arm.width() < cfg["gripper"]["open_min"]:
+            return "refused", "홈 자세가 아니거나 그리퍼가 닫혀 있어요. 로봇 터미널에서 확인해 주세요"
+        policy = None
+        if label in cfg["smolvla"]["knows"]:             # 배운 물건이면 가까이까지 모델이 간다. 아니면 규칙이 간다
+            try:
+                policy = PolicyClient(model_for(cfg, label, cfg["things"][label]["task"]), cfg["limits"]["links"])
+            except PolicyError as e:
+                return "refused", f"모델 서버를 쓸 수 없어요: {e}"
+        self.eyes = self.eyes or open_eyes(settings()["eyes"])
+        self.now, self.arm.g.g["force_n"], self.arm.speed = cfg, cfg["things"][label]["force_n"], cfg["speed"]
+        say(f"{cfg['things'][label]['name']}: {'모델이 가까이까지 가요' if policy else '재어서 가요'}")
+        return ft.fetch(ft.rp.Station(self.arm, self.cam, self.eyes, cfg, label, None, ROOT / "logs/fetch", "fetch", policy), watch, say, state)
+
     def recover(self, ask, stopped) -> bool:
         """멈춘 뒤: 사람이 확인하고, 원하면 그리퍼를 열고 홈으로 간다. 홈이 아니면 받지 않는다.
         stopped(): 홈으로 가는 중에 멈출 이유 (중지 버튼, Ctrl+C). 일하는 스레드에서 불리므로 real_trial.Watch(신호 처리)는 쓰지 않는다."""
@@ -257,15 +320,30 @@ class RealBackend:
         if not self.rt.at_home(self.arm, self.cfg):
             if not ask("비상정지 옆에 있고 로봇 근처에 아무도 없습니까? 홈으로 갑니다"):
                 return False
-            paths = home_paths(self.arm.joints(), self.cfg)
-            if isinstance(paths, str):
-                print("홈으로 갈 수 없어요:", paths)
-                return False
-            why = self.rt.go_home(self.arm, self.cfg, _Watch(stopped))
+            why = self._home(_Watch(stopped))
             if why:
                 print("홈으로 가지 못함:", why, "— 로봇은 그 자리에 있습니다. 더 움직이지 말고 알려 주세요")
                 return False
         return self.rt.at_home(self.arm, self.cfg) and self.arm.width() >= self.cfg["gripper"]["open_min"]
+
+
+    def _home(self, watch) -> str:
+        """멈춘 자리에서 홈으로. 옆으로 잡던 중이면 손이 누워 있어 옆 잡기의 돌아오는 길을 쓴다. 문제면 이유."""
+        if "things" not in self.now or top_down(self.arm.joints(), self.cfg):
+            return self.rt.go_home(self.arm, self.now, watch)
+        from bedside_robot import side_pick
+        cfg = side_pick.widen(self.now, self.arm.joints())
+        legs = side_pick.way_home(self.arm.joints(), cfg)
+        for leg in [] if isinstance(legs, str) else legs:
+            why = self.rt.go(self.arm, cfg, leg, watch)
+            if why:
+                return why
+        return legs if isinstance(legs, str) else ""
+
+
+def top_down(q, act: dict) -> bool:
+    """그리퍼가 아래를 보고 있는지 (act.yaml의 높은 곳 기울기 안)."""
+    return joint_path.pose(q, act["limits"]["links"])[1] <= act["limits"]["high"]["tilt"]
 
 
 class _Watch:
@@ -321,7 +399,7 @@ class FetchService:
                 return 409, {"ok": False, "error": "로봇이 기다리는 상태가 아니에요" + (" (직원 확인이 필요해요)" if st in ("stopped", "error") else "")}
             if not task:
                 return 400, {"ok": False, "error": f"'{name}'은(는) 아직 가져올 수 없어요 (배운 모델이 없어요)"}
-            why = reachable(self.cfg)
+            why = reachable(self.cfg) if task == TISSUE else ""      # 다른 물건은 잡을 자세를 잰 뒤에 본다 (fetch_thing.py)
             if why:
                 return 400, {"ok": False, "error": why}
             self.stop_ev.clear()
@@ -352,13 +430,13 @@ class FetchService:
         stopped = self.stop_ev.is_set()
         if res == "handed":
             self.status.set(state="idle", result="handed", message=msg)
-        elif res == "refused":                           # 출발 전에 막힘: 명령을 내지 않았다
-            self.status.set(state="idle", result="refused", message=msg)
+        elif res in ("refused", "missed"):               # 출발 전에 막힘(명령 없음), 또는 못 집고 빈손으로 홈에 돌아옴 (직원 알림)
+            self.status.set(state="idle", result=res, message=msg)
         else:
             self.status.set(state="stopped" if stopped else "error", result="stopped" if stopped else "failed", message=msg)
         print(f"결과: {res} · {msg} ({time.monotonic() - t0:.0f}초)", flush=True)
         self._write_log(name, res, msg, time.monotonic() - t0)
-        if res not in ("handed", "refused"):
+        if res not in ("handed", "refused", "missed"):
             self._recover()
 
     def _recover(self) -> None:
@@ -446,6 +524,7 @@ def main() -> int:
     ap.add_argument("--real", action="store_true", help="실제 팔을 쓴다 (없으면 모의)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--smolvla", action="store_true", help="티슈를 ACT 대신 SmolVLA로 뽑는다 (모델 서버 8790)")
     a = ap.parse_args()
     token = os.environ.get("ROBOT_TOKEN", "")
     if a.host not in LOOPBACK and not token:
@@ -457,6 +536,8 @@ def main() -> int:
         print("시작하지 않음:", why)
         return 1
     if a.real:
+        import real_trial
+        cfg["model"] = real_trial.pick_model(cfg, a.smolvla)
         print("⚠ 실제 팔을 씁니다. 사람 감시(HumanState)가 없어 사람 손을 보지 못합니다.")
         print(f"  모델 {cfg['model']['name']} v{cfg['model']['version']} (승인 전), 건네줄 곳 {[round(v * 1000) for v in cfg['give']['xyz']]}mm (★확인 전)")
         ok = input("비상정지 옆에 사람이 있고, 건네줄 곳 근처에는 비상정지를 누를 수 있는 사람만 있습니까? (yes 입력) ").strip()

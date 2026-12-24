@@ -1,4 +1,4 @@
-"""뽑은 티슈를 건네줄 곳(act.yaml give.xyz)으로 가져가 들고 기다린다. 사람이 위로 당기면 열고 홈으로 간다. 길이 m, 각도 rad, 힘 N.
+"""집은 것(티슈, 물건)을 건네줄 곳(act.yaml give.xyz)으로 가져가 들고 기다린다. 사람이 위로 당기면 열고 홈으로 간다. 길이 m, 각도 rad, 힘 N.
 
 두산 드라이버를 import하지 않는다. 팔은 act_arm.ActArm 또는 act_mock.MockJointArm (open_gripper가 있어야 한다).
 이동은 ActRun과 같은 검사(구간 전체 joint_path.check, 힘, 잰 손끝 속도)를 쓴다. 사람 쪽으로 가므로 속도와 힘 한계는
@@ -85,19 +85,38 @@ def wait_lift(arm, cfg: dict, stop_if, base) -> float | None:
     return None
 
 
-def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None) -> GiveResult:
-    """watch(): 밖에서 멈춰야 할 이유 (정지 명령, 화면 끊김, 사람 감시). waiting(): 들고 기다리기 시작할 때 한 번 (모의에서 당김 흉내).
+class Straight:
+    """수직으로 잡은 것 (티슈, 충전기, 에어팟): 곧게 옮기고, 놓은 뒤 위로 올라가 홈으로."""
+
+    def ready(self, cfg: dict) -> str:
+        return reachable(cfg)
+
+    def lifted(self, plan, cfg: dict) -> str:
+        """잡으러 가기 전에: 들어 올린 자세(plan.legs["up"]의 끝)에서 건네줄 곳까지, 거기서 홈까지 길이 있는지. 괜찮으면 ""."""
+        pts = carry_path(plan.legs["up"][-1], cfg)
+        back = home_paths(pts[-1], cfg) if not isinstance(pts, str) else pts
+        return back if isinstance(back, str) else ""
+
+    def there(self, now, cfg: dict):
+        return carry_path(now, cfg)
+
+    def home(self, now, cfg: dict):
+        return home_paths(now, cfg)
+
+
+def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None, way=None) -> GiveResult:
+    """way: 어떤 길로 옮기고 돌아올지. 없으면 Straight, 옆으로 잡은 것은 side_give.Sideways. watch(): 밖에서 멈춰야 할 이유 (정지 명령, 화면 끊김, 사람 감시). waiting(): 들고 기다리기 시작할 때 한 번 (모의에서 당김 흉내).
     무엇이 잘못되든 먼저 arm.stop()을 부르고 그 자리에 선다."""
-    c, r = slow_cfg(cfg), GiveResult(False, "")
+    c, r, way = slow_cfg(cfg), GiveResult(False, ""), way or Straight()
     mover = ActRun(c, arm, None, None, watch)          # 이동과 감시(_move, _stop_if)만 빌려 쓴다
     mover.end = time.monotonic() + c["give"]["max_s"]
     try:
         r.stage = "carry"
-        why = reachable(c)
+        why = way.ready(c)
         if why:
             raise Halt(why)
         now = np.asarray(arm.joints(), float)
-        pts = carry_path(now, c)
+        pts = way.there(now, c)
         if isinstance(pts, str):
             raise Halt(pts)
         mover._stop_if()
@@ -120,7 +139,7 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
             mover._stop_if()
             time.sleep(c["loop"]["poll_s"])
         r.stage = "home"
-        paths = home_paths(np.asarray(arm.joints(), float), c)
+        paths = way.home(np.asarray(arm.joints(), float), c)
         if isinstance(paths, str):
             raise Halt(paths)
         for p in paths:

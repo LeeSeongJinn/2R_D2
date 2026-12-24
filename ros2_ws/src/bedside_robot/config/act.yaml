@@ -127,7 +127,20 @@ give:                          # 뽑은 티슈를 환자에게 건네기 (give.p
   after_open_s: 1.0            # 연 뒤 손을 뺄 시간을 주고 홈으로
   max_s: 180                   # 건네기 전체가 이보다 오래 걸리면 멈춘다
 fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetch_server.py)
-  items:                       # 화면에서 고른 이름 → 배운 모델(작업). 없는 물건은 거부하고 명령을 하나도 내지 않는다
+  items:                       # 화면에서 고른 이름 → 물건. 여기 없으면 거부하고 명령을 하나도 내지 않는다. 티슈 말고는 side.yaml·top.yaml의 이름이고, 거기서 승인하지 않은 것은 실제 팔에서 거부한다
+    물통: bottle
+    물병: bottle
+    물: bottle
+    병: bottle
+    bottle: bottle
+    컵: cup
+    cup: cup
+    충전기: charger
+    충전선: charger
+    charger: charger
+    에어팟: airpods
+    이어폰: airpods
+    airpods: airpods
     휴지: tissue
     티슈: tissue
     곽티슈: tissue
@@ -141,4 +154,5 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
   mock:                        # 모의 실행 (가짜 팔). 장비를 안 움직인다
     fast: 4.0                  # 가짜 팔이 실제 시간보다 이만큼 빨리 움직인다
     box: [0.40, 0.00, 0.36]    # 티슈를 뽑아 든 손끝 위치 (녹화의 done_z 근처)
+    things: {bottle: [0.65, -0.05, 0.4], cup: [0.65, -0.05], charger: [0.45, -0.05, 0.4], airpods: [0.45, 0.05, 2.0]}   # 만들어 낸 테이블에 놓는 자리 (x, y, 방향)
     lift_s: 3.0                # 건네줄 곳에 선 뒤 이만큼 지나면 사람이 당긴 것으로 친다

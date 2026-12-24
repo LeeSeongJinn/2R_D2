@@ -187,6 +187,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 
 - VLA 자리에는 ACT를 쓴다. 지시 문장을 입력으로 받지 않으므로 작업마다 모델을 두고, 어느 모델을 쓸지는 manager가 고른다.
 - 이 노트북(8GB)에서 시작한다. SmolVLA 등은 필요해지면 다시 검토한다.
+- **2026-12-24에 바뀜:** 물건이 여럿이라 SmolVLA 하나로 간다. 모델은 물건 가까이 가는 길까지만 맡고, 마지막은 깊이로 재어 잡는다. ACT는 티슈 비교용으로 남긴다. 자세한 것은 docs/IMITATION_LEARNING.md.
 - lerobot은 numpy 2가 필요해 ROS와 다른 가상환경·다른 프로세스로 둔다.
 
 ### 카메라와 녹화 값 (`ros2_ws/src/bedside_robot/handover/leash_arm/hw/record.py`, `stream.py`)

@@ -171,3 +171,16 @@ def test_robot_link_lost_marks_failure():
     robot.state = lambda: {"connected": False}
     look_at(f, clock, AWAY, fl.ROBOT_LOST_S + 1)
     assert f.state == fl.FAIL and "연결이 끊겼어요" in f.message
+
+
+def test_robot_that_came_home_empty_handed_ends_the_wait():
+    """두 번 못 집고 빈손으로 돌아온 결과(missed)를 모르면 화면이 끝없이 '가져오는 중'에 머문다."""
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    robot.fetch = lambda item: robot.calls.append(("fetch", item)) or {"ok": True, "accepted": True}
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.RUN
+    robot._set(state="idle", result="missed", message="직원을 불러 주세요")
+    look_at(f, clock, AWAY, 1.0)
+    assert f.state == fl.FAIL and "직원" in f.message

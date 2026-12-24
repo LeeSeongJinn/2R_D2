@@ -1,0 +1,57 @@
+"""옆으로 잡은 물건(병, 컵)을 건네줄 곳까지 옮기고 돌아오는 길. give.py가 쓴다. ROS 없음, 길이 m, 각도 rad.
+
+병을 세운 채로 옮긴다: 1번 관절로 돌고, 손의 기울기는 잡았을 때 그대로 둔다. 길은 관절 범위, 높이, 그리퍼·카메라의 바닥 검사를 모두 지난다.
+사람이 받아 간 뒤에는 병이 아직 손가락 앞에 있으므로, 먼저 온 방향으로 곧게 물러난 다음 홈으로 간다.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from bedside_core.safety import body, joint_path
+
+from .side_pick import way_home
+
+
+def _ok(now, pts, cfg: dict) -> str:
+    c = cfg["limits"]
+    return joint_path.check(now, pts, c) or body.check(now, pts, c["links"], cfg["body"], cfg["side"]["floor"])
+
+
+class Sideways:
+    def ready(self, cfg: dict) -> str:
+        return ""                                          # 잡은 자세를 알아야 정할 수 있다. 출발 전에는 lifted()로 본다
+
+    def lifted(self, plan, cfg: dict) -> str:
+        """잡으러 가기 전에: 들어 올린 자세에서 건네줄 곳까지, 거기서 홈까지 길이 있는지. 괜찮으면 ""."""
+        now = np.asarray(plan.legs["up"][-1], float)
+        pts = self.there(now, cfg)
+        if isinstance(pts, str):
+            return pts
+        back = self.home(pts[-1], cfg)
+        return back if isinstance(back, str) else ""
+
+    def there(self, now, cfg: dict):
+        now, links, goal = np.asarray(now, float), cfg["limits"]["links"], np.array(cfg["side"]["give"]["xyz"], float)
+        p, r = joint_path.frame(now, links)
+        turn = (math.atan2(goal[1], goal[0]) - math.atan2(p[1], p[0]) + math.pi) % (2 * math.pi) - math.pi
+        c, s = math.cos(turn), math.sin(turn)
+        q = joint_path.reach(now + [turn, 0, 0, 0, 0, 0], goal, np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]) @ r, links)
+        if q is None:
+            return "건네줄 곳에 팔이 닿지 않아요 (side.give.xyz)"
+        pts = list(joint_path.split(now, [q], 0.05)[1:])
+        why = _ok(now, pts, cfg)
+        return f"건네줄 곳까지 갈 수 없어요: {why}" if why else pts
+
+    def home(self, now, cfg: dict):
+        now, links = np.asarray(now, float), cfg["limits"]["links"]
+        p, r = joint_path.frame(now, links)
+        back = joint_path.line(now, p - r[:, 2] * cfg["side"]["give"]["back"], links)
+        if back is None:
+            return "뒤로 물러날 수 없어요"
+        why = _ok(now, back, cfg)
+        if why:
+            return f"뒤로 물러날 수 없어요: {why}"
+        rest = way_home(back[-1], cfg)
+        return rest if isinstance(rest, str) else [back, *rest]

@@ -6,6 +6,7 @@
 입력: 손목 컬러 그림, 관절 6개(도)와 그리퍼 폭(0~1).  답: 다음 장의 관절 6개(도)와 그리퍼 명령(1 = 열기, 0 = 닫기).
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,8 +21,9 @@ MOVES = ["x", "y", "z", "rx", "ry", "rz"]          # 한 장 사이에 손끝이
 
 
 def settings() -> dict:
+    """tools/config/act.yaml. ACT_CONFIG에 다른 파일을 적으면 그것 (시험용)."""
     import yaml
-    return yaml.safe_load((ROOT / "tools/config/act.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load(Path(os.environ.get("ACT_CONFIG") or ROOT / "tools/config/act.yaml").read_text(encoding="utf-8"))
 
 
 def moving_rows(rows: list, c: dict) -> list:
@@ -90,7 +92,7 @@ def _meta(d: Path) -> dict:
     return json.loads((d / "meta.json").read_text(encoding="utf-8"))
 
 
-def gather(c: dict) -> tuple:
+def gather(c: dict, synthetic: bool = False) -> tuple:
     """many.things의 녹화를 모은다: ([(물건, 폴더, 할 일 글)], 확인용 번호들, 뺀 물건과 이유). 확인용은 물건마다 따로 고르게 뽑는다."""
     out, val, skipped = [], [], []
     for thing, one in c["many"]["things"].items():
@@ -99,6 +101,8 @@ def gather(c: dict) -> tuple:
             skipped.append(f"{thing}: 쓸 수 있는 녹화 {len(eps)}회 (적어도 {c['many']['least']}회)")
             continue
         for d in eps:
+            if _meta(d).get("synthetic") and not synthetic:
+                raise SystemExit(f"{d}: 만들어 낸 그림입니다 (fake_episodes.py). 로봇에 쓸 모델에 섞지 않습니다")
             said = _meta(d).get("task")
             if said and said != one["task"]:
                 raise SystemExit(f"{d}: 녹화에 적힌 할 일 글이 설정과 다릅니다 ({said!r} / {one['task']!r})")
@@ -114,7 +118,7 @@ def held_out(eps: list, c: dict) -> list:
     return sorted(order[c["val_every"] // 2::c["val_every"]])
 
 
-def main(view: bool = False, fix: bool = False, many: bool = False) -> int:
+def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: bool = False) -> int:
     import cv2
     from lerobot.datasets import LeRobotDataset
     c, out = settings(), None
@@ -124,7 +128,7 @@ def main(view: bool = False, fix: bool = False, many: bool = False) -> int:
         print(f"이미 있습니다: {out}\n다시 만들려면 이 폴더를 다른 이름으로 옮기세요")
         return 1
     if many:
-        eps, val, skipped = gather(c)
+        eps, val, skipped = gather(c, synthetic)
         print("\n".join(["뺀 물건 " + x for x in skipped] or ["뺀 물건 없음"]), flush=True)
         if not eps:
             print("쓸 수 있는 녹화가 없습니다")
@@ -148,7 +152,7 @@ def main(view: bool = False, fix: bool = False, many: bool = False) -> int:
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
             ds.add_frame({"observation.images.wrist": im, "observation.state": s, "action": a, "task": task})
         ds.save_episode()
-        src.append({"name": d.name, "frames": [r["i"] for r in rows], **({"thing": thing, "raw": str(d.parent.relative_to(ROOT)), "task": task} if many else {})})
+        src.append({"name": d.name, "frames": [r["i"] for r in rows], **({"thing": thing, "raw": os.path.relpath(d.parent, ROOT), "task": task} if many else {})})
         print(f"{len(src)}/{len(eps)} {thing} {d.name} {len(rows)}장", flush=True)
     made = []
     if fix:
@@ -174,4 +178,4 @@ def main(view: bool = False, fix: bool = False, many: bool = False) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main("--view" in sys.argv, "--fix" in sys.argv, "--many" in sys.argv))
+    sys.exit(main("--view" in sys.argv, "--fix" in sys.argv, "--many" in sys.argv, "--allow-synthetic" in sys.argv))

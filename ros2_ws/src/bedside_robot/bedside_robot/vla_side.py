@@ -24,6 +24,8 @@ def approach(path, grip, now, spot: Spot, cfg: dict) -> tuple:
             return [path[i]], False                      # 숫자가 아닌 답은 길 검사가 거부한다
         p = joint_path.pose(path[i], links)[0]
         if p[2] < s["split_z"] or np.linalg.norm(p - mid) < s["look"]:
+            if i == 0 and np.abs(path[0] - now).max() > cfg["limits"]["first_jump"]:
+                return [path[0]], False                  # 지금 자리에서 먼 점이다. 도착한 것이 아니라 튄 답이니 길 검사가 거부한다
             n, there = i, True
             break
     shut = np.flatnonzero(np.asarray(grip)[:n] < 0.5)

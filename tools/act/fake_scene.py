@@ -98,7 +98,7 @@ def render(t: np.ndarray, bodies: list, size=(848, 480), k=K, light: float = 1.0
         oo, dd = r @ (o - [b.x, b.y, TABLE + b.up]), d @ r.T
         for part in b.parts:
             hit = (_box if part[0] == "box" else _round)(oo, dd, part)
-            m = hit < far
+            m = (hit < far) & (hit < 1e3)
             far, who = np.where(m, hit, far), np.where(m, i, who)
             q = oo + hit[m, None] * dd[m]
             top = np.abs(q[:, 2] - part[4]) < 1e-6
@@ -113,7 +113,8 @@ def render(t: np.ndarray, bodies: list, size=(848, 480), k=K, light: float = 1.0
 class FakeWorld(MockJointArm):
     """테이블 위 물건을 실제로 옮기는 가짜 팔. 손가락 사이에 있는 것만 잡히고, 들면 따라 오고, 놓으면 그 자리에 떨어진다."""
 
-    def __init__(self, start, links, bodies: list, fast: float = 30.0, slip: bool = False):
+    def __init__(self, start, links, bodies: list, fast: float = 30.0, slip: str = ""):
+        """slip: "lift"면 들어 올리다 놓치고, "empty"면 닫아도 손가락 사이로 빠진다."""
         super().__init__(start, fast=fast)
         self.links, self.bodies, self.slip, self.got = links, bodies, slip, None
 
@@ -134,7 +135,7 @@ class FakeWorld(MockJointArm):
 
     def close_gripper(self) -> None:
         super().close_gripper()
-        b, self.w = self.between()
+        b, self.w = self.between() if self.slip != "empty" else (None, 0.0)
         if b is not None and not self.slip:
             p, r = joint_path.frame(self.joints(), self.links)
             self.got = b, r.T @ (np.array([b.x, b.y, b.up]) - p), b.yaw - np.arctan2(r[1, 0], r[0, 0])

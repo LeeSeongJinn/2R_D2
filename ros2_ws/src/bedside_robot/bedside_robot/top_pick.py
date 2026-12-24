@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from bedside_core.korean import josa
 from bedside_core.safety import joint_path
 
 from .act_run import over
@@ -31,7 +32,7 @@ def setup(act: dict, side: dict, top: dict, label: str, moves: bool = True) -> d
     else:
         raise KeyError(f"잡는 방법이 없는 물건입니다: {label} (있는 것: {', '.join([*side['things'], *top['things']])})")
     if moves and not c["things"][label].get("approved", True):
-        raise NotApproved(f"{c['things'][label]['name']}은 한계값을 사람이 아직 승인하지 않아 실제 팔에서 움직이지 않습니다. "
+        raise NotApproved(f"{josa(c['things'][label]['name'], '은는')} 한계값을 사람이 아직 승인하지 않아 실제 팔에서 움직이지 않습니다. "
                           f"{'side' if label in side['things'] else 'top'}.yaml의 {label} 값(높이, 관절 범위, 쥐는 힘)을 확인한 뒤 approved를 true로 바꾸세요")
     return for_thing(c, c["things"][label])
 
@@ -90,7 +91,7 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
         if not why:
             return p
         first = first or why
-    raise NoWay(f"{first or '팔이 닿지 않아요'}. {thing['name']}을 조금 돌리거나 옮겨 주세요")
+    raise NoWay(f"{first or '팔이 닿지 않아요'}. {josa(thing['name'], '을를')} 조금 돌리거나 옮겨 주세요")
 
 
 class TopRun(SideRun):

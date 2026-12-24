@@ -32,6 +32,7 @@ for _p in ("tools/act", "tools/probe", "ros2_ws/src/bedside_core", "ros2_ws/src/
 import real_trial as rt  # noqa: E402
 import spot as sp  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
+from bedside_core.korean import josa  # noqa: E402
 from bedside_core.safety import body, joint_path  # noqa: E402
 from bedside_robot import side_pick, top_pick  # noqa: E402
 from bedside_robot.vla_side import VlaSideRun  # noqa: E402
@@ -60,6 +61,14 @@ def tcp_of(q_deg, links) -> list:
     """관절각(도) → 손끝 [mm 3개, ZYZ 도 3개]. 두산 fkin과 같은 모양."""
     p, r = joint_path.frame(np.radians(q_deg), links)
     return [*(p * 1000).tolist(), math.degrees(math.atan2(r[1, 2], r[0, 2])), math.degrees(math.acos(max(-1.0, min(1.0, r[2, 2])))), math.degrees(math.atan2(r[2, 1], -r[2, 0]))]
+
+
+def eye_of(links):
+    """관절각 → 손목 카메라의 자세 (4x4, 로봇 기준 m)를 주는 함수."""
+    vis = ROOT / "vision/config"
+    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+    tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
+    return lambda q: sp.camera_pose(q, links, hand, tcp)
 
 
 class MockStream:
@@ -121,7 +130,7 @@ class Station:
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
         if hint:
-            raise sp.NotYet(f"{self.thing['name']}을 {hint} 옮겨 주세요")
+            raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
         return s, self.kind.plan(s, self.thing, self.cfg)
 
     def _new(self, since: float) -> tuple:
@@ -150,8 +159,8 @@ class Station:
         n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing)
         lo, hi = self.c["between"]
         if n < self.c["ahead_points"]:
-            return f"손 앞에 {self.thing['name']}이 안 보여요"
-        return "" if lo <= a and b <= hi else f"{self.thing['name']}이 손 가운데에서 {abs(a + b) / 2 * 1000:.0f}mm 벗어나 있어요"
+            return f"손 앞에 {josa(self.thing['name'], '이가')} 안 보여요"
+        return "" if lo <= a and b <= hi else f"{josa(self.thing['name'], '이가')} 손 가운데에서 {abs(a + b) / 2 * 1000:.0f}mm 벗어나 있어요"
 
     def show(self) -> None:
         """기다리는 동안의 화면: 놓아도 되는 곳(초록 선)과 이미 녹화한 자리(노란 점)."""
@@ -181,6 +190,15 @@ class Station:
                 return why
         return ""
 
+    def runner(self, spot, plan, **kw):
+        """이 물건을 이 길로 잡을 SideRun(옆) 또는 TopRun(위). policy가 있으면 가까이까지는 모델이 간다."""
+        self.spot, eyes = spot, self.mode != "mock"                    # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
+        kw.update(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
+        kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
+        if self.policy:
+            return kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
+        return kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw)
+
     def once(self, spot, plan) -> str:
         """한 번 잡아 올리고 제자리에 내려놓고 홈으로. 로봇이 멈춰 선 채로 끝났으면 이유."""
         test, name = self.mode in ("test", "vla"), self.thing["name"]
@@ -190,12 +208,7 @@ class Station:
         self.rec.begin(task=self.thing["task"], said="", object=self.label, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)], top_z=round(spot.top * 1000, 1),
                        angle=round(math.degrees(spot.yaw), 1), turn=round(math.degrees(plan.turn), 1), speed_tip=self.cfg["speed"]["tip"])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
-        self.spot, eyes = spot, self.mode != "mock"                    # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
-        kw = dict(watch=self.watch, say=say, before=before, rec=self.rec, aim=self.again if eyes else None, ahead=self.ahead if eyes else None)
-        if self.kind is top_pick:
-            kw["ahead"] = None                                          # 위에서 내려가는 것은 다시 잰 자리로 충분하다
-        kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
-        run = kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw) if self.policy else kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw)
+        run = self.runner(spot, plan, watch=self.watch, say=say, before=before, rec=self.rec)
         t0, why = time.monotonic(), run.pick()
         ok, home_xy, spot, plan = not why, self.rec.meta["xy"], run.spot, run.p
         self.rec.meta.update(width_mm=round(run.r.widths[-1] * 1000, 1) if run.r.widths else None, why=why, home_xy=home_xy, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)],
@@ -214,7 +227,7 @@ class Station:
         self.watch.why = ""
         back = run.leave()
         if back and run.lost:
-            if wait(f"  {name}을 떨어뜨렸어요. 치우고 물러난 뒤 Enter (홈으로 갑니다, q = 그대로 둠)") != "":
+            if wait(f"  {josa(name, '을를')} 떨어뜨렸어요. 치우고 물러난 뒤 Enter (홈으로 갑니다, q = 그대로 둠)") != "":
                 return back
             back = self.home()
             if not back:
@@ -239,7 +252,7 @@ class Station:
         if wait(f"비상정지 옆에 있고, 테이블에 {name}만 있고, 로봇 앞과 오른쪽 50cm 안에 사람과 물건이 없습니까? 맞은편에 앉아 있으면 얼굴이 찍히니 비켜 주세요 (Enter = 예, q = 아니오)") != "":
             return 0
         while True:
-            said = wait(f"[{len(self.spots)}/{self.c['target']}] {name}을 초록 선 안에 놓고 손을 뗀 뒤 Enter. 그 뒤로는 건드리지 마세요 (q = 끝, 실패 = 방금 것 빼기)", self.show)
+            said = wait(f"[{len(self.spots)}/{self.c['target']}] {josa(name, '을를')} 초록 선 안에 놓고 손을 뗀 뒤 Enter. 그 뒤로는 건드리지 마세요 (q = 끝, 실패 = 방금 것 빼기)", self.show)
             if said == "q":
                 break
             if said:

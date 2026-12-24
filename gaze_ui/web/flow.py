@@ -227,7 +227,7 @@ class Flow:
             self.message = d["message"]
         if st == "idle" and res == "handed":
             self._end(DONE, "건네드렸어요")
-        elif st == "idle" and res == "refused":
+        elif st == "idle" and res in ("refused", "missed"):          # missed: 못 집고 빈손으로 돌아옴 (글에 직원을 부르라고 적혀 있다)
             self._end(FAIL, d.get("message") or "로봇이 출발하지 않았어요")
         elif st in ("stopped", "error") or (st == "idle" and res in ("stopped", "failed", "recovered")):
             self._end(STOPPED if st == "stopped" or res == "stopped" else FAIL, d.get("message") or "로봇이 멈췄어요")

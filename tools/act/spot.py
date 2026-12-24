@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from bedside_core.safety import joint_path
+from bedside_core.korean import josa
 from bedside_perception import objects
 from bedside_robot.side_pick import Spot
 from bedside_robot.top_pick import from_top, grasp_z
@@ -58,9 +59,9 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     name, mine = thing["name"], [s for s in found if s.label == label]
     others = [names.get(s.label, s.label) for s in found if s.label != label]
     if not mine:
-        raise NotYet(f"{name}이 안 보여요")
+        raise NotYet(f"{josa(name, '이가')} 안 보여요")
     if len(mine) > 1:
-        raise NotYet(f"{name}이 {len(mine)}개 보여요. 하나만 두세요")
+        raise NotYet(f"{josa(name, '이가')} {len(mine)}개 보여요. 하나만 두세요")
     if others:
         raise NotYet(f"{', '.join(others)}도 보여요. 팔이 지나가니 {name}만 두세요")
     m = np.asarray(mine[0].mask)
@@ -69,7 +70,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     e = c["edge_px"]
     inner = cv2.erode(cv2.copyMakeBorder(inner, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((2 * e + 1, 2 * e + 1), np.uint8))[1:-1, 1:-1]
     if (m & (inner == 0)).any():
-        raise NotYet(f"{name}이 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
+        raise NotYet(f"{josa(name, '이가')} 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
     pcfg = copy.deepcopy(pcfg)
     if "height" in thing:                             # 자로 잰 높이 (위에서 잡는 물건은 잰 값 그대로)
         size = pcfg["sizes"][label]
@@ -83,7 +84,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
         raise NotYet(skipped[0][2] if skipped else f"{name}의 거리를 못 쟀어요")
     f = got[0]
     if f.posture != "standing":
-        raise NotYet(f"{name}이 누워 있어요. 세워 주세요")
+        raise NotYet(f"{josa(name, '이가')} 누워 있어요. 세워 주세요")
     table = f.z - f.height / 2
     if not c["table_z"][0] <= table <= c["table_z"][1]:
         raise NotYet(f"테이블 높이가 이상하게 재졌어요 ({table * 1000:.0f}mm)")
@@ -99,14 +100,14 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     if seen is not None and miss <= c["yaw_miss"]:
         yaw = seen
     elif yaw is None:
-        raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(body)}개)" if seen is None else f"{name}이 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
+        raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(body)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
     return Spot(f.x, f.y, table + thing["height"] / 2, yaw, table + thing["height"], table)
 
 
 def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: dict, old: Spot) -> Spot:
     """가까이 간 자리에서 다시 잰 자리. 다른 물건이 보여도 된다 (홈에서 이미 봤다).
     old에서 c["moved"]보다 먼 것은 잘못 본 것으로 친다: 2026-12-24 맞은편에 앉은 사람을 0.95로 병이라고 했다."""
-    (h, w), why = depth_m.shape, f"{thing['name']}이 안 보여요"
+    (h, w), why = depth_m.shape, f"{josa(thing['name'], '이가')} 안 보여요"
     for one in (s for s in found if s.label == label):
         try:
             s = look([one], depth_m, k, t, label, thing, {}, [[0, 0], [w, 0], [w, h], [0, h]], pcfg, c, old.yaw)
@@ -115,7 +116,7 @@ def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: di
             continue
         if math.hypot(s.x - old.x, s.y - old.y) <= c["moved"]:
             return s
-        why = f"{thing['name']}이 너무 멀리 옮겨졌어요"
+        why = f"{josa(thing['name'], '이가')} 너무 멀리 옮겨졌어요"
     raise NotYet(why)
 
 

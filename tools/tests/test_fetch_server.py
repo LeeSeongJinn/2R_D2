@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "act"))
 import fetch_server as fs  # noqa: E402
+import pytest  # noqa: E402
 
 CFG = fs.load_config(fs.config_path(fs.ROOT, "act.yaml"))
 CFG["fetch"]["mock"].update(fast=400.0, lift_s=0.05)
@@ -43,7 +44,7 @@ def wait_idle(svc, s=10.0):
 
 def test_unknown_item_is_refused_with_no_command():
     svc, b = service()
-    code, body = svc.fetch("컵")
+    code, body = svc.fetch("리모컨")
     assert code == 400 and "가져올 수 없어요" in body["error"] and b.commands() == 0
     assert svc.status.get()["state"] == "idle"
 
@@ -128,3 +129,57 @@ def test_rfdetr_from_another_venv_keeps_the_strict_threshold(monkeypatch, tmp_pa
     det = fs.open_gate_detector(cfg)
     assert asked["rfdetr"] == str(tmp_path) and asked["rfdetr_conf"] == det.conf == 0.7 and {"answer_s", "start_s", "rfdetr_python"} <= set(asked)
     assert [d.conf for d in det.predict(None, det.conf)[0]] == [0.72]
+
+
+@pytest.mark.parametrize("item", ["물통", "컵", "충전기", "에어팟"])
+def test_other_things_are_measured_picked_and_handed_over(item):
+    svc, b = service()
+    done = threading.Event()
+    keep_polling(svc, done)
+    assert svc.fetch(item)[0] == 202
+    st = wait_idle(svc, 60)
+    done.set()
+    assert st["result"] == "handed", st
+    w = b.world
+    assert w.grips == ["close", "open"] and max(abs(w.joints() - CFG["start_joints"])) < 0.01
+    x, y, z = b.world.bodies[0].x, b.world.bodies[0].y, b.world.bodies[0].up
+    want = [0.55, -0.25] if item in ("물통", "컵") else CFG["give"]["xyz"][:2]
+    assert abs(x - want[0]) < 0.01 and abs(y - want[1]) < 0.01                       # 건네줄 곳에서 놓았다
+
+
+def test_two_empty_grasps_call_the_staff_and_come_home():
+    svc, b = service()
+    b.cfg["fetch"]["mock"]["slip"] = "empty"
+    done = threading.Event()
+    keep_polling(svc, done)
+    svc.fetch("충전기")
+    st = wait_idle(svc, 60)
+    done.set()
+    assert st["result"] == "missed" and "2번 시도" in st["message"] and "직원" in st["message"], st
+    assert b.world.grips == ["close", "open"] * 2 and max(abs(b.world.joints() - CFG["start_joints"])) < 0.01
+
+
+def test_a_thing_dropped_while_lifting_is_not_tried_again():
+    """떨어진 물건이 어디 있는지 모른다: 그 자리에 서서 직원을 부른다."""
+    svc, b = service()
+    b.cfg["fetch"]["mock"]["slip"] = "lift"
+    res, msg = b.run("charger", lambda: "", lambda t: None, lambda s: None)
+    assert res == "halted" and "놓쳤어요" in msg and "직원" in msg and b.world.grips == ["close"]
+
+
+def test_the_low_force_limit_for_people_is_not_the_bottle_recording_one():
+    """side.yaml의 40N은 근처에 사람이 없을 때만 쓰기로 했다 (2026-12-24 사용자 결정)."""
+    assert fs.thing_config("bottle", moves=False)["force"]["down"] == CFG["force"]["down"] == 8.0
+
+
+def test_real_arm_refuses_things_nobody_approved():
+    for t in ("cup", "charger", "airpods"):
+        with pytest.raises(Exception, match="승인"):
+            fs.thing_config(t, moves=True)
+    fs.thing_config("bottle", moves=True)
+
+
+def test_real_arm_listens_to_the_joint_topic():
+    """listen이 없으면 get_current_posj로 속도를 재어 헛멈춤이 난다 (2026-12-24 기록)."""
+    import inspect
+    assert "self.arm.listen(node)" in inspect.getsource(fs.RealBackend.__init__)
