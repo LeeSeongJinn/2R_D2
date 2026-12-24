@@ -532,6 +532,10 @@ def execute(bot, plan: dict, start: list, ask) -> None:
 
 def main() -> None:
     a = parse_args()
+    if not a.dry_run:
+        sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_robot"))
+        from bedside_robot.signals import close_like_ctrl_c
+        close_like_ctrl_c()                           # 터미널 창을 닫거나 kill해도 정지를 보낸다
 
     def ask(msg: str, always: bool = False) -> None:
         if (always or not a.auto) and input(f"{msg}  [Enter=진행, q=그만] ").strip().lower() == "q":

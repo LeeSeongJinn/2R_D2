@@ -61,6 +61,7 @@ from bedside_robot.act_run import ActRun  # noqa: E402
 from bedside_core.safety.crowd import Crowd  # noqa: E402
 from bedside_robot.give import DOWN, give, reachable  # noqa: E402
 from bedside_robot.side_pick import Spot  # noqa: E402
+from bedside_robot.signals import close_like_ctrl_c  # noqa: E402
 
 TISSUE = "tissue"
 
@@ -834,11 +835,14 @@ def main() -> int:
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(svc, token))
     print(f"{'실제 팔' if a.real else '모의 (장비 안 움직임)'} · http://{a.host}:{a.port} · 물건: {', '.join(svc.status.get()['items'])}", flush=True)
     try:
+        close_like_ctrl_c()
         srv.serve_forever()
     except KeyboardInterrupt:
         svc.stop()
         if svc.thread:
             svc.thread.join(5)
+            if a.real and svc.thread.is_alive():
+                print("정지를 확인하지 못하고 끝냅니다. 로봇을 눈으로 확인하고 비상정지를 누르세요", flush=True)
     finally:
         srv.server_close()
     return 0

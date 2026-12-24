@@ -249,3 +249,53 @@ def test_undo_reason_and_stop_reach_the_dialog(make):
     rig.spin(0.3) if hasattr(rig, "spin") else time.sleep(0.3)
     rig.stop()
     assert not result(rig, handle, 5).success and rig.wait(lambda: rig.state().state == RobotStatus.STOPPED)
+
+
+@pytest.mark.parametrize("alive", [True, False])
+def test_closing_the_node_waits_until_the_stop_reached_the_server(alive):
+    """Ctrl+C로 끌 때 정지를 보내기만 하고 끝나 서버에 닿지 않았고, 멀쩡한데도 "정지를 확인하지 못했습니다"가 나왔다 (2026-12-25)."""
+    from http.server import BaseHTTPRequestHandler
+    from types import SimpleNamespace as N
+
+    from bedside_robot import robot_node
+    got, errors = [], []
+
+    class Slow(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, body: bytes) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._send(b'{"mode": "mock", "state": "idle"}')
+
+        def do_POST(self):
+            time.sleep(0.2)
+            got.append(self.path)
+            self._send(b"{}")
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    link = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))["fetch_link"]
+    arm = FetchArm({**link, "url": f"http://127.0.0.1:{http.server_port}"}, "mock")
+    try:
+        end = time.monotonic() + 5
+        while not arm.state() and time.monotonic() < end:
+            time.sleep(0.02)
+        if not alive:
+            http.shutdown()
+            http.server_close()
+        node = N(arm=arm, busy=False, _trip=lambda *a: arm.stop(), get_logger=lambda: N(error=errors.append))
+        t = time.monotonic()
+        robot_node._shutdown(node, N(spin_once=lambda timeout_sec: time.sleep(timeout_sec)), 1.5)
+        assert (got == ["/stop"] and not errors) if alive else (errors and not got)
+        assert time.monotonic() - t < 2.5
+    finally:
+        arm.close()
+        if alive:
+            http.shutdown()
+            http.server_close()

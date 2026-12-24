@@ -6,7 +6,6 @@ fetch는 집어서 건네는 일을 로봇 서버(tools/act/fetch_server.py)에 
 """
 from __future__ import annotations
 
-import signal
 import threading
 import time
 from datetime import datetime
@@ -30,6 +29,7 @@ from bedside_interfaces.msg import DetectedObjects, Emergency, Heartbeat, HumanS
 from bedside_interfaces.srv import ReleaseStop
 
 from .mock_arm import MockArm
+from .signals import close_like_ctrl_c
 
 
 class RobotNode(Node):
@@ -449,10 +449,10 @@ def _aim(a: dict, root: Path):
 
 
 def _shutdown(node: RobotNode, executor, timeout_s: float) -> None:
-    """종료 전에 정지를 보내고 동작 스레드가 멈춤을 확인할 때까지 기다린다."""
+    """종료 전에 정지를 보내고, 동작 스레드가 멈춤을 확인하고 정지가 로봇 서버에 전해질 때까지 기다린다."""
     node._trip(safety.VOICE_STOP, "종료")
     end = time.monotonic() + timeout_s
-    while node.busy and time.monotonic() < end:
+    while (node.busy or getattr(node.arm, "stops", 0)) and time.monotonic() < end:      # stops: FetchArm이 아직 전하지 못한 정지
         executor.spin_once(timeout_sec=0.05)
     if node.busy or node.arm.fault:
         node.get_logger().error("정지를 확인하지 못했습니다. 로봇을 눈으로 확인하고 비상정지를 누르세요")
@@ -461,18 +461,7 @@ def _shutdown(node: RobotNode, executor, timeout_s: float) -> None:
 def main() -> None:
     # rclpy 기본 신호 처리는 Ctrl+C 때 ROS를 먼저 꺼서 정지 명령을 못 보낸다 (legacy에서 확인)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-
-    signals = [signal.SIGINT, signal.SIGTERM]
-    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:      # nohup으로 일부러 무시한 경우는 그대로
-        signals.append(signal.SIGHUP)                              # 터미널 창 닫기
-
-    def interrupt(signum, frame):
-        for s in signals:                           # 정지하는 동안 다른 신호가 와도 끊기지 않게
-            signal.signal(s, signal.SIG_IGN)
-        raise KeyboardInterrupt
-
-    for s in signals:
-        signal.signal(s, interrupt)
+    close_like_ctrl_c()
     boot = rclpy.create_node("robot_params")
     kind = boot.declare_parameter("arm", "mock").value
     root = Path(boot.declare_parameter("root", ".").value)
@@ -503,6 +492,7 @@ def main() -> None:
         _shutdown(node, executor, a.get("start_wait_s", 0.5) + a.get("stop_timeout_s", 1.0) + 1.0)
     finally:
         rclpy.try_shutdown()
+        node.listener.join(2.0)                     # 듣는 스레드가 도는 채로 끝나면 가끔 비정상 종료(-6)로 닫힌다
 
 
 if __name__ == "__main__":
