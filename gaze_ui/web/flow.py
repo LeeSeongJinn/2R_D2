@@ -7,6 +7,7 @@
 
 지킬 것:
   - robot.fetch는 _send 한 곳에서만 부른다. _send는 확인 입력이 'yes'를 낸 바로 그때만 불린다.
+  - [되돌리기]: 사람이 버튼을 누를 때만 robot.undo를 보낸다. 고르거나 실행하는 중에는 받지 않는다.
   - [중지]: 실행 중이면 robot.stop을 먼저 보내고(잠금을 기다리지 않음) 중지 상태로. 선택·확인 중이면 대기로 (보낸 것 없음).
   - 얼굴·책상 카메라가 끊기거나 물건이 없으면 선택·확인을 그만두고 실패로 (보낸 것 없음).
   - 실행 중에 로봇 서버와 연결이 끊기면 실패로 표시한다. 로봇 서버는 화면이 /state를 안 물으면 스스로 멈춘다 (fetch_server.py).
@@ -78,7 +79,7 @@ class Dwell:
 
 class Flow:
     def __init__(self, robot, look, confirm, say=lambda text: None, clock=time.monotonic, hold=HOLD, limit=LIMIT):
-        """robot: robot_link.RobotLink 또는 mock_robot.MockRobot (enabled, state, fetch, stop).
+        """robot: robot_link.RobotLink 또는 mock_robot.MockRobot (enabled, state, fetch, undo, stop).
         look(): 책상을 찍어 (물건 목록, 뺀 것, 오류 글). 물건은 {"label", "angle", "poly", ...}. 오류가 있으면 물건을 쓰지 않는다.
         confirm: confirm.Confirm (지금은 GazeCards)."""
         self.robot, self.look, self.confirm, self.say, self.clock = robot, look, confirm, say, clock
@@ -105,6 +106,20 @@ class Flow:
                 if d.get("state") != "idle":
                     return False, f"로봇이 {ROBOT_WORDS.get(d.get('state'), d.get('state'))} 상태예요"
             self._select(self.clock())
+            return True, ""
+
+    def undo(self, i: str) -> tuple:
+        """마지막으로 건넨 물건을 원래 자리로. i: 버튼에 보이던 일의 id. (됐는지, 이유)."""
+        with self.lock:
+            if self.state in (SELECT, CONFIRM, RUN):
+                return False, "진행 중에는 되돌릴 수 없어요"
+            now, out = self.clock(), self.robot.undo(i)
+            if not out.get("accepted"):
+                return False, out.get("error") or "로봇이 받지 않았어요"
+            self.history.appendleft({"t": time.strftime("%H:%M:%S"), "item": "되돌리기", "result": "예"})
+            self.robot_seen, self.last_poll, self.robot_state = now, 0.0, {"state": "working"}
+            self._set(RUN, "원래 자리로 돌려놓을게요")
+            self.say(self.message)
             return True, ""
 
     def stop(self, by: str = "버튼") -> dict:
@@ -241,6 +256,8 @@ class Flow:
             self.message = d["message"]
         if st == "idle" and res == "handed":
             self._end(DONE, "건네드렸어요")
+        elif st == "idle" and res in ("returned", "already"):
+            self._end(DONE, d.get("message") or "제자리에 돌려놓았어요")
         elif st == "idle" and res in ("refused", "missed"):          # missed: 못 집고 빈손으로 돌아옴 (글에 직원을 부르라고 적혀 있다)
             self._end(FAIL, d.get("message") or "로봇이 출발하지 않았어요")
         elif st in ("stopped", "error") or (st == "idle" and res in ("stopped", "failed", "recovered")):

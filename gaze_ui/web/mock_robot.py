@@ -1,4 +1,4 @@
-"""로봇 서버 없이 화면 흐름을 시험하는 가짜 로봇. RobotLink와 같은 모양 (enabled, state, fetch, stop, camera). 장비를 안 움직인다.
+"""로봇 서버 없이 화면 흐름을 시험하는 가짜 로봇. RobotLink와 같은 모양 (enabled, state, fetch, undo, stop, camera). 장비를 안 움직인다.
 
 실제 순서(fetch_server.py)를 시간으로만 흉내 낸다: 가져오기 → 건네주기(당기기 기다림) → 돌아가기 → 기다림.
 배운 모델이 없는 물건은 fetch_server.py처럼 거부한다. 진짜 팔 검사까지 보려면 fetch_server.py(모의)를 켜고 --robot으로 잇는다.
@@ -46,6 +46,9 @@ class MockRobot:
         self._set(state="working", item=item, result="", message=PHASES[0][2])
         threading.Thread(target=self._run, daemon=True).start()
         return {"ok": True, "accepted": True}
+
+    def undo(self, i: str = "") -> dict:
+        return {"ok": False, "accepted": False, "error": "되돌릴 것이 없어요"}         # 휴지만 흉내 낸다. 뽑은 휴지는 되돌릴 수 없다
 
     def _run(self) -> None:
         for st, s, msg in PHASES:

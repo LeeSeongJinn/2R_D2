@@ -187,3 +187,53 @@ def test_real_arm_listens_to_the_joint_topic():
     """listen이 없으면 get_current_posj로 속도를 재어 헛멈춤이 난다 (2026-12-24 기록)."""
     import inspect
     assert "self.arm.listen(node)" in inspect.getsource(fs.RealBackend.__init__)
+
+
+# ───────── 되돌리기 ─────────
+
+def do(svc, start):
+    done = threading.Event()
+    keep_polling(svc, done)
+    try:
+        code, body = start()
+        assert code == 202, body
+        return wait_idle(svc, 40)
+    finally:
+        done.set()
+
+
+def test_undo_one_by_one_and_tissue_is_not_on_the_list():
+    svc, b = service()
+    assert svc.undo()[0] == 400 and svc.status.get()["undo"] is None
+    assert do(svc, lambda: svc.fetch("에어팟"))["result"] == "handed"
+    assert do(svc, lambda: svc.fetch("충전기"))["result"] == "handed"
+    assert do(svc, lambda: svc.fetch("휴지"))["result"] == "handed"
+    u = svc.status.get()["undo"]
+    assert (u["name"], u["n"]) == ("충전기", 2)
+    n = b.commands()
+    assert svc.undo("엉뚱한 id")[0] == 409 and b.commands() == n
+    st = do(svc, lambda: svc.undo(u["id"]))
+    assert st["result"] == "returned", st["message"]
+    home = CFG["fetch"]["mock"]["things"]["charger"]
+    assert b.at["charger"][:2] == pytest.approx(home[:2], abs=0.006)
+    assert svc.status.get()["undo"]["name"] == "에어팟"
+    assert do(svc, svc.undo)["result"] == "returned" and svc.status.get()["undo"] is None and svc.undo()[0] == 400
+
+
+def test_stop_during_undo_keeps_it_on_the_list():
+    svc, b = service()
+    do(svc, lambda: svc.fetch("충전기"))
+    svc.backend.run = None
+    say, u = svc._say, svc.status.get()["undo"]
+    svc._say = lambda s: (say(s), svc.stop() if "원래 자리로 옮겨요" in s else None)
+    st = do(svc, svc.undo)
+    assert st["result"] == "recovered" and svc.status.get()["done"]["result"] == "halted" and svc.status.get()["undo"] == u
+
+
+def test_scene_that_cannot_be_saved_does_not_block_the_delivery(monkeypatch):
+    svc, _ = service()
+
+    def full(*a, **k):
+        raise OSError("디스크가 가득 참")
+    monkeypatch.setattr(svc.past, "begin", full)
+    assert do(svc, lambda: svc.fetch("충전기"))["result"] == "handed" and svc.status.get()["undo"] is None

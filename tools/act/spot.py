@@ -115,12 +115,8 @@ def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: di
     raise NotYet(why)
 
 
-def around(found: list, depth_m, k, t, label: str, names: dict, things: dict, pcfg: dict) -> list:
-    """label 말고 테이블에 같이 있는 물건들 (body.Post). 피해서 지나갈 수 있게 크기까지 재야 한다. 하나라도 못 재면 NotYet.
-    things: side.yaml·top.yaml의 물건들. 몸통이 뚜껑보다 넓은 병과 컵은 자로 잰 폭을 쓴다."""
-    rest = [s for s in found if s.label != label]
-    if not rest:
-        return []
+def table_of(found: list, depth_m, k, t, label: str, names: dict, pcfg: dict) -> list:
+    """테이블에 있는 물건 모두 (objects.Found). 크기까지 재야 한다. label 말고 하나라도 못 재면 NotYet."""
     fx, fy, cx, cy = k
     try:
         got, skipped = objects.locate([(s.label, s.conf, np.asarray(s.mask)) for s in found], depth_m, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), t, pcfg)
@@ -129,6 +125,18 @@ def around(found: list, depth_m, k, t, label: str, names: dict, things: dict, pc
     bad = [(n, why) for n, _, why in skipped if n != label and "테이블 구역 밖" not in why and "더 확실한" not in why]
     if bad:
         raise NotYet(f"옆에 있는 {josa(names.get(bad[0][0], bad[0][0]), '을를')} 못 쟀어요 ({bad[0][1]})")
+    return got
+
+
+def scene_of(got: list, names: dict) -> list:
+    """저장할 테이블 (memory/episodes.py)."""
+    return [{"label": f.label, "name": names.get(f.label, f.label), "posture": f.posture, "conf": round(float(f.conf), 3),
+             **{k: round(float(getattr(f, k)), 4) for k in ("x", "y", "z", "length", "width", "height", "yaw")}} for f in got]
+
+
+def around(got: list, label: str, names: dict, things: dict) -> list:
+    """label 말고 테이블에 같이 있는 물건들 (body.Post). 피해서 지나갈 때 쓴다.
+    things: side.yaml·top.yaml의 물건들. 몸통이 뚜껑보다 넓은 병과 컵은 자로 잰 폭을 쓴다."""
     out = []
     for f in (f for f in got if f.label != label):
         name, mine = names.get(f.label, f.label), things.get(f.label, {})

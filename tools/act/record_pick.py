@@ -119,6 +119,14 @@ class Station:
 
     def measure(self) -> tuple:
         """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay."""
+        s = self.look()
+        hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
+        if hint:
+            raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
+        return s, self.kind.plan(s, self.thing, self.cfg)
+
+    def look(self) -> sp.Spot:
+        """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다."""
         if not rt.at_home(self.arm, self.cfg):
             raise sp.NotYet("홈 자세가 아니에요")
         pose, since, out = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), []
@@ -129,13 +137,12 @@ class Station:
                 out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
         s = sp.steady(out, self.c["same"], 2 if self.kind is top_pick else 4)
         known = np.any([np.asarray(f.mask) for f in found], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label)
-        if sp.beside(known, d, self.k, pose, s, self.thing, self.c) > self.c["around_points"]:
+        self.beside = lambda at: sp.beside(known, d, self.k, pose, at, self.thing, self.c) > self.c["around_points"]      # 그 자리 옆에 손이나 모르는 물건이 있는지
+        if self.beside(s):
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
-        self.cfg["others"] = [] if self.alone else sp.around(found, d, self.k, pose, self.label, self.names, self.all_things, self.pcfg)
-        hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
-        if hint:
-            raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
-        return s, self.kind.plan(s, self.thing, self.cfg)
+        table = [] if self.alone else sp.table_of(found, d, self.k, pose, self.label, self.names, self.pcfg)
+        self.scene, self.cfg["others"] = sp.scene_of(table, self.names), sp.around(table, self.label, self.names, self.all_things)
+        return s
 
     def _new(self, since: float) -> tuple:
         """since 뒤에 찍힌 (사진, 깊이 m, 찍힌 시각). 녹화가 쓰는 read()의 차례는 건드리지 않는다."""

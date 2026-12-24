@@ -18,3 +18,5 @@ uint8 CAUSE_LOST=4          # 연결·감시·생존 신호 끊김, 시간 초�
 uint8 stop_cause
 bool needs_release
 string holding_object_id    # 쥔 물체. 없으면 빈 문자열
+string undo_id              # 되돌릴 수 있는 마지막 일. 없으면 빈 문자열. Deliver(object_id=이 값, destination="origin")로 되돌린다
+string undo_name            # 그 일의 물건 이름 (환자에게 물어볼 때)

@@ -58,6 +58,12 @@ class RobotLink:
         d["accepted"] = code == 202
         return d
 
+    def undo(self, i=""):
+        """마지막으로 건넨 물건을 원래 자리로 (i: 화면에 보이던 state의 undo.id)."""
+        code, d = self._call("/undo", {"id": i})
+        d["accepted"] = code == 202
+        return d
+
     def stop(self):
         """멈춤은 한 번 실패하면 바로 다시 보낸다."""
         for _ in range(2):

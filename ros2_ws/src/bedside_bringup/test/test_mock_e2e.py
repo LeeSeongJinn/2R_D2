@@ -1,4 +1,5 @@
 """robot, manager, fake_inputs를 따로 띄워 끝까지 확인한다. 로봇은 가짜다."""
+import json
 import shutil
 import subprocess
 import sys
@@ -162,7 +163,7 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tm
     f = config_path(tmp_path, "common.yaml")
     f.write_text(f.read_text(encoding="utf-8").replace("http://127.0.0.1:8765", f"http://127.0.0.1:{port}"), encoding="utf-8")
     prepare_mock(tmp_path)
-    server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--log-dir", str(tmp_path / "server")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
     stack = Stack(tmp_path, "fetch")
     try:
@@ -173,6 +174,16 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(tm
         assert stack.wait(lambda: any(p.question == "가져다 드렸어요" for p in stack.prompts), 40), [s.reason for s in stack.states[-1:]]
         assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE) and not stack.calls
         assert (tmp_path / "logs/mock/intakes.jsonl").exists()   # 마신 양이 기록된다
+        stack.say("되돌려줘")                                      # 받은 사람이 다른 자리에 내려놓은 병을 원래 자리로
+        assert stack.wait(lambda: any(p.question == "병을 원래 자리에 돌려놓을까요?" for p in stack.prompts))
+        stack.say("응")
+        assert stack.wait(lambda: any(p.question == "제자리에 돌려놓았어요" for p in stack.prompts), 60), [p.question for p in stack.prompts]
+        assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE and not stack.states[-1].undo_id) and not stack.calls
+        lines = [json.loads(x) for x in (tmp_path / "server/mock/episodes.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert [e["result"] for e in lines] == ["handed", "returned"] and lines[1]["undo_of"] == lines[0]["id"]
+        assert (tmp_path / "server/mock" / lines[0]["scene"]).exists()
+        stack.say("되돌려줘")
+        assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
     finally:
         stack.close()
         server.kill()

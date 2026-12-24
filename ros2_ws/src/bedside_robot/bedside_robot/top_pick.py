@@ -61,8 +61,8 @@ def _above(home, spot: Spot, h: float, angle: float, links, step: float):
     return q
 
 
-def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
-    """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay."""
+def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, flip: bool = False) -> Plan:
+    """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay. flip: 손목을 반대로(180도) 돌린 쪽부터 찾는다."""
     s, links, home = cfg["side"], cfg["limits"]["links"], np.asarray(cfg["start_joints"], float)
     across, grasp, whys = spot.yaw + np.pi / 2, np.array([spot.x, spot.y, spot.z]), []
     if old:
@@ -74,7 +74,8 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
         yaw = float(np.arctan2(r[1, 0], r[0, 0]))
         near = (across - yaw + np.pi / 2) % np.pi - np.pi / 2               # 손가락은 앞뒤가 같아 180도는 같은 방향
         starts = []
-        for turn in (near, near - np.sign(near or 1.0) * np.pi):
+        turns = (near, near - np.sign(near or 1.0) * np.pi)
+        for turn in turns[::-1] if flip else turns:
             for h in s["hover"]:
                 q = _above(home, spot, h, yaw + turn, links, cfg["aim"]["turn_step"])
                 if q is not None:

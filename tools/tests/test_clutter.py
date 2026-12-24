@@ -64,3 +64,60 @@ def test_nothing_starts_when_the_way_is_blocked():
     """병 바로 앞에 컵이 있으면 손이 들어갈 틈이 없다. 무엇이 막는지 말하고 움직이지 않는다."""
     (state, text), w, _ = bring("bottle", {"bottle": (0.68, 0.0, 0.4), "cup": (0.55, 0.0)})
     assert state == "refused" and "컵이 있어요" in text and not w.log
+
+
+def spot_of(table, label):
+    """그 자리에 놓았을 때 잰 자리 (건네기 전에 저장되는 값)."""
+    st, _, _ = station(label, table)
+    return st.measure()[0]
+
+
+def undo(label, was, now, others=None):
+    """was에 있던 label을 지금 now에서 집어 돌려놓는다. (결과, 글), 세계, 처음 자리."""
+    others = others or {}
+    goal = spot_of({**others, label: was}, label)
+    st, w, _ = station(label, {**others, label: now})
+    notes = []
+    out = ft.put_back(st, goal, lambda: "", lambda s: None, lambda s: None, note=lambda spot, scene: notes.append((spot, scene, len(w.log))))
+    return out, w, goal, notes
+
+
+@pytest.mark.parametrize("label,was,now", [("bottle", (0.68, -0.10, 0.4), (0.62, 0.12, 0.9)), ("cup", (0.60, 0.16), (0.66, -0.10)), ("charger", (0.44, -0.12, 0.4), (0.42, 0.10, 1.2))])
+def test_undo_puts_it_back_with_the_same_turn(label, was, now):
+    out, w, goal, notes = undo(label, was, now)
+    assert out[0] == "returned", out
+    b = w.scene()[0]
+    assert np.hypot(b.x - goal.x, b.y - goal.y) < 0.006
+    fold = {"bottle": np.pi / 2, "charger": np.pi}.get(label)
+    if fold:                                                    # 병은 90도, 충전기는 180도마다 같은 모양. 비뚤게 들어갈 수 있는 만큼은 봐준다
+        assert abs((b.yaw - was[2] + fold / 2) % fold - fold / 2) < 0.45
+    assert np.abs(w.joints() - w.log[0][0]).max() < 1e-6 and w.grips == ["close", "open"]           # 홈에서 끝난다
+    assert len(notes) == 1 and notes[0][2] == 0 and notes[0][1][0]["label"] == label                 # 기록은 움직이기 전에
+
+
+def test_undo_with_other_things_on_the_table():
+    out, w, goal, _ = undo("bottle", TABLE["bottle"], (0.62, 0.02, 0.9), {"cup": (0.60, 0.17), "charger": (0.44, -0.12, 0.4)})
+    assert out[0] in ("returned", "refused"), out
+    cup = next(b for b in w.scene() if b.label == "cup")
+    assert (cup.x, cup.y) == (0.60, 0.17)
+    if out[0] == "refused":
+        assert "가는 길에" in out[1] and not w.log
+
+
+def test_undo_checks_the_table_before_moving():
+    out, w, _, _ = undo("bottle", (0.68, -0.10, 0.4), (0.62, 0.14, 0.9))
+    assert out[0] == "returned"
+    goal = spot_of({"bottle": (0.68, -0.10, 0.4)}, "bottle")
+    for table, word in (({"cup": (0.66, -0.08), "bottle": (0.62, 0.17, 0.9)}, "원래 자리에 컵이 있어요"), ({"bottle": (0.685, -0.10, 0.4)}, "이미 제자리"), ({"cup": (0.6, 0.1)}, "안 보여요")):
+        st, w, _ = station("bottle", table)
+        got = ft.put_back(st, goal, lambda: "", lambda s: None, lambda s: None)
+        assert word in got[1] and not w.log, got
+        assert got[0] == ("already" if "이미" in word else "refused")
+
+
+def test_undo_stops_where_it_is():
+    st, w, _ = station("bottle", {"bottle": (0.62, 0.12, 0.9)})
+    goal, stop = spot_of({"bottle": (0.68, -0.10, 0.4)}, "bottle"), []
+    say = lambda s: stop.append(1) if "원래 자리로 옮겨요" in s else None  # noqa: E731
+    out = ft.put_back(st, goal, lambda: "중지" if stop else "", say, lambda s: None)
+    assert out[0] == "halted" and "중지" in out[1] and w.grips == ["close"] and not w.moving()

@@ -87,6 +87,7 @@ class ManagerNode(Node):
     def _on_status(self, m) -> None:
         if self.was_latched and not m.needs_release:
             self._run(self.dialog.on_released())
+        self.dialog.on_undoable(m.undo_id, m.undo_name)
         self.was_latched = m.needs_release
 
     # ── 할 일 실행 ──

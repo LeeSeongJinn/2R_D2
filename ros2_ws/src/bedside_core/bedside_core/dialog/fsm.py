@@ -8,15 +8,17 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
+from ..korean import josa
 from ..llm.fake import Intent
 from ..safety.patient import check_delivery
-from .commands import NO, asked_item
-from .emergency_words import compact, wants_help
+from .commands import NO, asked_item, wants_undo
+from .emergency_words import classify, compact, wants_help
 from .gaze_pick import GazeHistory
 from .gaze_ray import RayHistory, rank
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
 CHOOSING = "CHOOSING"            # "물통, 주스 중에 어느 것을 드릴까요?"의 답을 기다림
+ORIGIN = "origin"                # Deliver.destination: 되돌리기 (common.yaml fetch_link.origin)
 ASK_NAME = "어느 것인지 이름을 말씀해 주세요"
 MAX_NO = 2                       # "아니"를 이만큼 들으면 다음 후보를 대지 않고 이름을 묻는다
 # 답 전체가 이 가운데 하나일 때만 승낙한다
@@ -84,6 +86,8 @@ class Dialog:
         self.deadline = 0.0
         self.record_failed = self.cancelled = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
+        self.undoable = ("", "")             # 로봇이 되돌릴 수 있는 마지막 일의 (id, 물건 이름)
+        self.undoing = None                  # 되돌릴지 물어보는 중이거나 되돌리는 중인 일
         self.called: set = set()
 
     # ── 입력 ──
@@ -103,6 +107,10 @@ class Dialog:
             self.rays.add(origin, direction, self.clock())
         return []
 
+    def on_undoable(self, i: str, name: str) -> list:
+        self.undoable = (i, name)
+        return []
+
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
         help_wanted = wants_help(text)
@@ -119,7 +127,7 @@ class Dialog:
                 return [Cancel(), Say("취소할게요")]
             return [Say("지금 하는 중이에요")]
         if self.state == CONFIRMING:
-            return self._answer(request_id, text)
+            return (self._answer_undo if self.undoing else self._answer)(request_id, text)
         if self.state == CHOOSING:
             return self._chosen(request_id, text)
         return self._request(request_id, text, intent)
@@ -143,6 +151,8 @@ class Dialog:
                     self.record_failed = True
         if self.state != DELIVERING:
             return []
+        if self.undoing:
+            return self._undone(ok, reason)
         self.state = IDLE
         if ok:
             return [Say("가져다 드렸어요")]
@@ -154,7 +164,7 @@ class Dialog:
         out: list = []
         if self.state in (LOOKING, DELIVERING):
             out.append(Cancel())
-        self.state, self.candidates = STOPPED, []
+        self.state, self.candidates, self.undoing = STOPPED, [], None
         if kind == "EMERGENCY" and event_id not in self.called:
             self.called.add(event_id)
             out += [CallNurse(event_id, True, "긴급 호출", said), Say("간호사를 부를게요")]
@@ -169,7 +179,7 @@ class Dialog:
 
     def tick(self) -> list:
         if self.state in (CONFIRMING, CHOOSING) and self.clock() > self.deadline:
-            self.state, self.candidates = IDLE, []
+            self.state, self.candidates, self.undoing = IDLE, [], None
             return [Say("대답이 없어서 취소할게요")]
         if self.state == LOOKING and self.look_until is not None and self.clock() > self.look_until:
             return self._find(looked=True)
@@ -195,10 +205,40 @@ class Dialog:
             self.state, self.options, self.deadline = CHOOSING, intent.options, self.clock() + self.confirm_answer_s
             return [Say(self._which(items))]
         if intent.kind == "undo":
-            return [Say("되돌릴 것이 없어요")]
+            return self._ask_undo(request_id, text)
         if intent.kind == "cancel":
             return []
         return [Say("다시 말씀해 주세요")]
+
+    def _ask_undo(self, request_id: str, text: str) -> list:
+        if not self.undoable[0]:
+            return [Say("되돌릴 것이 없어요")]
+        self.request_id, self.said, self.undoing = request_id, text, self.undoable
+        self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
+        return [Say(f"{josa(self.undoing[1], '을를')} 원래 자리에 돌려놓을까요?")]
+
+    def _answer_undo(self, request_id: str, text: str) -> list:
+        t, (i, name) = compact(text), self.undoing
+        if t in YES or wants_undo(text):
+            self.state, self.pending, self.cancelled = DELIVERING, None, False
+            return [Say("돌려놓을게요"), Deliver(self.request_id, i, name, ORIGIN)]
+        self.undoing = None
+        if "취소" in t or any(w in t for w in NO):
+            self.state = IDLE
+            return [Say("알겠어요. 그대로 둘게요")]
+        self.state = IDLE                                       # 다른 말이면 새 요청으로 본다
+        return self._request(request_id, text)
+
+    def _undone(self, ok: bool, reason: str) -> list:
+        self.undoing, self.state = None, IDLE
+        if ok:
+            return [Say("제자리에 돌려놓았어요")]
+        if self.cancelled:
+            return [Say("네, 취소했어요")]
+        why = reason if reason and reason != "거부됨" and not classify(reason) else "지금은 돌려놓을 수 없어요"      # 스피커로 나갈 말이라 정지어가 든 이유는 말하지 않는다
+        if "직원" in reason:                                       # 로봇이 사람을 불러 달라고 한 것만. 출발하지 않은 것은 이유만 말한다
+            return [Say("돌려놓지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"되돌리기 실패: {reason}", self.said)]
+        return [Say(why)]
 
     def _seek(self, request_id: str, text: str, labels: list, ray=None) -> list:
         self.request_id, self.said, self.wanted, self.said_no, self.ray = request_id, text, labels, 0, ray

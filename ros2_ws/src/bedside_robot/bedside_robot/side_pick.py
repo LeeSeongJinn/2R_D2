@@ -286,6 +286,10 @@ class SideRun(ActRun):
     def leave(self) -> str:
         return self._safely(self._leave)
 
+    def then(self, todo) -> str:
+        """들고 있는 동안의 다른 움직임 하나를 같은 감시로."""
+        return self._safely(todo)
+
     def _safely(self, todo) -> str:
         def loop():
             self.why = None

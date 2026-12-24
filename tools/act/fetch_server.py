@@ -17,10 +17,13 @@
 
 HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
   GET  /state        → {"state": idle|working|handover|returning|stopping|stopped|error, "item", "message", "result", "seq", "items", "mode",
+                        "undo": 되돌릴 수 있는 마지막 일 {"id", "name", "n": 몇 번까지} 또는 null,
                         "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지}
   GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
       일을 맡긴 쪽(who)이 link_timeout_s 넘게 안 물으면 멈춘다. 다른 쪽이 묻는 것은 치지 않는다
   POST /fetch {"item": "휴지", "who": ""} → 202 시작 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
+  POST /undo {"id": "", "who": ""} → 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. id를 주면 그것이 마지막 일일 때만.
+      202 시작 / 409 바쁨·멈춘 상태·그 사이 다른 일을 함 / 400 되돌릴 것이 없음. 티슈는 되돌리지 않는다 (목록에 없다)
   POST /stop         → 200 (언제나 받는다)
   GET  /camera.jpg   → 손목 카메라 최신 사진 (저장하지 않음. 모의는 503)
 """
@@ -33,8 +36,10 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
+from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -46,10 +51,13 @@ ROOT = HERE.parents[1]
 for p in ("ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_vla"):
     sys.path.insert(0, str(ROOT / p))
 from bedside_core.config import config_path, load_config  # noqa: E402
+from bedside_core.korean import josa  # noqa: E402
+from bedside_core.memory.episodes import Episodes  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
 from bedside_robot.act_run import ActRun, Halt  # noqa: E402
 from bedside_robot.give import DOWN, give, home_paths, reachable  # noqa: E402
+from bedside_robot.side_pick import Spot  # noqa: E402
 
 TISSUE = "tissue"
 
@@ -69,7 +77,7 @@ class Status:
     def __init__(self, items, mode):
         self.lock = threading.Lock()
         self.d = {"state": "idle", "item": "", "message": "기다리는 중", "result": "", "seq": 0, "items": items, "mode": mode,
-                  "job": 0, "done": {}, "waiting": False}
+                  "job": 0, "done": {}, "waiting": False, "undo": None}
 
     def set(self, **kw) -> None:
         with self.lock:
@@ -112,7 +120,8 @@ class Hold:
         return ""
 
 
-# ───────── 팔 쪽 (모의 / 실제). 둘 다 run(작업, watch, say, state, hold) → (결과, 글) 을 낸다 ─────────
+# ───────── 팔 쪽 (모의 / 실제). 둘 다 run(작업, watch, say, state, hold, note)과 undo(물건, 원래 자리, watch, say, state, note) → (결과, 글) 을 낸다 ─────────
+# note(자리, 테이블): 처음 움직이기 바로 전에 부른다 (되돌리기용 기록). 되돌릴 수 없는 티슈는 부르지 않는다
 
 class MockBackend:
     """가짜 팔 (MockJointArm). 뽑기는 모델 대신 '갑 위로 가서 닫고 올라옴'을 흉내 내고, 건네기는 실제 give()를 그대로 쓴다.
@@ -126,6 +135,7 @@ class MockBackend:
             s["tip_max"] = 1e9
         self.cfg["loop"]["poll_s"] = 0.01
         self.arm = MockJointArm(cfg["start_joints"], fast=m["fast"])
+        self.at: dict = {}                               # 물건이 지금 놓인 자리 (건넨 뒤와 되돌린 뒤에 바뀐다)
         self.world = None                                # 병·컵·충전기를 집는 동안의 가짜 테이블 (fake_scene.FakeWorld)
 
     def commands(self) -> int:
@@ -138,7 +148,7 @@ class MockBackend:
     def where(self) -> dict:
         return where(self.world or self.arm, self.cfg["limits"]["links"])
 
-    def _thing(self, label: str, watch, say, state, hold) -> tuple:
+    def _station(self, label: str) -> tuple:
         """병·컵·충전기·에어팟: 만들어 낸 카메라와 테이블에서, 실제 팔과 같은 코드(fetch_thing.py)를 그대로 돌린다."""
         import fake_episodes as fe
         import fake_scene as fs
@@ -149,18 +159,33 @@ class MockBackend:
         cfg["loop"].update(settle_s=0.0, poll_s=0.01)
         for k in ("wait_s", "after_open_s"):
             cfg["give"][k] = self.cfg["give"][k]
-        links, x = cfg["limits"]["links"], m["things"][label]
+        links, x = cfg["limits"]["links"], self.at.get(label) or m["things"][label]
         self.world = w = fs.FakeWorld(cfg["start_joints"], links, [fe.MAKE[label](*x)], fast=30.0 * m["fast"] / 4.0, slip=m.get("slip", ""))
         w.log, w.grips = self.arm.log, self.arm.grips
         pose = ft.rp.eye_of(links)
         st = ft.rp.Station(w, fs.FakeCamera(w, pose, w.scene), fs.FakeEyes(w, pose, w.scene), cfg, label, None, ROOT / "logs/mock", "fetch")
+        return ft, st, cfg, w
+
+    def _thing(self, label: str, watch, say, state, hold, note) -> tuple:
+        ft, st, cfg, w = self._station(label)
+        m = self.cfg["fetch"]["mock"]
         lift = lambda: hold.begin() or threading.Timer(m["lift_s"], lambda: setattr(w, "push", np.array([0, 0, (cfg["give"]["lift_n"] + 1) * cfg["give"]["up_sign"]], float))).start()  # noqa: E731
         say("(모의) 만들어 낸 테이블에서 찾아요")
-        return ft.fetch(st, watch, say, state, waiting=lift, clear=hold)
+        out = ft.fetch(st, watch, say, state, waiting=lift, clear=hold, note=note)
+        if out[0] == "handed":
+            self.at[label] = m["put"][label]             # 받은 사람이 쓰고 테이블에 다시 놓았다고 친다
+        return out
 
-    def run(self, task: str, watch, say, state, hold) -> tuple:
+    def undo(self, label: str, goal, watch, say, state, note) -> tuple:
+        ft, st, _, w = self._station(label)
+        out = ft.put_back(st, goal, watch, say, state, note=note)
+        b = w.scene()[0]
+        self.at[label] = [b.x, b.y, b.yaw]
+        return out
+
+    def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         if task != TISSUE:
-            return self._thing(task, watch, say, state, hold)
+            return self._thing(task, watch, say, state, hold, note)
         c, m = self.cfg, self.cfg["fetch"]["mock"]
         mover = ActRun(c, self.arm, None, None, watch)
         mover.end, mover.force0 = time.monotonic() + c["loop"]["max_s"], np.asarray(self.arm.force(), float)
@@ -310,11 +335,11 @@ class RealBackend:
             return None
         return cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
 
-    def run(self, task: str, watch, say, state, hold) -> tuple:
+    def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         rt = self.rt
         self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
         if task != TISSUE:
-            return self._thing(task, watch, say, state, hold)
+            return self._thing(task, watch, say, state, hold, note)
         c = copy.deepcopy(self.cfg)
         if not rt.at_home(self.arm, c):
             return "refused", "홈 자세가 아니에요. 로봇 터미널에서 확인해 주세요"
@@ -331,29 +356,39 @@ class RealBackend:
         g = give(self.arm, c, watch, say, hold.begin, clear=hold)
         return ("handed", g.reason) if g.ok else ("halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
 
-    def _thing(self, label: str, watch, say, state, hold) -> tuple:
+    def _thing(self, label: str, watch, say, state, hold, note) -> tuple:
+        st, why = self._station(label, say)
+        return ("refused", why) if why else self.ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
+
+    def undo(self, label: str, goal, watch, say, state, note) -> tuple:
+        self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
+        st, why = self._station(label, say)
+        return ("refused", why) if why else self.ft.put_back(st, goal, watch, say, state, note=note)
+
+    def _station(self, label: str, say) -> tuple:
+        """(Station, "") 또는 (None, 출발하지 않는 이유)."""
         import fetch_thing as ft
+        self.ft = ft
         from bedside_vla.client import PolicyClient, PolicyError, model_for
         from eyes import open_eyes, settings
         try:
             cfg = thing_config(label, moves=True)
         except (KeyError, ft.top_pick.NotApproved) as e:
-            return "refused", str(e.args[0])
+            return None, str(e.args[0])
         if not hasattr(self.cam, "read"):                 # 직접 연 카메라는 찍힌 시각과 깊이를 함께 주지 않는다
-            return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
+            return None, "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
         if not self.rt.at_home(self.arm, cfg) or self.arm.width() < cfg["gripper"]["open_min"]:
-            return "refused", "홈 자세가 아니거나 그리퍼가 닫혀 있어요. 로봇 터미널에서 확인해 주세요"
+            return None, "홈 자세가 아니거나 그리퍼가 닫혀 있어요. 로봇 터미널에서 확인해 주세요"
         policy = None
         if label in cfg["smolvla"]["knows"]:             # 배운 물건이면 가까이까지 모델이 간다. 아니면 규칙이 간다
             try:
                 policy = PolicyClient(model_for(cfg, label, cfg["things"][label]["task"]), cfg["limits"]["links"])
             except PolicyError as e:
-                return "refused", f"모델 서버를 쓸 수 없어요: {e}"
+                return None, f"모델 서버를 쓸 수 없어요: {e}"
         self.eyes = self.eyes or open_eyes(settings()["eyes"])
         self.now, self.arm.g.g["force_n"], self.arm.speed = cfg, cfg["things"][label]["force_n"], cfg["speed"]
         say(f"{cfg['things'][label]['name']}: {'모델이 가까이까지 가요' if policy else '재어서 가요'}")
-        return ft.fetch(ft.rp.Station(self.arm, self.cam, self.eyes, cfg, label, None, ROOT / "logs/fetch", "fetch", policy), watch, say, state,
-                        waiting=hold.begin, clear=hold)
+        return ft.rp.Station(self.arm, self.cam, self.eyes, cfg, label, None, ROOT / "logs/fetch", "fetch", policy), ""
 
     def recover(self, ask, stopped) -> bool:
         """멈춘 뒤: 사람이 확인하고, 원하면 그리퍼를 열고 홈으로 간다. 홈이 아니면 받지 않는다.
@@ -416,6 +451,10 @@ class FetchService:
         self.stop_ev, self.last_poll, self.lock = threading.Event(), time.monotonic(), threading.Lock()
         self.ask = ask or (lambda text: input(text + " (Enter = 예, n = 아니오) ").strip().lower() not in ("n", "no", "아니오"))
         self.log_dir, self.thread = log_dir, None
+        u = cfg["fetch"]["undo"]
+        self.tmp = None if log_dir else tempfile.TemporaryDirectory()          # 기록할 곳을 안 정했으면(시험) 끝날 때 지운다
+        self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"])       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
+        self._tell_undo()
         self.who, self.near = "", False                  # 일을 맡긴 쪽, 그쪽이 본 '손이 가까이 있음'
 
     def poll(self, who: str = "", near: bool = False, where: bool = False) -> dict:
@@ -447,13 +486,51 @@ class FetchService:
             why = reachable(self.cfg) if task == TISSUE else ""      # 다른 물건은 잡을 자세를 잰 뒤에 본다 (fetch_thing.py)
             if why:
                 return 400, {"ok": False, "error": why}
-            self.stop_ev.clear()
-            self.last_poll, self.who, self.near = time.monotonic(), who, False
-            job = self.status.get()["job"] + 1
-            self.status.set(state="working", item=name, message=f"{name} 가지러 가요", result="", job=job, waiting=False)
-            self.thread = threading.Thread(target=self._job, args=(name, task), daemon=True)
-            self.thread.start()
+            return self._begin(name, who, f"{name} 가지러 가요", lambda note: self._fetch(name, task, note))
+
+    def undo(self, i: str = "", who: str = "") -> tuple:
+        """마지막으로 건넨 것을 원래 자리로. i: 물어볼 때의 id. 그 사이 다른 일을 했으면 거부한다. (HTTP 코드, 몸)."""
+        with self.lock:
+            st, e = self.status.get()["state"], self.past.last()
+            if st != "idle":
+                return 409, {"ok": False, "error": "로봇이 기다리는 상태가 아니에요" + (" (직원 확인이 필요해요)" if st in ("stopped", "error") else "")}
+            if not e:
+                return 400, {"ok": False, "error": "되돌릴 것이 없어요"}
+            if i and i != e["id"]:
+                return 409, {"ok": False, "error": "그 사이 다른 일을 했어요. 다시 말씀해 주세요"}
+            return self._begin(e["name"], who, f"{josa(e['name'], '을를')} 원래 자리로 돌려놓을게요", lambda note: self._undo(e, note))
+
+    def _begin(self, name: str, who: str, message: str, todo) -> tuple:
+        """lock을 잡고 부른다."""
+        self.stop_ev.clear()
+        self.last_poll, self.who, self.near = time.monotonic(), who, False
+        job = self.status.get()["job"] + 1
+        self.status.set(state="working", item=name, message=message, result="", job=job, waiting=False)
+        self.thread = threading.Thread(target=self._job, args=(name, todo), daemon=True)
+        self.thread.start()
         return 202, {"ok": True, "job": job}
+
+    def _tell_undo(self) -> None:
+        e = self.past.last()
+        self.status.set(undo={"id": e["id"], "name": e["name"], "n": len(self.past.stack())} if e else None)
+
+    def _fetch(self, name: str, task: str, note) -> tuple:
+        def first(spot, scene) -> None:
+            shown = thing_config(task, moves=False)["things"][task]["name"]
+            try:
+                note(self.past.begin(name, task, shown, asdict(spot), scene))
+            except OSError as e:                         # 저장하지 못하면 이 일은 되돌릴 수 없다. 가져다주는 것은 막지 않는다
+                self._say(f"되돌리기용 기록을 남기지 못했어요 ({e})")
+        res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near), first)
+        return res, msg, "patient" if res == "handed" else None
+
+    def _undo(self, e: dict, note) -> tuple:
+        goal = Spot(**e["from"])
+        res, msg = self.backend.undo(e["label"], goal, self.watch, self._say, lambda s: self.status.set(state=s),
+                                     lambda spot, scene: note(self.past.begin(e["item"], e["label"], e["name"], asdict(spot), scene, e["id"])))
+        if res == "already":                             # 움직이지 않았지만 이 일은 끝난 것으로 치고 그 앞의 일을 되돌릴 수 있게 한다
+            note(self.past.begin(e["item"], e["label"], e["name"], e["from"], [], e["id"]))
+        return res, msg, e["from"] if res in ("returned", "already") else None
 
     def stop(self) -> dict:
         self.stop_ev.set()
@@ -467,23 +544,29 @@ class FetchService:
         print("  " + text, flush=True)
         self.status.set(message=text)
 
-    def _job(self, name: str, task: str) -> None:
-        t0 = time.monotonic()
+    def _job(self, name: str, todo) -> None:
+        t0, past = time.monotonic(), []
         try:
-            res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near))
+            res, msg, to = todo(past.append)
         except Exception as e:                           # 생각 못 한 오류도 멈춘 상태로 남긴다
-            res, msg = "halted", f"오류: {e!r}"
+            res, msg, to = "halted", f"오류: {e!r}", None
+        for i in past:
+            try:
+                self.past.end(i, res, to)
+            except OSError as e:                         # 한 일은 한 것이다. 되돌리기만 안 된다
+                print(f"기록하지 못함: {e}", flush=True)
+        self._tell_undo()
         stopped = self.stop_ev.is_set()
         self.status.set(waiting=False, done={"job": self.status.get()["job"], "result": res, "message": msg})
-        if res == "handed":
-            self.status.set(state="idle", result="handed", message=msg)
+        if res in ("handed", "returned", "already"):
+            self.status.set(state="idle", result=res, message=msg)
         elif res in ("refused", "missed"):               # 출발 전에 막힘(명령 없음), 또는 못 집고 빈손으로 홈에 돌아옴 (직원 알림)
             self.status.set(state="idle", result=res, message=msg)
         else:
             self.status.set(state="stopped" if stopped else "error", result="stopped" if stopped else "failed", message=msg)
         print(f"결과: {res} · {msg} ({time.monotonic() - t0:.0f}초)", flush=True)
         self._write_log(name, res, msg, time.monotonic() - t0)
-        if res not in ("handed", "refused", "missed"):
+        if res not in ("handed", "returned", "already", "refused", "missed"):
             self._recover()
 
     def _recover(self) -> None:
@@ -561,6 +644,9 @@ def make_handler(svc: FetchService, token: str):
                 b = self._body()
                 code, body = svc.fetch(b.get("item"), str(b.get("who") or ""))
                 return self._send(code, body)
+            if self.path == "/undo":
+                b = self._body()
+                return self._send(*svc.undo(str(b.get("id") or ""), str(b.get("who") or "")))
             self._send(404, {"ok": False})
 
         def log_message(self, *_):
@@ -573,6 +659,7 @@ def main() -> int:
     ap.add_argument("--real", action="store_true", help="실제 팔을 쓴다 (없으면 모의)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--log-dir", type=Path, default=ROOT / "logs", help="일 기록과 되돌리기용 테이블 기록을 남길 폴더")
     ap.add_argument("--smolvla", action="store_true", help="티슈를 ACT 대신 SmolVLA로 뽑는다 (모델 서버 8790)")
     a = ap.parse_args()
     token = os.environ.get("ROBOT_TOKEN", "")
@@ -596,7 +683,7 @@ def main() -> int:
         backend = RealBackend(cfg)
     else:
         backend = MockBackend(cfg)
-    svc = FetchService(cfg, backend, log_dir=ROOT / "logs")
+    svc = FetchService(cfg, backend, log_dir=a.log_dir)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(svc, token))
     print(f"{'실제 팔' if a.real else '모의 (장비 안 움직임)'} · http://{a.host}:{a.port} · 물건: {', '.join(svc.status.get()['items'])}", flush=True)
     try:

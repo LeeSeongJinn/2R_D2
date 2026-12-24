@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "tools/act"))
 import fetch_server as fs                                                # noqa: E402
 from test_robot_node import ROOT, Rig, config_path, load_config          # noqa: E402
 
+from bedside_interfaces.action import Deliver                            # noqa: E402
 from bedside_interfaces.msg import Emergency, RobotStatus                # noqa: E402
 from bedside_robot.fetch_arm import FetchArm                             # noqa: E402
 
@@ -149,3 +150,50 @@ def test_screen_polling_does_not_hide_a_lost_robot_node():
     assert "끊겼어요" in svc.watch()
     svc.poll("robot")
     assert svc.watch() == ""
+
+
+def undoable(rig, out=("returned", "제자리에 돌려놓았어요"), sec=0.3):
+    """서버에 되돌릴 일을 하나 넣어 둔다. 집고 옮기는 것은 tools/tests/test_clutter.py에서 본다."""
+    i = rig.svc.past.begin("물통", "bottle", "병", {"x": .6, "y": 0., "z": .1, "yaw": 0., "top": .19, "table": -.005}, [])
+    rig.svc.past.end(i, "handed", "patient")
+    rig.svc._tell_undo()
+
+    def undo(label, goal, watch, say, state, note):
+        note(goal, [])
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if watch():
+                return "halted", watch()
+            time.sleep(0.01)
+        return out
+    rig.back.undo = undo
+    assert rig.wait(lambda: rig.state() and rig.state().undo_id == i and rig.state().undo_name == "병")
+    return i
+
+
+def back(rig, i):
+    goal = Deliver.Goal(request_id="r1", object_id=i, label="병", destination="origin")
+    return rig.future(rig.client.send_goal_async(goal, lambda m: rig.phases.append(m.feedback.phase)))
+
+
+def test_undo_goes_through_the_robot_node_even_while_fasting(make, monkeypatch):
+    rig = make()
+    i = undoable(rig)
+    monkeypatch.setattr(rig.node, "_card_refusal", lambda label: "금식 중")
+    assert not rig.deliver().accepted                      # 주는 것은 막히고
+    assert not back(rig, "다른 일").accepted
+    handle = back(rig, i)                                  # 돌려놓는 것은 된다
+    assert handle.accepted and result(rig, handle).success and "되돌리기" in rig.phases
+    assert rig.wait(lambda: not rig.state().undo_id) and not back(rig, i).accepted
+
+
+def test_undo_reason_and_stop_reach_the_dialog(make):
+    rig = make()
+    i = undoable(rig, ("refused", "원래 자리에 컵이 있어요"), 0.1)
+    r = result(rig, back(rig, i))
+    assert not r.success and r.reason == "원래 자리에 컵이 있어요" and rig.state().undo_id == i
+    undoable(rig, sec=10)
+    handle = back(rig, rig.state().undo_id)
+    rig.spin(0.3) if hasattr(rig, "spin") else time.sleep(0.3)
+    rig.stop()
+    assert not result(rig, handle, 5).success and rig.wait(lambda: rig.state().state == RobotStatus.STOPPED)

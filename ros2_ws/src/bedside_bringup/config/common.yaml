@@ -45,6 +45,7 @@ fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서�
   stale_s: 1.0           # 이보다 오래된 상태는 없는 것으로 친다
   stop_timeout_s: 3.0    # 정지를 보낸 뒤 이 안에 일이 끝나지 않으면 비상정지를 누르라고 한다
   destination: delivery  # 서버가 건네는 곳 (act.yaml give.xyz, side.yaml side.give.xyz)
+  origin: origin         # 이 이름이면 건네기가 아니라 되돌리기
   items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, airpods: 에어팟}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
   phases: {working: 집기, handover: 건네기, returning: 돌아오기, stopping: 멈추는 중}
 timeouts:                # 모두 임시값, 측정 전

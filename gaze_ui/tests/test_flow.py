@@ -217,3 +217,34 @@ def test_robot_that_came_home_empty_handed_ends_the_wait():
     robot._set(state="idle", result="missed", message="직원을 불러 주세요")
     look_at(f, clock, AWAY, 1.0)
     assert f.state == fl.FAIL and "직원" in f.message
+
+
+class UndoRobot(CountingRobot):
+    """되돌릴 일이 하나 있는 로봇."""
+    def undo(self, i=""):
+        self.calls.append(("undo", i))
+        self._set(state="working", result="", message="원래 자리로 옮겨요")
+        return {"accepted": True}
+
+
+def test_undo_button_follows_the_robot_to_the_end():
+    f, _, clock = make()
+    f.robot = robot = UndoRobot()
+    assert f.undo("e1") == (True, "") and f.state == fl.RUN and robot.calls == [("undo", "e1")]
+    look_at(f, clock, AWAY, 0.5)
+    assert f.undo("e1")[0] is False and f.start()[0] is False                # 하는 중에는 새로 받지 않는다
+    robot._set(state="idle", result="returned", message="제자리에 돌려놓았어요 (차이 1mm)")
+    look_at(f, clock, AWAY, 0.5)
+    assert f.state == fl.DONE and "제자리" in f.message
+
+
+def test_undo_can_be_stopped_and_refused():
+    f, robot, clock = make()
+    assert f.undo("e1") == (False, "되돌릴 것이 없어요") and f.state == fl.IDLE
+    f.robot = robot = UndoRobot()
+    f.undo("e1")
+    f.stop()
+    assert f.state == fl.STOPPED and robot.calls[-1] == ("stop",)
+    f, robot, clock = make()
+    f.start()
+    assert not f.undo("e1")[0] and robot.calls == []

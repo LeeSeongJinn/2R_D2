@@ -172,3 +172,55 @@ def test_undo_without_anything_done():
 
 def test_new_sentences_have_no_stop_words():
     assert not any(classify(t) for t in (fsm.ASK_NAME, "물, 휴지 중에 어느 것을 드릴까요?", "되돌릴 것이 없어요"))
+
+
+def undoing(name="병"):
+    d = dialog()
+    d.on_undoable("e1", name)
+    assert says(d.on_utterance("r1", "되돌려줘")) == [f"{name}을 원래 자리에 돌려놓을까요?"] and d.state == fsm.CONFIRMING
+    return d
+
+
+def test_undo_is_asked_then_sent_and_reported():
+    d = undoing()
+    out = d.on_utterance("r2", "응")
+    assert out[-1] == fsm.Deliver("r1", "e1", "병", fsm.ORIGIN) and d.state == fsm.DELIVERING
+    assert says(d.on_deliver_done(True, "")) == ["제자리에 돌려놓았어요"] and d.state == fsm.IDLE
+    assert says(d.on_utterance("r3", "휴지 줘")) == ["휴지 맞나요?"]          # 되묻는 상태가 다음 요청에 남지 않는다
+    assert any(isinstance(a, fsm.Deliver) and a.destination == "delivery" for a in d.on_utterance("r4", "응"))
+
+
+@pytest.mark.parametrize("text,said", [("아니", "그대로 둘게요"), ("취소", "그대로 둘게요"), ("휴지 줘", "휴지 맞나요?")])
+def test_undo_not_wanted(text, said):
+    d = undoing()
+    out = d.on_utterance("r2", text)
+    assert said in says(out)[0] and not any(isinstance(a, fsm.Deliver) for a in out) and d.undoing is None
+
+
+def test_undo_works_while_fasting_and_the_next_thing_can_change():
+    """돌려놓는 것은 주는 것이 아니다. 묻는 사이 마지막 일이 바뀌어도 물어본 것을 보낸다 (서버가 id를 견준다)."""
+    d = dialog(npo=True)
+    d.on_undoable("e1", "병")
+    d.on_utterance("r1", "되돌려줘")
+    d.on_undoable("e2", "컵")
+    assert d.on_utterance("r2", "네")[-1].object_id == "e1"
+
+
+@pytest.mark.parametrize("reason,said,calls", [("병이 안 보여요", "병이 안 보여요", 0), ("거부됨", "지금은 돌려놓을 수 없어요", 0), ("", "지금은 돌려놓을 수 없어요", 0),
+                                               ("중지 버튼을 눌러 멈춰 있어요", "지금은 돌려놓을 수 없어요", 0), ("집지 못했어요. 직원을 불러 주세요", "돌려놓지 못했어요. 간호사를 부를게요", 1)])
+def test_undo_that_did_not_work(reason, said, calls):
+    d = undoing()
+    d.on_utterance("r2", "응")
+    out = d.on_deliver_done(False, reason)
+    assert says(out) == [said] and sum(isinstance(a, fsm.CallNurse) for a in out) == calls and d.state == fsm.IDLE
+    assert not any(classify(t) for t in says(out))
+
+
+def test_stop_and_silence_end_the_undo():
+    d = undoing()
+    d.on_emergency("STOP", "x", "멈춰")
+    d.on_released()
+    assert d.undoing is None and d.state == fsm.IDLE
+    d = undoing()
+    d.t[0] += 11
+    assert "취소" in says(d.tick())[0] and d.undoing is None

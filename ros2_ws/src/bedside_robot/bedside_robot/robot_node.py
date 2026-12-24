@@ -225,6 +225,8 @@ class RobotNode(Node):
 
     def _fetch_refusal(self, goal, objects: dict, where) -> str:
         """길은 서버가 물건을 잰 뒤에 정하고 검사한다. 여기서는 무엇을 누구에게 주는지와 지금 자리를 본다. 가는 동안에는 _check가 남은 길을 본다."""
+        if goal.destination == self.cfg["fetch_link"]["origin"]:
+            return self._undo_refusal(goal, where)
         if self.frame != self.cfg["frames"]["base"]:
             return f"좌표 기준이 달라요: {self.frame}"
         if goal.object_id not in objects:
@@ -237,6 +239,16 @@ class RobotNode(Node):
         if where is None:
             return "팔 위치를 몰라요"
         return path.check_path([where[0]], self.cfg)[1] or self._people_check([where[0]]) or self._card_refusal(goal.label)
+
+    def _undo_refusal(self, goal, where) -> str:
+        """되돌리기. 환자에게 주는 것이 아니라서 환자 카드는 보지 않는다. 물건과 원래 자리는 서버가 재서 확인한다."""
+        if self.arm.fault:
+            return self.arm.fault
+        if not goal.object_id or goal.object_id != self.arm.undo[0]:
+            return "되돌릴 것이 없어요"
+        if where is None:
+            return "팔 위치를 몰라요"
+        return path.check_path([where[0]], self.cfg)[1] or self._people_check([where[0]])
 
     def _plan(self, goal) -> dict:
         return path.waypoints(self.objects[goal.object_id][1], self.cfg["places"][goal.destination],
@@ -350,7 +362,9 @@ class RobotNode(Node):
                 self.phase = phase
                 self.holding = goal.object_id if holding else self.holding
             handle.publish_feedback(Deliver.Feedback(phase=phase))
-        ok = self._step(handle, Deliver.Feedback(), "가져오기", lambda halt: self.arm.deliver(goal.label, halt, note))
+        back = goal.destination == self.cfg["fetch_link"]["origin"]
+        do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note))
+        ok = self._step(handle, Deliver.Feedback(), "되돌리기" if back else "가져오기", do)
         with self.lock:
             stopped = self.latch.stopped or self.halt.is_set()
             if ok:
@@ -390,6 +404,7 @@ class RobotNode(Node):
                        else RobotStatus.MOVING if self.busy else RobotStatus.IDLE)
             m.stop_cause, m.reason, m.needs_release = self.latch.cause, self.latch.reason, self.latch.stopped
             m.phase, m.request_id, m.holding_object_id = self.phase, self.request_id, self.holding
+            m.undo_id, m.undo_name = getattr(self.arm, "undo", ("", ""))
         self.pub_status.publish(m)
 
 

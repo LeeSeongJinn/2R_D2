@@ -14,7 +14,7 @@
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
 | `HumanState` | gaze → robot | valid, heads[], bodies[], hands[] |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
-| `RobotStatus` | robot → manager, backend | state, phase, reason, stop_cause, needs_release, holding_object_id |
+| `RobotStatus` | robot → manager, backend | state, phase, reason, stop_cause, needs_release, holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
 | `NurseCall` | manager → backend | call_id, urgent, reason, said |
 | `PatientPrompt` | manager → backend, voice | question, object_id |
 
@@ -28,7 +28,7 @@
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |
 |---|---|---|---|
 | `LookAt` | action | manager → robot | 시선이 테이블에 닿는 곳(GAZE) 또는 자리 이름(PLACE) |
-| `Deliver` | action | manager → robot | object_id, label, destination |
+| `Deliver` | action | manager → robot | object_id, label, destination. 되돌리기는 object_id=`undo_id`, destination=`origin` |
 | `ReleaseStop` | srv | backend → robot | 정지 해제. 이전 동작은 이어서 하지 않는다 |
 
 ## 아직 없는 것
@@ -40,5 +40,6 @@
 
 ## 로봇 서버 (HTTP)
 `tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
+`POST /undo`는 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. 움직이기 전의 테이블과 한 일은 `logs/<mock|real>/scenes/*.json`, `episodes.jsonl`에 남는다 (사진과 환자 정보는 넣지 않는다).
 일을 맡긴 쪽(`who`)이 2초 넘게 `/state`를 묻지 않으면 서버가 스스로 멈춘다. 다른 쪽이 묻는 것은 치지 않는다.
 `GET /state?who=robot&near=0|1&where=1`: 손끝(`tip`)과 남은 길(`ahead`, 로봇 베이스 기준 m)을 함께 준다. `near=1`이면 물건을 놓은 뒤에도 물러나지 않고 기다린다.

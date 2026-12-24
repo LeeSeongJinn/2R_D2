@@ -225,7 +225,7 @@ def flow_state():
                    cards=[table.px(*c) for c in table.cards], desk_size=[w, h],
                    engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title,
                    robot_mode=("mock-inapp" if isinstance(robot, MockRobot) else info.get("mode") or "?"),
-                   robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode")},
+                   robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode", "undo")},
                    robot_url=robot.url, setup=S["setup_note"], calib_cmd=S["calib_cmd"])
 
 
@@ -234,6 +234,12 @@ def start():
     if not S["calibrated"]:
         return jsonify(ok=False, msg="시선 보정이 없어요: " + S["calib_cmd"]), 400
     ok, why = S["flow"].start()
+    return jsonify(ok=ok, msg=why), (200 if ok else 409)
+
+
+@app.post("/api/undo")
+def undo():
+    ok, why = S["flow"].undo(str((request.get_json(silent=True) or {}).get("id") or ""))
     return jsonify(ok=ok, msg=why), (200 if ok else 409)
 
 

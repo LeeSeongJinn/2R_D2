@@ -128,11 +128,24 @@ class FetchArm:
             return "아직 가져올 수 없는 물건"
         return self.fault
 
+    @property
+    def undo(self) -> tuple:
+        """되돌릴 수 있는 마지막 일의 (id, 이름). 없으면 ("", "")."""
+        u = self.state().get("undo") or {}
+        return u.get("id", ""), u.get("name", "")
+
+    def put_back(self, i: str, halt: threading.Event, note=lambda phase, holding: None) -> bool:
+        """마지막으로 건넨 물건을 원래 자리로. 나머지는 deliver와 같다."""
+        return self._job("/undo", {"id": i, "who": "robot"}, halt, note)
+
     def deliver(self, label: str, halt: threading.Event, note=lambda phase, holding: None) -> bool:
         """집어서 건넨다. 건넸으면 True, 정지·취소·못 집음은 False (이유는 why). 로봇이 멈춰 선 채로 끝났으면 예외.
         note(단계 이름, 쥐고 있는지): 단계가 바뀔 때."""
+        return self._job("/fetch", {"item": self.c["items"][label], "who": "robot"}, halt, note)
+
+    def _job(self, path: str, body: dict, halt, note) -> bool:
         self.why, self.near = "", False
-        code, d = self._call("/fetch", {"item": self.c["items"][label], "who": "robot"}, self.c["timeout_s"] * 4)
+        code, d = self._call(path, body, self.c["timeout_s"] * 4)
         if code != 202:
             self.why = d.get("error") or "로봇 서버에 연결이 안 돼요"
             if not code:
@@ -155,7 +168,7 @@ class FetchArm:
                     raise RobotError("정지가 확인되지 않습니다. 비상정지 버튼을 누르세요")
             time.sleep(self.c["poll_s"] / 2)
         self.why = d["done"]["message"]
-        if d["done"]["result"] == "handed":
+        if d["done"]["result"] in ("handed", "returned", "already"):
             return True
         if d["done"]["result"] == "halted" and not halt.is_set():
             raise RobotError(self.why)

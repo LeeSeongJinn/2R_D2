@@ -34,6 +34,9 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 launch bedside_bringup mock.launch.py arm:=fetch    # 터미널 2
     ros2 run bedside_bringup fake_inputs                # 터미널 3: 물 줘, 응
 
+건넨 뒤 `되돌려줘`, `응`을 치면 받은 사람이 다른 자리에 내려놓은 것으로 치고 원래 자리에 돌려놓는다. 시선 화면에서는 [되돌리기] 버튼이다.
+물건이 테이블에 없거나 원래 자리에 다른 것이 있으면 이유를 말하고 움직이지 않는다. 휴지는 되돌리지 않는다. 기준값은 `act.yaml`의 `fetch.undo`.
+
 환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.
 실제 팔(`arm:=fetch_real`, 서버는 `--real`)은 `HumanState`를 보내는 곳과 `common.yaml`의 `workspace`, `forbidden_boxes`, 머리·몸 크기가 있어야 움직인다.
 
