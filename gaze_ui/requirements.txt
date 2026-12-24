@@ -2,6 +2,9 @@ eyetrax==0.4.0
 opencv-python==4.11.0.86
 numpy==1.26.4
 mediapipe==1.5.0
+# MobileGaze(실제 물건용 CPU 엔진). 2026-12-24 노트북에 있던 판
+onnxruntime==1.32.0
+scikit-learn==1.9.1
 # GazeTorch MobileNet(CPU 엔진)용. CPU판 PyTorch (2026-12-23 노트북에 설치해 확인)
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.5.1+cpu

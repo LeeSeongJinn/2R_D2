@@ -19,7 +19,7 @@ from sklearn.preprocessing import StandardScaler
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "gaze"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import DESK, FACE, MODELS, open_cam  # noqa: E402
+from common import FACE, MODELS, capture, desk_cam, desk_flip, fix_desk, is_url, open_cam  # noqa: E402
 import device  # noqa: E402
 import engines  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
@@ -132,12 +132,14 @@ class FaceWorker(threading.Thread):
         cap, n, t0, every = None, 0, time.time(), 0
         while not (STOP.is_set() or self.halt.is_set()):
             if cap is None or not cap.isOpened():
-                cap = cv2.VideoCapture(FACE)
+                cap = capture(FACE)                    # 번호면 이 PC 카메라, http 주소면 다른 PC가 보내는 영상
                 cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.engine.cam_size[0])
                 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.engine.cam_size[1])
                 if not cap.isOpened():
                     self.ok = False
+                    cap.release()                      # 다른 PC 영상(NetCam)은 받는 스레드가 있어서 닫고 다시 연다
+                    cap = None
                     time.sleep(1)
                     continue
             ok, frame = cap.read()
@@ -227,8 +229,14 @@ class DeskWorker(threading.Thread):
         cap = None
         while not STOP.is_set():
             if cap is None:
+                n = desk_cam()                         # 매번 다시 찾는다: 나중에 C270을 꽂아도 잡힌다
+                if n is None:                          # 책상 카메라 없음 → 얼굴 카메라를 건드리지 않고 기다린다
+                    self.ok = False
+                    time.sleep(2)
+                    continue
+                flip = "" if is_url(n) else desk_flip()     # 다른 PC 영상은 보내는 쪽에서 이미 뒤집음
                 try:
-                    cap = open_cam(DESK)
+                    cap = open_cam(n)
                 except SystemExit:
                     self.ok = False
                     time.sleep(1)
@@ -240,6 +248,7 @@ class DeskWorker(threading.Thread):
                 cap = None
                 time.sleep(0.5)
                 continue
+            frame = fix_desk(frame, flip)
             self.ok, self.frame = True, frame
             self.jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
         if cap is not None:

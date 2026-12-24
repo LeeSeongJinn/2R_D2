@@ -1,6 +1,6 @@
 import cv2
 
-from common import FACE, DESK   # 카메라 이름으로 찾은 번호
+from common import FACE, DESK, desk_flip, fix_desk   # 카메라 이름으로 찾은 번호
 
 def open_cam(i):
     c = cv2.VideoCapture(i, cv2.CAP_V4L2)
@@ -10,9 +10,11 @@ def open_cam(i):
     return c
 
 face, desk = open_cam(FACE), open_cam(DESK)
+FLIP = desk_flip()
 while True:
     ok1, a = face.read()
     ok2, b = desk.read()
+    b = fix_desk(b, FLIP) if ok2 else b              # 책상 카메라 뒤집기 설정 (models/desk_cam.json)
     if ok1: cv2.imshow("face", a)
     if ok2: cv2.imshow("desk", b)
     if not (ok1 or ok2):
