@@ -109,6 +109,28 @@ label:
                      train_empty/06, train_empty/07, train_empty/09, train_empty/10, train_empty/11, train_empty/12,
                      train_empty/13, train_empty/14, train_empty/15]
 
+# 학습 데이터 내보내기(tools/export_dataset.py)와 학습(tools/train_detect.py)
+train:
+  export: datasets/export       # <export>/<이름>/ 폴더만 GPU PC로 옮긴다. git에는 안 올라감
+  output: runs/detect           # 학습 결과
+  val_ratio: 0.15               # 확인용 세션이 없을 때 장면마다 뒤에서 떼는 비율
+  mlflow: http://192.168.1.5:5500   # DB PC (2026-12-24 주소 변경). 환경변수 MLFLOW_TRACKING_URI가 있으면 그것을 쓴다
+  score: {conf: 0.5, iou: 0.5}  # 두 모델을 비교하는 채점 기준. 로봇에서 쓸 기준값은 실물 평가로 따로 정한다
+  # 아래 값은 모두 시작값. RTX 4060 8GB에서 아직 돌려 보지 않음. 메모리가 모자라면 batch를 줄인다
+  yolo:
+    weights: yolo11s-seg.pt
+    epochs: 150
+    batch: 8
+    imgsz: 864                  # 원본 848x480 크기 그대로. 어댑터가 작아서 줄이지 않는다 (32의 배수)
+    args: {patience: 40, close_mosaic: 20, degrees: 10, scale: 0.3, flipud: 0.0, hsv_h: 0.01, hsv_s: 0.5, hsv_v: 0.5}   # 조명이 한 가지뿐이라 밝기를 크게 흔든다. 색은 물건을 가르는 단서라 조금만
+  rfdetr:
+    weights: RFDETRSegSmall
+    epochs: 60
+    batch: 2
+    imgsz: [480, 840]           # 세로, 가로. 24의 배수
+    args: {grad_accum_steps: 4, early_stopping: true, early_stopping_patience: 15}
+    aug: {HorizontalFlip: {p: 0.5}, RandomBrightnessContrast: {brightness_limit: 0.3, contrast_limit: 0.3, p: 0.6}, HueSaturationValue: {hue_shift_limit: 3, sat_shift_limit: 40, val_shift_limit: 30, p: 0.5}}
+
 # 2단계: 사전학습 검출기 비교 (tools/probe/compare_detectors.py). 로봇을 움직이지 않는다.
 detect_eval:
   session: "20261223"

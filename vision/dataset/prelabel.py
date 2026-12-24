@@ -135,7 +135,7 @@ def _on_axis_end(body, x) -> bool:
     """흰 조각 x가 물통 몸통의 긴 축 끝에 붙어 있는가."""
     p = np.argwhere(body)[:, ::-1].astype(float)
     c = p.mean(0)
-    w, vec = np.linalg.eigh(np.cov((p - c).T))
+    _, vec = np.linalg.eigh(np.cov((p - c).T))
     axis, side = vec[:, 1], vec[:, 0]
     along, half_w = np.abs((p - c) @ axis).max(), np.percentile(np.abs((p - c) @ side), 95)
     q = np.argwhere(x)[:, ::-1] - c

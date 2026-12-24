@@ -9,7 +9,7 @@
 - [x] 2. 검출기 비교 (2026-12-23, `tools/probe/compare_detectors.py`, 결과 `results/detect_eval/`). 선택: YOLOE-11m-seg + 설명형 프롬프트, 기준값 0.1 → 컵 15/15, 곽티슈 5/5, 세운 물통 7/7, 작업 구역 안 오검출 0. **누운 투명 물통은 모든 모델 0/5.** 같은 23장으로 기준값을 골라 따로 떼어 둔 검증 데이터는 없음
 - [ ] 3. 누운 투명 물통 대응 ← **지금 여기.** 2026-12-23 YOLOE 시각 프롬프트 시험(`tools/probe/visual_prompt_test.py`): 글자 + 누운 물통 예시 2장 평균을 추가 클래스로 쓰면 세운 7/7, 누운 3/3 (두 쌍), 엉뚱 0. 시험 장 수가 너무 적음 → 누운 물통을 다른 방향·위치로 약 10장 새로 찍어 검증. 안 되면 불투명 물통으로 4단계를 먼저, 학습은 충전기와 묶음
   - 2026-12-23 결정: 물통에 파란 자갈을 채우고 충전기도 학습한다. 시험 10장에서 학습 없는 YOLOE로는 둘 다 안정적으로 못 찾음
-  - 2026-12-24 자동 연속 촬영 도구(`tools/probe/capture_auto.py`)로 학습 사진 225장 촬영 (세션 20261224_train), 초벌 라벨 도구(`tools/prelabel.py`) 추가. 다음: 라벨 고치기 → 검증 사진 촬영(`--val`) → YOLO·COCO 형식으로 내보내기 → GPU PC에서 학습
+  - 2026-12-24 자동 연속 촬영 도구(`tools/probe/capture_auto.py`)로 학습 사진 225장 촬영 (세션 20261224_train), 초벌 라벨 도구(`tools/prelabel.py`) 추가. 라벨 210장 고침, 내보내기(`tools/export_dataset.py`)와 학습(`tools/train_detect.py`) 추가. 다음: GPU PC에서 두 모델 학습 → 검증 사진 촬영(`--val`)과 라벨 → 모델 고르기
 - [ ] 4. RGB-D로 물체별 3D 위치·크기·자세(서 있음/누움). 줄자로 잰 `size_mm`과 비교
 - [ ] 5. 물체별 파지 전략과 후보 점수, 마스크 기반 간섭 검사. 팀 파지기(`legacy/leash_arm/hw/grasp_plan.py`)를 다시 만들지 않고 그 위에 얹는다
 - [ ] 6. Neo4j
@@ -160,6 +160,33 @@ env -u PYTHONPATH venvs/label/bin/labelme vision/datasets/labels/20261224_train 
 - 한 물건이 둘로 나뉘어 보이면 다각형 두 개로 두고 `group_id`를 같게 둔다
 - `--force`는 고친 라벨도 덮어쓴다. `--only 장면/번호`와 같이만 쓸 수 있다
 - 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`
+
+## 검출기 학습 (GPU PC)
+
+두 모델(YOLO11s-seg, RF-DETR-Seg Small)을 같은 데이터로 학습하고 같은 방법으로 채점한다. 설정은 `config/config.yaml`의 `train`. **GPU에서는 아직 안 돌려 봄** (노트북 CPU에서 사진 3장으로 끝까지 도는 것만 확인).
+
+```bash
+# 1. 라벨이 있는 PC, vision/ 에서: 폴더 하나로 내보내고 묶는다. 라벨을 고치면 _v2처럼 새 이름을 쓴다
+env -u PYTHONPATH .venv/bin/python tools/export_dataset.py --name desk4_v1 --train 20261224_train
+tar -cf desk4_v1.tar -C datasets/export desk4_v1        # 사진에 사람이 보일 수 있다. git이나 공개된 곳에 올리지 않는다
+
+# 2. GPU PC, 저장소 루트에서: 환경 (처음 한 번)
+python3 -m venv venvs/detect && env -u PYTHONPATH venvs/detect/bin/pip install -r venvs/detect.requirements.txt
+python3 -m venv venvs/mlflow && env -u PYTHONPATH venvs/mlflow/bin/pip install -r venvs/mlflow.requirements.txt   # 이미 있으면 건너뜀
+mkdir -p vision/datasets/export && tar -xf <복사한 위치>/desk4_v1.tar -C vision/datasets/export
+
+# 3. GPU PC, vision/ 에서
+P="env -u PYTHONPATH ../venvs/detect/bin/python"
+$P tools/train_detect.py yolo   --data desk4_v1 --smoke        # 1바퀴 시험. 메모리가 모자라면 --batch를 줄인다
+$P tools/train_detect.py rfdetr --data desk4_v1 --smoke
+$P tools/train_detect.py yolo   --data desk4_v1 --change "<이전 버전과 다른 점>" --note "<어떤 데이터인지>"
+$P tools/train_detect.py rfdetr --data desk4_v1 --change "<이전 버전과 다른 점>" --note "<어떤 데이터인지>"
+```
+
+- 결과: `runs/detect/<데이터>_<모델>_<시각>/`의 `model/`(가중치, 설정, 점수)과 `val/`(확인용 사진에 그린 결과). `model/`이 MLflow에 `objects-yolo`, `objects-rfdetr`로 올라간다. 못 올리면 다시 올릴 명령이 나온다
+- 확인용 세션(`--val`)이 없으면 학습 세션의 장면마다 마지막 15%로 채점한다. 같은 날 사진이라 점수가 좋게 나오므로 **모델 고르기는 따로 찍은 확인용으로** 한다
+- 추론할 때도 `info.json`의 `keep_px` 밖을 회색(114)으로 가린다
+- 로봇 PC에서 학습하면 로봇을 쓰지 않는 시간에 돌린다
 
 ## 검출기 비교 (개인 PC)
 
