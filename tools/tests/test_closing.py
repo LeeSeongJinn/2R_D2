@@ -60,3 +60,22 @@ def test_the_server_stops_the_arm_however_it_is_closed(how, tmp_path):
     assert code == 0
     last = json.loads((tmp_path / "logs/fetch_server.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert last["result"] == "halted", last
+
+
+def test_the_robot_node_ends_cleanly_when_its_window_is_closed():
+    pytest.importorskip("rclpy")
+    pid, tty = pty.fork()
+    if not pid:
+        env = {**os.environ, "ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST", "ROS_DOMAIN_ID": str(100 + os.getpid() % 100)}
+        env["PYTHONPATH"] = ":".join([str(ROOT / "ros2_ws/src/bedside_robot"), str(ROOT / "ros2_ws/src/bedside_core"), env.get("PYTHONPATH", "")])
+        os.execve(sys.executable, [sys.executable, "-m", "bedside_robot.robot_node", "--ros-args", "-p", "arm:=mock", "-p", f"root:={ROOT}"], env)
+    time.sleep(5)
+    code, end = None, time.monotonic() + 20
+    os.close(tty)
+    while code is None and time.monotonic() < end:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        code = os.waitstatus_to_exitcode(status) if done else time.sleep(0.05)
+    if code is None:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    assert code == 0
