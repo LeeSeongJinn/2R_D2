@@ -190,5 +190,9 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
             return r
         if not isinstance(e, Exception):
             raise
+        try:                                           # 막 여는 중에 멈췄으면, 이미 열렸는지 (받은 것으로 기록해야 한다)
+            r.released = r.released or r.stage == "open" and arm.width() >= c["gripper"]["open_min"]
+        except Exception:
+            r.released = True                          # 모르면 받은 것으로 친다 (마신 양을 적게 세지 않게)
         r.reason = str(e) or type(e).__name__
     return r

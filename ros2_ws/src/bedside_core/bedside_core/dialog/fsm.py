@@ -143,9 +143,10 @@ class Dialog:
         self.look_until = self.clock() + self.look_wait_s
         return []
 
-    def on_deliver_done(self, ok: bool, reason: str) -> list:
+    def on_deliver_done(self, ok: bool, reason: str, handed: bool = False) -> list:
+        """handed: 끝까지 되지는 않았지만 물건은 환자에게 갔다."""
         item, self.pending = self.pending, None
-        if ok and item:                       # 정지 알림이 먼저 와도 전달된 것은 기록한다
+        if (ok or handed) and item:           # 정지 알림이 먼저 와도 전달된 것은 기록한다
             if item.intake != "none":
                 try:
                     self.store.record_intake(item.label, item.ml, datetime.now())
@@ -160,6 +161,8 @@ class Dialog:
             return [Say("가까이 옮겨 두었어요" if self.where == CLOSER else "가져다 드렸어요")]
         if self.cancelled:
             return [Say("네, 취소했어요")]
+        if handed:
+            return [Say("가져다 드렸어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"건넨 뒤 로봇 문제: {reason}", self.said)]
         return [Say(("가까이 옮기지" if self.where == CLOSER else "가져다 드리지") + " 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:

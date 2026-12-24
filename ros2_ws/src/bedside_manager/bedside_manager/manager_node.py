@@ -111,11 +111,11 @@ class ManagerNode(Node):
                     goal.target_type, r = LookAt.Goal.GAZE, goal.ray
                     r.header.frame_id, r.confidence = self.cfg["frames"]["base"], 1.0
                     (r.origin.x, r.origin.y, r.origin.z), (r.direction.x, r.direction.y, r.direction.z) = a.ray
-                self._send(self.look, goal, lambda ok, why: self.dialog.on_look_done(ok))
+                self._send(self.look, goal, lambda r: self.dialog.on_look_done(r.success))
             elif isinstance(a, fsm.Deliver):
                 goal = Deliver.Goal(request_id=a.request_id, object_id=a.object_id, label=a.label,
                                     destination=a.destination)
-                self._send(self.deliver, goal, self.dialog.on_deliver_done)
+                self._send(self.deliver, goal, lambda r: self.dialog.on_deliver_done(r.success, r.reason, r.handed))
             elif isinstance(a, fsm.Cancel):
                 self.cancel_wanted = True
                 if self.goal_handle is not None:
@@ -124,26 +124,28 @@ class ManagerNode(Node):
     def _send(self, client, goal, done) -> None:
         self.goal_no += 1
         no, self.goal_handle, self.cancel_wanted = self.goal_no, None, False
+        kind = Deliver if client is self.deliver else LookAt
+        failed = lambda why: kind.Result(success=False, reason=why)      # noqa: E731
 
-        def finish(ok: bool, why: str) -> None:
+        def finish(result) -> None:
             if no == self.goal_no:
                 self.goal_handle = None
-                self._run(done(ok, why))
+                self._run(done(result))
 
         def accepted(future) -> None:
             handle = future.result()
             if not handle.accepted:
-                finish(False, "거부됨")
+                finish(failed("거부됨"))
                 return
             if no == self.goal_no:
                 self.goal_handle = handle
                 if self.cancel_wanted:
                     handle.cancel_goal_async()
             handle.get_result_async().add_done_callback(
-                lambda f: finish(f.result().result.success, f.result().result.reason))
+                lambda f: finish(f.result().result))
 
         if not client.server_is_ready():
-            finish(False, "robot이 없어요")
+            finish(failed("robot이 없어요"))
             return
         client.send_goal_async(goal).add_done_callback(accepted)
 

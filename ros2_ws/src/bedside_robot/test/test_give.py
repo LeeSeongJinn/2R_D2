@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from bedside_core.config import config_path, load_config
 from bedside_core.safety import joint_path as jp
@@ -88,9 +89,17 @@ def test_a_gripper_that_does_not_open_never_pulls_the_hand_along():
     """열라고 했는데 안 열리면 그 자리에 선다. 전에는 쥔 채로 홈으로 가며 "건네드렸어요"라고 했다 (2026-12-25 고장 넣기 시험)."""
     arm = held_arm()
     arm.open_gripper = lambda: arm.grips.append("open")
-    pull_after(arm, 0.3)
-    r = give(arm, CFG)
+    r = give(arm, CFG, waiting=lambda: pull_after(arm, 0.05))
     assert not r.ok and not r.released and "열리지 않" in r.reason and r.stage == "open" and len(arm.log) == 1
+
+
+@pytest.mark.parametrize("wide, gone", ((0.1, True), (0.03, False)))
+def test_stop_right_after_opening_still_counts_as_given(wide, gone):
+    """막 연 뒤에 멈춰도, 열렸으면 받은 것으로 남긴다 (마신 양을 적게 세지 않게)."""
+    arm = held_arm()
+    arm.open_gripper = lambda: (arm.grips.append("open"), setattr(arm, "w", wide))
+    r = give(arm, CFG, watch=lambda: "멈춤" if arm.grips else "", waiting=lambda: pull_after(arm, 0.05))
+    assert not r.ok and r.stage == "open" and r.released is gone
 
 
 def test_stop_while_waiting_keeps_holding():

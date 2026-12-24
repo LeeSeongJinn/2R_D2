@@ -7,5 +7,6 @@ string destination         # 설정에 등록한 놓을 자리 이름. origin: �
 ---
 bool success
 string reason
+bool handed                # 물건이 그리퍼를 떠났다. 그 뒤에 멈춰 success가 false여도 true (섭취량을 빠뜨리지 않게)
 ---
 string phase

@@ -28,6 +28,7 @@ class FetchArm:
         self.near = False                            # robot 노드가 정한 '손이 가까이 있음'. 서버가 물러나지 않고 기다린다
         self.stops = 0                               # 아직 전하지 못한 정지
         self.why = ""                                # 전달이 안 된 이유
+        self.gone = False                            # 마지막 일에서 물건이 환자에게 갔는지 (그 뒤에 멈췄더라도)
         threading.Thread(target=self._watch, daemon=True).start()
         threading.Thread(target=self._stopper, daemon=True).start()
 
@@ -151,7 +152,7 @@ class FetchArm:
         return self._job("/fetch", {"item": to["items"][label], "who": "robot"}, halt, note)
 
     def _job(self, path: str, body: dict, halt, note) -> bool:
-        self.why, self.near = "", False
+        self.why, self.near, self.gone = "", False, False
         code, d = self._call(path, body, self.c["timeout_s"] * 4)
         if code != 202:
             self.why = d.get("error") or "로봇 서버에 연결이 안 돼요"
@@ -177,9 +178,9 @@ class FetchArm:
                 if time.monotonic() - halted_at > self.c["stop_timeout_s"]:
                     raise RobotError("정지가 확인되지 않습니다. 비상정지 버튼을 누르세요")
             time.sleep(self.c["poll_s"] / 2)
-        self.why = d["done"]["message"]
+        self.why, self.gone = d["done"]["message"], d["done"]["result"] in ("handed", "gone")
         if d["done"]["result"] in ("handed", "returned", "already"):
             return True
-        if d["done"]["result"] == "halted" and not halt.is_set():
+        if d["done"]["result"] in ("halted", "gone") and not halt.is_set():
             raise RobotError(self.why)
         return False

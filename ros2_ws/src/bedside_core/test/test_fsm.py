@@ -220,6 +220,27 @@ def test_record_failure_blocks_next_drink():
     assert not of(d.on_utterance("r3", "응"), Deliver)
 
 
+def delivering():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    return d
+
+
+def test_water_given_before_the_robot_stopped_is_counted():
+    """건넨 뒤 물러나다 멈추면 전달은 실패지만 물은 환자에게 있다."""
+    d = delivering()
+    out = d.on_deliver_done(False, "관절값이 오지 않아요", True)
+    assert d.store.intakes == [("water", 200)] and d.state == "IDLE"
+    assert "가져다 드렸어요" in of(out, Say)[0].text and "건넨 뒤" in of(out, CallNurse)[0].reason
+    d = delivering()
+    d.on_emergency("STOP", "e", "멈춰")
+    assert d.on_deliver_done(False, "음성 정지", True) == [] and d.store.intakes == [("water", 200)]
+    d = delivering()
+    d.on_deliver_done(False, "못 집음")
+    assert d.store.intakes == []
+
+
 def test_zz_spoken_texts_have_no_trigger_words():
     assert SPOKEN
     assert [t for t in SPOKEN if classify(t)] == []

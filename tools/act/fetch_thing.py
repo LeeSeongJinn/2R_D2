@@ -90,7 +90,7 @@ def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, w
     hand.held = run.load
     state("handover")
     r = give(st.arm, st.cfg, watch, say, waiting, hand, clear)
-    return ("handed", r.reason) if r.ok else ("halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''}). {CALL}")
+    return ("handed", r.reason) if r.ok else ("gone" if r.released else "halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''}). {CALL}")
 
 
 def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries: int = 2, looks: int = 3, note=lambda spot, scene: None) -> tuple:

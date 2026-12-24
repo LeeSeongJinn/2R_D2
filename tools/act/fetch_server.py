@@ -294,7 +294,7 @@ class MockBackend:
         lift = lambda: hold.begin() or threading.Timer(m["lift_s"], lambda: setattr(self.arm, "push", np.array([0, 0, (c["give"]["lift_n"] + 1) * c["give"]["up_sign"]], float))).start()  # noqa: E731
         r = give(self.arm, c, watch, say, waiting=lift, clear=hold)
         self.arm.push = np.zeros(3)
-        return ("handed", r.reason) if r.ok else ("halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''})")
+        return ("handed", r.reason) if r.ok else ("gone" if r.released else "halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''})")
 
     def recover(self, ask, stopped) -> bool:
         """모의: 그 자리에서 바로 홈으로 되돌린다 (가짜 팔)."""
@@ -441,7 +441,7 @@ class RealBackend:
             return "halted", f"뽑다가 멈춤: {r.reason}"
         state("handover")
         g = give(self.arm, c, watch, say, hold.begin, clear=hold)
-        return ("handed", g.reason) if g.ok else ("halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
+        return ("handed", g.reason) if g.ok else ("gone" if g.released else "halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
 
     def _thing(self, label: str, watch, say, state, hold, note) -> tuple:
         if first_plug(label):
@@ -635,7 +635,7 @@ class FetchService:
             except OSError as e:                         # 저장하지 못하면 이 일은 되돌릴 수 없다. 가져다주는 것은 막지 않는다
                 self._say(f"되돌리기용 기록을 남기지 못했어요 ({e})")
         res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near or self.human.near()), first)
-        if res == "handed" and self.giving:
+        if res in ("handed", "gone") and self.giving:
             self.gate.handed(self.giving)
         return res, msg, "patient" if res == "handed" else None
 

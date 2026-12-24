@@ -117,6 +117,22 @@ def test_stop_that_arrives_just_before_the_job_still_stops_it(make):
     assert rig.svc.status.get()["done"]["result"] == "halted" and rig.back.arm.grips == []
 
 
+def test_stop_after_letting_go_reports_that_the_patient_has_it(make):
+    rig = make()
+    handle = rig.deliver()
+    end = time.monotonic() + 30
+    while "open" not in rig.back.arm.grips and time.monotonic() < end:
+        time.sleep(0.002)
+    rig.stop(Emergency.STOP)
+    r = result(rig, handle, 10)
+    assert not r.success and r.handed and r.reason == "음성 정지"
+    assert rig.wait(lambda: rig.release().success, 5)
+    handle = rig.deliver()                                               # 다음 일에는 남지 않는다
+    assert rig.wait(lambda: rig.node.arm.still or rig.node.arm.gone, 20)
+    r = result(rig, handle)
+    assert r.success and r.handed
+
+
 def test_person_near_the_path_stops_it(make):
     rig = make()
     handle = rig.deliver()

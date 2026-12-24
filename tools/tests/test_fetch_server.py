@@ -305,6 +305,20 @@ def test_stop_pressed_while_the_request_is_being_checked_is_not_lost():
     svc.thread.join(20)
 
 
+def test_stop_after_letting_go_still_counts_as_given():
+    svc, b = service()
+    done = threading.Event()
+    keep_polling(svc, done)
+    assert svc.fetch("휴지")[0] == 202
+    end = time.monotonic() + 30
+    while "open" not in b.arm.grips and time.monotonic() < end:
+        time.sleep(0.002)
+    svc.stop()
+    svc.thread.join(20)
+    done.set()
+    assert svc.status.get()["done"]["result"] == "gone" and svc.gate.given == ["tissue"], svc.status.get()
+
+
 def test_without_a_gate_only_the_robot_node_is_served():
     svc, b = service()
     svc.gate = None

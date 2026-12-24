@@ -46,6 +46,7 @@ class RobotNode(Node):
         self.phase = self.request_id = self.holding = ""
         self.objects, self.frame, self.objects_at = {}, "", 0.0
         self.crowd = crowd.Crowd(cfg)
+        self.gone = False                     # 이번 전달에서 물건이 환자에게 갔는지 (그 뒤에 멈췄더라도)
         self.grasp = None                     # (object_id, 잡을 점): 잡기 전까지 물체를 지켜본다
         g, self.ears = ReentrantCallbackGroup(), rclpy.create_node("robot_ears")
         self.pub_status = self.ears.create_publisher(RobotStatus, "robot_status", 10)
@@ -314,6 +315,8 @@ class RobotNode(Node):
             stopped, reason = self.latch.stopped, self.latch.reason
         result.success = ok
         result.reason = "" if ok else (reason if stopped else "취소")
+        if isinstance(result, Deliver.Result):
+            result.handed = self.gone
         if ok:
             handle.succeed()
         elif handle.is_cancel_requested:
@@ -353,6 +356,7 @@ class RobotNode(Node):
             r = self._finish(handle, Deliver.Result(), False)
             r.reason = why
             return r
+        self.gone = False
         self.giving = "" if goal.destination == self.cfg["fetch_link"]["origin"] else goal.label
         if fetches:
             return self._fetch(handle, goal)
@@ -375,6 +379,7 @@ class RobotNode(Node):
         back = goal.destination == self.cfg["fetch_link"]["origin"]
         do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note, goal.destination))
         ok = self._step(handle, Deliver.Feedback(), "되돌리기" if back else "가져오기", do)
+        self.gone = self.arm.gone and not back
         with self.lock:
             stopped = self.latch.stopped or self.halt.is_set()
             if ok:
@@ -389,7 +394,7 @@ class RobotNode(Node):
             self.holding = object_id           # 닫는 도중에 멈추면 '쥐고 있을 수 있음'으로 남긴다
         ok = self.arm.run_phase(name, halt, targets)
         if ok and name == "놓기":
-            self.holding = ""
+            self.holding, self.gone = "", True
         return ok
 
     def _look(self, handle):
