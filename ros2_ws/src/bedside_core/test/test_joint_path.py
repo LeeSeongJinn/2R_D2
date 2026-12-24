@@ -113,3 +113,25 @@ def test_even_spreads_uneven_points_without_changing_the_end():
     assert worst(pts) > 3 and worst(out) < 1.5
     assert np.allclose(out[-1], pts[-1]) and not jp.check(now, out, c)
     assert jp.duration(now, out, c, cfg["speed"]) <= jp.duration(now, pts, c, cfg["speed"]) * 1.01
+
+
+def test_bones_end_at_the_tip():
+    b = jp.bones(DOWN, C["links"])
+    assert b.shape == (6, 3) and np.allclose(b[-1], jp.pose(DOWN, C["links"])[0]) and 0.40 < np.linalg.norm(b[1] - b[0]) < 0.42
+
+
+@pytest.mark.parametrize("part", [1, 2, 3])
+def test_the_whole_arm_keeps_out_of_a_zone(part):
+    """손끝은 멀어도 팔꿈치나 손목이 링거 줄에 닿으면 거부하고 무엇인지 알려 준다."""
+    c, q = copy.deepcopy(C), DOWN + 0.02
+    p = jp.bones(q, C["links"])[part] + [0, 0.05, 0]
+    c["forbidden_boxes"] = [{"name": "링거 줄", "min": (p - 0.01).tolist(), "max": (p + 0.01).tolist()}]
+    assert "링거 줄" in jp.check(DOWN, [q], c)
+    c["arm_radius"] = 0.01
+    assert part == 3 or jp.check(DOWN, [q], c) == ""
+
+
+def test_elbow_above_the_table():
+    c, q = copy.deepcopy(C), np.radians([0, 88, 60, 0, 30, 0])
+    c["joint_min"], c["joint_max"], c["first_jump"], c["low"]["min"], c["low"]["max"], c["low"]["tilt"] = [-7] * 6, [7] * 6, 7, [-2] * 3, [2, 2, 1.0], 7
+    assert "팔꿈치" in jp.check(q, [q], c)

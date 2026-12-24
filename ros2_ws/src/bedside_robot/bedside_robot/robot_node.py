@@ -21,7 +21,7 @@ from rclpy.signals import SignalHandlerOptions
 
 from bedside_core import desk
 from bedside_core.config import config_path, load_config
-from bedside_core.safety import path
+from bedside_core.safety import crowd, path
 from bedside_core.safety import stop as safety
 from bedside_core.safety.patient import check_delivery
 from bedside_core.store import make_store
@@ -30,8 +30,6 @@ from bedside_interfaces.msg import DetectedObjects, Emergency, Heartbeat, HumanS
 from bedside_interfaces.srv import ReleaseStop
 
 from .mock_arm import MockArm
-
-PARTS = (("heads", "head"), ("bodies", "body"), ("hands", "hand"))
 
 
 class RobotNode(Node):
@@ -47,7 +45,7 @@ class RobotNode(Node):
         self.busy = self.deaf = False
         self.phase = self.request_id = self.holding = ""
         self.objects, self.frame, self.objects_at = {}, "", 0.0
-        self.people, self.people_frame, self.people_at, self.people_lag = [], "", 0.0, 0.0
+        self.crowd = crowd.Crowd(cfg)
         self.grasp = None                     # (object_id, 잡을 점): 잡기 전까지 물체를 지켜본다
         g, self.ears = ReentrantCallbackGroup(), rclpy.create_node("robot_ears")
         self.pub_status = self.ears.create_publisher(RobotStatus, "robot_status", 10)
@@ -112,11 +110,7 @@ class RobotNode(Node):
     def _on_human(self, m) -> None:
         with self.lock:
             self.watch.human(m.valid, time.monotonic())
-            self.people = [(kind, (p.x, p.y, p.z)) for field, kind in PARTS for p in getattr(m, field)]
-            self.people_frame, self.people_at = m.header.frame_id, time.monotonic()
-            # 촬영부터 도착까지의 지연. 시각을 안 채운 메시지는 지연을 모른다(None)
-            sec = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
-            self.people_lag = max(0.0, self.get_clock().now().nanoseconds * 1e-9 - sec) if sec else None
+            self.crowd.take(m, time.monotonic(), self.get_clock().now().nanoseconds * 1e-9)
 
     def _on_objects(self, m) -> None:
         with self.lock:
@@ -149,14 +143,10 @@ class RobotNode(Node):
                     self._trip(safety.SAFETY, f"환자 상태가 바뀌었어요: {why}")
 
     # ── 감시 ──
-    def _people_check(self, points) -> str:
-        """points: 손끝이 지날 점들. None이면 팔 위치를 모름."""
-        if self.people and self.people_frame != self.cfg["frames"]["base"]:
-            return f"사람 좌표 기준이 달라요: {self.people_frame}"
-        if self.people and self.people_lag is None:
-            return "사람 감시 시각이 없어요"
-        age = time.monotonic() - self.people_at + (self.people_lag or 0.0)
-        return path.check_people(points, self.people, self.cfg, age)[1]
+    def _people_check(self, points, still: bool = False) -> str:
+        """points: 손끝이 지날 점들. None이면 팔 위치를 모름. still: 서 있다 (팔의 지금 자세만 본다)."""
+        arms, thick = self.arm.bones() if hasattr(self.arm, "bones") else ((), 0.0)
+        return self.crowd.near(points, time.monotonic(), arms[:1] if still else arms, thick)
 
     def _violation(self, targets=None) -> str:
         """지금 위치에서 남은 목표까지의 길이 안전한지. 아니면 이유. lock을 잡고 부른다."""
@@ -167,7 +157,7 @@ class RobotNode(Node):
         if time.monotonic() - stamp > self.cfg["safety"]["position_stale_s"]:
             return "팔 위치가 끊겼어요"
         if getattr(self.arm, "still", False):      # 들고 서서 기다리는 중. 움직이지 않으므로 손이 와도 된다. 놓은 뒤에는 비켜날 때까지 물러나지 않는다
-            self.arm.near = bool(self._people_check([position]))
+            self.arm.near = bool(self._people_check([position], True))
             return ""
         points = [position, *(self.arm.remaining() if targets is None else targets)]
         ok, why = path.check_path(points, self.cfg)
@@ -187,6 +177,9 @@ class RobotNode(Node):
                 faults.append(self.arm.fault)
             if self.busy:
                 faults.append("정지 확인 중")
+            near = self._still_near()
+            if near:
+                faults.append(near)
             if self.deaf:
                 faults.append("정지 신호를 받을 수 없음. robot 노드를 다시 켜세요")
             response.success, response.reason = self.latch.release(faults)
@@ -194,6 +187,11 @@ class RobotNode(Node):
             self.holding = ""                  # 서버는 그리퍼를 열고 홈에 돌아와야 다시 받는다 (fault가 비었다는 뜻)
         self.get_logger().info(f"정지 해제 요청({request.released_by}): {response.success} {response.reason}")
         return response
+
+    def _still_near(self) -> str:
+        """멈춘 자리에 아직 사람이 가까이 있으면 이유. 정지 원인이 남은 채로 풀지 않는다. lock을 잡고 부른다."""
+        where = self.arm.position()
+        return self._people_check(None if where is None else [where[0]], True)
 
     # ── 목표 받기 ──
     def _refusal(self) -> str:

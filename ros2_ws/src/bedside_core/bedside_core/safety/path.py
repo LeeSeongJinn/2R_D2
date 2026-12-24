@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 PHASES = ("접근", "잡기", "이동", "놓기")
 
 
@@ -46,6 +48,11 @@ def seg_hits_box(a, b, lo, hi) -> bool:
     return True
 
 
+def zone(box: dict) -> str:
+    """금지 구역의 이름 (설정에 name을 적었으면)."""
+    return f" ({box['name']})" if box.get("name") else ""
+
+
 def seg_point_dist(p, a, b) -> float:
     d = [y - x for x, y in zip(a, b)]
     dd = sum(v * v for v in d)
@@ -65,20 +72,22 @@ def check_path(points: list, cfg: dict) -> tuple:
             return False, "좌표가 이상해요"
         if not _inside(p, ws["min"], ws["max"]) or p[2] < min_z:
             return False, "작업 영역 밖이에요"
-        if any(_inside(p, b["min"], b["max"]) for b in boxes):
-            return False, "금지 구역이에요"
+        for b in boxes:
+            if _inside(p, b["min"], b["max"]):
+                return False, f"금지 구역이에요{zone(b)}"
     for a, b in zip(points, points[1:]):
-        if any(seg_hits_box(a, b, x["min"], x["max"]) for x in boxes):
-            return False, "가는 길이 금지 구역을 지나요"
+        for x in boxes:
+            if seg_hits_box(a, b, x["min"], x["max"]):
+                return False, f"가는 길이 금지 구역을 지나요{zone(x)}"
     return True, ""
 
 
-def check_people(points: list, people: list, cfg: dict, age_s: float = 0.0) -> tuple:
+def check_people(points: list, people: list, cfg: dict, age_s: float = 0.0, thick: float = 0.0) -> tuple:
     """people: [(kind, (x, y, z))], kind는 hand | head | body.
 
     사람을 본 지 age_s 지났고, 다음 감시까지 monitor_period_s, 정지까지 stop_latency_s가 더 걸린다.
     그동안 움직일 거리만큼 여유를 더 둔다.
-    points가 None이면 팔 위치를 모르는 것이라 사람이 보이면 거부한다.
+    points가 None이면 팔 위치를 모르는 것이라 사람이 보이면 거부한다. thick: 이 선이 팔의 뼈대이면 팔의 굵기(반지름).
     """
     if not people:
         return True, ""
@@ -90,13 +99,15 @@ def check_people(points: list, people: list, cfg: dict, age_s: float = 0.0) -> t
     if vel is None or s.get("person_clearance") is None or None in delays:
         return False, "설정값이 없어요"
     margin = vel * (max(age_s, 0.0) + sum(delays))
-    segments = list(zip(points, points[1:])) or [(points[0], points[0])]
-    for kind, p in people:
-        radius = s.get(f"{kind}_radius")
-        if radius is None or not _finite(p):
-            return False, "사람과의 거리를 확인할 수 없어요"
-        if min(seg_point_dist(p, a, b) for a, b in segments) - radius - margin < s["person_clearance"]:
-            return False, "가까이에 사람이 있어요"
+    radius = [s.get(f"{kind}_radius") for kind, _ in people]
+    line, at = np.asarray(points, float).reshape(-1, 3), np.array([tuple(p) for _, p in people], float)
+    if None in radius or not (np.isfinite(at).all() and np.isfinite(line).all()):
+        return False, "사람과의 거리를 확인할 수 없어요"
+    a, d = (line[:-1], np.diff(line, axis=0)) if len(line) > 1 else (line, np.zeros((1, 3)))
+    t = np.clip(((at[:, None] - a) * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-18), 0, 1)
+    near = np.linalg.norm(at[:, None] - a - t[..., None] * d, axis=-1).min(1)
+    if (near - np.array(radius, float) - margin - thick < s["person_clearance"]).any():
+        return False, "가까이에 사람이 있어요"
     return True, ""
 
 

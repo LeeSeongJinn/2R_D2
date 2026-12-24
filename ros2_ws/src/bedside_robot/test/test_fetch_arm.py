@@ -3,6 +3,7 @@
 한 프로세스에서 사진을 그리면 신호가 늦어져 감시 끊김으로 멈춘다. 그래서 여기서는 사진이 없는 휴지 뽑기로 돌리고, 병은 bringup 시험에서 서버를 따로 띄워 본다.
 """
 import copy
+import math
 import sys
 import threading
 import time
@@ -103,6 +104,20 @@ def test_person_near_the_path_stops_it(make):
     r = result(rig, handle, 10)
     assert not r.success and rig.svc.status.get()["done"]["result"] == "halted"
     assert rig.wait(lambda: rig.state().stop_cause == RobotStatus.CAUSE_SAFETY)
+
+
+def test_person_near_the_elbow_stops_it(make):
+    """손끝과는 멀어도 팔꿈치 옆에 사람이 있으면 멈춘다."""
+    rig = make()
+    tip, = [rig.node.arm.position()[0]]
+    elbow = rig.node.arm.bones()[0][0][1]
+    rig.hands = [(elbow[0], elbow[1], elbow[2] + 0.35)]
+    assert math.dist(rig.hands[0], tip) > 0.4
+    assert rig.wait(lambda: rig.node.crowd.people)
+    assert not rig.deliver().accepted and rig.back.commands() == 0
+    rig.hands = [(elbow[0], elbow[1], elbow[2] + 0.8)]
+    assert rig.wait(lambda: rig.node.crowd.people and rig.node.crowd.people[0][1][2] > elbow[2] + 0.7)
+    assert rig.deliver().accepted
 
 
 def test_hand_may_come_to_take_it_but_the_arm_waits_until_it_leaves(make):

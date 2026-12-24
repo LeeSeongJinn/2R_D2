@@ -36,6 +36,18 @@ gaze_ray:                # 물건 이름을 모를 때 시선 직선으로 고�
   limit: 0.14            # 가장 가까운 물건이 이보다 멀면 고르지 않는다 (gaze_real.py LIMIT 8도와 같음)
   next: 0.28             # "아니"라고 하면 이 안의 다음 물건을 묻는다
   desk_max_err: 0.012    # 책상 위치를 잴 때(tools/probe/desk_to_robot.py) 마커가 이보다 어긋나면 저장하지 않는다
+human:                   # 고정 카메라의 사람 감시 (bedside_gaze/human_node.py). 모두 임시값, 실제 자리에서 재기 전
+  file: logs/gaze/fixed_camera.json      # 렌즈와 카메라 자리. tools/probe/fixed_camera.py가 잰다. 카메라를 건드리면 다시 잰다
+  models: ~/.cache/bedside               # MediaPipe 모델. 없으면 처음 켤 때 받는다
+  lag_s: 0.1             # 찍혀서 프로그램이 받기까지. 메시지 시각을 이만큼 앞당긴다
+  seen: 0.5              # 관절이 보인다고 치는 값 (0~1)
+  misfit: 0.12           # 몸 모양이 화면과 이보다 안 맞으면 자리를 못 잰 것
+  depth_error: 0.25      # 거리의 오차 비율. 사진 2장에서 얼굴로 잰 거리와 7%, 20% 차이 (2026-12-25)
+  miss_s: 0.3            # 사람이 이보다 오래 안 보이면 감시 실패. 그 전에는 마지막 자리를 그대로 두고 여유만 늘어난다
+  frozen_s: 0.4          # 똑같은 그림이 이만큼 이어지면 카메라가 멈춘 것
+  most: 4                # 한꺼번에 보는 사람 수
+  recheck_s: 5.0         # 책상 마커로 카메라가 움직였는지 보는 간격
+  moved_px: 8.0          # 마커가 이보다 옮겨 보이면 감시를 멈춘다. 다시 재야 한다
 look:                    # 시선이 닿는 곳으로 손목 카메라를 돌릴 때
   table_z: 0.001         # 시선이 닿는 높이. 확인함: 2026-12-23 맨 테이블 약 1mm
 fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서버 tools/act/fetch_server.py

@@ -13,7 +13,7 @@ from bedside_voice.vad import CHUNK                             # noqa: E402
 from bedside_voice.voice_node import VoiceNode                  # noqa: E402
 
 CFG = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "voice.yaml").read_text(encoding="utf-8"))
-AUDIO = np.full(16000, 0.1, np.float32)
+AUDIO = np.tile(np.float32([0.1, -0.1]), 8000)
 
 
 @pytest.fixture
@@ -80,7 +80,7 @@ def test_robot_voice_and_long_talk_are_dropped(node):
 def test_heartbeat_only_with_live_mic(node):
     node.spin(0.6)
     assert not of(node, Heartbeat)
-    node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+    node.on_chunk(AUDIO[:CHUNK])
     node.spin(0.3)
     assert of(node, Heartbeat)
 
@@ -90,7 +90,7 @@ def test_no_heartbeat_after_stt_failure(node):
         raise RuntimeError("stt")
     node.transcribe = boom
     node.process(AUDIO, speaking=False)
-    node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+    node.on_chunk(AUDIO[:CHUNK])
     node.got.clear()
     node.spin(0.6)
     assert not of(node, Heartbeat)
@@ -105,7 +105,7 @@ def test_speech_overlapping_tts_is_dropped_even_if_tts_ends_first(node):
     for i in range(50):
         if i == 20:
             node.speaking = False
-        node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+        node.on_chunk(AUDIO[:CHUNK])
     node.spin()
     assert not of(node, Utterance)
 
@@ -165,7 +165,7 @@ def test_sound_detector_opens_the_gate_and_its_death_does_not_stop_listening(nod
     def boom(c):
         raise RuntimeError("limit")
     node.detect = boom
-    node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+    node.on_chunk(AUDIO[:CHUNK])
     assert node.detect is None and node.health.last_sound is not None
 
 

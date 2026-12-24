@@ -109,6 +109,11 @@ class FetchArm:
         with self.lock:
             return [tuple(p) for p in self.last.get("ahead", [])]
 
+    def bones(self) -> tuple:
+        """(지금과 앞으로 지날 자세들의 팔 뼈대, 팔 굵기의 절반). 손끝뿐 아니라 팔꿈치와 손목도 사람에게서 떨어져 있는지 보는 데 쓴다."""
+        with self.lock:
+            return self.last.get("arm", []), self.last.get("thick", 0.0)
+
     def can_look(self, place: str) -> bool:
         return False                                 # 서버는 홈 자세에서만 일을 받는다. 홈에서는 카메라가 이미 테이블을 본다
 

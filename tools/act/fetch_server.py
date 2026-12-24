@@ -14,7 +14,8 @@
 멈춤: POST /stop (화면의 [중지] 버튼), 이 터미널의 Ctrl+C, 비상정지 버튼. 화면이 /state를 link_timeout_s 넘게 안 물어도 멈춘다.
       화면의 중지 버튼은 비상정지 버튼을 대신하지 않는다.
 멈추거나 실패하면 로봇은 그 자리에 선다. 이 터미널에서 사람이 확인하고 Enter를 눌러야 다시 받는다 (실제 팔). 모의는 바로 되돌린다.
-사람 감시(HumanState)는 쓰지 않는다 (2026-12-24 사용자 결정): HumanGuard가 빈 자리다 (나중에 여기에 붙인다). 실제 팔은 이 점을 알고 쓰는 시험 전용이다.
+사람 감시: 음성으로 온 일은 robot 노드가 본다. 화면으로 온 일은 --human을 붙였을 때만 본다 (기본은 안 봄, 2026-12-24 사용자 결정).
+금지 구역: act.yaml limits와 common.yaml forbidden_boxes를 합쳐, 손끝만이 아니라 팔 전체로 본다.
 
 HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
   GET  /state        → {"state": idle|working|handover|returning|stopping|stopped|error, "item", "message", "result", "seq", "items", "mode",
@@ -57,6 +58,7 @@ from bedside_core.memory.episodes import Episodes  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
 from bedside_robot.act_run import ActRun, Halt  # noqa: E402
+from bedside_core.safety.crowd import Crowd  # noqa: E402
 from bedside_robot.give import DOWN, give, home_paths, reachable  # noqa: E402
 from bedside_robot.side_pick import Spot  # noqa: E402
 
@@ -67,11 +69,47 @@ BUSY = ("working", "handover", "returning", "stopping")
 
 
 class HumanGuard:
-    """사람 감시 자리. 지금은 감시가 없어 늘 "" (멈출 이유 없음). 나중에 HumanState를 받아 사람이 가까우면 이유를 돌려주게 바꾼다."""
+    """사람 감시가 없을 때 (사용자 결정 2026-12-24). 늘 "" (멈출 이유 없음)."""
     ready = False
 
-    def __call__(self) -> str:
+    def __call__(self, waiting: bool = False) -> str:
         return ""
+
+    def near(self) -> bool:
+        return False
+
+
+class RosHuman(HumanGuard):
+    """--human: 고정 카메라의 사람 감시(bedside_gaze/human_node.py)를 받아, 화면으로 온 일도 사람이 가까우면 멈춘다.
+    음성으로 온 일은 robot 노드가 같은 계산(Crowd)으로 이미 본다."""
+    ready = True
+
+    def __init__(self, cfg: dict, where, thick: float, clock=time.monotonic):
+        """cfg: common.yaml + real.yaml. where(): 지금 팔의 자리 (where 함수의 답)."""
+        self.crowd, self.where, self.thick, self.clock, self.lock = Crowd(cfg), where, thick, clock, threading.Lock()
+
+    def listen(self, node) -> None:
+        from bedside_interfaces.msg import HumanState
+        node.create_subscription(HumanState, "human_state", self.take, 10)
+
+    def take(self, m) -> None:
+        with self.lock:
+            self.crowd.take(m, self.clock(), time.time())
+
+    def _close(self, still: bool) -> str:
+        w = self.where()
+        if w["tip"] is None:
+            return self.crowd.near(None, self.clock())
+        return self.crowd.near([w["tip"]] + ([] if still else w["ahead"]), self.clock(), w["arm"][:1] if still else w["arm"], self.thick)
+
+    def __call__(self, waiting: bool = False) -> str:
+        """waiting: 물건을 든 채 서서 받기를 기다리는 중. 손이 와도 된다."""
+        with self.lock:
+            return "사람 감시 끊김" if self.crowd.lost(self.clock()) else "" if waiting else self._close(False)
+
+    def near(self) -> bool:
+        with self.lock:
+            return self.crowd.lost(self.clock()) or bool(self._close(True))
 
 
 class Status:
@@ -97,12 +135,13 @@ def where(arm, links) -> dict:
     else:
         last = arm._last
         if last is None or time.monotonic() - last[0] > 0.5:
-            return {"tip": None, "ahead": []}
+            return {"tip": None, "ahead": [], "arm": []}
         now = last[1]
-    tip = lambda q: [round(float(v), 4) for v in joint_path.pose(q, links)[0]]  # noqa: E731
     goal = list(arm.goal)
-    k = int(np.abs(np.array(goal) - now).max(1).argmin()) if goal else 0
-    return {"tip": tip(now), "ahead": [tip(q) for q in goal[k:]]}
+    left = goal[int(np.abs(np.array(goal) - now).max(1).argmin()):] if goal else []
+    bones = [np.round(joint_path.bones(q, links), 3).tolist() for q in [now, *left]]
+    some = bones[1:-1][::max(1, len(bones) // 8)]                # 이어지는 자세는 비슷하므로 몇 개만
+    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]], "arm": bones[:1] + some + bones[1:][-1:]}
 
 
 class Hold:
@@ -124,6 +163,14 @@ class Hold:
 # ───────── 팔 쪽 (모의 / 실제). 둘 다 run(작업, watch, say, state, hold, note)과 undo(물건, 원래 자리, watch, say, state, note) → (결과, 글) 을 낸다 ─────────
 # note(자리, 테이블): 처음 움직이기 바로 전에 부른다 (되돌리기용 기록). 되돌릴 수 없는 티슈는 부르지 않는다
 
+def zones(cfg: dict, mode: str) -> dict:
+    """환자 몸, 줄, 기기 자리(common.yaml forbidden_boxes)를 팔의 금지 구역에 더한다. 아직 재지 않았으면(null) 그대로 둔다:
+    음성으로 온 전달은 robot 노드가 거부하고, 화면으로 온 것은 켤 때 사람이 확인한다."""
+    more = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, f"{mode}.yaml"))["forbidden_boxes"] or []
+    cfg["limits"]["forbidden_boxes"] = cfg["limits"]["forbidden_boxes"] + more
+    return cfg
+
+
 class MockBackend:
     """가짜 팔 (MockJointArm). 뽑기는 모델 대신 '갑 위로 가서 닫고 올라옴'을 흉내 내고, 건네기는 실제 give()를 그대로 쓴다.
     가짜 팔은 fast배 빨리 움직이므로 잰 속도 검사만 끈다 (실제 팔 설정은 건드리지 않는다)."""
@@ -138,6 +185,10 @@ class MockBackend:
         self.arm = MockJointArm(cfg["start_joints"], fast=m["fast"])
         self.at: dict = {}                               # 물건이 지금 놓인 자리 (건넨 뒤와 되돌린 뒤에 바뀐다)
         self.world = None                                # 병·컵·충전기를 집는 동안의 가짜 테이블 (fake_scene.FakeWorld)
+
+    def blind(self) -> str:
+        """손목 카메라가 끊겼으면 이유."""
+        return ""
 
     def commands(self) -> int:
         """지금까지 보낸 이동·그리퍼 명령 수 (시험용)."""
@@ -290,7 +341,7 @@ def thing_config(label: str, moves: bool) -> dict:
     """병·컵·충전기·에어팟의 설정 (사람에게 건네는 일이라 낮은 곳 힘 한계는 act.yaml 값). moves: 실제 팔이면 True (승인 안 된 물건은 거부)."""
     import fetch_thing as ft
     act, side, top = (load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml"))
-    return ft.near_people(ft.top_pick.setup(act, side, top, label, moves=moves), act)
+    return ft.near_people(ft.top_pick.setup(zones(act, "real" if moves else "mock"), side, top, label, moves=moves), act)
 
 
 class RealBackend:
@@ -319,6 +370,7 @@ class RealBackend:
         dr = real_arm.connect(real["arm"])
         real_arm.check_startup(real["arm"], dr, client, node.count_services)
         self.arm = ActArm(real_arm.RealArm(real["arm"], dr, client, MoveStop.Request), Rg2(real["gripper"]), cfg["speed"])
+        self.node = node
         self.arm.listen(node)                            # 잰 시각이 붙은 관절값. 없으면 속도를 두 배로 잘못 재어 헛멈춤이 난다 (real_trial.py와 같게)
         self.arm.ready()
         self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
@@ -328,6 +380,9 @@ class RealBackend:
 
     def where(self) -> dict:
         return where(self.arm, self.cfg["limits"]["links"])
+
+    def blind(self) -> str:
+        return "손목 카메라가 끊겼어요" if time.monotonic() - self.cam()[1] > self.cfg["fetch"]["camera_lost_s"] else ""
 
     def camera_jpg(self):
         import cv2
@@ -463,10 +518,10 @@ class FetchService:
     def poll(self, who: str = "", near: bool = False, where: bool = False) -> dict:
         if who == self.who:
             self.last_poll, self.near = time.monotonic(), near
-        return {**self.status.get(), **(self.backend.where() if where else {})}
+        return {**self.status.get(), **({**self.backend.where(), "thick": self.cfg["limits"]["arm_radius"]} if where else {})}
 
     def watch(self) -> str:
-        """멈춰야 할 이유. 정지 명령 > 화면 끊김 > 사람 감시."""
+        """멈춰야 할 이유. 정지 명령 > 화면 끊김 > 환자 카드 > 카메라 > 사람 감시."""
         if self.stop_ev.is_set():
             return "중지 버튼을 눌렀어요"
         if time.monotonic() - self.last_poll > self.cfg["fetch"]["link_timeout_s"]:
@@ -475,7 +530,11 @@ class FetchService:
             why = self.gate.changed(self.giving)
             if why:
                 return why
-        return self.human()
+        if self.status.get()["state"] == "working":      # 건네는 중에는 손목 카메라를 쓰지 않는다. 환자 앞에 물건을 든 채 서지 않게 그때는 보지 않는다
+            why = self.backend.blind()
+            if why:
+                return why
+        return self.human(self.status.get()["waiting"])
 
     def _stopped(self) -> str:
         return "중지 버튼을 눌렀어요" if self.stop_ev.is_set() else ""
@@ -532,7 +591,7 @@ class FetchService:
                 note(self.past.begin(name, task, shown, asdict(spot), scene))
             except OSError as e:                         # 저장하지 못하면 이 일은 되돌릴 수 없다. 가져다주는 것은 막지 않는다
                 self._say(f"되돌리기용 기록을 남기지 못했어요 ({e})")
-        res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near), first)
+        res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near or self.human.near()), first)
         if res == "handed" and self.giving:
             self.gate.handed(self.giving)
         return res, msg, "patient" if res == "handed" else None
@@ -675,13 +734,14 @@ def main() -> int:
     ap.add_argument("--root", type=Path, default=ROOT, help="환자 카드와 기록(logs/)을 둔 저장소 최상위")
     ap.add_argument("--store", choices=["file", "neo4j"], default="file", help="환자 카드를 읽는 곳")
     ap.add_argument("--patient", default="", help="neo4j의 환자. 비우면 설정값")
+    ap.add_argument("--human", action="store_true", help="화면으로 온 일도 고정 카메라의 사람 감시를 받는다 (bedside_gaze/human_node.py를 먼저 켠다)")
     ap.add_argument("--smolvla", action="store_true", help="티슈를 ACT 대신 SmolVLA로 뽑는다 (모델 서버 8790)")
     a = ap.parse_args()
     token = os.environ.get("ROBOT_TOKEN", "")
     if a.host not in LOOPBACK and not token:
         print("다른 PC에서 받으려면 ROBOT_TOKEN이 필요해요")
         return 2
-    cfg = load_config(config_path(ROOT, "act.yaml"))
+    cfg = zones(load_config(config_path(ROOT, "act.yaml")), "real" if a.real else "mock")
     why = reachable(cfg)
     if why:
         print("시작하지 않음:", why)
@@ -689,7 +749,7 @@ def main() -> int:
     if a.real:
         import real_trial
         cfg["model"] = real_trial.pick_model(cfg, a.smolvla)
-        print("⚠ 실제 팔을 씁니다. 사람 감시(HumanState)가 없어 사람 손을 보지 못합니다.")
+        print("⚠ 실제 팔을 씁니다. " + ("사람 감시가 끊기거나 사람이 가까우면 멈춥니다. 이불과 팔에 가린 손은 못 봅니다." if a.human else "사람 감시(HumanState)가 없어 사람 손을 보지 못합니다."))
         print(f"  모델 {cfg['model']['name']} v{cfg['model']['version']} (승인 전), 건네줄 곳 {[round(v * 1000) for v in cfg['give']['xyz']]}mm (★확인 전)")
         ok = input("비상정지 옆에 사람이 있고, 건네줄 곳 근처에는 비상정지를 누를 수 있는 사람만 있습니까? (yes 입력) ").strip()
         if ok != "yes":
@@ -703,7 +763,13 @@ def main() -> int:
     if backend.mode == "mock" and a.store == "file" and (gate.store.card() is None or "오래" in gate.refuse("tissue")):
         from bedside_bringup.mock_setup import prepare_mock
         prepare_mock(a.root)                             # 모의 카드가 없거나 오래됐으면 새로 만든다 (실제 카드는 간호사 화면에서만)
-    svc = FetchService(cfg, backend, log_dir=a.root / "logs", gate=gate)
+    human = None
+    if a.human:
+        if not a.real:
+            raise SystemExit("--human은 --real과 함께 씁니다")
+        human = RosHuman(load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "real.yaml")), backend.where, cfg["limits"]["arm_radius"])
+        human.listen(backend.node)
+    svc = FetchService(cfg, backend, human, log_dir=a.root / "logs", gate=gate)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(svc, token))
     print(f"{'실제 팔' if a.real else '모의 (장비 안 움직임)'} · http://{a.host}:{a.port} · 물건: {', '.join(svc.status.get()['items'])}", flush=True)
     try:

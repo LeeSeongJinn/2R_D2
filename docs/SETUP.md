@@ -38,7 +38,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 물건이 테이블에 없거나 원래 자리에 다른 것이 있으면 이유를 말하고 움직이지 않는다. 휴지는 되돌리지 않는다. 기준값은 `act.yaml`의 `fetch.undo`.
 
 환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.
-실제 팔(`arm:=fetch_real`, 서버는 `--real`)은 `HumanState`를 보내는 곳과 `common.yaml`의 `workspace`, `forbidden_boxes`, 머리·몸 크기가 있어야 움직인다.
+실제 팔은 아래 "실제 로봇"을 본다.
 
 ## DB의 환자 상태로 실행 (팔은 가짜)
 `.env`에 `NEO4J_PASSWORD`가 있어야 하고 `neo4j` 드라이버가 필요하다 (`venvs/bedside.requirements.txt`).
@@ -91,6 +91,37 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
     python tools/probe/desk_to_robot.py
 
 카메라를 시선 쪽으로 돌리는 동작은 실제 팔에서 `real.yaml`의 `look_joints.table`을 재기 전까지 거부된다.
+
+## 사람 감시 (고정 카메라, 로봇을 움직이지 않음)
+고정 카메라로 환자와 간호사의 머리, 몸, 손을 찾아 로봇에 알린다. 이것이 없으면 실제 팔은 음성으로 온 전달을 거부한다. 처음 한 번:
+
+    python3 -m venv --system-site-packages venvs/human
+    venvs/human/bin/pip install -r venvs/human.requirements.txt
+    sudo apt install libegl1 libgles2                                    # libEGL.so.1이 없다고 할 때
+
+책상 자리(위의 `desk_to_robot.py`)를 먼저 잰 뒤 카메라를 고정하고 잰다. `--lens`는 카메라를 처음 쓸 때만. 자르지 않은 마커 인쇄물을 여러 방향으로 비춘다.
+
+    venvs/human/bin/python tools/probe/fixed_camera.py --camera 2 --lens
+
+로봇에서 카메라까지의 거리가 찍힌다. **줄자로 잰 값과 비교한다.** 마커 간격을 잘못 적으면 5cm까지는 프로그램이 알아채지 못한다.
+켜기: `venvs/human/bin/python -m bedside_gaze.human_node --ros-args -p root:=$PWD -p camera:=2` (real launch가 함께 켠다).
+카메라나 책상을 옮기면 다시 잰다. 책상 마커 두 개 이상이 보이면 카메라가 움직인 것을 스스로 알아채고 멈춘다.
+
+이불이나 팔에 가린 손은 못 본다. 위험한 자리는 `common.yaml`의 `forbidden_boxes`에도 적는다.
+
+## 실제 로봇
+**사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저다.
+
+    python -m bedside_bringup.ready                                      # 빠진 것 보기. 로봇을 움직이지 않는다
+
+❌가 있으면 로봇이 전달을 거부한다. 모두 채운 뒤, 로봇 드라이버와 손목 카메라를 켜고 (도메인 60):
+
+    python tools/act/fetch_server.py --real                              # 터미널 1. 비상정지 확인을 묻는다
+    ros2 launch bedside_bringup real.launch.py camera:=2                 # 터미널 2
+    ./frontend/run_nurse.sh                                              # 터미널 3
+
+켜는 것만으로 팔은 움직이지 않는다. "로봇아, 물통 줘" → "응"이면 움직인다.
+시선 화면에서 바로 온 요청은 robot 노드를 거치지 않는다. 그때도 사람 감시를 받게 하려면 `fetch_server.py --real --human`.
 
 ## 호출어
 음성 노드는 "로봇아"라고 부른 뒤 8초, 로봇이 말을 마친 뒤 10초 동안만 명령을 받는다 (`bedside_voice/config/voice.yaml`의 `wake`).

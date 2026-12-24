@@ -9,5 +9,5 @@ setup(
     data_files=[("share/ament_index/resource_index/packages", ["resource/bedside_bringup"]),
                 ("share/bedside_bringup", ["package.xml"]), ("share/bedside_bringup/launch", glob("launch/*.launch.py"))],
     install_requires=["setuptools"],
-    entry_points={"console_scripts": ['fake_inputs = bedside_bringup.fake_inputs:main']},
+    entry_points={"console_scripts": ['fake_inputs = bedside_bringup.fake_inputs:main', 'ready = bedside_bringup.ready:main']},
 )

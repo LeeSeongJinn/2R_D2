@@ -43,7 +43,7 @@
 | 6 | VLA 녹화, 점검 도구 | 새 위치에서 실행 |
 | 7 | `handover/` 삭제 | 저장소에서 `handover`, `leash_arm`을 부르는 곳이 없음 |
 
-사람 감시(HumanState)는 옮기는 일이 아니라 새로 만드는 일이다. **3단계를 실물에서 확인하기 전에** 있어야 한다.
+사람 감시(HumanState)는 새로 만들었다 (`bedside_gaze/human_node.py`, 2026-12-25, 실물 미확인). **3단계를 실물에서 확인하기 전에** 고정 카메라를 보정하고 확인해야 한다.
 
 ## 정해진 것
 - VLA는 ACT를 쓴다 (2026-12-23). 2026-12-24에 SmolVLA로 바꿨다 (docs/IMITATION_LEARNING.md 5절). 연결부는 `bedside_vla`, 모델은 ROS와 다른 프로세스·가상환경에서 돈다.

@@ -259,7 +259,7 @@ def test_forbidden_box_between_points_rejected(ok):
 
 def test_hand_on_route_rejects_goal(ok):
     ok.hands = [(0.4, 0.3, 0.25)]
-    assert ok.wait(lambda: ok.node.people)
+    assert ok.wait(lambda: ok.node.crowd.people)
     assert not ok.deliver().accepted
 
 
@@ -275,6 +275,18 @@ def test_hand_appears_while_moving(ok):
     ok.hands = []                               # 손이 빠져도 스스로 다시 움직이지 않는다
     time.sleep(2 * PHASE_S)
     assert ok.state().state == RobotStatus.STOPPED and "놓기" not in ok.phases
+
+
+def test_release_waits_until_the_hand_is_gone(ok):
+    """정지 원인이 남은 채로 풀리면 안 된다."""
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.hands = [ok.node.arm.position()[0]]
+    _stopped_by_safety(ok, result)
+    r = ok.release()
+    assert not r.success and "사람" in r.reason
+    ok.hands = []
+    assert ok.wait(lambda: ok.release().success)
 
 
 def test_object_moves_before_grasp(ok):
@@ -303,7 +315,7 @@ def test_stop_while_gripping_keeps_holding(ok):
 
 def test_hand_without_stamp_is_refused(ok):
     ok.stamped, ok.hands = False, [(5.0, 5.0, 5.0)]
-    assert ok.wait(lambda: ok.node.people_lag is None and ok.node.people)
+    assert ok.wait(lambda: ok.node.crowd.lag is None and ok.node.crowd.people)
     assert not ok.deliver().accepted
 
 

@@ -9,5 +9,5 @@ setup(
     data_files=[("share/ament_index/resource_index/packages", ["resource/bedside_gaze"]),
                 ("share/bedside_gaze", ["package.xml"])],
     install_requires=["setuptools"],
-    entry_points={"console_scripts": ['gaze = bedside_gaze.gaze_node:main']},
+    entry_points={"console_scripts": ['gaze = bedside_gaze.gaze_node:main', 'human = bedside_gaze.human_node:main']},
 )

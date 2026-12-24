@@ -9,6 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "act"))
 import fetch_server as fs  # noqa: E402
 import pytest  # noqa: E402
 
+from bedside_core.safety.path import seg_hits_box  # noqa: E402
+
 CFG = fs.load_config(fs.config_path(fs.ROOT, "act.yaml"))
 CFG["fetch"]["mock"].update(fast=400.0, lift_s=0.05)
 CFG["give"].update(after_open_s=0.01)
@@ -329,3 +331,102 @@ def test_fasting_set_on_the_way_stops_the_arm(ward):
 def fs_later():
     from datetime import datetime, timedelta
     return datetime.now() + timedelta(seconds=2)
+
+
+# ───────── 게이트 2·3 ─────────
+
+def test_zones_of_the_ward_are_added_to_the_arm(monkeypatch):
+    """common.yaml에 적은 환자 몸·줄·기기 자리는 티슈와 다른 물건 모두에 쓰인다."""
+    box, load = {"name": "링거 줄", "min": [0.3, 0.3, 0.0], "max": [0.32, 0.32, 1.0]}, fs.load_config
+    monkeypatch.setattr(fs, "load_config", lambda *p: {**load(*p), "forbidden_boxes": [box]} if p[0].name == "common.yaml" else load(*p))
+    for cfg in (fs.zones(load(fs.config_path(fs.ROOT, "act.yaml")), "real"), fs.thing_config("bottle", moves=False)):
+        assert box in cfg["limits"]["forbidden_boxes"] and len(cfg["limits"]["forbidden_boxes"]) > 1
+
+
+@pytest.mark.parametrize("item", ["휴지", "물통"])
+def test_a_zone_across_the_way_means_no_movement_into_it(item, monkeypatch):
+    """길을 막는 금지 구역이 있으면 피해 가거나 멈춘다. 팔의 어느 부분도 그 안에 들어가지 않는다."""
+    svc, b = service()
+    box = {"name": "링거 줄", "min": [0.25, -0.02, 0.0], "max": [0.27, 0.02, 1.0]}
+    old, seen, stop = fs.thing_config, [], threading.Event()
+
+    def tight(label, moves):
+        cfg = old(label, moves)
+        cfg["limits"]["forbidden_boxes"].append(box)
+        return cfg
+    b.cfg["limits"]["forbidden_boxes"].append(box)
+    monkeypatch.setattr(fs, "thing_config", tight)
+    keep_polling(svc, stop)
+    assert svc.fetch(item)[0] == 202
+    while svc.status.get()["state"] != "idle":
+        seen += b.where()["arm"][:1]
+        time.sleep(0.01)
+    stop.set()
+    print(item, svc.status.get()["done"])
+    assert seen and not any(seg_hits_box(p, q, box["min"], box["max"]) for bones in seen for p, q in zip(bones, bones[1:]))
+
+
+def test_wrist_camera_loss_stops_the_picking():
+    svc, b = service()
+    stop = threading.Event()
+    keep_polling(svc, stop)
+    svc.fetch("물통")
+    time.sleep(0.2)
+    b.blind = lambda: "손목 카메라가 끊겼어요"
+    st = wait_idle(svc)
+    stop.set()
+    assert st["done"]["result"] in ("halted", "refused") and "카메라" in st["done"]["message"]
+
+
+def test_real_backend_knows_when_the_camera_is_gone():
+    b = fs.RealBackend.__new__(fs.RealBackend)
+    b.cfg, now = CFG, time.monotonic()
+    for t, bad in ((now, False), (now - 5, True), (0.0, True)):
+        b.cam = lambda t=t: (None, t)
+        assert bool(b.blind()) is bad
+
+
+class Seen:
+    """HumanState 모양."""
+    def __init__(self, *hands, valid=True):
+        from types import SimpleNamespace as N
+        t = time.time()
+        self.valid, self.heads, self.bodies = valid, [], []
+        self.hands = [N(x=x, y=y, z=z) for x, y, z in hands]
+        self.header = N(frame_id="base_link", stamp=N(sec=int(t), nanosec=int(t % 1 * 1e9)))
+
+
+def test_people_guard_for_screen_requests():
+    cfg = fs.load_config(fs.config_path(fs.ROOT, "common.yaml"), fs.config_path(fs.ROOT, "mock.yaml"))
+    svc, b = service()
+    now = [100.0]
+    g = fs.RosHuman(cfg, b.where, 0.08, lambda: now[0])
+    assert "끊김" in g() and g.near()                              # 아직 아무것도 못 받음
+    g.take(Seen((2.0, 2.0, 1.0)))
+    assert g() == "" and not g.near()
+    tip = b.where()["tip"]
+    g.take(Seen(tip))
+    assert "사람" in g() and g(waiting=True) == "" and g.near()    # 들고 기다리는 중에는 손이 와도 된다
+    now[0] += 1.0
+    assert "끊김" in g(waiting=True)
+    g.take(Seen(valid=False))
+    assert "끊김" in g()
+
+
+def test_people_guard_stops_the_arm_and_blind_monitoring_refuses():
+    cfg = fs.load_config(fs.config_path(fs.ROOT, "common.yaml"), fs.config_path(fs.ROOT, "mock.yaml"))
+    svc, b = service()
+    svc.human, stop, hand = fs.RosHuman(cfg, b.where, 0.08), threading.Event(), [(2.0, 2.0, 1.0)]
+
+    def feed():
+        while not stop.is_set():
+            svc.human.take(Seen(*hand))
+            time.sleep(0.02)
+    threading.Thread(target=feed, daemon=True).start()
+    keep_polling(svc, stop)
+    svc.fetch("물통")
+    time.sleep(0.2)
+    hand[:] = [b.where()["tip"]]
+    st = wait_idle(svc)
+    stop.set()
+    assert st["done"]["result"] in ("halted", "refused") and "사람" in st["done"]["message"]

@@ -30,7 +30,7 @@ class VoiceNode(Node):
         """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다)."""
         super().__init__("voice")
         self.cfg, self.transcribe, self.speak = cfg, transcribe, speak
-        self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"])
+        self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"], cfg["mic"]["floor"])
         self.endpointer = Endpointer(prob, cfg["vad"])
         self.gate, self.detect = Gate(cfg["wake"]), detect
         self.speaking = False

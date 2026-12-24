@@ -5,8 +5,10 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 ## 프로젝트 한 줄
 침대에서 움직이기 어려운 환자가 말로 요청하면 물건을 가져다주고, 환자에게 해로운 요청은 거부하거나 바꿔서 하고 간호사를 부르는 로봇팔.
 
-## 현재 상태 (2026-12-23)
-새 구조로 다시 만드는 중이다. voice, robot(가짜 팔), manager가 장비 없이 연결된다. 실제 팔(`arm:=real`)은 바라보기 코드만 있고 실물 미검증이다. GPT 연결은 선택 사항(`llm:=gpt`)이다. **전달하는 실제 로봇 동작, DB, 시선, VLA는 없다.**
+## 현재 상태 (2026-12-25)
+새 구조로 음성 → 확인 → 집기 → 건네기 → 되돌리기가 **장비 없이(모의)** 끝까지 이어진다. 시선("저거"), 환자 카드와 간호사 화면, 사람 감시도 이어져 있다. 진행표는 `docs/superpowers/plans/2026-12-24-notion-features.md`.
+전달은 robot 노드가 로봇 서버(`tools/act/fetch_server.py`)에 맡긴다: 모의 `arm:=fetch`, 실제 `arm:=fetch_real`. `arm:=real`은 바라보기만 있다. LLM은 `llm:=claude` 또는 `gpt`.
+**실제 로봇으로 확인한 것은 SmolVLA 티슈 뽑기 1회뿐이다.** 병·컵·충전기·에어팟 집기, 되돌리기, 음성으로 시작하는 전달, 사람 감시는 실물 미확인이다. SmolVLA는 티슈만 배웠다.
 이전 코드는 `ros2_ws/src/bedside_robot/handover/`에 그대로 옮겼다 (2026-12-24, 실물 미확인). 새 구조에 합치는 일은 남아 있다 (설계서 10장).
 
 ## 문서
@@ -58,7 +60,7 @@ backend/  frontend/  tools/  docs/  venvs/  work_logs/
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
-   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), `tools/act/record_pick.py`(`--check`·`--mock` 제외), `tools/act/fetch_server.py --real`, real launch, `arm:=real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), `tools/act/record_pick.py`(`--check`·`--mock` 제외), `tools/act/fetch_server.py --real`, real launch, `arm:=real`, `arm:=fetch_real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.
@@ -112,11 +114,11 @@ backend/  frontend/  tools/  docs/  venvs/  work_logs/
 
 ## 남은 안전 과제 (설계에 반영됨, 구현·실물 확인 전)
 실물 로봇을 움직이기 전에 사용자에게 먼저 알린다.
-- 만드는 순서에 사람 감시(HumanState)를 만드는 단계가 없다.
-- 마이크가 음소거여도 voice가 생존 신호를 보낼 수 있다.
-- 정지 원인이 남은 채 `ReleaseStop`이 성공하지 않아야 한다는 규칙이 없다.
-- 사람 감시가 손만 다루고 머리·몸은 빠져 있다.
-- robot 노드가 배달 중 감시 신호를 늦게 처리한다 (간격 최대 0.9~1.6초, 한도 0.5초). `EventsExecutor`로 바꾸면 안 된다 (배달 중 정지를 못 받음). work_logs/2026-12-24_1020 참고.
+- 사람 감시(`bedside_gaze/human_node.py`, 머리·몸·손)는 만들었지만 진짜 고정 카메라로 확인하지 않았다. 이불이나 팔에 가린 손은 못 본다.
+- 음소거 판정(`voice.yaml`의 `mic.floor`)을 진짜 마이크로 확인하지 않았다.
+- `common.yaml`의 `workspace`, `forbidden_boxes`, `motion.vel`, 머리·몸 크기가 비어 있다. `python -m bedside_bringup.ready`로 본다.
+- 시선 화면에서 바로 온 요청은 `fetch_server.py --real --human`으로 켰을 때만 사람 감시를 받는다.
+- 배달 중 감시 신호가 늦던 문제(간격 최대 0.9~1.6초)는 받는 스레드를 나눠 고쳤다. **팀 PC에서 `test_watch_gaps.py`를 다시 돌려 확인해야 한다.** `EventsExecutor`로 바꾸면 안 된다 (배달 중 정지를 못 받음). work_logs/2026-12-24_1020 참고.
 
 ## 작업 로그 규칙
 

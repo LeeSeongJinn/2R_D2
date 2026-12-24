@@ -1,7 +1,7 @@
 """학습한 모델이 제안한 관절 길의 검사. ROS 없음, 길이 m, 각도 rad.
 
 모델의 답은 믿지 않는다. 한 구간을 움직이기 전에 구간 전체를 잘게 나눠 보고, 하나라도 어긋나면 고쳐 쓰지 않고 거부한다.
-보는 것은 손끝, 그리퍼 기울기, 관절 범위다. 팔의 다른 부분은 관절 범위(녹화한 범위)로만 묶는다.
+보는 것은 손끝, 그리퍼 기울기, 관절 범위, 그리고 팔 전체가 금지 구역이나 테이블에 닿는지다.
 """
 from __future__ import annotations
 
@@ -9,17 +9,46 @@ import math
 
 import numpy as np
 
+from .path import seg_hits_box
+from .path import zone as named
+
+WRIST = 3                # bones의 뼈대 가운데 앞의 셋이 어깨~손목
 AXES = "zyyzyz"          # M0609 관절이 도는 축 (모두 0도일 때)
 
 
-def frame(q, links) -> tuple:
-    """관절각 6개 → (손끝 위치, 손끝 방향 3x3). links는 바닥부터 이은 길이 벡터 7개 (7x3)."""
-    r, p = np.eye(3), np.array(links[0], float)
+def _joints(q, links) -> tuple:
+    """(어깨부터 손끝까지 관절 자리들, 손끝 방향 3x3)."""
+    r, p, out = np.eye(3), np.array(links[0], float), []
     for a, axis, link in zip(q, AXES, links[1:]):
         c, s = math.cos(a), math.sin(a)
         r = r @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]] if axis == "z" else [[c, 0, s], [0, 1, 0], [-s, 0, c]])
         p = p + r @ np.asarray(link, float)
-    return p, r
+        out.append(p)
+    return out, r
+
+
+def frame(q, links) -> tuple:
+    """관절각 6개 → (손끝 위치, 손끝 방향 3x3). links는 바닥부터 이은 길이 벡터 7개 (7x3)."""
+    at, r = _joints(q, links)
+    return at[-1], r
+
+
+def bones(q, links) -> np.ndarray:
+    """관절각 → 어깨부터 손끝까지 팔의 뼈대를 잇는 점 6개 (6, 3). 어깨 아래의 기둥은 움직이지 않아 뺀다."""
+    return np.array(_joints(q, links)[0])
+
+
+def arm_hits(q, c: dict) -> str:
+    """팔꿈치나 손목이 금지 구역이나 테이블에 닿으면 이유. 손목 아래(그리퍼)는 뼈대 선만 본다: 손끝과 body_check가 따로 본다."""
+    b, thick = bones(q, c["links"]), c["arm_radius"]
+    for i, (p, n) in enumerate(zip(b, b[1:])):
+        grow = thick if i < WRIST else 0.0
+        for x in c["forbidden_boxes"]:
+            if seg_hits_box(p, n, [v - grow for v in x["min"]], [v + grow for v in x["max"]]):
+                return f"팔이 금지 구역을 지나요{named(x)}"
+        if grow and min(p[2], n[2]) < thick:
+            return "팔꿈치가 테이블에 너무 가까워요"
+    return ""
 
 
 def camera(q, links, hand, tcp: float) -> np.ndarray:
@@ -125,8 +154,12 @@ def check(now, points, c: dict) -> str:
             return f"손끝이 허용 범위를 벗어나요 ({', '.join(f'{v:.3f}' for v in p)})"
         if tilt > zone["tilt"]:
             return f"낮은 곳에서 그리퍼가 기울어요 ({math.degrees(tilt):.0f}도)"
-        if any(all(a <= v <= b for v, a, b in zip(p, x["min"], x["max"])) for x in c["forbidden_boxes"]):
-            return "금지 구역을 지나요"
+        for x in c["forbidden_boxes"]:
+            if all(a <= v <= b for v, a, b in zip(p, x["min"], x["max"])):
+                return f"금지 구역을 지나요{named(x)}"
+        why = arm_hits(q, c)
+        if why:
+            return why
     return ""
 
 

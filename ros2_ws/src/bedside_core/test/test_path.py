@@ -50,3 +50,22 @@ def test_object_moved_or_gone():
     assert path.check_object("1", (0.5, 0.0, 0.1), seen, CFG)[0]
     assert not path.check_object("1", (0.45, 0.0, 0.1), seen, CFG)[0]
     assert not path.check_object("1", (0.5, 0.0, 0.1), {}, CFG)[0]
+
+
+def test_zone_name_is_told():
+    cfg = dict(CFG, forbidden_boxes=[{"name": "환자 다리", "min": [0.38, -0.02, 0.2], "max": [0.42, 0.02, 0.3]}])
+    assert "환자 다리" in path.check_path([(0.4, -0.2, 0.25), (0.4, 0.2, 0.25)], cfg)[1]
+
+
+def test_arm_thickness_needs_more_room():
+    cfg = {"motion": {"vel": 0.0}, "safety": {"monitor_period_s": 0.1, "stop_latency_s": 0.15, "person_clearance": 0.15, "hand_radius": 0.08}}
+    line, hand = [(0.0, 0.0, 0.5), (0.4, 0.0, 0.5)], [("hand", (0.2, 0.28, 0.5))]
+    assert path.check_people(line, hand, cfg)[0] and not path.check_people(line, hand, cfg, thick=0.08)[0]
+
+
+def test_many_people_points_are_fast():
+    import time
+    cfg = {"motion": {"vel": 0.1}, "safety": {"monitor_period_s": 0.1, "stop_latency_s": 0.15, "person_clearance": 0.15, "hand_radius": 0.08}}
+    t = time.perf_counter()
+    path.check_people([(0.01 * i, 0, 0.3) for i in range(60)], [("hand", (0.3, 2.0, 0.3))] * 400, cfg)
+    assert time.perf_counter() - t < 0.05
