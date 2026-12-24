@@ -227,9 +227,9 @@ python gaze/gaze_select.py
 4. 실제 팔: 로봇 PC에서 사람이 직접 `python tools/act/fetch_server.py --real` (브링업과 `bedside_vla/policy_server.py`를 먼저). 비상정지 옆에서
 
 - 물건 찾기 `--seg`: `rfdetr`(기본, 학습한 RF-DETR `objects-rfdetr`) / `manual`(웹에서 손으로 그린 상자) / `yoloe`(학습 안 함) / `trained:<폴더>`.
-  폴더는 `GAZE_SEG_RUN`, 없으면 `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 이 PC에 없으면 학습한 PC에서 복사한다. 필요한 패키지 `rfdetr==1.14.0`
+  폴더는 `GAZE_SEG_RUN` → `vision/models/objects-rfdetr_v1`(MLflow에서 받은 것) → `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 기준값 0.7 (vision 담당 검증 사진 제안). 필요한 패키지 `rfdetr==1.14.0`
   RF-DETR은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점하지 않았다. 채점·재학습은 vision 담당
-- 로봇 쪽 출발 전 갑 확인도 같은 RF-DETR (`act.yaml`의 `fetch.detector`, 기준 0.5)
+- 로봇 쪽 출발 전 갑 확인도 같은 RF-DETR (`act.yaml`의 `fetch.detector`, 기준 0.7)
 - 배운 모델이 있는 물건만 가져온다 (`bedside_robot/config/act.yaml`의 `fetch.items`, 지금은 휴지뿐). 다른 물건은 거부하고 명령을 내지 않는다
 - 로봇은 손목 카메라로 갑을 다시 찾는다 (책상 웹캠은 무엇을 골랐는지만 정함. ACT·검출기는 손목 카메라로 학습)
 - [중지] 버튼·Space: 실행 중이면 로봇 서버에 멈춤을 먼저 보낸다. 화면이 로봇 서버를 2초 넘게 안 물으면 로봇 서버가 스스로 멈춘다. **비상정지 버튼을 대신하지 않는다**

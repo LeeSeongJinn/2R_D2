@@ -142,9 +142,10 @@ class TrainedGate:
         sys.path.insert(0, str(ROOT))
         sys.path.insert(0, str(ROOT / "vision" / "tools"))
         from train_detect import predictor
-        info = json.loads((run / "model" / "info.json").read_text(encoding="utf-8"))
+        model = run / "model" if (run / "model/info.json").exists() else run      # 학습 결과 폴더 또는 MLflow에서 받은 폴더
+        info = json.loads((model / "info.json").read_text(encoding="utf-8"))
         import torch
-        self.run = predictor(info["kind"], run / "model" / info["weights"], info, "cuda" if torch.cuda.is_available() else "cpu")
+        self.run = predictor(info["kind"], model / info["weights"], info, "cuda" if torch.cuda.is_available() else "cpu")
         self.classes, self.conf, self.title = info["dataset"]["classes"], conf, f"{info['kind']} ({run.name})"
 
     def predict(self, img, conf):
@@ -162,11 +163,14 @@ def open_gate_detector(cfg: dict):
         det.conf = cfg["gate"]["conf"]
         return det
     run = Path(d["run"]).expanduser() if d["run"] else None
+    if run is None and (ROOT / f"vision/models/objects-{d['kind']}_v1/info.json").is_file():
+        run = ROOT / f"vision/models/objects-{d['kind']}_v1"                    # MLflow에서 받은 것 (vision 담당이 채점한 판)
     if run is None:
-        runs = sorted((p for p in (ROOT / "vision/runs/detect").glob(f"*_{d['kind']}_*")
-                       if not p.name.endswith("_smoke") and (p / "model/info.json").is_file()), key=lambda p: p.name.rsplit("_", 2)[-2:])
+        has = lambda p: (p / "model/info.json").is_file() or (p / "info.json").is_file()  # noqa: E731
+        runs = sorted((p for p in (ROOT / "vision/runs/detect").glob(f"*_{d['kind']}_*") if not p.name.endswith("_smoke") and has(p)),
+                      key=lambda p: p.name.rsplit("_", 2)[-2:])
         if not runs:
-            raise SystemExit(f"학습한 {d['kind']} 결과가 없어요 (vision/runs/detect/*_{d['kind']}_*). act.yaml fetch.detector.run에 폴더를 적어 주세요")
+            raise SystemExit(f"{d['kind']} 검출기가 없어요 (vision/models/objects-{d['kind']}_v1 또는 vision/runs/detect/). act.yaml fetch.detector.run에 폴더를 적어 주세요")
         run = runs[-1]
     det = TrainedGate(run, d["conf"])
     print("갑 확인 검출기:", det.title, f"기준 {d['conf']}", flush=True)

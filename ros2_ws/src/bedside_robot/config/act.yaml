@@ -127,8 +127,8 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
   link_timeout_s: 2.0          # 움직이는 동안 화면이 /state를 이보다 오래 안 물으면 (연결 끊김) 멈춘다
   detector:                    # 출발 전 손목 카메라로 갑 확인 (gate.label을 gate.frames장 이어서). 실제 팔에서만
     kind: rfdetr               # 학습한 RF-DETR-Seg (objects-rfdetr v1, 리얼센스 사진으로 학습, 승인 전). yoloe면 real_trial.py와 같은 YOLOE (gate.conf 0.1)
-    run: ""                    # 학습 결과 폴더 (vision/runs/detect/<폴더>). 비우면 가장 새 *_rfdetr_*
-    conf: 0.5                  # 학습 때 채점 기준값 0.5 (확인용 35장: 갑 13/13, 엉뚱 1). YOLOE의 0.1보다 엄격하게만
+    run: ""                    # 검출기 폴더. 비우면 vision/models/objects-rfdetr_v1 (MLflow에서 받은 것) → vision/runs/detect/의 가장 새 *_rfdetr_*
+    conf: 0.7                  # vision 담당 제안 (WooSeung00 2026-12-24 검증 사진: 0.5는 엉뚱 4, 0.7은 0, 갑 놓침 없음). YOLOE의 0.1보다 엄격하게만. 실물 미확인
   mock:                        # 모의 실행 (가짜 팔). 장비를 안 움직인다
     fast: 4.0                  # 가짜 팔이 실제 시간보다 이만큼 빨리 움직인다
     box: [0.40, 0.00, 0.36]    # 티슈를 뽑아 든 손끝 위치 (녹화의 done_z 근처)
