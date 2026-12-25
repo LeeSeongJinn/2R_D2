@@ -112,6 +112,8 @@ class Station:
                 found, d = self.eyes.find(img), mm * 0.001
                 out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c))
         s = sp.steady(out, self.c["same"])
+        if self.c["size_from_depth"]:
+            self.thing = sp.sized(self.cfg["things"][self.label], s)
         if sp.beside(next(f.mask for f in found if f.label == self.label), d, self.k, pose, s, self.thing, self.c) > self.c["around_points"]:
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])

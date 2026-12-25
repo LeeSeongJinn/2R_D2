@@ -40,10 +40,10 @@ objects:
     tissue_box: {length: [0.098, 0.128], width: [0.086, 0.120], height: [0.098, 0.130]}
     charger: {length: [0.055, 0.092], width: [0.028, 0.055], height: [0.010, 0.040]}   # 어댑터와 핀. 선은 뺀다
 
-# perception 노드 (손목 D435 → detected_objects). conf 0.5는 채점 기준, 나머지는 임시값
+# perception 노드 (손목 D435 → detected_objects). conf는 검증 사진 기준, 나머지는 임시값
 node:
   rate_hz: 2.0
-  conf: 0.5
+  conf: 0.75            # 0.5 → 0.75 (2026-12-25). 검증 사진 53장: 0.5는 엉뚱 3, 0.75는 0, 찾은 수는 같음 (93/95). 착각 최고 0.70, 맞음 최소 0.85(안 쓰는 자세 제외). ★확인: 실물
   match_m: 0.03          # 같은 label이 이 안이면 같은 id
   forget_s: 5.0
   min_points: 100
@@ -56,6 +56,6 @@ node:
   max_frame_age_s: 1.0
   labels: {cup: cup, bottle: water, tissue_box: tissue, charger: charger}   # 모델 이름 → 물건 label
   model_dir: vision/runs/detect/desk4_v1_yolo_1224_151823/model   # git에 없음. 다른 PC는 MLflow objects-yolo v1을 받는다
-  color_topic: /wrist_camera/color/image_raw      # 확인함: 2026-12-24, tools/robot/camera_topic.sh의 이름
-  depth_topic: /wrist_camera/aligned_depth_to_color/image_raw
+  color_topic: /wrist_camera/color/image_raw/compressed      # 압축 토픽 (유선망 부담, 2026-12-25). 확인함: 2026-12-24, tools/robot/camera_topic.sh의 이름
+  depth_topic: /wrist_camera/aligned_depth_to_color/image_raw/compressedDepth   # PNG, 값 손실 없음
   info_topic: /wrist_camera/color/camera_info

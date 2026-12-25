@@ -1,6 +1,7 @@
 """물건 하나의 자리와 방향 재기 (옆에서 잡기용). 홈에서 한 번, 가까이 가서 한 번 더 잰다. 로봇에 명령하지 않는다. 길이 m, 각도 rad.
 
-가운데는 팀의 objects.locate가 뚜껑으로 재고, 방향은 몸통의 깊이 점에 네모를 맞춰 구한다. 높이는 자로 잰 값(side.yaml height)을 쓴다.
+가운데는 팀의 objects.locate가 뚜껑으로 재고, 방향은 몸통의 깊이 점에 네모를 맞춰 구한다. 높이는 record.size_from_depth면 깊이로 재고, 아니면 자로 잰 값(side.yaml height)을 쓴다.
+몸통 폭은 재지 않는다. 정해진 물건이라 자로 잰 half를 쓴다.
 """
 from __future__ import annotations
 
@@ -51,6 +52,11 @@ def square(xy, side: float, c0, step: float = 2.0) -> tuple:
     return best
 
 
+def sized(thing: dict, s: Spot) -> dict:
+    """잰 자리의 높이를 넣은 물건 설정. z는 가운데, top은 꼭대기다. thing은 고치지 않는다."""
+    return {**thing, "height": 2 * (s.top - s.z)}
+
+
 def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None) -> Spot:
     """찾은 물건들(eyes.Seen) → 잡을 물건의 자리. 출발하면 안 되는 상황이면 NotYet. k: (fx, fy, cx, cy), t: camera_pose, c: side.yaml의 record.
     yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다."""
@@ -70,7 +76,11 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     if (m & (inner == 0)).any():
         raise NotYet(f"{name}이 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
     pcfg = copy.deepcopy(pcfg)
-    pcfg["sizes"][label]["standing"]["true_height"] = thing["height"]
+    measuring = c["size_from_depth"]
+    if measuring:
+        pcfg["sizes"][label]["standing"].pop("true_height", None)
+    else:
+        pcfg["sizes"][label]["standing"]["true_height"] = thing["height"]
     fx, fy, cx, cy = k
     try:
         got, skipped = objects.locate([(label, mine[0].conf, m)], depth_m, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), t, pcfg)
@@ -82,24 +92,24 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     if f.posture != "standing":
         raise NotYet(f"{name}이 누워 있어요. 세워 주세요")
     table = f.z - f.height / 2
+    height = f.height if measuring else thing["height"]
     if not c["table_z"][0] <= table <= c["table_z"][1]:
         raise NotYet(f"테이블 높이가 이상하게 재졌어요 ({table * 1000:.0f}mm)")
-    v, u = np.nonzero(cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)))
-    z = depth_m[v, u]
-    p = np.c_[(u - cx) / fx * z, (v - cy) / fy * z, z][z > 0] @ t[:3, :3].T + t[:3, 3]
+    p = _points(depth_m, cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
     body = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
     seen, miss = square(body[:, :2], 2 * thing["half"], (f.x, f.y)) if len(body) >= c["body_points"] else (None, 0.0)
     if seen is not None and miss <= c["yaw_miss"]:
         yaw = seen
     elif yaw is None:
         raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(body)}개)" if seen is None else f"{name}이 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
-    return Spot(f.x, f.y, table + thing["height"] / 2, yaw, table + thing["height"])
+    return Spot(f.x, f.y, table + height / 2, yaw, table + height)
 
 
 def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: dict, old: Spot) -> Spot:
     """가까이 간 자리에서 다시 잰 자리. 다른 물건이 보여도 된다 (홈에서 이미 봤다).
     old에서 c["moved"]보다 먼 것은 잘못 본 것으로 친다: 2026-12-24 맞은편에 앉은 사람을 0.95로 병이라고 했다."""
     (h, w), why = depth_m.shape, f"{thing['name']}이 안 보여요"
+    c = {**c, "size_from_depth": False}                 # 높이는 홈에서 잰 것(sized)을 쓴다. 가까이에서는 다시 재지 않는다
     for one in (s for s in found if s.label == label):
         try:
             s = look([one], depth_m, k, t, label, thing, {}, [[0, 0], [w, 0], [w, h], [0, h]], pcfg, c, old.yaw)

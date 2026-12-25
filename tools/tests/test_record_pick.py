@@ -139,3 +139,38 @@ def test_camera_gives_color_and_depth_taken_at_the_same_moment():
         cam.read(0.05)
     depth(2)
     assert cam.read(0.1)[0][0, 0, 0] == 2                 # 먼저 온 사진을 잃지 않는다
+
+
+def tall_bottle(monkeypatch, height=0.205):
+    """depth로 잰 높이가 height인 병. locate가 받은 설정도 돌려준다."""
+    k, t = (603.0, 603.0, 423.0, 247.0), np.eye(4)
+    got = {}
+
+    def locate(found, depth, K, T, pcfg):
+        got["standing"] = pcfg["sizes"]["bottle"]["standing"]
+        h = pcfg["sizes"]["bottle"]["standing"].get("true_height") or height
+        return [NS(x=0.0, y=0.6, z=h / 2, height=h, posture="standing")], []
+    monkeypatch.setattr(sp.objects, "locate", locate)
+    pcfg = {"sizes": {"bottle": {"standing": {}}}}
+    return [seen()], np.zeros((480, 848)), k, t, "bottle", THING, {}, KEEP, pcfg, got
+
+
+def test_height_comes_from_depth_not_the_ruler(monkeypatch):
+    *args, got = tall_bottle(monkeypatch)
+    s = sp.look(*args, {**CFG["record"], "size_from_depth": True}, yaw=0.3)
+    assert "true_height" not in got["standing"] and s.top == pytest.approx(0.205) and s.z == pytest.approx(0.1025)
+    assert sp.sized(THING, s)["height"] == pytest.approx(0.205) and THING["height"] == 0.195
+
+
+def test_ruler_height_is_used_when_measuring_is_off(monkeypatch):
+    *args, got = tall_bottle(monkeypatch)
+    s = sp.look(*args, {**CFG["record"], "size_from_depth": False}, yaw=0.3)
+    assert got["standing"]["true_height"] == THING["height"] and s.top == pytest.approx(THING["height"])
+
+
+def test_second_look_keeps_the_height_measured_at_home(monkeypatch):
+    seen_c = []
+    old = sp.Spot(0.63, -0.17, 0.1025, 0.0, 0.205)
+    monkeypatch.setattr(sp, "look", lambda *a: seen_c.append(a[9]) or old)
+    sp.again([seen()], np.zeros((480, 848)), (603, 603, 423, 247), np.eye(4), "bottle", THING, {}, {**CFG["record"], "size_from_depth": True}, old)
+    assert seen_c[0]["size_from_depth"] is False

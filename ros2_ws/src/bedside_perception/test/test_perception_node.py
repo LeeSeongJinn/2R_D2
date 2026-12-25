@@ -3,16 +3,16 @@ import threading
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("bedside_interfaces")
-pytest.importorskip("cv2")
 from geometry_msgs.msg import TransformStamped                           # noqa: E402
 from rclpy.duration import Duration                                      # noqa: E402
 from rclpy.executors import SingleThreadedExecutor                       # noqa: E402
-from sensor_msgs.msg import CameraInfo, Image                            # noqa: E402
+from sensor_msgs.msg import CameraInfo, CompressedImage                  # noqa: E402
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster     # noqa: E402
 
 from bedside_core.config import config_path, load_config                 # noqa: E402
@@ -60,12 +60,16 @@ class Rig:
         p = self.probe = rclpy.create_node("probe")
         self.got = []
         p.create_subscription(DetectedObjects, "detected_objects", self.got.append, 50)
-        self.color = p.create_publisher(Image, CFG["node"]["color_topic"], 10)
-        self.depth = p.create_publisher(Image, CFG["node"]["depth_topic"], 10)
+        self.color = p.create_publisher(CompressedImage, CFG["node"]["color_topic"], 10)
+        self.depth = p.create_publisher(CompressedImage, CFG["node"]["depth_topic"], 10)
         self.info = p.create_publisher(CameraInfo, CFG["node"]["info_topic"], 10)
         self.tf, self.static_tf = TransformBroadcaster(p), StaticTransformBroadcaster(p)
         self.age, self.frozen = 0.0, None
         self.send_color = self.send_depth = True
+        # 카메라 PC의 image_transport가 보내는 모양: 컬러는 JPEG, 깊이는 12바이트 설정 + 16비트 PNG
+        self.color_data = cv2.imencode(".jpg", np.zeros((480, 848, 3), np.uint8))[1].tobytes()
+        self.depth_data = bytes(12) + cv2.imencode(".png", (DEPTH * 1000).round().astype(np.uint16))[1].tobytes()
+        self.depth_format = "16UC1; compressedDepth png"
         self.exes = []
         for n in (self.node, p):               # 노드가 TF를 기다려도 probe는 계속 발행하도록 따로 돌린다
             exe = SingleThreadedExecutor()
@@ -79,12 +83,10 @@ class Rig:
 
     def images(self):
         stamp = self.frozen or self.stamp(self.age)
-        color, depth, info = Image(), Image(), CameraInfo()
+        color, depth, info = CompressedImage(), CompressedImage(), CameraInfo()
         color.header.stamp = depth.header.stamp = info.header.stamp = stamp
-        color.height, color.width, color.encoding, color.step = 480, 848, "rgb8", 848 * 3
-        color.data = bytes(480 * 848 * 3)
-        depth.height, depth.width, depth.encoding, depth.step = 480, 848, "16UC1", 848 * 2
-        depth.data = (DEPTH * 1000).round().astype(np.uint16).tobytes()
+        color.format, color.data = "rgb8; jpeg compressed bgr8", self.color_data
+        depth.format, depth.data = self.depth_format, self.depth_data
         info.height, info.width, info.k = 480, 848, [float(v) for v in K.ravel()]
         self.info.publish(info)
         if self.send_color:
@@ -205,3 +207,11 @@ def test_missing_stream_is_said(rig, off, word):
     setattr(rig, off, False)
     still(rig)
     assert rig.wait(lambda: any(word in t for t in said))
+
+
+def test_depth_compressed_another_way_is_said(rig):
+    said = []
+    rig.node._warn = lambda key, text: said.append(text)
+    rig.depth_format = "16UC1; compressedDepth rvl"
+    still(rig)
+    assert rig.wait(lambda: any("rvl" in t for t in said)) and not rig.got

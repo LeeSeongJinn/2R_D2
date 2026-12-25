@@ -16,7 +16,7 @@ from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CameraInfo, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from bedside_core.config import config_path, load_config
@@ -53,6 +53,23 @@ def parse_fixed_pose(values, domain: str):
     return matrix(*values)
 
 
+def decode_color(m) -> np.ndarray:
+    bgr = cv2.imdecode(np.frombuffer(m.data, np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None:
+        raise ValueError(f"컬러 영상을 풀지 못했습니다: {m.format}")
+    return bgr
+
+
+def decode_depth(m) -> np.ndarray:
+    """compressedDepth: 앞 12바이트는 설정, 뒤는 16비트 PNG (mm)."""
+    if not m.format.startswith("16UC1") or "rvl" in m.format:
+        raise ValueError(f"깊이 영상 형식이 다릅니다: {m.format}")
+    mm = cv2.imdecode(np.frombuffer(m.data, np.uint8)[12:], cv2.IMREAD_UNCHANGED)
+    if mm is None or mm.dtype != np.uint16:
+        raise ValueError(f"깊이 영상을 풀지 못했습니다: {m.format}")
+    return mm
+
+
 class PerceptionNode(Node):
     def __init__(self, cfg: dict, detector, fixed_pose=None):
         super().__init__("perception")
@@ -65,8 +82,8 @@ class PerceptionNode(Node):
         self.colors, self.depths = deque(maxlen=KEEP_FRAMES), deque(maxlen=KEEP_FRAMES)
         self.K, self.done, self.logged = None, 0, {}
         self.pub = self.create_publisher(DetectedObjects, "detected_objects", 10)
-        self.create_subscription(Image, self.n["color_topic"], lambda m: self.colors.append(m), qos_profile_sensor_data)
-        self.create_subscription(Image, self.n["depth_topic"], lambda m: self.depths.append(m), qos_profile_sensor_data)
+        self.create_subscription(CompressedImage, self.n["color_topic"], lambda m: self.colors.append(m), qos_profile_sensor_data)
+        self.create_subscription(CompressedImage, self.n["depth_topic"], lambda m: self.depths.append(m), qos_profile_sensor_data)
         self.create_subscription(CameraInfo, self.n["info_topic"], self._on_info, qos_profile_sensor_data)
         self.buffer = Buffer()
         # node=None: 수신용 노드를 따로 만들어 돌린다. TF를 기다리는 동안에도 받는다
@@ -159,11 +176,7 @@ class PerceptionNode(Node):
         self.pub.publish(out)
 
     def _objects(self, now: float, color, depth, T: np.ndarray) -> list:
-        if color.encoding != "rgb8" or depth.encoding != "16UC1":
-            raise ValueError(f"영상 형식이 다릅니다: {color.encoding}, {depth.encoding}")
-        rgb = np.frombuffer(color.data, np.uint8).reshape(color.height, color.step)[:, :color.width * 3]
-        bgr = np.ascontiguousarray(rgb.reshape(color.height, color.width, 3)[..., ::-1])
-        mm = np.frombuffer(depth.data, np.uint16).reshape(depth.height, depth.step // 2)[:, :depth.width]
+        bgr, mm = decode_color(color), decode_depth(depth)
         d = mm.astype(np.float32) / 1000.0
         cup = self.cfg["cup"]
         table_z = table_height(on_table(cloud(d, self.K, T, step=4), cup), cup)

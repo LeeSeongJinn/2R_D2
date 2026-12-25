@@ -1,8 +1,11 @@
+import math
+
 import numpy as np
 
 import pytest
 
-from pick import HOME_J, choose, describe, go_home, grip_span, match_target, nearest, outside_ratio
+import pick
+from pick import HOME_J, approach_of, choose, describe, go_home, grip_span, match_target, nearest, outside_ratio
 
 K = np.array([[500.0, 0, 320], [0, 500, 240], [0, 0, 1]])
 VIEW = {"T": np.eye(4), "K": K}
@@ -140,3 +143,92 @@ def test_gripper_safety_error_stops_instead_of_pretending_to_move():
         g.open()
 
 
+
+
+@pytest.mark.parametrize("target,height,way", [("bottle", 196.0, "side"), ("bottle", 62.0, "top"), (None, 196.0, "top")])
+def test_a_standing_bottle_is_taken_from_the_side(target, height, way):
+    assert approach_of(target, height) == way
+
+
+def test_a_lying_bottle_is_taken_across_at_its_middle(monkeypatch):
+    f = type("F", (), {"x": 0.45, "y": 0.05, "width": 0.062, "yaw": np.radians(45), "posture": "lying"})()
+    monkeypatch.setattr(pick.objects, "measure", lambda *a: f)
+    monkeypatch.setattr(pick.objects, "table_plane", lambda *a: np.zeros(3))
+    view = {"T": np.eye(4), "K": K, "depth": np.zeros((480, 640))}
+    it = pick.lying_bottle({"xy": np.array([400.0, 0.0]), "size": 115.0, "across": None, "height": 62.0}, view, mask_at(320))
+    assert it["xy"] == pytest.approx([450, 50]) and it["size"] == pytest.approx(62)
+    assert it["across"] == pytest.approx([-np.sqrt(0.5), np.sqrt(0.5), 0])
+
+
+def test_a_lying_bottle_that_cannot_be_measured_is_refused(monkeypatch):
+    def no(*a):
+        raise pick.objects.NotGraspable("길이가 이상해요")
+    monkeypatch.setattr(pick.objects, "table_plane", lambda *a: np.zeros(3))
+    monkeypatch.setattr(pick.objects, "measure", no)
+    with pytest.raises(SystemExit, match="길이가 이상해요"):
+        pick.lying_bottle({"height": 62.0}, {"T": np.eye(4), "K": K, "depth": np.zeros((480, 640))}, mask_at(320))
+
+
+def test_the_second_width_check_is_skipped_only_for_a_measured_bottle():
+    pts = np.array([[x, 0.0, 40.0] for x in np.linspace(340, 460, 30)])     # 손가락 방향(x)으로 120mm
+    it = {"xy": np.array([400.0, 0.0]), "table": 0.0, "height": 62.0, "size": 62.0, "across": np.array([1.0, 0, 0]), "points": pts}
+    tcp = [400, 0, 500, 0, 180, 0]
+    with pytest.raises(SystemExit, match="폭이"):
+        pick.plan_grasp(it, tcp)
+    assert pick.plan_grasp({**it, "measured": True}, tcp)["tip"][:2] == pytest.approx([400, 0])
+
+
+def lying_plan():
+    it = {"xy": np.array([400.0, 0.0]), "table": 0.0, "height": 62.0, "size": 62.0, "across": np.array([1.0, 0, 0]), "measured": True, "points": np.zeros((1, 3))}
+    return it, pick.plan_grasp(it, [400, 0, 500, 0, 180, 0])
+
+
+def test_the_grasp_follows_what_was_measured_from_above():
+    it, plan = lying_plan()
+    new = pick.refine(plan, {**it, "xy": np.array([412.0, -9.0])}, plan["abc"])
+    assert new["tip"][:2] == pytest.approx([412, -9]) and new["hover"][:2] == pytest.approx([412, -9])
+
+
+@pytest.mark.parametrize("xy,why", [([445.0, 0.0], "옮겨"), ([290.0, 0.0], "작업 범위")])
+def test_the_arm_does_not_go_down_when_the_second_look_is_too_different(xy, why):
+    it, plan = lying_plan()
+    if why == "작업 범위":
+        plan = {**plan, "tip": np.array([305.0, 0.0, 30.0])}
+    with pytest.raises(SystemExit, match=why):
+        pick.refine(plan, {**it, "xy": np.array(xy)}, plan["abc"])
+
+
+def test_the_second_look_happens_above_the_thing_before_going_down(monkeypatch):
+    it, plan = lying_plan()
+    plan["goal"], moves = [0] * 6, []
+    bot = type("B", (), {"connect_gripper": lambda s: None, "home": lambda s, j: moves.append("joint"), "line": lambda s, p, a, v: moves.append(tuple(np.round(p[:2]).tolist())),
+                         "hand": type("H", (), {"open": lambda s: None, "close": lambda s: None, "width": lambda s: 0.06})()})()
+    look_again = lambda: moves.append("look") or pick.refine(plan, {**it, "xy": np.array([410.0, 0.0])}, plan["abc"])
+    pick.execute(bot, plan, [0] * 6, lambda *a, **k: None, look_again)
+    assert moves[:4] == ["joint", "look", (410.0, 0.0), (410.0, 0.0)]       # 위로 → 다시 보기 → 새 자리 위 → 내려가기
+
+
+@pytest.mark.parametrize("measured,height,posture", [(True, 85.0, "standing"), (False, 64.0, "lying"), (False, 90.0, None)])
+def test_cup_posture_comes_from_its_round_top_and_height(monkeypatch, measured, height, posture):
+    def measure(*a):
+        if not measured:
+            raise pick.objects.NotGraspable("윗면이 둥글지 않아요")
+    monkeypatch.setattr(pick.objects, "table_plane", lambda *a: np.zeros(3))
+    monkeypatch.setattr(pick.objects, "measure", measure)
+    view = {"T": np.eye(4), "K": K, "depth": np.zeros((480, 640))}
+    assert pick.cup_posture(height, view, mask_at(320)) == posture
+
+
+@pytest.mark.parametrize("deg", [0, 30, 120])
+def test_a_lying_cup_is_grasped_across_its_long_axis(deg):
+    g = np.mgrid[-47:48:3, -36:37:3].reshape(2, -1).T.astype(float)         # 긴 95, 넓은 72
+    a = math.radians(deg)
+    R = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    center, across = pick.lying_axis(g @ R.T + [500.0, 20.0])
+    assert np.allclose(center, [500, 20], atol=4)
+    assert abs(across[:2] @ R[:, 0]) < 0.1 and across[2] == 0
+
+
+def test_a_lying_cup_with_no_clear_axis_is_refused():
+    g = np.mgrid[-40:41:3, -40:41:3].reshape(2, -1).T.astype(float)
+    assert pick.lying_axis(g) is None
