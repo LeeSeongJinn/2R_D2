@@ -44,7 +44,6 @@ function render(v) {
   Gaze.screen(v.screen);
   const eye = Gaze.problem();
   document.body.dataset.s = v.screen;
-  $("mock").hidden = !v.mock;
   const lost = v.screen === "offline";
   $("title").textContent = v.title;
   $("sub").textContent = !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : v.sub;
