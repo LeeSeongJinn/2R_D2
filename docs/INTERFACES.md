@@ -28,7 +28,7 @@
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |
 |---|---|---|---|
 | `LookAt` | action | manager → robot | 시선이 테이블에 닿는 곳(GAZE) 또는 자리 이름(PLACE) |
-| `Deliver` | action | manager → robot | object_id, label, destination → success, reason, handed (물건이 환자에게 갔는지. 건넨 뒤 멈추면 success는 false, handed는 true이고 섭취량에 넣는다). 되돌리기는 object_id=`undo_id`, destination=`origin`. "휴지 가까이 놔줘"는 destination=`closer` (건네지 않고 상자를 환자 쪽으로 민다. `arm:=fetch`, `fetch_real`에만 있다) |
+| `Deliver` | action | manager → robot | object_id, label, destination → success, reason, handed (물건이 환자에게 갔는지. 건넨 뒤 멈추면 success는 false, handed는 true이고 섭취량에 넣는다). `object_id`가 비어 있으면 카메라 노드의 목록에 없는 물건이다: `fetch_link.search`의 물건만 받고, 로봇 서버가 홈 자세에서 좌우를 돌아보고 찾는다 (환자에게 먼저 묻는다). 되돌리기는 object_id=`undo_id`, destination=`origin`. "휴지 가까이 놔줘"는 destination=`closer` (건네지 않고 상자를 환자 쪽으로 민다. `arm:=fetch`, `fetch_real`에만 있다) |
 | `ReleaseStop` | srv | backend → robot | 정지 해제. 원인이 남아 있으면(사람이 가까움, 신호 끊김, 정지 확인 실패) 거부하고 이유를 준다. 이전 동작은 이어서 하지 않는다 |
 
 ## 아직 없는 것

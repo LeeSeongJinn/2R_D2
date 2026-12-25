@@ -1,7 +1,7 @@
 # 물건 집어 전달 (manager → robot). 실행 방식(rule/vla)은 robot이 설정에서 고른다
 # robot은 출발 전에 환자 상태를 다시 확인하고, object_id와 label이 어긋나면 거부한다
 string request_id
-string object_id           # DetectedObject.id. destination이 origin이면 RobotStatus.undo_id
+string object_id           # DetectedObject.id. destination이 origin이면 RobotStatus.undo_id. 비어 있으면 화면에 없는 물건: 로봇이 좌우를 돌아보고 찾는다 (fetch_link.search)
 string label
 string destination         # 설정에 등록한 놓을 자리 이름. origin: 마지막으로 건넨 물건을 원래 자리로 (되돌리기). closer: 건네지 않고 환자 쪽으로 옮기기
 ---

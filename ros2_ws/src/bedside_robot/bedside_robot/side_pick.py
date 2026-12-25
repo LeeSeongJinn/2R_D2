@@ -208,15 +208,15 @@ def _why_not(p: Plan, post: body.Post, cfg: dict, legs=LEGS) -> str:
 
 def ways(spot: Spot, s: dict, near=None, free: bool = False) -> list:
     """들어갈 (방향, 기울기)들, 좋은 것부터: 네모난 물건의 옆면에 똑바른 것, side.tilt에서 앞에 적은 것, near(없으면 side.turn)에 가까운 것.
-    방향은 side.turn에서 spread 안만 쓰고, 옆면과는 skew까지 비뚤어도 된다. free: 둥근 물건이라 옆면이 없다."""
+    방향은 side.turn에서 작은 쪽으로 spread, 큰 쪽으로 past 안만 쓰고, 옆면과는 skew까지 비뚤어도 된다. free: 둥근 물건이라 옆면이 없다."""
     quarter, step, near = math.pi / 2, math.radians(5), s["turn"] if near is None else near
     if free:
-        n = int(s["spread"] / step + 1e-9)
-        return [w[-2:] for w in sorted((k, round(abs(s["turn"] + i * step - near), 6), s["turn"] + i * step, tilt) for i in range(-n, n + 1) for k, tilt in enumerate(s["tilt"]))]
+        n, m = int(s["spread"] / step + 1e-9), int(s["past"] / step + 1e-9)
+        return [w[-2:] for w in sorted((k, round(abs(s["turn"] + i * step - near), 6), s["turn"] + i * step, tilt) for i in range(-n, m + 1) for k, tilt in enumerate(s["tilt"]))]
     side = spot.yaw - math.atan2(spot.y, spot.x) - s["turn"]
     first, n = (side + quarter / 2) % quarter - quarter / 2, round(s["skew"] / step)         # side.turn에서 가장 가까운 옆면까지의 각도 (-45~45도)
     out = {(abs(i), k, round(abs(s["turn"] + face + i * step - near), 6), s["turn"] + face + i * step, tilt)
-           for face in (first - quarter, first, first + quarter) for i in range(-n, n + 1) if abs(face + i * step) <= s["spread"] + 1e-9
+           for face in (first - quarter, first, first + quarter) for i in range(-n, n + 1) if -s["spread"] - 1e-9 <= face + i * step <= s["past"] + 1e-9
            for k, tilt in enumerate(s["tilt"])}
     return [w[-2:] for w in sorted(out)]
 
@@ -372,9 +372,19 @@ def no_way(whys: list, name: str) -> NoWay:
     return NoWay(f"{whys[0] if whys else '들어갈 방향이 없어요'}. {josa(name, '을를')} 조금 돌리거나 옮겨 주세요")
 
 
+def turned(cfg: dict) -> dict:
+    """홈 자세로 좌우를 돌아볼 때(side.glance) 쓰는 설정. 1번 관절의 범위만, 돌아보는 각도까지 넓힌다. act.yaml의 1번 관절 범위 안이다."""
+    c = copy.deepcopy(cfg)
+    m, at = c["limits"], [c["start_joints"][0] + g for g in c["side"].get("glance", ())] or [c["start_joints"][0]]
+    m["joint_min"], m["joint_max"] = [min(m["joint_min"][0], min(at) - 0.02), *m["joint_min"][1:]], [max(m["joint_max"][0], max(at) + 0.02), *m["joint_max"][1:]]
+    return c
+
+
 def widen(cfg: dict, now) -> dict:
-    """홈으로 돌아올 때만 쓰는 설정. 사람이 손으로 옮겨 둔 지금 자세의 관절이나 기울기가 범위를 조금(side.outside) 벗어나 있으면 거기까지만 넓힌다."""
-    c, now = copy.deepcopy(cfg), np.asarray(now, float)
+    """홈으로 돌아올 때만 쓰는 설정. 사람이 손으로 옮겨 둔 지금 자세의 관절이나 기울기가 범위를 조금(side.outside) 벗어나 있으면 거기까지만 넓힌다. 돌아보다 선 자세에서도 온다."""
+    c, now, t = copy.deepcopy(cfg), np.asarray(now, float), turned(cfg)
+    if not cfg["limits"]["joint_min"][0] <= now[0] <= cfg["limits"]["joint_max"][0] and t["limits"]["joint_min"][0] <= now[0] <= t["limits"]["joint_max"][0]:
+        c = t
     m, tilt = c["limits"], joint_path.pose(now, cfg["limits"]["links"])[1]
     lo, hi, most = np.array(m["joint_min"], float), np.array(m["joint_max"], float), min(m["low"]["tilt"], m["high"]["tilt"])
     if max((lo - now).max(), (now - hi).max(), tilt - most) <= c["side"]["outside"]:

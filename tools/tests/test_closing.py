@@ -31,6 +31,7 @@ def test_the_server_stops_the_arm_however_it_is_closed(how, tmp_path):
         port = s.getsockname()[1]
     pid, tty = pty.fork()                                        # 터미널 창 하나를 연 것과 같다
     if not pid:
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)              # 시험을 nohup으로 돌리면 창 닫힘을 무시하게 된다
         os.execv(sys.executable, [sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--root", str(tmp_path)])
     os.set_blocking(tty, False)
     code, end = None, time.monotonic() + 60
@@ -66,6 +67,7 @@ def test_the_robot_node_ends_cleanly_when_its_window_is_closed():
     pytest.importorskip("rclpy")
     pid, tty = pty.fork()
     if not pid:
+        signal.signal(signal.SIGHUP, signal.SIG_DFL)              # 시험을 nohup으로 돌리면 창 닫힘을 무시하게 된다
         env = {**os.environ, "ROS_AUTOMATIC_DISCOVERY_RANGE": "LOCALHOST", "ROS_DOMAIN_ID": str(100 + os.getpid() % 100)}
         env["PYTHONPATH"] = ":".join([str(ROOT / "ros2_ws/src/bedside_robot"), str(ROOT / "ros2_ws/src/bedside_core"), env.get("PYTHONPATH", "")])
         os.execve(sys.executable, [sys.executable, "-m", "bedside_robot.robot_node", "--ros-args", "-p", "arm:=mock", "-p", f"root:={ROOT}"], env)

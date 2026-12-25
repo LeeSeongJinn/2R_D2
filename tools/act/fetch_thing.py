@@ -28,8 +28,8 @@ def near_people(cfg: dict, act: dict) -> dict:
 
 
 def _measure(st, watch, looks: int, first, ok) -> tuple:
-    """((자리, 길), "") 또는 (None, 이유). 흔들려서 못 잰 것은 looks번까지 다시 본다."""
-    why = ""
+    """((자리, 길), "") 또는 (None, 이유). 흔들려서 못 잰 것은 looks번까지 다시 본다. 안 보이거나 화면 끝에 걸리면 좌우로 돌아본다 (도는 중에 멈추면 Stuck)."""
+    why, last = "", None
     for _ in range(looks):
         if watch():
             return None, watch()
@@ -37,9 +37,18 @@ def _measure(st, watch, looks: int, first, ok) -> tuple:
             return st.measure(first, ok), ""
         except side_pick.NoUse as e:                 # 다시 재도 같다
             return None, str(e)
+        except rp.Stuck:
+            raise
+        except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
+            why, last = str(e), e
+        time.sleep(st.cfg["loop"]["settle_s"])
+    if isinstance(last, sp.Unseen) and st.cfg["side"].get("glance") and not watch():
+        try:
+            return st.measure(first, ok, st.glance(watch)), ""
+        except rp.Stuck:
+            raise
         except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
             why = str(e)
-        time.sleep(st.cfg["loop"]["settle_s"])
     return None, why
 
 
@@ -53,11 +62,15 @@ def _halted(st, watch, path: list, force0, touched: bool) -> None:
 
 def _grab(st, watch, say, state, tries: int, looks: int, ready, note, first=lambda spot: "") -> tuple:
     """재고, 갈 수 있는지 보고, 가서 집어 올린다. (든 채로 선 SideRun, None) 또는 (None, (결과, 글)).
-    first(자리): 길을 찾기 전에 볼 것. ready(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 이유, 그러면 다른 관절 자세를 찾는다. note(자리, 테이블): 처음 움직이기 바로 전에 한 번.
+    first(자리): 길을 찾기 전에 볼 것. ready(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 이유, 그러면 다른 관절 자세를 찾는다. note(자리, 테이블): 처음 집으러 가기 바로 전에 한 번.
     못 집었거나 부딪힌 자세는 st.avoid에 남는다. 다시 할 때는 그 자세를 지나지 않는 길부터 쓴다."""
     name, why = st.thing["name"], ""
     for k in range(tries):
-        got, why = _measure(st, watch, looks, first, ready)
+        try:
+            got, why = _measure(st, watch, looks, first, ready)
+        except rp.Stuck as e:
+            st.came = e.came                         # 빈손이고 손이 높이 있다. 왜 섰든 온 길로 돌아온다
+            return None, ("halted", f"옆을 돌아보다가 멈춤: {e}. {CALL}")
         if watch():
             return None, ("refused" if not k else "missed", watch())
         if not got:
@@ -123,6 +136,8 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
         if np.hypot(spot.x - goal.x, spot.y - goal.y) < near:
             here.append(1)
             return f"{josa(name, '이가')} 이미 제자리에 있어요"
+        if not st.sees(goal):                            # 원래 자리가 화면 밖이면, 비어 있는지 모르는 채로 가져가지 않는다
+            st.glance(watch, goal)
         block = way.blocked(goal, st.thing, st.cfg)
         if block:
             return f"원래 자리에 {josa(block, '이가')} 있어요"

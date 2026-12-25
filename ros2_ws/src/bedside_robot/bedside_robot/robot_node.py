@@ -235,13 +235,17 @@ class RobotNode(Node):
 
     def _fetch_refusal(self, goal, objects: dict, where) -> str:
         """길은 서버가 물건을 잰 뒤에 정하고 검사한다. 여기서는 무엇을 누구에게 주는지와 지금 자리를 본다. 가는 동안에는 _check가 남은 길을 본다."""
-        if goal.destination == self.cfg["fetch_link"]["origin"]:
+        link = self.cfg["fetch_link"]
+        if goal.destination == link["origin"]:
             return self._undo_refusal(goal, where)
         if self.frame != self.cfg["frames"]["base"]:
             return f"좌표 기준이 달라요: {self.frame}"
-        if goal.object_id not in objects:
+        if not goal.object_id and goal.label in link["search"] and goal.destination == link["destination"]:
+            if time.monotonic() - self.objects_at > self.cfg["objects_stale_s"]:          # 화면에 없는 것과 카메라가 끊긴 것은 다르다
+                return "물체가 보이지 않아요"
+        elif goal.object_id not in objects:
             return "물체가 보이지 않아요"
-        if objects[goal.object_id][0] != goal.label:
+        elif objects[goal.object_id][0] != goal.label:
             return "물체와 이름이 달라요"
         why = self.arm.refuse(goal.label, goal.destination)
         if why:
@@ -374,7 +378,7 @@ class RobotNode(Node):
         def note(phase: str, holding: bool) -> None:
             with self.lock:
                 self.phase = phase
-                self.holding = goal.object_id if holding else self.holding
+                self.holding = (goal.object_id or goal.label) if holding else self.holding
             handle.publish_feedback(Deliver.Feedback(phase=phase))
         back = goal.destination == self.cfg["fetch_link"]["origin"]
         do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note, goal.destination))

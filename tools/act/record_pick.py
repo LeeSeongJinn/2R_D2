@@ -94,6 +94,14 @@ class MockStream:
         self.on = False
 
 
+class Stuck(RuntimeError):
+    """돌아보다가 멈춰 그 자리에 서 있다. came: 온 길 (side_pick.retrace)."""
+
+    def __init__(self, why: str, came: tuple):
+        super().__init__(why)
+        self.came = came
+
+
 class Station:
     """한 물건을 되풀이해 잡으며 녹화한다."""
 
@@ -117,15 +125,16 @@ class Station:
         self.watch, self.spots = rt.Watch(cam), self._old_spots()
         self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
         self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
+        self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
         self.alone = mode != "fetch"                       # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
     def _old_spots(self) -> list:
         return [json.loads((d / "meta.json").read_text(encoding="utf-8"))["xy"] for d in usable(self.root)]
 
-    def measure(self, first=lambda s: "", ok=None) -> tuple:
+    def measure(self, first=lambda s: "", ok=None, spot=None) -> tuple:
         """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay.
-        first(자리): 길을 찾기 전에 볼 것, 안 되면 이유. ok(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 다른 관절 자세를 찾는다."""
-        s = self.look()
+        first(자리): 길을 찾기 전에 볼 것, 안 되면 이유. ok(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 다른 관절 자세를 찾는다. spot: 이미 잰 자리 (glance)."""
+        s = spot or self.look()
         hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
         if hint:
             raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
@@ -139,6 +148,11 @@ class Station:
         """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다."""
         if not rt.at_home(self.arm, self.cfg):
             raise sp.NotYet("홈 자세가 아니에요")
+        self.table, self.views = [], []
+        return self._look()
+
+    def _look(self) -> sp.Spot:
+        """지금 선 자세에서 잰 자리. 앞서 다른 자세로 본 옆 물건들(self.table)에 더한다."""
         pose, since, out = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), []
         while len(out) < self.c["frames"]:
             img, mm, t = self.cam.read()
@@ -147,13 +161,81 @@ class Station:
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
                 out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
         s = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
-        known = np.any([np.asarray(f.mask) for f in every], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label)
-        self.beside = lambda at: sp.beside(known, d, self.k, pose, at, self.thing, self.c, self.fixed) > self.c["around_points"]      # 그 자리 옆에 손이나 모르는 물건이 있는지
-        if self.beside(s):
+        before, now = self.views, (np.any([np.asarray(f.mask) for f in every], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
+        self.views = [*before, now]
+        if self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)]):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
-        table = [] if self.alone else sp.table_of(found, d, self.k, pose, self.label, self.names, self.pcfg)
-        self.scene, self.cfg["others"] = sp.scene_of(table, self.names), [*sp.around(table, self.label, self.names, self.all_things), *self.fixed]
+        self._around([] if self.alone else found, d, pose)
         return s
+
+    def _around(self, found: list, d, pose) -> None:
+        """찾은 것들을 재어 피해 갈 것(cfg["others"])과 저장할 테이블(scene)에 더한다. 앞서 잰 물건이 이 화면에서는 끝에 걸려 있으면 다시 재지 않는다."""
+        seen = [f.label for f in self.table]
+        now = sp.table_of([f for f in found if f.label not in seen or not (np.asarray(f.mask) & ~sp.inside(d.shape, self.keep, self.c["edge_px"])).any()],
+                          d, self.k, pose, self.label, self.names, self.pcfg) if found else []
+        self.table += [f for f in now if not any(o.label == f.label and np.hypot(o.x - f.x, o.y - f.y) < 0.05 for o in self.table)]
+        self.scene, self.cfg["others"] = sp.scene_of(self.table, self.names), [*sp.around(self.table, self.label, self.names, self.all_things), *self.fixed]
+
+    def beside(self, at) -> bool:
+        """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면."""
+        return self._crowded(at, self.views)
+
+    def _crowded(self, at, views: list, known=()) -> bool:
+        return any(sp.beside(m, d, self.k, pose, at, self.thing, self.c, [*self.fixed, *known]) > self.c["around_points"] for m, d, pose in views)
+
+    def sees(self, at) -> bool:
+        """그 자리(Spot)에 이 물건이 있다면 통째로 보였을 화면을 이미 봤는지."""
+        pts = side_pick.body.shell(side_pick.post_of(at, self.thing), at.table)
+        for _, d, pose in self.views:
+            u = np.round(sp.pixels(pts, self.k, pose)).astype(int)
+            on = ((u >= 0) & (u < d.shape[::-1])).all(1)
+            if on.all() and sp.inside(d.shape, self.keep, self.c["edge_px"])[u[:, 1], u[:, 0]].all():
+                return True
+        return False
+
+    def glance(self, watch, at=None):
+        """홈에서 안 보이는 물건을, 홈 자세에서 1번 관절만 돌려(side.glance) 찾아 잰 자리. 볼 때마다 홈으로 돌아온다. 손은 탁자에서 49cm 위라 물건에 닿지 않는다.
+        at(Spot)이 있으면 물건 대신 그 자리 둘레를 본다. 못 찾으면 NotYet, 도는 중에 멈췄으면 Stuck."""
+        def other():
+            img, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
+            pose, every = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), self.eyes.find(img)
+            self.views.append((np.any([np.asarray(f.mask) for f in every], axis=0) if every else np.zeros(d.shape, bool), d, pose))
+            self._around([f for f in every if f.label != self.label and not sp.standing_at(f.mask, d, self.k, pose, self.fixed)], d, pose)
+        sides, why = self.cfg["side"]["glance"], None
+        if at is None:
+            self.table, self.views = [], []
+            other()                                      # 돌기 전에, 홈에서 보이는 옆 물건부터 잰다
+        else:
+            sides = [g for g in sides if (g > 0) == (at.y > 0)]
+        for by in sides:
+            cfg, home = side_pick.turned(self.cfg), np.asarray(self.cfg["start_joints"], float)
+            way = joint_path.split(home, [home + [by, 0, 0, 0, 0, 0]], 0.05)
+            bad = joint_path.check(way[0], way[1:], cfg["limits"]) or side_pick.guard(way[0], way[1:], cfg)
+            if bad:
+                why = why or sp.NotYet(f"옆을 돌아볼 수 없어요: {bad}")
+                continue
+            self._turn(cfg, way, way[1:], watch)
+            got = None
+            try:
+                got = other() if at is not None else self._look()
+            except sp.NotYet as e:
+                why = e if why is None or not isinstance(e, sp.Unseen) or "안 보여요" in str(why) else why
+            except RuntimeError as e:                    # 카메라가 끊겼다. 더 움직이지 않는다
+                self.arm.stop()
+                raise Stuck(str(e), (way, np.asarray(self.arm.force(), float), False)) from e
+            self._turn(cfg, way, way[:-1][::-1], watch)
+            if got or at is not None and self.sees(at):
+                return got
+        raise why or sp.NotYet("원래 자리가 카메라에 안 보여요")
+
+    def _turn(self, cfg: dict, way, points, watch) -> None:
+        run = rt.ActRun(cfg, self.arm, None, None, watch)
+        run.end, run.force0 = time.monotonic() + cfg["loop"]["max_s"], np.asarray(self.arm.force(), float)
+        try:
+            run._move(self.arm.joints(), list(points))
+        except Exception as e:                           # 무엇이 잘못되든 그 자리에 세운다
+            self.arm.stop()
+            raise Stuck(str(e), (way, run.force0, isinstance(e, Touch))) from e
 
     def tall(self, x: float, y: float, r: float = 0.015):
         """홈에서 본 그 자리의 높이 (m). 거기가 안 보이면 None."""

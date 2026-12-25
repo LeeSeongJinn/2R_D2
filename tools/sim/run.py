@@ -42,7 +42,7 @@ def draw(label: str, seed: int, c: dict, cfg: dict) -> tuple:
     dice = {"mass": pick(t["mass"]), "mu": pick(t["friction"]), "round": t.get("round", 0.0), "pad": pick(c["gripper"]["pad_friction"]), "table": 0.4,
             "advance": pick(c["gripper"]["advance"]), "spike": pick(c["robot"]["spike_n"]), "yaw_error": float(rng.normal(0, cam["yaw"] / 2)),
             "eye": [float(rng.uniform(-cam["xy"], cam["xy"])), float(rng.uniform(-cam["xy"], cam["xy"])), float(rng.uniform(-cam["z"], cam["z"]))],
-            "force": cfg["things"][label].get("force_n", 20)}
+            "force": cfg["things"][label].get("force_n", 20), "by_point": seed % 2}
     return body, dice, rng
 
 
@@ -73,7 +73,7 @@ def scenes(kind: str, label: str, seed: int, body, cfg: dict) -> dict:
         return {"pole": float(rng.uniform(0.35, 0.95))}
     if kind == "undo":
         for _ in range(200):
-            r, y = float(rng.uniform(area["r"][0] + 0.01, area["r"][1] - 0.01)), float(rng.uniform(-0.19, 0.19))
+            r, y = float(rng.uniform(area["r"][0] + 0.01, area["r"][1] - 0.01)), float(rng.uniform(-area["y"], area["y"])) * 0.95
             to = (math.sqrt(r * r - y * y), y)
             if 0.08 < math.hypot(to[0] - body.x, to[1] - body.y):
                 return {"undo": (to[0] - body.x, to[1] - body.y, float(rng.uniform(-math.pi, math.pi)))}
@@ -137,7 +137,10 @@ def once(label: str, seed: int, change: dict | None = None, kind: str = "plain",
             out["result"], out["text"] = out["first"]
         elif "undo" in more:                                   # 지금 자리가 원래 자리다. 재어 둔 다음 사람이 다른 데로 옮긴다
             try:
-                spot = st.look()
+                try:
+                    spot = st.look()
+                except ft.rp.sp.Unseen:                          # 건네줄 때처럼 돌아봐서 잰다
+                    spot = st.glance(watch)
                 arm.place(*more["undo"])
                 time.sleep(1.0)
                 start = arm.at()[0]

@@ -428,7 +428,9 @@ def _fetch_arm(**kw):
 @pytest.mark.parametrize("change,word", [
     ({}, ""), (dict(object_id="9"), "보이지 않아요"), (dict(label="tissue"), "이름이 달라요"), (dict(frame="camera"), "좌표 기준"), (dict(stale=True), "보이지 않아요"),
     (dict(arm=dict(refuse=lambda label, to: "아직 가져올 수 없는 물건")), "아직 가져올 수 없는"), (dict(arm=dict(position=lambda: None)), "팔 위치를 몰라요"),
-    (dict(arm=dict(position=lambda: ((0.45, 0.0, 9.0), time.monotonic()))), "작업 영역"), (dict(hand=True), "사람"), (dict(npo="true"), "금식")])
+    (dict(arm=dict(position=lambda: ((0.45, 0.0, 9.0), time.monotonic()))), "작업 영역"), (dict(hand=True), "사람"), (dict(npo="true"), "금식"),
+    (dict(object_id=""), ""), (dict(object_id="", label="tissue"), "보이지 않아요"), (dict(object_id="", stale=True), "보이지 않아요"), (dict(object_id="", npo="true"), "금식"),
+    (dict(object_id="", hand=True), "사람"), (dict(object_id="", to="closer"), "보이지 않아요")])
 def test_what_is_checked_before_the_server_is_asked(ok, change, word):
     n = ok.node
     if change.get("hand"):
@@ -439,7 +441,7 @@ def test_what_is_checked_before_the_server_is_asked(ok, change, word):
     with n.lock:                                     # 새 신호가 끼어들지 못하게
         n.arm, objects, frame, at = _fetch_arm(**change.get("arm", {})), n.objects, n.frame, n.objects_at
         n.frame, n.objects_at = change.get("frame", "base_link"), time.monotonic() - (99 if change.get("stale") else 0)
-        why = n._deliver_refusal(Deliver.Goal(request_id="r", object_id=change.get("object_id", "1"), label=change.get("label", "water"), destination="delivery"))
+        why = n._deliver_refusal(Deliver.Goal(request_id="r", object_id=change.get("object_id", "1"), label=change.get("label", "water"), destination=change.get("to", "delivery")))
         n.frame, n.objects, n.objects_at = frame, objects, at
     assert word in why if word else why == ""
 

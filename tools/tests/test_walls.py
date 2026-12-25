@@ -31,8 +31,15 @@ def test_the_camera_side_counts_when_choosing_a_way():
 
 
 @pytest.mark.parametrize("label", ["charger", "cup"])
-def test_carrying_and_going_home_look_at_the_camera_too(label):
+def test_carrying_and_going_home_look_at_the_camera_too(label, monkeypatch):
     """건네러 가는 길과 돌아오는 길에서 카메라·손목만 벽에 닿는 경우."""
+    make = srv.thing_config
+
+    def one_place(*a, **k):                                             # 아래 두 곳이 같은 자리 하나를 보게 한다. 넓힌 area의 구석에는 길이 없다
+        c = make(*a, **k)
+        c["side"]["area"] = {"r": [{"charger": 0.38, "cup": 0.55}[label], 0.60], "y": 0.20}
+        return c
+    monkeypatch.setattr(srv, "thing_config", one_place)
     out, ways, _ = sweep.sweep(label, 1, 1, (0.0,))
     assert ways == 1
     cfg = ft.slow_cfg(srv.thing_config(label, moves=False))

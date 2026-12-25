@@ -59,6 +59,19 @@ def test_duration_keeps_both_speed_limits():
     assert jp.duration(HOME, [HOME], C, s) == s["min_s"]
 
 
+def test_duration_holds_the_tip_back_even_if_time_goes_by_joint_turn():
+    """2026-12-25 물리 시뮬: 손목만 도는 앞부분 뒤에 손끝이 멀리 가는 길에서, 관절이 도는 만큼 시간을 쓰는 로봇은 101mm/s가 나와 헛멈춤했다."""
+    s = CFG["speed"]
+    spin = [np.array(HOME) + [0, 0, 0, 0, 0, 0.1 * k] for k in range(1, 6)]
+    pts = [*spin, *jp.line(spin[-1], jp.pose(spin[-1], C["links"])[0] + [0, 0, 0.12], C["links"])]
+    t, q = jp.duration(HOME, pts, C, s), jp.split(HOME, pts, C["check_step"])
+    dl = np.linalg.norm(np.diff([jp.pose(x, C["links"])[0] for x in q], axis=0), axis=1)
+    dq = np.abs(np.diff(q, axis=0)).max(1)
+    fastest = (dl / dq).max() * dq.sum()                                  # 1초에 간다면 가장 빠른 순간의 손끝 속도
+    old = jp.duration(HOME, pts, C, {k: v for k, v in s.items() if k != "uneven"})
+    assert fastest / t <= s["tip_max"] * s["uneven"] * 1.001 and t >= old
+
+
 def test_line_goes_straight_and_keeps_direction():
     q = DOWN + np.radians([10, 12, 0, 0, -12, 5])
     p, r = jp.frame(q, C["links"])

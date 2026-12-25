@@ -53,13 +53,18 @@ def choose(path: np.ndarray, grip: np.ndarray, now, closed: bool, c: dict) -> tu
 
 def over(now, g, cfg: dict):
     """티슈 바로 위로 옮기며 그리퍼를 수직으로, 손가락을 티슈에 직각으로 돌리는 점들. 갈 수 없으면 None."""
+    return next(overs(now, g, cfg), None)
+
+
+def overs(now, g, cfg: dict):
+    """over의 점들을 되는 것마다 하나씩: 지금 높이부터 aim.hover의 낮은 높이로."""
     links, a = cfg["limits"]["links"], cfg["aim"]
     p, r = joint_path.frame(now, links)
     yaw = float(np.arctan2(r[1, 0], r[0, 0]))                   # 손끝 x축이 손가락이 벌어지는 방향
     near = (g.angle - yaw + np.pi / 2) % np.pi - np.pi / 2       # 손가락은 앞뒤가 같아 180도는 같은 방향
     turns = (near, near - np.sign(near or 1.0) * np.pi)          # 가까운 쪽이 관절 범위 밖이면 반대로
     for h, turn in [(h, t) for t in turns for h in [p[2]] + [h for h in a["hover"] if h < p[2] - 0.005]]:
-        n = max(1, int(np.ceil(max(abs(turn) / a["turn_step"], np.linalg.norm([g.x - p[0], g.y - p[1]]) / 0.02))))
+        n = max(1, int(np.ceil(max(abs(turn) / a["turn_step"], np.linalg.norm([g.x - p[0], g.y - p[1], h - p[2]]) / 0.02))))
         q, out = np.asarray(now, float), []
         for i in range(1, n + 1):
             t = yaw + turn * i / n
@@ -69,8 +74,7 @@ def over(now, g, cfg: dict):
                 break
             out.append(q)
         if q is not None and not joint_path.check(now, out, cfg["limits"]):
-            return out
-    return None
+            yield out
 
 
 def rise(now, cfg: dict):

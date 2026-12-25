@@ -349,3 +349,50 @@ def test_help_word_during_confirm_keeps_question():
     ask(d)
     assert of(d.on_utterance("r2", "어지러워"), CallNurse)
     assert d.state == "CONFIRMING"
+
+
+def lost(**card):
+    """이름을 말했는데 화면에 없는 물. 둘러볼 수 있는 물건은 물뿐이다."""
+    d = dialog(objs=[], card=card)
+    d.search = ("water",)
+    ask(d)
+    return d, d.on_look_done(False)
+
+
+def test_a_named_thing_out_of_view_is_searched_for_after_a_yes():
+    d, out = lost()
+    assert "안 보여요" in of(out, Say)[0].text and "둘러보고" in out[0].text and d.state == "CONFIRMING"
+    out = d.on_utterance("r2", "응")
+    assert of(out, Deliver) == [Deliver("r1", "", "water", "delivery")] and d.state == "DELIVERING"
+    d.on_deliver_done(True, "")
+    assert d.store.intakes == [("water", 200)]
+
+
+def test_no_search_without_a_yes_or_against_the_card():
+    d, _ = lost()
+    out = d.on_utterance("r2", "아니")
+    assert not of(out, Deliver) and d.state == "IDLE"
+    d, _ = lost(npo=True)
+    out = d.on_utterance("r2", "응")
+    assert not of(out, Deliver) and of(out, CallNurse)
+    d, _ = lost()
+    d.now["t"] = 10.1
+    assert of(d.tick(), Say) and d.state == "IDLE"
+
+
+def test_no_search_when_the_camera_is_silent_or_the_robot_cannot_look_around():
+    d = dialog(objs=[])
+    d.search = ("water",)
+    ask(d)
+    d.now["t"] = 5.0                                              # 그동안 목록이 한 번도 오지 않았다
+    assert "둘러보고" not in d.on_look_done(False)[0].text and d.state == "IDLE"
+    d = dialog(objs=[])
+    d.search = ("water",)
+    ask(d, "휴지 줘")
+    assert "둘러보고" not in d.on_look_done(False)[0].text and d.state == "IDLE"
+
+
+def test_a_thing_that_shows_up_before_the_yes_is_used():
+    d, _ = lost()
+    d.on_objects([WATER2])
+    assert of(d.on_utterance("r2", "응"), Deliver) == [Deliver("r1", "2", "water", "delivery")]

@@ -154,8 +154,8 @@ def test_gaze_line_from_the_gaze_program_picks_the_object(stack):
 
 
 @pytest.fixture
-def fetch(tmp_path):
-    """로봇 서버(모의)를 따로 띄우고 arm:=fetch로 켠 것."""
+def fetch(tmp_path, request):
+    """로봇 서버(모의)를 따로 띄우고 arm:=fetch로 켠 것. param: 카메라 노드의 목록에서 뺄 물건."""
     import socket
     shutil.copytree(config_path(ROOT, "mock.yaml").parent, config_path(tmp_path, "mock.yaml").parent)
     with socket.socket() as s:
@@ -163,6 +163,9 @@ def fetch(tmp_path):
         port = s.getsockname()[1]
     f = config_path(tmp_path, "common.yaml")
     f.write_text(f.read_text(encoding="utf-8").replace("http://127.0.0.1:8765", f"http://127.0.0.1:{port}"), encoding="utf-8")
+    mock = config_path(tmp_path, "mock.yaml")
+    lines = mock.read_text(encoding="utf-8").splitlines(keepends=True)
+    mock.write_text("".join(x for x in lines if f"label: {getattr(request, 'param', '-')}," not in x), encoding="utf-8")
     prepare_mock(tmp_path)
     server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--root", str(tmp_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
@@ -267,3 +270,14 @@ def test_nurse_screen_gets_the_call_changes_the_card_and_releases_the_stop(stack
     assert stack.wait(lambda: any(c["urgent"] for c in waiting())) and stack.wait(lambda: state()["robot"]["needs_release"])
     assert len(waiting()) == 1                           # voice와 manager에서 온 같은 긴급은 하나
     assert ask("POST", "/release", {"by": "간호사A"})["ok"] and stack.wait(lambda: not state()["robot"]["needs_release"])
+
+
+@pytest.mark.parametrize("fetch", ["water"], indirect=True)
+def test_a_bottle_the_camera_node_does_not_list_is_searched_for_and_handed_over(fetch):
+    """화면 끝에 걸린 물건은 카메라 노드가 목록에서 뺀다. 물어보고 승낙하면 서버가 찾아 건넨다."""
+    fetch.say("물 줘")
+    assert fetch.wait(lambda: any("옆을 둘러보고" in p.question for p in fetch.prompts), 20), [p.question for p in fetch.prompts]
+    assert not fetch.saw(RobotStatus.MOVING)
+    fetch.say("응")
+    assert fetch.wait(lambda: any(s.phase == "건네기" and s.holding_object_id == "water" for s in fetch.states), 60), [p.question for p in fetch.prompts]
+    assert fetch.wait(lambda: any(p.question == "가져다 드렸어요" for p in fetch.prompts), 40) and not fetch.calls

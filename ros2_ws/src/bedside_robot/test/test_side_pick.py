@@ -46,7 +46,7 @@ def test_holds_the_middle_from_the_side_anywhere_in_the_area(r, y, yaw):
     assert np.allclose(middle(p, s, tip), [s.x, s.y, s.z], atol=5e-4)                                # 병의 한가운데
     assert turn[2, 2] == pytest.approx(-math.sin(p.tilt), abs=1e-3) and p.tilt in CFG["side"]["tilt"] and turn[2, 1] > 0.9      # 눕혀서, 카메라가 위
     assert joint_path.pose(p.legs["up"][-1], LINKS)[0][2] == pytest.approx(tip[2] + CFG["side"]["lift"], abs=5e-4)
-    assert abs(p.turn - CFG["side"]["turn"]) <= CFG["side"]["spread"] + 1e-6           # 크게 돌아 들어가는 자세는 쓰지 않는다
+    assert -CFG["side"]["spread"] - 1e-6 <= p.turn - CFG["side"]["turn"] <= CFG["side"]["past"] + 1e-6           # 크게 돌아 들어가는 자세는 쓰지 않는다
     q = np.array([q for n in sp.LEGS for q in p.legs[n]])
     assert np.degrees(np.abs(np.diff(q, axis=0)).max()) < 8 and np.allclose(q[0], HOME)
 
@@ -60,6 +60,15 @@ def test_goes_home_from_a_pose_set_by_hand():
     assert not isinstance(legs, str) and np.allclose(legs[-1][-1], HOME)
     far = SHOWN + np.radians([0, 0, 10, 0, 0, 0])
     assert sp.widen(CFG, far)["limits"]["joint_max"] == CFG["limits"]["joint_max"]       # 많이 벗어나면 넓히지 않는다
+
+
+@pytest.mark.parametrize("by", CFG["side"]["glance"])
+def test_goes_home_from_where_it_looked_around(by):
+    """돌아보다 멈춘 자세에서만 1번 관절의 범위를 넓힌다. 보통 때 홈으로 돌아오는 길은 전과 같은 범위로 찾는다."""
+    now = HOME + np.array([by, 0, 0, 0, 0, 0])
+    legs = sp.way_home(now, sp.widen(CFG, now))
+    assert not isinstance(legs, str) and np.allclose(legs[-1][-1], HOME)
+    assert sp.widen(CFG, HOME)["limits"] == CFG["limits"]
 
 
 def test_stops_when_joint_values_stop_coming(way):
@@ -80,7 +89,7 @@ def test_camera_sees_the_bottle_all_the_way(way):
 
 
 def test_says_to_turn_the_bottle_when_no_side_faces_the_hand():
-    c = sp.merge(CFG, {"side": {"spread": 0.0, "skew": 0.0}})
+    c = sp.merge(CFG, {"side": {"spread": 0.0, "past": 0.0, "skew": 0.0}})
     with pytest.raises(sp.NoWay, match="조금 돌리거나 옮겨"):
         sp.plan(spot(yaw=0.0), BOTTLE, c)
 

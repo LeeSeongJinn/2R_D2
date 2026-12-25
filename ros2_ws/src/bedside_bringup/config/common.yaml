@@ -60,6 +60,7 @@ fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서�
   origin: origin         # 이 이름이면 건네기가 아니라 되돌리기
   items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, airpods: 에어팟}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
   closer: {destination: closer, items: {tissue: 휴지 상자}}      # "휴지 가까이 놔줘": 건네지 않고 환자 쪽으로 민다 (top.yaml tissue_box)
+  search: [water, cup, charger]   # 홈의 화면에 없어도 서버가 좌우를 돌아보고 찾는 물건 (side.yaml·top.yaml side.glance). object_id를 비워 보낸다
   phases: {working: 집기, handover: 건네기, waiting: 받기 기다림, returning: 돌아오기, stopping: 멈추는 중}
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0

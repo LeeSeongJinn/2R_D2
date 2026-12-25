@@ -33,8 +33,8 @@ def test_does_not_start_when_the_table_is_not_ready(found, why):
 
 
 def test_says_which_way_to_move_the_bottle():
-    assert sp.move_hint(0.72, 0.0, AREA) == "" and "멀리 5cm" in sp.move_hint(0.50, 0.0, AREA) and "로봇 쪽으로" in sp.move_hint(0.85, 0.0, AREA)
-    assert "오른쪽으로 5cm" in sp.move_hint(0.65, 0.25, AREA) and "왼쪽으로 5cm" in sp.move_hint(0.65, -0.25, AREA)
+    assert sp.move_hint(0.72, 0.0, AREA) == "" and "멀리 5cm" in sp.move_hint(0.39, 0.0, AREA) and "로봇 쪽으로" in sp.move_hint(0.85, 0.0, AREA)
+    assert "오른쪽으로 5cm" in sp.move_hint(0.65, 0.39, AREA) and "왼쪽으로 5cm" in sp.move_hint(0.65, -0.39, AREA)
 
 
 @pytest.mark.parametrize("deg", [0, 25, 70])

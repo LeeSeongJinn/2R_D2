@@ -70,7 +70,7 @@ class Cancel:
 class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0, gaze: dict | None = None,
-                 ray: dict | None = None, look_wait_s: float = 3.0, movable=()):
+                 ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=()):
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -85,6 +85,7 @@ class Dialog:
         self.ray_cfg, self.ray = ray, None   # ray: "저거"라고 할 때 보던 곳. 이름으로 찾는 중이면 None
         self.look_wait_s, self.look_until = look_wait_s, None    # 카메라를 돌린 뒤 새로 본 것이 올 때까지 기다린다
         self.movable, self.where = tuple(movable), "delivery"      # movable: 가까이 옮길 수 있는 물건
+        self.search = tuple(search)          # 홈의 화면에 없어도 로봇이 좌우를 돌아보고 찾을 수 있는 물건
         self.deadline = 0.0
         self.record_failed = self.cancelled = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
@@ -288,7 +289,16 @@ class Dialog:
         self.state = IDLE
         if self.ray:
             return [Say(ASK_NAME)]
-        return [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
+        return self._offer_search() or [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
+
+    def _offer_search(self) -> list:
+        """이름을 말한 물건이 화면에 없거나 끝에 걸려 있다. 로봇이 돌아볼 수 있는 것이면 묻고, 승낙하면 object_id를 비워 맡긴다. 카메라가 끊겼으면 묻지 않는다."""
+        item = self.store.items().get(self.wanted[0]) if len(self.wanted) == 1 and self.wanted[0] in self.search else None
+        if item is None or self.where != "delivery" or self.objects_at is None or self.clock() - self.objects_at > self.stale_s:
+            return []
+        self.candidates, self.label = [Obj("", item.label, 0.0)], item.label
+        self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
+        return [Say(f"{josa(item.names[0], '이가')} 여기서는 안 보여요. 옆을 둘러보고 가져다 드릴까요?")]
 
     def _confirm(self) -> list:
         self.label = self.candidates[0].label
@@ -314,7 +324,9 @@ class Dialog:
         if intent.kind in ("deliver", "closer") and (intent.label, intent.kind == "closer") != (self.label, self.where == CLOSER):
             return self._request(request_id, text)
         if any(w in t for w in NO):
-            self.candidates.pop(0)
+            if not self.candidates.pop(0).id:                    # 둘러볼지 물은 것
+                self.state = IDLE
+                return [Say("취소할게요")]
             self.said_no += 1
             if self.candidates and self.said_no < MAX_NO:
                 return self._confirm()
@@ -323,8 +335,10 @@ class Dialog:
         return [Say("응, 아니로 대답해 주세요")]
 
     def _deliver(self) -> list:
-        obj = self.candidates[0]
-        if obj.id not in [o.id for o in self._fresh()]:
+        obj, seen = self.candidates[0], self._fresh()
+        if not obj.id and seen:                                  # 묻는 사이에 보였다
+            obj = seen[0]
+        if obj.id not in [o.id for o in seen] and obj.id:
             return self._find(looked=False)
         item = self.store.items().get(self.label)
         if item is None:

@@ -21,6 +21,10 @@ class NotYet(RuntimeError):
     """지금은 출발할 수 없다. 사람에게 보여 줄 이유."""
 
 
+class Unseen(NotYet):
+    """안 보이거나 화면 끝에 걸렸다. 카메라를 옆으로 돌리면 보일 수 있다."""
+
+
 camera_pose = joint_path.camera
 
 
@@ -48,24 +52,27 @@ def square(xy, side: float, c0, step: float = 2.0) -> tuple:
     return best
 
 
+def inside(shape, keep_px, e: int) -> np.ndarray:
+    """믿고 재는 화면 안쪽 (H, W): keep_px의 테두리에서 e 픽셀 들어온 곳."""
+    inner = np.zeros(shape, np.uint8)
+    cv2.fillPoly(inner, [np.asarray(keep_px, np.int32)], 1)
+    return cv2.erode(cv2.copyMakeBorder(inner, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((2 * e + 1, 2 * e + 1), np.uint8))[1:-1, 1:-1] > 0
+
+
 def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None, alone: bool = True) -> Spot:
     """찾은 물건들(eyes.Seen) → 잡을 물건의 자리. 출발하면 안 되는 상황이면 NotYet. k: (fx, fy, cx, cy), t: camera_pose, c: side.yaml의 record.
     yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다. alone: 다른 물건이 보이면 출발하지 않는다 (시연 녹화)."""
     name, mine = thing["name"], [s for s in found if s.label == label]
     others = [names.get(s.label, s.label) for s in found if s.label != label]
     if not mine:
-        raise NotYet(f"{josa(name, '이가')} 안 보여요")
+        raise Unseen(f"{josa(name, '이가')} 안 보여요")
     if len(mine) > 1:
         raise NotYet(f"{josa(name, '이가')} {len(mine)}개 보여요. 하나만 두세요")
     if others and alone:
         raise NotYet(f"{', '.join(others)}도 보여요. 팔이 지나가니 {name}만 두세요")
     m = np.asarray(mine[0].mask)
-    inner = np.zeros(m.shape, np.uint8)
-    cv2.fillPoly(inner, [np.asarray(keep_px, np.int32)], 1)
-    e = c["edge_px"]
-    inner = cv2.erode(cv2.copyMakeBorder(inner, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((2 * e + 1, 2 * e + 1), np.uint8))[1:-1, 1:-1]
-    if (m & (inner == 0)).any():
-        raise NotYet(f"{josa(name, '이가')} 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
+    if (m & ~inside(m.shape, keep_px, c["edge_px"])).any():
+        raise Unseen(f"{josa(name, '이가')} 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
     pcfg = copy.deepcopy(pcfg)
     if "height" in thing:                             # 자로 잰 높이 (위에서 잡는 물건은 잰 값 그대로)
         size = pcfg["sizes"][label]

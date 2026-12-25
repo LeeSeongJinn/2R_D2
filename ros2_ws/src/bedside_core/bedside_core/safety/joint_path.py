@@ -188,9 +188,12 @@ def even(now, points, c: dict, speed: dict, every: float = 0.1, most: int = 60) 
 
 
 def duration(now, points, c: dict, speed: dict) -> float:
-    """이 구간에 쓸 시간. 관절과 손끝이 모두 제한 속도를 넘지 않게 한다. 출발과 정지 때 느린 만큼 중간이 빨라지는 것은 margin으로 막는다."""
+    """이 구간에 쓸 시간. 관절과 손끝이 모두 제한 속도를 넘지 않게 한다. 출발과 정지 때 느린 만큼 중간이 빨라지는 것은 margin으로 막는다.
+    로봇이 점마다 같은 시간을 쓰는지, 관절이 도는 만큼 쓰는지는 확인하지 못했다. 뒤의 경우에도 손끝이 tip_max의 uneven배를 넘지 않게 늘린다."""
     speed = speed_for(now, points, c, speed)
     q = split(now, points, c["check_step"])
     tips = np.array([pose(x, c["links"])[0] for x in q])
-    t = np.maximum(np.abs(np.diff(q, axis=0)).max(1) / speed["joint"], np.linalg.norm(np.diff(tips, axis=0), axis=1) / speed["tip"])
-    return max(speed["min_s"], float(t.sum()) * speed["margin"])
+    dq, dl = np.abs(np.diff(q, axis=0)).max(1), np.linalg.norm(np.diff(tips, axis=0), axis=1)
+    t, turns = np.maximum(dq / speed["joint"], dl / speed["tip"]), dq > 1e-6
+    by_joint = float((dl[turns] / dq[turns]).max() * dq.sum()) / (speed["tip_max"] * speed["uneven"]) if turns.any() and "uneven" in speed else 0.0
+    return max(speed["min_s"], float(t.sum()) * speed["margin"], by_joint)

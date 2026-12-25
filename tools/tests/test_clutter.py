@@ -11,6 +11,7 @@ import fake_episodes as fe  # noqa: E402
 import fake_scene as sc  # noqa: E402
 import fetch_server as fs  # noqa: E402
 import fetch_thing as ft  # noqa: E402
+import real_trial as rt  # noqa: E402
 
 from bedside_core.safety import body  # noqa: E402
 
@@ -109,6 +110,7 @@ def test_undo_grasps_with_a_tilt_that_also_fits_the_old_place():
     from bedside_robot import put_back, side_pick
     cfg = fs.thing_config("bottle", moves=False)
     cfg["side"]["back"] = 0.0                   # 지금 값(1cm)에서는 두 기울기가 갈리는 자리를 150곳에서 찾지 못했다. 갈리던 값으로 고르는 방법을 본다
+    cfg["side"]["past"] = cfg["side"]["spread"]                            # 들어가는 각도를 넓힌 뒤로는 이 자리도 두 기울기가 다 된다 (2026-12-25)
     th, now, was = cfg["things"]["bottle"], side_pick.Spot(0.56, -0.11, 0.0975, 2.52, 0.195), side_pick.Spot(0.68, -0.16, 0.0975, 1.36, 0.195)
 
     def undo(c):
@@ -136,9 +138,10 @@ def test_undo_checks_the_table_before_moving():
     assert out[0] == "returned"
     goal = spot_of({"bottle": (0.68, -0.10, 0.4)}, "bottle")
     for table, word in (({"cup": (0.66, -0.08), "bottle": (0.62, 0.17, 0.9)}, "원래 자리에 컵이 있어요"), ({"bottle": (0.685, -0.10, 0.4)}, "이미 제자리"), ({"cup": (0.6, 0.1)}, "안 보여요")):
-        st, w, _ = station("bottle", table)
+        st, w, cfg = station("bottle", table)
         got = ft.put_back(st, goal, lambda: "", lambda s: None, lambda s: None)
-        assert word in got[1] and not w.log, got
+        assert word in got[1] and not w.grips, got
+        assert rt.at_home(w, cfg) if "안 보여요" in word else not w.log               # 안 보이면 좌우를 돌아보고 홈으로 돌아온다
         assert got[0] == ("already" if "이미" in word else "refused")
 
 

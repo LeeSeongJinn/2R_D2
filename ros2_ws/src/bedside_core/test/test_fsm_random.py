@@ -40,7 +40,7 @@ class Store:
 def run(seed: int) -> int:
     """대화 하나. 출발한 횟수."""
     r, t, st = random.Random(seed), [0.0], Store()
-    d = fsm.Dialog(FakeLLM(), st, 10, lambda: t[0], gaze=GAZE, movable=("tissue_box",))
+    d = fsm.Dialog(FakeLLM(), st, 10, lambda: t[0], gaze=GAZE, movable=("tissue_box",), search=("water", "charger"))
     d.on_objects([fsm.Obj("1", "water", 0.9), fsm.Obj("2", "tissue", 0.9)])
     goal, sent = None, 0
     for k in range(60):

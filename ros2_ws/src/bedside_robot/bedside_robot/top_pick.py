@@ -12,7 +12,7 @@ import numpy as np
 from bedside_core.korean import josa
 from bedside_core.safety import joint_path
 
-from .act_run import over
+from .act_run import overs
 from .side_pick import LEGS, NoWay, Plan, SideRun, Spot, _why_not, by_detour, choose, merge, post_of
 from .vla_side import VlaSideRun
 
@@ -70,8 +70,8 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, a
     def starts():
         if old:
             now = old.legs["far"][-1]
-            front = over(now, SimpleNamespace(x=spot.x, y=spot.y, angle=across + old.turn), cfg)
-            if front:
+            low = {**cfg, "aim": {**cfg["aim"], "hover": s["hover"]}}       # 다시 재니 몇 mm 더 멀면 조금 더 낮춘다
+            for front in overs(now, SimpleNamespace(x=spot.x, y=spot.y, angle=across + old.turn), low):
                 yield old.turn, list(old.legs["far"]), [now, *front]
             return
         r = joint_path.frame(home, links)[1]

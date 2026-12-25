@@ -253,7 +253,12 @@ class SimArm:
         return self.f + [0.0, 0.0, self.spike]
 
     def start_path(self, points, seconds: float) -> None:
-        self.path = split(self.joints(), points, 0.002)
+        """길에 시간을 나누는 법은 실물에서 확인하지 못했다. dice["by_point"]면 점마다 같은 시간, 아니면 관절이 도는 만큼."""
+        now = [self.joints(), *(np.asarray(p, float) for p in points)]
+        self.path = split(now[0], points, 0.002)
+        if self.dice.get("by_point"):
+            n = max(2, math.ceil(max(float(np.abs(b - a).max()) for a, b in zip(now, now[1:])) / 0.002))
+            self.path = np.array([now[0], *(a + (b - a) * k / n for a, b in zip(now, now[1:]) for k in range(1, n + 1))])
         if len(self.path) < 2:
             self.path = np.array([self.path[0], self.path[0]])
         self.path[0] = self.d.ctrl[:6] if np.abs(self.d.ctrl[:6] - self.path[0]).max() < 0.01 else self.path[0]
