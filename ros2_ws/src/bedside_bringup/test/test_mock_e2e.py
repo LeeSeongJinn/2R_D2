@@ -116,3 +116,13 @@ def test_cancel_puts_object_back(stack):
     assert stack.wait(lambda: any(p.question == "취소하고 제자리로 돌아왔어요" for p in stack.prompts))
     assert any(s.phase == "되돌리기" for s in stack.states)
     assert stack.states[-1].state == RobotStatus.IDLE and stack.states[-1].holding_object_id == ""
+
+
+def test_stop_word_does_not_put_object_back(stack):
+    stack.request_water()
+    assert stack.wait(lambda: any(s.phase == "이동" for s in stack.states))
+    stack.say("멈춰")
+    assert stack.wait(lambda: stack.states[-1].state == RobotStatus.STOPPED, 5)
+    stack.spin(2.0)
+    assert not any(s.phase in ("되돌리기", "복귀") for s in stack.states)
+    assert stack.states[-1].holding_object_id == "1"

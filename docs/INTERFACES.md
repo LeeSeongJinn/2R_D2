@@ -27,7 +27,7 @@
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |
 |---|---|---|---|
 | `LookAt` | action | manager → robot | 시선(GAZE) 또는 자리 이름(PLACE) |
-| `Deliver` | action | manager → robot | object_id, label, destination |
+| `Deliver` | action | manager → robot | object_id, label, destination. 취소하면 원래 자리에 놓고 돌아간 뒤 끝난다 (놓기부터는 거부) |
 | `ReleaseStop` | srv | backend → robot | 정지 해제. 이전 동작은 이어서 하지 않는다 |
 
 ## 아직 없는 것

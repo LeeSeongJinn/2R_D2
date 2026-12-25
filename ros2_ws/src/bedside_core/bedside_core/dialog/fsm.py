@@ -145,7 +145,7 @@ class Dialog:
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
         out: list = []
-        if self.state in (LOOKING, DELIVERING):
+        if self.state == LOOKING:        # 전달 취소는 '돌려놓아라'라서 정지 때는 보내지 않는다. robot이 직접 선다
             out.append(Cancel())
         self.state, self.candidates = STOPPED, []
         self.status = Status(self.status.step if self.status.result == "running" else "", "stopped",

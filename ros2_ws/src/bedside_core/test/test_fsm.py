@@ -170,7 +170,7 @@ def test_release_goes_idle_without_resume():
     d = dialog()
     ask(d)
     d.on_utterance("r2", "응")
-    assert of(d.on_emergency("STOP", "e1", "멈춰"), Cancel)
+    d.on_emergency("STOP", "e1", "멈춰")
     assert d.on_deliver_done(False, "정지") == [] and d.state == "STOPPED"
     assert d.on_released() == [] and d.state == "IDLE"
 
@@ -385,3 +385,15 @@ def test_cancel_flag_does_not_leak_into_next_delivery():
     d.on_utterance("r5", "응")
     out = d.on_deliver_done(False, "동작 실패")
     assert not of(out, CallNurse) and d.status.result == "failed"
+
+
+@pytest.mark.parametrize("kind", ["STOP", "EMERGENCY"])
+def test_stop_words_do_not_cancel_delivery(kind):
+    # 취소는 robot에게 '돌려놓아라'다. 정지는 robot이 /emergency를 직접 받아 그 자리에 선다
+    assert not of(_delivering("이동", True).on_emergency(kind, "e1", "멈춰"), Cancel)
+
+
+def test_stop_words_still_cancel_looking():
+    d = dialog(objs=[])
+    ask(d)
+    assert d.state == "LOOKING" and of(d.on_emergency("STOP", "e1", "멈춰"), Cancel)
