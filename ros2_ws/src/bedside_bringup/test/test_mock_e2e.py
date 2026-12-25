@@ -19,13 +19,14 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class Stack:
-    def __init__(self, root: Path, arm: str = "mock"):
+    def __init__(self, root: Path, arm: str = "mock", objects: bool = True):
         self.root = root
         self.procs = {}
         for name, module in (("robot", "bedside_robot.robot_node"), ("manager", "bedside_manager.manager_node"),
                              ("inputs", "bedside_bringup.fake_inputs")):
             self.procs[name] = subprocess.Popen(
-                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else [])],
+                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else []),
+                 *(["-p", "objects:=false"] if name == "inputs" and not objects else [])],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
         self.node = rclpy.create_node("probe")
         self.prompts, self.calls, self.states = [], [], []
@@ -193,7 +194,7 @@ def fetch(tmp_path, request):
     prepare_mock(tmp_path)
     server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--root", str(tmp_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
-    stack = Stack(tmp_path, "fetch")
+    stack = Stack(tmp_path, "fetch", objects=getattr(request, "param", "-") != "by-test")   # by-test: 카메라 목록을 시험이 보낸다
     try:
         stack.spin(3.0)                                          # 서버가 켜질 시간
         yield stack
@@ -311,3 +312,62 @@ def test_a_bottle_the_camera_node_does_not_list_is_searched_for_and_handed_over(
     fetch.say("응")
     assert fetch.wait(lambda: any(s.phase == "건네기" and s.holding_object_id == "water" for s in fetch.states), 60), [p.question for p in fetch.prompts]
     assert fetch.wait(lambda: any(p.question == "가져다 드렸어요" for p in fetch.prompts), 40) and not fetch.calls
+
+
+# ── 시선 쪽으로 돌려 보고 가져오기 ──
+def camera(stack):
+    """시험이 내는 카메라 목록. 돌려주는 집합에 label을 넣으면 보이고 빼면 안 보인다."""
+    from bedside_interfaces.msg import DetectedObject, DetectedObjects
+    where = {"water": ("1", (0.5, -0.2, 0.1)), "tissue": ("2", (0.5, 0.2, 0.1)), "charger": ("3", (0.6, 0.0, 0.1))}
+    seen, pub = {"water", "tissue"}, stack.node.create_publisher(DetectedObjects, "detected_objects", 10)
+
+    def send():
+        m = DetectedObjects()
+        m.header.stamp = stack.node.get_clock().now().to_msg()
+        m.header.frame_id = "base_link"
+        for label in sorted(seen):
+            i, p = where[label]
+            d = DetectedObject(id=i, label=label, confidence=0.9)
+            d.position.x, d.position.y, d.position.z = p
+            m.objects.append(d)
+        pub.publish(m)
+    stack.node.create_timer(0.3, send)
+    stack.spin(1.5)
+    return seen
+
+
+def look_at_the_charger(stack, seen):
+    """화면에 없는 충전기 쪽을 보고 "저거 가지고 와" → 팔이 그쪽으로 돈 뒤에야 충전기가 보인다."""
+    stack.say("시선 0.6 0.0")
+    stack.spin(2.0)
+    stack.say("저거 가지고 와")
+    assert stack.wait(lambda: any(s.phase == "바라보기" for s in stack.states), 10), ([p.question for p in stack.prompts], [s.refused for s in stack.states[-1:]])
+    assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE, 20)
+    seen.add("charger")
+    assert stack.wait(lambda: any(p.question == "충전기 드릴까요?" for p in stack.prompts)), [p.question for p in stack.prompts]
+    stack.say("시선")                                        # 시선 직선을 그만 보낸다
+
+
+@pytest.mark.parametrize("fetch", ["by-test"], indirect=True)
+def test_the_camera_turns_where_the_patient_looks_and_the_thing_is_brought(fetch):
+    stack = fetch
+    look_at_the_charger(stack, camera(stack))
+    stack.say("응")
+    assert stack.wait(lambda: any(p.question == "가져다 드렸어요" for p in stack.prompts), 90), ([p.question for p in stack.prompts], [s.reason for s in stack.states[-1:]])
+    assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE) and not stack.calls
+
+
+@pytest.mark.parametrize("fetch", ["by-test"], indirect=True)
+def test_after_saying_no_the_camera_goes_back_for_the_next_request(fetch):
+    stack = fetch
+    seen = camera(stack)
+    look_at_the_charger(stack, seen)
+    stack.say("아니")
+    seen.clear()                                             # 돌린 채로는 물이 안 보인다
+    stack.spin(4.0)
+    stack.states.clear()
+    stack.say("물 줘")
+    assert stack.wait(lambda: any(s.phase == "바라보기" for s in stack.states), 10), [p.question for p in stack.prompts]
+    assert stack.wait(lambda: stack.states[-1].state == RobotStatus.IDLE, 20)
+    seen.add("water")
+    assert stack.wait(lambda: any(p.question == "물 드릴까요?" for p in stack.prompts)), [p.question for p in stack.prompts]

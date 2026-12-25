@@ -118,10 +118,17 @@ class FetchArm:
             return self.last.get("arm", []), self.last.get("thick", 0.0)
 
     def can_look(self, place: str) -> bool:
-        return False                                 # 서버는 홈 자세에서만 일을 받는다. 홈에서는 카메라가 이미 테이블을 본다
+        """테이블 보기는 카메라를 돌려 둔 동안만 (홈으로 되돌린다). 홈에서는 카메라가 이미 테이블을 본다."""
+        return place == "table" and bool(self.state().get("turned"))
 
     def can_look_at(self, point) -> bool:
-        return False
+        return not self.fault                        # 팔이 갈 수 있는지는 서버가 본다 (여기는 lock 안이라 묻지 않는다)
+
+    def look(self, place: str, halt: threading.Event) -> bool:
+        return self._job("/home", {"who": "robot"}, halt, lambda phase, holding: None)
+
+    def look_at(self, point, halt: threading.Event) -> bool:
+        return self._job("/look", {"point": [float(v) for v in point], "who": "robot"}, halt, lambda phase, holding: None)
 
     def stop(self) -> None:
         """정지 요청만 남긴다 (기다리지 않는다)."""
@@ -183,7 +190,7 @@ class FetchArm:
                     raise RobotError("정지가 확인되지 않습니다. 비상정지 버튼을 누르세요")
             time.sleep(self.c["poll_s"] / 2)
         self.why, self.gone = d["done"]["message"], d["done"]["result"] in ("handed", "gone")
-        if d["done"]["result"] in ("handed", "returned", "already"):
+        if d["done"]["result"] in ("handed", "returned", "already", "looked"):
             return True
         if d["done"]["result"] in ("halted", "gone") and not halt.is_set():
             raise RobotError(self.why)

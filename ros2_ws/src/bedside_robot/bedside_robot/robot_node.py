@@ -295,7 +295,8 @@ class RobotNode(Node):
             return self._take(why)
 
     def _place_refusal(self, goal) -> str:
-        if goal.target_type != LookAt.Goal.PLACE or (self.cfg.get("places") or {}).get(goal.place) is None:
+        known = (self.cfg.get("places") or {}).get(goal.place) is not None or getattr(self.arm, "fetches", False)   # 서버 팔은 자리 좌표를 쓰지 않는다
+        if goal.target_type != LookAt.Goal.PLACE or not known:
             return "모르는 자리"
         return "" if self.arm.can_look(goal.place) else "바라보기 자세가 없음"
 

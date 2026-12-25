@@ -474,3 +474,96 @@ def test_stop_goes_out_even_while_the_job_is_waiting_for_the_driver():
         raise RuntimeError("정지 서비스 없음")
     b.halt = broken
     assert svc.stop()["ok"] and svc.stop_ev.is_set()          # 바로 보내지 못해도 작업 스레드는 멈춘다
+
+
+# ── 시선 쪽으로 카메라 돌리기 ──
+SPOT = [0.55, -0.05, 0.001]                              # 시선이 테이블에 닿은 점 (로봇 좌표 m)
+
+
+def turn(svc, point=SPOT, who="robot"):
+    code, body = svc.look(point, who)
+    return code, body, (wait_idle(svc) if code == 202 else svc.status.get())
+
+
+def polled(**kw):
+    svc, b = service(**kw)
+    done = threading.Event()
+    keep_polling(svc, done, "robot")
+    return svc, b, done
+
+
+def at_start(b):
+    return max(abs(b.arm.joints() - b.cfg["start_joints"])) <= b.cfg["loop"]["start_tol"]
+
+
+def test_look_turns_the_camera_and_stays():
+    svc, b, done = polled()
+    code, _, st = turn(svc)
+    done.set()
+    assert code == 202 and st["result"] == "looked" and st["turned"], st
+    assert not at_start(b) and b.arm.grips == []
+
+
+@pytest.mark.parametrize("item", ["휴지", "물통"])
+def test_a_fetch_after_a_look_goes_home_first_and_hands_over(item):
+    svc, b, done = polled()
+    turn(svc)
+    assert svc.fetch(item, "robot")[0] == 202
+    st = wait_idle(svc, 120.0)
+    done.set()
+    assert st["result"] == "handed" and not st["turned"], st
+
+
+def test_home_after_a_look_goes_back_the_same_way():
+    svc, b, done = polled()
+    turn(svc)
+    assert svc.home("robot")[0] == 202
+    st = wait_idle(svc)
+    done.set()
+    assert st["result"] == "looked" and not st["turned"] and at_start(b)
+
+
+def test_a_point_out_of_reach_moves_nothing():
+    svc, b, done = polled()
+    _, _, st = turn(svc, [0.1, 0.9, 0.001])
+    done.set()
+    assert st["result"] == "refused" and not st["turned"] and b.commands() == 0, st
+
+
+@pytest.mark.parametrize("point", [None, [1, 2], ["a", 0, 0], [float("nan"), 0, 0]])
+def test_a_bad_point_is_refused(point):
+    svc, b = service()
+    assert svc.look(point, "robot")[0] == 400 and b.commands() == 0
+
+
+def test_only_the_robot_node_may_turn_the_camera():
+    svc, b = service()
+    assert svc.look(SPOT, "")[0] == 403 and svc.home("")[0] == 403 and b.commands() == 0
+
+
+def test_stop_during_the_turn_is_not_a_success():
+    svc, b, done = polled()
+    b.arm.fast = 0.2                                     # 도는 도중에 멈출 수 있게 느리게
+    svc.look(SPOT, "robot")
+    end = time.monotonic() + 5
+    while not b.arm.log and time.monotonic() < end:
+        time.sleep(0.01)
+    svc.stop()
+    st = wait_idle(svc)
+    done.set()
+    assert st["result"] == "recovered" and not st["turned"], st
+
+
+@pytest.mark.parametrize("looked", [True, False])
+def test_an_arm_moved_by_hand_is_not_driven_home_by_a_fetch(looked):
+    svc, b, done = polled()
+    if looked:
+        turn(svc)
+    b.arm.q = b.arm.joints() + [0.15, 0, 0, 0, 0, 0]
+    before = b.commands()
+    svc.fetch("휴지", "robot")
+    end = time.monotonic() + 10
+    while svc.status.get()["state"] != "idle" and time.monotonic() < end:
+        time.sleep(0.01)
+    done.set()
+    assert svc.status.get()["done"]["result"] in ("refused", "halted") and b.commands() == before

@@ -295,3 +295,16 @@ def test_recording_with_the_real_driver_code_can_be_learned_from(rig, monkeypatc
     assert (a[:-1, :6] == s[1:, :6]).all() and (a[:k, 6] == 1).all() and (a[k:, 6] == 0).all()
     assert s[k, 6] == 1.0 and s[-1, 6] == pytest.approx(0.68, abs=0.01) and np.abs(np.diff(s[:, :6], axis=0)).max() < 4      # 폭 68mm로 쥠, 한 장에 4도 넘게 튀지 않음
     assert np.abs(s[k, :6] - s[k + 5, :6]).max() < 0.05                           # 닫는 동안 팔은 서 있다
+
+
+def test_look_then_fetch_goes_home_through_the_real_driver_code(rig):
+    r = rig("bottle")
+    assert r.svc.look([0.55, -0.05, 0.001], "robot")[0] == 202
+    d = r.done(60)
+    assert d["result"] == "looked" and d["turned"], d
+    assert np.abs(r.w.joints() - r.cfg["start_joints"]).max() > 0.01 and not r.stop.at
+    r.svc.status.set(result="")
+    assert r.svc.fetch("물통")[0] == 202
+    d = r.done(240)
+    assert d["result"] == "handed" and not d["turned"], d
+    assert np.abs(r.w.joints() - r.cfg["start_joints"]).max() < 0.01 and not r.stop.at
