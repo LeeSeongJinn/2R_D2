@@ -184,3 +184,26 @@ def test_stopping_on_purpose_is_not_remembered(monkeypatch):
 def test_the_real_server_remembers_between_jobs():
     text = (ROOT / "tools/act/fetch_server.py").read_text(encoding="utf-8")
     assert "self.avoid.setdefault(label" in text and "st.avoid.bumps, self.st = self.bumps, st" in text and srv.RealBackend is not None
+
+
+@pytest.mark.parametrize("label", ["cup", "bottle", "charger", "airpods"])
+def test_after_stop_at_the_handover_it_backs_out_of_the_hand_first(label, monkeypatch):
+    """건네주려고 기다리다 "멈춰"로 섰을 때: 손가락 사이에 물건과 받는 손이 있다. 온 길로 옆으로 가면 끌고 간다 (시뮬에서 에어팟을 18cm 끌고 가다 8N)."""
+    import real_trial as rt
+    st, w, cfg = station(label, {label: AT[label]})
+    stop = []
+    state, text = ft.fetch(st, lambda: stop[0] if stop else "", lambda s: None, lambda s: None, waiting=lambda: stop.append("멈춤 요청"))
+    assert state == "halted" and "wait" in text and st.came is None and not st.avoid.bumps
+    w.open_gripper()
+    ways, old = [], w.start_path
+    monkeypatch.setattr(w, "start_path", lambda pts, s: (ways.extend(pts), old(pts, s))[1])
+    back = srv.RealBackend.__new__(srv.RealBackend)
+    back.st, back.rt, back.arm, back.cfg, back.now = st, rt, w, srv.load_config(srv.config_path(ROOT, "act.yaml")), cfg
+    tip, rot = side_pick.joint_path.frame(w.joints(), st.links)
+    assert back._home(srv._Watch(lambda: "")) == "" and rt.at_home(w, cfg)
+    out = np.array([side_pick.joint_path.frame(q, st.links)[0] for q in ways]) - tip
+    away = np.array([0, 0, 1.0]) if st.kind is top_pick else -rot[:, 2]            # 손가락이 물건에서 빠지는 쪽
+    far = out @ away
+    first = int(np.argmax(far > 0.09))
+    assert far[first] > 0.09
+    assert np.linalg.norm(out[:first + 1] - np.outer(far[:first + 1], away), axis=1).max() < 0.01

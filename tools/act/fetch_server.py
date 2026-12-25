@@ -524,9 +524,13 @@ class RealBackend:
                 return why or ""
         if "things" not in self.now or top_down(self.arm.joints(), self.cfg):
             return self.rt.go_home(self.arm, self.now, watch)
-        from bedside_robot import side_pick
-        cfg = side_pick.widen(self.now, self.arm.joints())
-        legs = side_pick.way_home(self.arm.joints(), cfg)
+        from bedside_robot import side_give, side_pick
+        now = self.arm.joints()
+        cfg, legs = side_pick.widen(self.now, now), "낮은 곳"
+        if joint_path.pose(now, cfg["limits"]["links"])[0][2] >= cfg["side"]["split_z"]:      # 건네주던 높이면 손가락 사이에 물건과 받는 손이 있을 수 있다. 건네준 뒤처럼 곧게 물러난 다음 돌아간다
+            legs = side_give.Sideways().home(now, cfg)
+        if isinstance(legs, str):
+            legs = side_pick.way_home(now, cfg)
         for leg in [] if isinstance(legs, str) else legs:
             why = self.rt.go(self.arm, cfg, leg, watch)
             if why:

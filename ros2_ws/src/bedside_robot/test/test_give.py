@@ -53,6 +53,14 @@ def test_hands_over_when_pulled_then_goes_home():
     assert np.allclose(tip, CFG["give"]["xyz"], atol=0.005)          # 첫 이동이 건네줄 곳에서 끝난다
 
 
+def test_a_pull_that_comes_with_the_word_counts():
+    """받으라는 말이 떨어지자마자 당겨도 놓는다. 당긴 힘을 기준으로 삼으면 30초 동안 놓지 않는다."""
+    arm, c = held_arm(), copy.deepcopy(CFG)
+    c["give"]["wait_s"] = 0.5
+    r = give(arm, c, waiting=lambda: setattr(arm, "push", np.array([0, 0, (c["give"]["lift_n"] + 1) * c["give"]["up_sign"]], float)))
+    assert r.ok and r.released, r.reason
+
+
 def test_wrist_turns_a_little_when_it_would_run_out_of_range():
     """물건의 방향에 따라 손목이 끝 가까이 돌아간 채 집는다. 그대로 옮기면 범위를 벗어나는 자세에서도 건넨다."""
     lo, hi = (np.array(CFG["limits"][k]) for k in ("joint_min", "joint_max"))

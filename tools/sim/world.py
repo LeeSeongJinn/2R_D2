@@ -115,11 +115,13 @@ def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=()) -> st
         mesh += m
         objs += f'<body name="o{k}" pos="{b.x} {b.y} {fs.TABLE + b.up + 0.0005}" euler="0 0 {b.yaw}"><freejoint/>{geoms}</body>'
     wall = "".join(_box(x["min"], x["max"], f'name="벽{i}" {WORLD} rgba=".55 .7 .85 .45"') for i, x in enumerate(walls))
+    x, y = c["table"]["x"], c["table"]["y"]
+    desk = _box([x[0], y[0], fs.TABLE - c["table"]["deep"]], [x[1], y[1], fs.TABLE], f'name="테이블" {WORLD} friction="{dice["table"]} 0.003 0.0001" material="wood"')
     act = "".join(f'<position name="a{i}" joint="j{i}" kp="{c["robot"]["kp"]}" kv="{c["robot"]["kv"]}"/>' for i in range(6)) + '<motor name="grip" joint="fx0"/>'
     return f'''<mujoco><compiler angle="radian" inertiagrouprange="0 5"/><option timestep="{c["step"]}" integrator="implicitfast" cone="elliptic" impratio="10" noslip_iterations="3"/>
       <size memory="50M"/><visual><global offwidth="1280" offheight="720"/><headlight ambient=".45 .45 .45" diffuse=".5 .5 .5"/></visual>
       <asset><texture name="wood" type="2d" builtin="checker" rgb1=".76 .62 .46" rgb2=".72 .58 .42" width="200" height="200"/><material name="wood" texture="wood" texrepeat="12 12"/>{mesh}</asset>
-      <worldbody><light pos="0.3 -0.8 2" dir="0 .4 -1" castshadow="true"/><geom name="테이블" type="box" pos="0.45 0 {fs.TABLE - 0.02}" size="0.6 0.6 0.02" {WORLD} friction="{dice["table"]} 0.003 0.0001" material="wood"/>
+      <worldbody><light pos="0.3 -0.8 2" dir="0 .4 -1" castshadow="true"/>{desk}
       {chain}{objs}{wall}</worldbody><equality>{eq}</equality><actuator>{act}</actuator></mujoco>'''
 
 
@@ -139,6 +141,10 @@ class SimArm:
         self.goal, self.trace, self.stops, self.path, self.t0, self.t1 = [], [], 0, None, 0.0, 0.0
         self.f, self.spike = np.zeros(3), 0.0
         self.log: dict = {}                         # (부품, 닿은 것) → (가장 큰 힘, 때)
+        self.near: dict = {}                        # 부품 → [테이블과 가장 가까웠던 거리, 그때 y, 때]. 손가락은 빼고 (테이블 가까이서 집는 것이 일이다)
+        self.wide = [0.0, 0.0, 9.9]                 # 로봇이 오른쪽(-y), 왼쪽(+y)으로 가장 멀리 나간 곳, 탁자 옆 밖에서 가장 낮았던 높이
+        self.arms = [i for i in np.flatnonzero(self.robot) if not self.name[i].startswith(("판", "손가락", "받침", "팔2"))]      # 팔2의 뿌리(어깨)는 늘 테이블 8cm 위에 있다
+        self.desk = self.name.index("테이블")
         self.pull = self.held_at = None             # 사람이 당기기 시작한 때, 받은 뒤 들고 있는 자리
         self.events: list = []                      # [(시각, 할 일)]
         self.frame, self.every, self.shot, self.marks = frame, every, 0.0, {}
@@ -165,6 +171,8 @@ class SimArm:
             mujoco.mj_step(self.m, self.d)
             if k % 5 == 0:
                 self._feel()
+            if k % 40 == 0:
+                self._room(t)
             if self.frame and self.d.time >= self.shot:
                 self.shot = self.d.time + self.every
                 self.frame(self)
@@ -187,6 +195,22 @@ class SimArm:
                 self.log[key] = (round(n, 1), round(self.d.time, 1), "" if self.path is None else "이동")
         self.f += (total - self.f) * 0.2
         self.spike *= math.exp(-0.005 / self.c["robot"]["spike_s"])
+
+    def _room(self, t: float) -> None:
+        """팔·손목·카메라·그리퍼가 테이블에서 얼마나 떨어져 있고 옆으로 얼마나 나가 있는지."""
+        edge = self.c["table"]["y"]
+        for i in self.arms:
+            at, size, rot = self.d.geom_xpos[i], self.m.geom_size[i], np.abs(self.d.geom_xmat[i].reshape(3, 3))
+            half = rot @ size if self.m.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX else rot[:, 2] * size[1] + size[0]
+            lo, hi = at - half, at + half
+            self.wide[0], self.wide[1] = min(self.wide[0], lo[1]), max(self.wide[1], hi[1])
+            if lo[1] < edge[0] or hi[1] > edge[1]:
+                self.wide[2] = min(self.wide[2], lo[2])
+            if lo[2] > 0.25:
+                continue
+            gap, part = mujoco.mj_geomDistance(self.m, self.d, int(i), self.desk, 0.3, None), self.name[i] if self.name[i].startswith("팔") else self.name[i].rstrip("0123456789.-_")
+            if gap < self.near.get(part, (9.9,))[0]:
+                self.near[part] = [round(float(gap), 4), round(float(at[1]), 3), round(t, 1)]
 
     def _person(self, t: float) -> None:
         """받는 사람: 위로 당기고, 놓으면 그 자리에서 들고 있는다."""

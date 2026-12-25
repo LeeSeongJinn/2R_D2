@@ -44,8 +44,9 @@ def _measure(st, watch, looks: int, first, ok) -> tuple:
 
 
 def _halted(st, watch, path: list, force0, touched: bool) -> None:
-    """그 자리에 멈춘 뒤: 온 길을 남기고(사람이 확인하면 그 길로 돌아온다), 닿아서 멈췄으면 부딪힌 자리를 기억한다."""
-    st.came = (path, force0, touched)
+    """그 자리에 멈춘 뒤. 닿아서 멈췄으면 온 길을 남기고(사람이 확인하면 그 길로 돌아온다) 부딪힌 자리를 기억한다.
+    "멈춰"로 선 것이면 온 길을 남기지 않는다: 건네주던 중이면 손가락 사이에 물건과 받는 손이 있어서, 옆으로 온 길을 거꾸로 가면 끌고 간다 (물리 시뮬 2026-12-25)."""
+    st.came = (path, force0, touched) if touched else None
     if touched and not watch():                      # 정지 명령이나 사람 때문에 선 자리는 다시 지나가도 된다
         st.avoid.bump(path, st.arm.joints(), st.cfg)
 

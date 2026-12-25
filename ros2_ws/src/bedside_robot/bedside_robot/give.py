@@ -146,10 +146,10 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
         say("건네줄 곳으로 가요")
         mover.force0 = np.asarray(arm.force(), float)
         mover._move(now, pts)
-        r.stage = "wait"
+        r.stage, held = "wait", np.asarray(arm.force(), float)      # 받으라고 알리기 전에 잰다. 알린 뒤에 재면 바로 당긴 힘이 기준에 들어가 당겨도 놓지 않는다
         say("위로 살짝 당기면 놓아요")
         waiting()
-        lift = wait_lift(arm, c, mover._stop_if, np.asarray(arm.force(), float))
+        lift = wait_lift(arm, c, mover._stop_if, held)
         if lift is None:
             raise Halt(f"{c['give']['wait_s']:.0f}초 동안 받지 않았어요. 들고 그 자리에 있어요")
         r.lift_n, r.stage = round(lift, 2), "open"

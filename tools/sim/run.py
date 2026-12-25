@@ -220,6 +220,7 @@ def judge(out: dict, arm, start, beside, bad: dict, halt: float) -> None:
             out["slip"] = round(float(np.linalg.norm(h2.T @ (p2 - t2) - h1.T @ (p1 - t1))), 4)
             out["tilt"] = round(math.acos(float(np.clip(((h2.T @ r2) * (h1.T @ r1)).sum(0)[2], -1, 1))), 3)
     mine = "물건" + str(arm.first)
+    out["near"], out["wide"] = dict(sorted(arm.near.items(), key=lambda v: v[1][0])), [round(float(v), 3) for v in arm.wide]
     out["touch"] = sorted(([k[0], k[1], *v] for k, v in arm.log.items() if k[0] != "판" or k[1] != mine), key=lambda v: -v[2])[:6]
     wrong = [v for v in out["touch"] if v[2] > (bad["touch_n"] if v[1] == mine else 0.5)]                # 벽, 테이블, 옆 물건에는 조금도 닿지 않는다
     moved = [float(np.linalg.norm(arm.d.body(f"o{k + 1}").xpos - p)) for k, p in enumerate(beside)]
@@ -238,7 +239,7 @@ def judge(out: dict, arm, start, beside, bad: dict, halt: float) -> None:
 
 
 class Film:
-    """시뮬 화면을 영상으로 남긴다 (왼쪽 전체, 오른쪽 손 가까이)."""
+    """시뮬 화면을 영상으로 남긴다 (왼쪽: 탁자 앞에 선 사람이 보는 모습. 화면 오른쪽이 로봇의 왼쪽(+y)이다. 오른쪽: 손 가까이)."""
 
     def __init__(self, path: str, size=(450, 640)):
         self.path, self.size, self.r, self.out = path, size, None, None
@@ -252,7 +253,7 @@ class Film:
             self.r = mujoco.Renderer(arm.m, h, wide)
             self.out = cv2.VideoWriter(self.path, cv2.VideoWriter_fourcc(*"mp4v"), round(1 / arm.every), (wide * 2, h))
         cams = []
-        for at, far, az, el in (([0.38, 0.0, 0.22], 1.55, 140, -20), (arm.d.site("tip").xpos * 0.7 + arm.d.body("o0").xpos * 0.3, 0.42, 215, -14)):
+        for at, far, az, el in (([0.38, 0.0, 0.22], 1.95, 180, -38), (arm.d.site("tip").xpos * 0.7 + arm.d.body("o0").xpos * 0.3, 0.42, 215, -14)):
             cam = mujoco.MjvCamera()
             cam.lookat[:], cam.distance, cam.azimuth, cam.elevation = at, far, az, el
             self.r.update_scene(arm.d, cam)
