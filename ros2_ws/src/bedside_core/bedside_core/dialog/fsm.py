@@ -15,7 +15,7 @@ from .emergency_words import compact, wants_help
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
 # 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
-_YES = "응|네|예|어|그래요|그래|맞아요|맞아|맞어|맞습니다|좋아요|좋아|오케이|그럼요|그럼"
+_YES = "응|네|예|어|그래요|그래|맞아요|맞아|맞어|맞습니다|맞다고|맞다|좋아요|좋아|오케이|그럼요|그럼|달라고|달라|줘"
 _WITH = "그거|그걸로|그것|가져다줘|가져다주세요|갖다줘|갖다주세요|해줘|해주세요|부탁해요|부탁해|주세요|줘"
 _AGREE = re.compile(f"(?:(?:{_WITH}))*(?:{_YES})(?:(?:{_YES}|{_WITH}))*")
 

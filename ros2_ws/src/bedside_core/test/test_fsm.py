@@ -419,4 +419,19 @@ def test_questions_contain_no_yes_word():
     said = of(ask(d), Say) + of(d.on_utterance("r2", "글쎄"), Say)
     assert len(said) == 2
     for s in said:
-        assert not re.search("응|네|예|어|그래|맞|좋|오케이|그럼", s.text), s.text
+        assert not re.search("응|네|예|어|그래|맞|좋|오케이|그럼|달라|줘", s.text), s.text
+
+
+@pytest.mark.parametrize("answer", ["달라고", "달라", "맞다고", "맞다", "줘", "그거 줘"])
+def test_give_it_words_are_yes(answer):
+    # 시뮬에서 잘 알아듣고도 승낙으로 치지 않던 말 (2026-12-25, 사용자 요청: 긍정이면 통과)
+    d = dialog()
+    ask(d)
+    assert of(d.on_utterance("r2", answer), Deliver)
+
+
+@pytest.mark.parametrize("answer", ["주세요", "안 줘", "주지 마", "달라지 마", "맞나", "어흥"])
+def test_not_yes(answer):
+    d = dialog()
+    ask(d)
+    assert not of(d.on_utterance("r2", answer), Deliver)
