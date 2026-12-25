@@ -20,7 +20,7 @@
 """
 import json, math, os, pickle, sys, time, types, urllib.request, zipfile
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import cv2
 import numpy as np

@@ -13,7 +13,7 @@ from bedside_core.korean import josa
 from bedside_core.safety import joint_path
 
 from .act_run import overs
-from .side_pick import LEGS, NoWay, Plan, SideRun, Spot, _why_not, by_detour, choose, merge, post_of
+from .side_pick import LEGS, Plan, SideRun, Spot, _why_not, by_detour, choose, merge, post_of
 from .vla_side import VlaSideRun
 
 

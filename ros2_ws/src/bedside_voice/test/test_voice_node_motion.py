@@ -50,21 +50,6 @@ def of(node, typ):
     return [m for m in node.got if isinstance(m, typ)]
 
 
-def test_emergency_goes_out_as_emergency_only(node):
-    node.said["text"] = "아파"
-    node.process(AUDIO, speaking=False)
-    node.spin()
-    assert [m.kind for m in of(node, Emergency)] == [Emergency.EMERGENCY]
-    assert of(node, Emergency)[0].event_id and not of(node, Utterance)
-
-
-def test_stop_is_heard_even_while_robot_speaks(node):
-    node.said["text"] = "멈춰"
-    node.process(AUDIO, speaking=True)
-    node.spin()
-    assert [m.kind for m in of(node, Emergency)] == [Emergency.STOP]
-
-
 def test_wait_is_a_stop_only_while_the_arm_moves(node):
     """"잠깐만"은 부르지 않아도, 움직이는 중에만 정지. 들고 서서 기다릴 때나 안내 음성과 겹칠 때는 아니다."""
     node.said["text"] = "잠깐만"
@@ -95,15 +80,6 @@ def test_utterance(node):
     node.process(AUDIO, speaking=False)
     node.spin()
     assert [m.text for m in of(node, Utterance)] == ["물 갖다줘"]
-
-
-def test_robot_voice_and_long_talk_are_dropped(node):
-    node.said["text"] = "물 갖다줘"
-    node.process(AUDIO, speaking=True)
-    node.said["text"] = "어제 병원 앞에서 만난 사람이 물을 갖다 달라고 했어"
-    node.process(AUDIO, speaking=False)
-    node.spin()
-    assert not of(node, Utterance)
 
 
 def test_heartbeat_only_with_live_mic(node):

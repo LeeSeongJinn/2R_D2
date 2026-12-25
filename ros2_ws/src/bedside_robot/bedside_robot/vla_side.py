@@ -10,7 +10,7 @@ import numpy as np
 
 from bedside_core.safety import joint_path
 
-from .act_run import Halt, choose
+from .act_run import choose
 from .side_pick import Miss, Plan, SideRun, Spot
 
 
