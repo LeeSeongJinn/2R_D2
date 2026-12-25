@@ -136,12 +136,14 @@ def once(label: str, seed: int, change: dict | None = None, kind: str = "plain",
         if out.get("first", [""])[0] == "handed" or out.get("home"):
             out["result"], out["text"] = out["first"]
         elif "undo" in more:                                   # 지금 자리가 원래 자리다. 재어 둔 다음 사람이 다른 데로 옮긴다
-            spot = st.look()
-            arm.place(*more["undo"])
-            time.sleep(1.0)
-            start = arm.at()[0]
-            back = srv.undo(ft, st, spot, watch, say, lambda s: None, note)
-            out["result"], out["text"] = back
+            try:
+                spot = st.look()
+                arm.place(*more["undo"])
+                time.sleep(1.0)
+                start = arm.at()[0]
+                out["result"], out["text"] = srv.undo(ft, st, spot, watch, say, lambda s: None, note)
+            except ft.rp.sp.NotYet as e:                       # 원래 자리부터 못 재는 곳이다. 건네줄 때도 출발하지 않는다
+                out["result"], out["text"] = "refused", str(e)
         elif "push" in st.thing:
             out["result"], out["text"] = ft.slide(st, st.thing["push"]["to"], watch, say, lambda s: None, note=note)
         else:
@@ -162,7 +164,11 @@ def once(label: str, seed: int, change: dict | None = None, kind: str = "plain",
 def put_pole(arm, st, at: float, out: dict) -> None:
     """처음에 고를 길의 at(0~1)만큼 간 곳에서, 손이나 카메라가 지나갈 자리에 3cm 기둥을 세운다."""
     from bedside_core.safety import body
-    p = st.measure()[1]
+    try:
+        p = st.measure()[1]
+    except (ft.rp.sp.NotYet, ft.side_pick.NoWay) as e:                      # 갈 수 없는 자리면 기둥 없이 그대로 둔다. 거부하는지는 그다음에 본다
+        out["pole"] = str(e)
+        return
     links, side = st.links, st.cfg["side"]
     path = np.concatenate([np.array(p.legs[n], float) for n in ("far", "front")])
     spot = arm.at()[0]
@@ -297,7 +303,7 @@ def main() -> int:
         r = once(a.thing[0], a.seed, change, a.kind[0], a.video, say=lambda s: print("  " + s, flush=True))
         print(json.dumps(r, ensure_ascii=False, indent=1))
         return 0
-    jobs, rows = [(t, a.seed + i, change, k) for i in range(a.n) for k in a.kind for t in a.thing], []
+    jobs, rows = [(t, a.seed + i, change, k) for i in range(a.n) for k in a.kind for t in a.thing if (k, t) != ("bump", "tissue_box")], []          # 미는 물건은 bump를 다루지 않는다
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor(a.workers) as ex:

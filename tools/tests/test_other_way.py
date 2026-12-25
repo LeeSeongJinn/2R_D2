@@ -22,7 +22,18 @@ def grasp(p):
     return np.asarray(p.legs["near"][-1], float)
 
 
-@pytest.mark.parametrize("label", list(AT))
+def test_airpods_are_only_grasped_squarely():
+    """매끈해서 비스듬히 잡으면 손 안에서 미끄러진다 (시뮬). 다른 자세가 없으면 거부한다."""
+    st, _, _ = station("airpods", {"airpods": AT["airpods"]})
+    one = st.measure()[1]
+    assert one.turn == 0.0
+    st.avoid.add(grasp(one))
+    assert st.measure()[1].turn == 0.0
+    with pytest.raises(side_pick.NoUse, match="건네줄 수 없음"):
+        st.measure(ok=lambda s, p: "건네줄 수 없음")
+
+
+@pytest.mark.parametrize("label", ["bottle", "cup", "charger"])
 def test_another_pose_is_used_when_the_first_is_no_good(label):
     st, _, cfg = station(label, {label: AT[label]})
     spot, one = st.measure()
@@ -37,7 +48,7 @@ def test_another_pose_is_used_when_the_first_is_no_good(label):
         st.measure(ok=lambda s, p: "건네줄 수 없음")
 
 
-@pytest.mark.parametrize("label", list(AT))
+@pytest.mark.parametrize("label", ["bottle", "cup", "charger"])
 def test_a_pose_that_failed_comes_last(label):
     st, _, cfg = station(label, {label: AT[label]})
     one = st.measure()[1]
