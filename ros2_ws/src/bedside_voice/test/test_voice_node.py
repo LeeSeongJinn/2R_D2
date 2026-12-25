@@ -207,3 +207,65 @@ def test_answer_recorded_together_with_the_question(node, heard, sent):
     node.asked = "물 드릴까요?"
     _say_over_robot(node, heard)
     assert [m.text for m in of(node, Utterance)] == sent
+
+
+def test_calling_the_nurse_needs_no_wake_word():      # 거절 뒤 환자가 부르는 길 (2026-12-25)
+    from bedside_voice.voice_node import is_request
+    wake = {"items": ["물"], "asks": ["줘"]}
+    assert is_request("간호사 불러", wake) and is_request("간호사 불러 줘", wake) and is_request("간호사 호출", wake)
+    assert not is_request("간호사가 왔네", wake)
+
+
+def test_wake_word_alone_is_answered_so_the_patient_knows(node):     # 2026-12-25 사용자 요청
+    spoken = []
+    node.speak = spoken.append
+    assert hear(node, WAKE) == []
+    end = time.monotonic() + 2
+    while not spoken and time.monotonic() < end:
+        time.sleep(0.01)
+    assert spoken == [CFG["wake"]["reply"]]
+    assert hear(node, "지금 몇 시야") == ["지금 몇 시야"]            # 대답한 뒤에도 다음 한 마디는 받는다
+
+
+def test_wake_word_with_a_command_is_not_answered_twice(node):
+    spoken = []
+    node.speak = spoken.append
+    hear(node, WAKE + " 물 갖다줘")
+    time.sleep(0.2)
+    assert spoken == []
+
+
+@pytest.mark.parametrize("text", ["강호사 불러", "간호사 부르라고", "깐호사 불러줘", "간호원 호출"])
+def test_nurse_call_as_really_heard_needs_no_wake_word(node, text):
+    assert hear(node, text) == [text]
+
+
+@pytest.mark.parametrize("text", ["간호사를 부를게요", "간호사가 왔네", "친구 불러"])
+def test_talk_about_the_nurse_is_still_dropped(node, text):
+    assert hear(node, text) == []
+
+
+def over(node, asked, text):      # 안내 음성이 나가는 중에 들은 말
+    node.asked, node.asking, node.speaking = asked, False, True
+    node.said["text"] = text
+    node.process(AUDIO, speaking=True)
+    node.spin()
+    return [m.text for m in of(node, Utterance)]
+
+
+@pytest.mark.parametrize("asked,text,sent", [
+    ("다시 말씀해 주세요", WAKE + " 물 줘", "물 줘"),
+    ("다시 말씀해 주세요", "다시 말씀해 주세요 " + WAKE + " 물 줘", "물줘"),      # 안내와 한 덩어리로 녹음
+    ("지금은 금식 중이에요", "간호사 불러", "간호사 불러"),
+])
+def test_wake_word_and_nurse_call_are_heard_while_robot_speaks(node, asked, text, sent):
+    assert over(node, asked, text) == [sent]
+
+
+@pytest.mark.parametrize("asked,text", [
+    ("찾는 물건이 안 보여요. 다시 말씀해 주세요", "찾는 물건이 안 보여요 다시 말씀해 주세요"),   # 로봇 자기 목소리
+    ("간호사를 부를게요", "간호사를 부를게요"),
+    ("지금은 금식 중이에요", "저기 있는 거 달라고"),
+])
+def test_robot_voice_is_still_dropped(node, asked, text):
+    assert over(node, asked, text) == []

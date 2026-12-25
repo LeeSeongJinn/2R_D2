@@ -89,9 +89,11 @@ def test_npo(stack):
     data = yaml.safe_load(card.read_text(encoding="utf-8"))
     card.write_text(yaml.safe_dump({**data, "npo": True}), encoding="utf-8")
     stack.request_water()
-    assert stack.wait(lambda: stack.calls)
+    assert stack.wait(lambda: any(p.question == "지금은 금식 중이에요" for p in stack.prompts))
     stack.spin(1.0)
-    assert len(stack.calls) == 1 and not stack.saw(RobotStatus.MOVING)
+    assert not stack.calls and not stack.saw(RobotStatus.MOVING)       # 거절은 알리기만 한다
+    stack.say("간호사 불러")
+    assert stack.wait(lambda: stack.calls)
 
 
 def test_stop_without_manager(stack):

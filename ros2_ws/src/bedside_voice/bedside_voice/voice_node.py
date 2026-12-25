@@ -15,7 +15,7 @@ import rclpy
 import yaml
 from rclpy.node import Node
 
-from bedside_core.dialog.emergency_words import EMERGENCY, classify, compact
+from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact
 from bedside_core.dialog.fsm import is_yes
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, Utterance
 
@@ -34,8 +34,10 @@ def after_wake(text: str, words: list):
 
 
 def is_request(text: str, wake: dict) -> bool:
-    """물건 이름과 달라는 말이 같이 있는지."""
+    """물건 이름과 달라는 말이 같이 있는지. 또는 간호사를 부르는 말인지 (거절 뒤 환자가 부르는 길)."""
     said = compact(text)
+    if calls_nurse(said):
+        return True
     return any(i in said for i in wake.get("items", ())) and any(a in said for a in wake.get("asks", ()))
 
 
@@ -108,12 +110,14 @@ class VoiceNode(Node):
         else:
             reply = text
         answer = speaking and self.asking and is_yes(reply)
-        if answer:
+        wake = self.cfg["wake"]
+        # 안내 중에도 호출어를 붙인 말과 간호사 호출은 받는다. 로봇은 "귀요미"·"간호사 불러"를 말하지 않는다
+        over = speaking and not answer and (after_wake(reply, wake["words"]) is not None or calls_nurse(reply))
+        if answer or over:
             text = reply
-        if speaking and not answer:             # 로봇 자기 목소리
+        if speaking and not (answer or over):   # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
-        wake = self.cfg["wake"]
         if wake["words"] and not answer:
             rest = after_wake(text, wake["words"])
             if rest is None and time.monotonic() > self.open_until and not is_request(text, wake):
@@ -122,6 +126,8 @@ class VoiceNode(Node):
             if rest is not None and not compact(rest):
                 self.open_until = time.monotonic() + wake["answer_s"]
                 self.show(f"{heard} → 호출어. 이어서 말하세요")
+                if wake.get("reply"):
+                    self.says.put(wake["reply"])          # 들렸는지 환자가 알 수 있게
                 return
             text = text if rest is None else rest
         stt = self.cfg["stt"]

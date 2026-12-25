@@ -29,3 +29,12 @@ def classify(text: Optional[str]) -> Optional[str]:
 
 def wants_help(text: Optional[str]) -> bool:
     return any(w in compact(text) for w in HELP_WORDS)
+
+
+# 간호사를 불러 달라는 말. 글자 변환이 "강호사"·"깐호사"처럼 적기도 한다 (2026-12-25 실제 기록).
+# 로봇이 하는 말("간호사를 부를게요")은 걸리지 않게 "부를"은 넣지 않는다
+_NURSE = re.compile(r"(간호|강호|깐호|간오)(사|원).{0,3}(불러|부르|불르|호출)")
+
+
+def calls_nurse(text: Optional[str]) -> bool:
+    return _NURSE.search(compact(text)) is not None

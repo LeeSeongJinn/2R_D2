@@ -162,7 +162,7 @@ def test_hung_db_does_not_delay_emergency_call_and_refuses(rig):
     rig.node.store = rig.node.dialog.store = store
     try:
         rig.say("물 줘")
-        assert rig.wait(lambda: rig.calls) and "물건 정보" in rig.calls[0].reason and not rig.goals
+        assert rig.wait(lambda: any("물건 정보" in p.question for p in rig.prompts)) and not rig.goals and not rig.calls
         t = time.monotonic()
         rig.pub[Emergency].publish(Emergency(kind=Emergency.EMERGENCY, event_id="e1", text="아파"))
         assert rig.wait(lambda: any(c.urgent for c in rig.calls)) and time.monotonic() - t < 0.4

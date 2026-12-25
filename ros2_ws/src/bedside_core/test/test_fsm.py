@@ -91,11 +91,13 @@ def test_yes(answer):
     assert of(d.on_utterance("r2", answer), Deliver)
 
 
-def test_npo_calls_nurse():
+def test_npo_only_tells_the_reason():          # 2026-12-25 사용자 결정: 거절은 알리기만, 호출은 환자가
     d = dialog(card=dict(npo=True))
     ask(d)
     out = d.on_utterance("r2", "응")
-    assert not of(out, Deliver) and of(out, CallNurse)[0].urgent is False and d.state == "IDLE"
+    assert not of(out, Deliver) and not of(out, CallNurse) and d.state == "IDLE"
+    assert of(out, Say)[0].text == "지금은 금식 중이에요"
+    assert of(d.on_utterance("r3", "간호사 불러"), CallNurse)
 
 
 def test_not_found_looks_then_asks():
@@ -264,11 +266,11 @@ def test_delivery_is_recorded_even_if_items_disappear_before_the_result():
     assert d.state == "IDLE" and d.store.intakes == [("water", 200)]
 
 
-def test_no_item_catalog_refuses_and_calls_nurse():
+def test_no_item_catalog_refuses():
     d = dialog()
     d.store.items = lambda: {}
     out = d.on_utterance("r1", "물 줘")
-    assert of(out, CallNurse) and of(out, Say) and d.state == "IDLE"
+    assert not of(out, CallNurse) and of(out, Say) and d.state == "IDLE"
 
 
 def test_cancel_while_delivering_works_without_item_catalog():
@@ -285,7 +287,7 @@ def test_item_removed_while_confirming(answer):
     ask(d)
     d.store.items = lambda: {}
     out = d.on_utterance("r2", answer)
-    assert not of(out, Deliver) and of(out, CallNurse) and d.state == "IDLE"
+    assert not of(out, Deliver) and not of(out, CallNurse) and d.state == "IDLE"
 
 
 def test_store_write_failure_blocks_next_drink():
@@ -435,3 +437,9 @@ def test_not_yes(answer):
     d = dialog()
     ask(d)
     assert not of(d.on_utterance("r2", answer), Deliver)
+
+
+@pytest.mark.parametrize("text", ["간호사 부르라고", "강호사 불러", "깐호사 불러줘", "간호원 불러"])
+def test_misheard_nurse_call_still_calls(text):      # 2026-12-25 실제 글자 변환 '강호사 불러'
+    out = dialog().on_utterance("r1", text)
+    assert [c.said for c in of(out, CallNurse)] == [text]

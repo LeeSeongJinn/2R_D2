@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..safety.patient import check_delivery
-from .emergency_words import compact, wants_help
+from .emergency_words import calls_nurse, compact, wants_help
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
 # 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
@@ -105,7 +105,7 @@ class Dialog:
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
         help_wanted = wants_help(text)
-        if help_wanted or "간호사" in compact(text):     # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
+        if help_wanted or "간호사" in compact(text) or calls_nurse(text):     # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
             reason = "도움 요청" if help_wanted else "환자 요청"
             return [CallNurse(uuid.uuid4().hex, False, reason, text), Say("간호사를 부를게요")]
         if self.state == STOPPED:
@@ -183,7 +183,7 @@ class Dialog:
         intent = intent or self.llm.interpret(text, items)
         if not items and intent.kind in ("deliver", "unknown"):
             self.label = ""
-            return self._refuse("물건 정보를 확인할 수 없어요", text)
+            return self._refuse("물건 정보를 확인할 수 없어요")
         if intent.kind == "call_nurse":
             return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
         if intent.kind == "deliver":
@@ -213,15 +213,15 @@ class Dialog:
     def _confirm(self) -> list:
         item = self.store.items().get(self.label)
         if item is None:
-            return self._refuse("물건 정보를 확인할 수 없어요", self.said)
+            return self._refuse("물건 정보를 확인할 수 없어요")
         self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
         self._mark("confirm")
         return [Say(f"{item.names[0]} 드릴까요?", self.candidates[0].id)]
 
-    def _refuse(self, reason: str, said: str) -> list:
+    def _refuse(self, reason: str) -> list:
         self.state, self.candidates = IDLE, []
         self._mark("safety", "refused", reason)
-        return [Say(reason), CallNurse(uuid.uuid4().hex, False, reason, said)]
+        return [Say(reason)]          # 거절은 알리기만 한다. 호출은 환자가 "간호사 불러"로 (2026-12-25 사용자 결정)
 
     def _answer(self, request_id: str, text: str) -> list:
         t = compact(text)
@@ -250,7 +250,7 @@ class Dialog:
             return self._find(looked=False)
         item = self.store.items().get(self.label)
         if item is None:
-            return self._refuse("물건 정보를 확인할 수 없어요", self.said)
+            return self._refuse("물건 정보를 확인할 수 없어요")
         now = datetime.now()
         failed = self.record_failed or getattr(self.store, "record_failed", False)
         if failed and item.intake == "drink":
@@ -259,7 +259,7 @@ class Dialog:
             verdict = check_delivery(self.store.card(), item, self.store.used_ml(now), now, self.max_age_h)
             reason = verdict.reason
         if reason:
-            return self._refuse(reason, self.said)
+            return self._refuse(reason)
         self.candidates = []
         self.state, self.pending = DELIVERING, item
         self.phase, self.holding, self.cancelling = "", False, False
