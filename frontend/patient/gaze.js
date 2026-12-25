@@ -4,7 +4,7 @@
 const HOLD = { yes: 2000, no: 2000, stop: 1000 }, HOLD_ITEM = 3000, STALE_MS = 700;
 const Gaze = (() => {
   const dwell = new Dwell(), mouse = location.hash.includes("gaze=mouse");
-  let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "";
+  let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "", paused = false;
   const median = a => [...a].sort((p, q) => p - q)[a.length >> 1];
 
   function receive(g) {
@@ -38,7 +38,7 @@ const Gaze = (() => {
     return [median(hist.map(v => v[0])) * innerWidth, median(hist.map(v => v[1])) * innerHeight];
   }
   function frame() {
-    const now = performance.now(), p = point(), blink = !!msg?.blink;
+    const now = performance.now(), p = paused ? null : point(), blink = !!msg?.blink;
     const el = p && document.elementFromPoint(p[0], p[1])?.closest("[data-pick]");
     const target = el ? el.dataset.pick : null, hold = HOLD[target] ?? HOLD_ITEM;
     let picked = null;
@@ -57,7 +57,7 @@ const Gaze = (() => {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  return { connect, problem, screen(name) {
+  return { connect, problem, pause(on) { paused = on; dwell.reset(); }, screen(name) {
     if (name === screen) return;
     screen = name;
     // 멈춤을 보는 중에 화면이 바뀌어도 (찾는 중 → 가져오는 중) 세던 것을 잇는다

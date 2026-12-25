@@ -1,7 +1,7 @@
 // backend의 /api/state를 그린다. 고른 것은 pick() 한 곳에서만 보낸다 (눈으로 고르기도 여기를 쓴다).
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let canInput = false, drawn = "", sending = false, stopFailedAt = -1e9;
+let canCalibrate = false, canInput = false, drawn = "", sending = false, stopFailedAt = -1e9;
 
 async function pick(target) {
   const stop = target === "stop";                 // 멈춤은 다른 타일의 입력 잠금을 기다리지 않는다
@@ -42,6 +42,8 @@ function render(v) {
   canInput = v.input;
   Gaze.connect(v.gaze_url);
   Gaze.screen(v.screen);
+  canCalibrate = !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
+  if (v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
   const eye = Gaze.problem();
   document.body.dataset.s = v.screen;
   $("mock").hidden = !v.mock;
@@ -73,6 +75,7 @@ $("main").addEventListener("click", e => {
   const b = e.target.closest("[data-pick]");
   if (b) pick(b.dataset.pick);
 });
+$("cEye").addEventListener("click", () => canCalibrate && Calib.open());
 const tick = () => ($("clock").textContent = new Date().toTimeString().slice(0, 5));
 tick();
 setInterval(tick, 5000);
