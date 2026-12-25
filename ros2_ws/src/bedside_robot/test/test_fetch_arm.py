@@ -299,3 +299,47 @@ def test_closing_the_node_waits_until_the_stop_reached_the_server(alive):
         if alive:
             http.shutdown()
             http.server_close()
+
+
+@pytest.mark.parametrize("after,want", [
+    (dict(job=8, state="working", done={"job": 7, "result": "handed", "message": "건넸어요"}), "건넸어요"),     # 끝나자마자 화면이 다음 일을 시켰다
+    (dict(job=8, state="idle", done={"job": 8, "result": "handed", "message": "다른 일"}), "RobotError"),       # 우리 일의 결과를 못 봤다
+    (dict(job=0, state="idle"), "RobotError")])                                                                # 서버가 다시 켜졌다
+def test_finished_job_is_not_missed_when_another_starts_right_away(after, want):
+    """끝난 일을 놓쳐 로봇 노드가 남의 일이 끝난 뒤에도 '동작 중'으로 남았다 (2026-12-25 코드 검토)."""
+    from bedside_robot.real_arm import RobotError
+    link = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))["fetch_link"]
+    seen = [dict(mode="mock", state="idle", job=6)]
+
+    class Arm(FetchArm):
+        def _call(self, path, body=None, timeout=None):
+            if path.startswith("/state"):
+                return 200, dict(seen[-1])
+            if path == "/fetch":
+                seen.append(dict(mode="mock", state="working", job=7))
+                threading.Timer(0.4, lambda: seen.append(dict(mode="mock", **after))).start()
+                return 202, {"job": 7}
+            return 200, {}
+    arm, out, halt = Arm(link, "mock"), [], threading.Event()
+
+    def work():
+        try:
+            out.append(arm.deliver("water", halt) and arm.why)
+        except RobotError as e:
+            out.append("RobotError")
+    t = threading.Thread(target=work, daemon=True)
+    try:
+        assert not time.sleep(0.2) and arm.state()
+        t.start()
+        t.join(3)
+        assert out == [want]
+    finally:
+        halt.set()
+        arm.close()
+
+
+@pytest.mark.parametrize("state,word", [("idle", ""), ("working", "다른 일"), ("handover", "다른 일"), ("stopping", "다른 일"), ("stopped", "확인이 필요"), ("error", "확인이 필요")])
+def test_patient_hears_whether_the_robot_is_busy_or_needs_staff(state, word):
+    arm = FetchArm.__new__(FetchArm)
+    arm.stops, arm.mode, arm.state = 0, "mock", lambda: {"mode": "mock", "state": state}
+    assert word in arm.fault if word else arm.fault == ""

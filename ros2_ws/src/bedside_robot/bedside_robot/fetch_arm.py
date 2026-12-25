@@ -94,6 +94,8 @@ class FetchArm:
             return "로봇 서버와 연결이 끊겼어요"
         if d.get("mode") != self.mode:
             return f"로봇 서버가 {d.get('mode')}로 켜져 있어요 ({self.mode}이어야 함)"
+        if d.get("state") in RUNNING:                # 화면으로 온 일을 하는 중
+            return "로봇이 다른 일을 하고 있어요. 잠시 뒤에 다시 말씀해 주세요"
         return "" if d.get("state") == "idle" else "로봇 터미널에서 확인이 필요해요"
 
     @property
@@ -162,17 +164,19 @@ class FetchArm:
             return False
         if halt.is_set():
             self.stop()                              # 요청보다 먼저 닿은 정지는 서버가 새 일을 시작하며 지웠다. 다시 보낸다
-        job, told, halted_at = d["job"], None, 0.0
+        job, told, halted_at, asked = d["job"], None, 0.0, time.monotonic()
         while True:
             d = self.state()
+            if d.get("done", {}).get("job") == job:      # 끝나자마자 화면이 다음 일을 시켰을 수도 있어 job보다 먼저 본다
+                break
+            if d and d["job"] != job and self.at > asked:
+                raise RobotError("맡긴 일의 결과를 받지 못했어요. 로봇 터미널에서 확인해 주세요")      # 서버가 다시 켜졌거나 결과를 놓쳤다
             if d.get("job") == job:
                 step = "waiting" if d["state"] == "handover" and d.get("waiting") else d["state"]
                 now = (self.c["phases"].get(step, step), d["state"] == "handover")
                 if now != told:
                     note(*now)
                     told = now
-                if d.get("done", {}).get("job") == job:
-                    break
             if halt.is_set():
                 halted_at = halted_at or time.monotonic()
                 if time.monotonic() - halted_at > self.c["stop_timeout_s"]:
