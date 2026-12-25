@@ -7,7 +7,8 @@ setup(
     version="0.0.1",
     packages=find_packages(exclude=["test"]),
     data_files=[("share/ament_index/resource_index/packages", ["resource/bedside_bringup"]),
-                ("share/bedside_bringup", ["package.xml"]), ("share/bedside_bringup/launch", glob("launch/*.launch.py"))],
+                ("share/bedside_bringup", ["package.xml"]), ("share/bedside_bringup/launch", glob("launch/*.launch.py")),
+                ("share/bedside_bringup/urdf", glob("urdf/*.urdf")), ("share/bedside_bringup/meshes", glob("meshes/*.stl"))],
     install_requires=["setuptools"],
     entry_points={"console_scripts": ['fake_inputs = bedside_bringup.fake_inputs:main']},
 )
