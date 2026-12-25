@@ -63,7 +63,8 @@ class WhisperSTT:
     def __call__(self, audio: np.ndarray):
         if audio.size < self.cfg["min_record_s"] * 16000 or is_silent(audio, self.cfg["silence_rms"]):
             return "", 0.0
-        segs, _ = self.model.transcribe(audio, language=self.cfg["language"], vad_filter=True, beam_size=1)
+        segs, _ = self.model.transcribe(audio, language=self.cfg["language"], vad_filter=True,
+                                        beam_size=self.cfg.get("beam_size", 1), hotwords=self.cfg.get("hotwords") or None)
         segs = list(segs)
         if not segs:
             return "", 0.0

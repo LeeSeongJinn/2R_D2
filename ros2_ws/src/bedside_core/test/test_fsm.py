@@ -74,14 +74,16 @@ def test_water_flow():
     assert d.store.intakes == [("water", 200)]
 
 
-@pytest.mark.parametrize("answer", ["싫어", "됐어", "아니", "아니 됐어", "어제 말한 거", "응 말고", "글쎄"])
+@pytest.mark.parametrize("answer", ["싫어", "됐어", "아니", "아니 됐어", "어제 말한 거", "응 말고", "글쎄",
+                                    "응 아니", "좋아 보이네", "그래서 말인데", "주세요", "어제", "네가 해"])
 def test_only_exact_yes_delivers(answer):
     d = dialog()
     ask(d)
     assert not of(d.on_utterance("r2", answer), Deliver)
 
 
-@pytest.mark.parametrize("answer", ["응", "네", "예", "어", "맞아", "네 맞아요", "그래"])
+@pytest.mark.parametrize("answer", ["응", "네", "예", "어", "맞아", "네 맞아요", "그래",
+                                    "맞아요 맞아", "네 좋아요", "어 그래", "예, 맞습니다.", "좋아 그거 줘", "맞아 가져다줘", "응응"])
 def test_yes(answer):
     d = dialog()
     ask(d)
@@ -126,6 +128,17 @@ def test_yes_after_timeout():
     assert of(d.tick(), Say) and d.state == "IDLE"
     d.on_objects([WATER1])
     assert not of(d.on_utterance("r2", "응"), Deliver)
+
+
+def test_unclear_answer_gives_the_full_time_again():
+    d = dialog()
+    ask(d)
+    d.now["t"] = 8.0
+    d.on_utterance("r2", "글쎄")
+    d.now["t"] = 15.0
+    assert not of(d.tick(), Say) and d.state == "CONFIRMING"
+    d.on_objects([WATER1])                      # 물체 소식은 계속 온다
+    assert of(d.on_utterance("r3", "응"), Deliver)
 
 
 def test_second_request_while_delivering():

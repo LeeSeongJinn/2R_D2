@@ -29,7 +29,7 @@ safety:                  # 거리 값은 legacy/config/config.yaml에서 옮김 
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5
-  confirm_answer_s: 10
+  confirm_answer_s: 30   # 10초는 짧아 대답 전에 취소됨 (2026-12-25, 사용자 요청)
   llm_s: 5
 db:                      # store:=neo4j일 때. 비밀번호는 .env (NEO4J_PASSWORD, POSTGRES_PASSWORD)
   patient_id: demo-01

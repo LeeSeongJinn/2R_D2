@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
 import uuid
@@ -22,6 +23,21 @@ from .stt import clean_transcript
 from .vad import CHUNK, SR, Endpointer
 
 
+def after_wake(text: str, words: list):
+    """호출어로 시작하면 그 뒤의 말, 아니면 None. 글자 사이의 띄어쓰기·문장부호는 무시한다."""
+    for word in words:
+        found = re.match(r"\W*" + r"\W*".join(map(re.escape, word)) + r"\W*", text)
+        if found:
+            return text[found.end():]
+    return None
+
+
+def is_request(text: str, wake: dict) -> bool:
+    """물건 이름과 달라는 말이 같이 있는지."""
+    said = compact(text)
+    return any(i in said for i in wake.get("items", ())) and any(a in said for a in wake.get("asks", ()))
+
+
 class VoiceNode(Node):
     def __init__(self, cfg: dict, prob, transcribe, speak):
         super().__init__("voice")
@@ -29,6 +45,7 @@ class VoiceNode(Node):
         self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"])
         self.endpointer = Endpointer(prob, cfg["vad"])
         self.speaking = False
+        self.open_until = 0.0                   # 이 시각까지는 호출어 없이 한 마디를 받는다
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
         self.jobs: queue.Queue = queue.Queue()
@@ -78,11 +95,23 @@ class VoiceNode(Node):
         if speaking:                            # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
+        wake = self.cfg["wake"]
+        if wake["words"]:
+            rest = after_wake(text, wake["words"])
+            if rest is None and time.monotonic() > self.open_until and not is_request(text, wake):
+                self.show(f"{heard} → 버림: 호출어 없음")
+                return
+            if rest is not None and not compact(rest):
+                self.open_until = time.monotonic() + wake["answer_s"]
+                self.show(f"{heard} → 호출어. 이어서 말하세요")
+                return
+            text = text if rest is None else rest
         stt = self.cfg["stt"]
         text = clean_transcript(text, stt["min_chars"], stt["hallucinations"], stt["short_answers"])
         if not text or len(compact(text)) > stt["max_command_chars"]:
             self.show(f"{heard} → 버림: {'잡음' if not text else '너무 긴 말'}")
             return
+        self.open_until = 0.0                   # 한 마디를 받았으면 닫는다
         m = Utterance(request_id=uuid.uuid4().hex, text=text, confidence=float(confidence))
         m.header.stamp = self.get_clock().now().to_msg()
         self.pub_utterance.publish(m)
@@ -106,6 +135,12 @@ class VoiceNode(Node):
                 self.speak(text)
             finally:
                 self.speaking = False
+            self.said_by_robot(text)
+
+    def said_by_robot(self, text: str) -> None:
+        """로봇이 물었으면 대답은 호출어 없이 받는다."""
+        if text.rstrip().endswith(("?", "주세요")):
+            self.open_until = time.monotonic() + self.cfg["wake"]["answer_s"]
 
     def close(self) -> None:
         self.jobs.put(None)

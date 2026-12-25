@@ -14,6 +14,7 @@ from bedside_voice.voice_node import VoiceNode                  # noqa: E402
 
 CFG = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "voice.yaml").read_text(encoding="utf-8"))
 AUDIO = np.full(16000, 0.1, np.float32)
+WAKE = CFG["wake"]["words"][0]
 
 
 @pytest.fixture
@@ -61,10 +62,57 @@ def test_stop_is_heard_even_while_robot_speaks(node):
 
 
 def test_utterance(node):
-    node.said["text"] = "물 갖다줘"
+    node.said["text"] = WAKE + ", 물 갖다줘"
     node.process(AUDIO, speaking=False)
     node.spin()
     assert [m.text for m in of(node, Utterance)] == ["물 갖다줘"]
+
+
+def hear(node, *texts):
+    for text in texts:
+        node.said["text"] = text
+        node.process(AUDIO, speaking=False)
+    node.spin()
+    return [m.text for m in of(node, Utterance)]
+
+
+def test_talk_without_wake_word_is_dropped(node):
+    assert hear(node, "오늘 날씨 좋다", "응", "귀여운 강아지", "과자 맛있더라", "이리 줘") == []
+
+
+def test_wake_word_alone_opens_the_next_utterance_once(node):
+    assert hear(node, WAKE, "지금 몇 시야", "그건 뭐야") == ["지금 몇 시야"]
+
+
+def test_answer_without_wake_word_only_after_a_question(node):
+    node.said_by_robot("가져다 드렸어요")
+    assert hear(node, "응") == []
+    node.said_by_robot("물 맞나요?")
+    assert hear(node, "응") == ["응"]
+
+
+def test_answer_window_closes(node):
+    node.said_by_robot("다시 말씀해 주세요")
+    node.open_until -= CFG["wake"]["answer_s"] + 1
+    assert hear(node, "응") == []
+
+
+@pytest.mark.parametrize("text", ["과자 달라고", "물 줘", "휴지 좀 주세요", "충전기 갖다줘", "물 마시고 싶어"])
+def test_clear_request_for_an_item_needs_no_wake_word(node, text):
+    assert hear(node, text) == [text]
+
+
+def test_no_wake_words_means_everything_is_a_command(node):
+    node.cfg = {**CFG, "wake": {"words": [], "answer_s": 8}}
+    assert hear(node, "물 줘") == ["물 줘"]
+
+
+@pytest.mark.parametrize("text", ["멈춰", "아파"])
+def test_emergency_needs_no_wake_word(node, text):
+    node.said["text"] = text
+    node.process(AUDIO, speaking=False)
+    node.spin()
+    assert of(node, Emergency)
 
 
 def test_robot_voice_and_long_talk_are_dropped(node):
@@ -111,6 +159,7 @@ def test_speech_overlapping_tts_is_dropped_even_if_tts_ends_first(node):
 
 @pytest.mark.parametrize("word", ["응", "네", "예", "어"])
 def test_one_syllable_answers_get_through(node, word):
+    node.said_by_robot("물 맞나요?")
     node.said["text"] = word
     node.process(AUDIO, speaking=False)
     node.spin()

@@ -4,6 +4,7 @@ Say 문구에는 정지어·긴급어를 넣지 않는다 (스피커 소리를 �
 """
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,8 +13,14 @@ from ..safety.patient import check_delivery
 from .emergency_words import compact, wants_help
 
 IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING", "DELIVERING", "STOPPED"
-# 답 전체가 이 가운데 하나일 때만 승낙한다
-YES = {"응", "네", "예", "어", "그래", "맞아", "맞아요", "응맞아", "네맞아요", "맞습니다", "좋아", "응줘", "네주세요"}
+# 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
+_YES = "응|네|예|어|그래요|그래|맞아요|맞아|맞어|맞습니다|좋아요|좋아|오케이|그럼요|그럼"
+_WITH = "그거|그걸로|그것|가져다줘|가져다주세요|갖다줘|갖다주세요|해줘|해주세요|부탁해요|부탁해|주세요|줘"
+_AGREE = re.compile(f"(?:(?:{_WITH}))*(?:{_YES})(?:(?:{_YES}|{_WITH}))*")
+
+
+def is_yes(text: str) -> bool:
+    return _AGREE.fullmatch(compact(text)) is not None
 NO = ("아니", "취소", "싫", "됐어", "말고", "안돼", "하지마")
 
 
@@ -202,7 +209,7 @@ class Dialog:
             self.state, self.candidates = IDLE, []
             self._mark("confirm", "cancelled")
             return [Say("취소할게요")]
-        if t in YES:
+        if is_yes(text):
             return self._deliver()
         intent = self.llm.interpret(text, self.store.items())
         if intent.kind == "deliver" and intent.label != self.label:
@@ -214,6 +221,7 @@ class Dialog:
             self.state = IDLE
             self._mark("confirm", "cancelled")
             return [Say("알겠어요. 무엇을 드릴지 다시 말씀해 주세요")]
+        self.deadline = self.clock() + self.confirm_answer_s        # 다시 물었으니 처음부터 기다린다
         return [Say("응, 아니로 대답해 주세요")]
 
     def _deliver(self) -> list:
