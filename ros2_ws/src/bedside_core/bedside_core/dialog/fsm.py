@@ -1,6 +1,7 @@
 """대화 흐름. 입력(on_*)마다 할 일 목록을 돌려준다. ROS를 모른다.
 
 Say 문구에는 정지어·긴급어를 넣지 않는다 (스피커 소리를 마이크가 듣는다).
+묻는 말에는 긍정어(응, 네, 맞아 등)도 넣지 않는다: voice가 안내 중의 긍정 대답을 받는다.
 """
 from __future__ import annotations
 
@@ -215,7 +216,7 @@ class Dialog:
             return self._refuse("물건 정보를 확인할 수 없어요", self.said)
         self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
         self._mark("confirm")
-        return [Say(f"{item.names[0]} 맞나요?", self.candidates[0].id)]
+        return [Say(f"{item.names[0]} 드릴까요?", self.candidates[0].id)]
 
     def _refuse(self, reason: str, said: str) -> list:
         self.state, self.candidates = IDLE, []
@@ -241,7 +242,7 @@ class Dialog:
             self._mark("confirm", "cancelled")
             return [Say("알겠어요. 무엇을 드릴지 다시 말씀해 주세요")]
         self.deadline = self.clock() + self.confirm_answer_s        # 다시 물었으니 처음부터 기다린다
-        return [Say("응, 아니로 대답해 주세요")]
+        return [Say("드릴지 말지 말씀해 주세요")]
 
     def _deliver(self) -> list:
         obj = self.candidates[0]

@@ -16,6 +16,7 @@ import yaml
 from rclpy.node import Node
 
 from bedside_core.dialog.emergency_words import EMERGENCY, classify, compact
+from bedside_core.dialog.fsm import is_yes
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, Utterance
 
 from .mic import MicHealth
@@ -38,6 +39,10 @@ def is_request(text: str, wake: dict) -> bool:
     return any(i in said for i in wake.get("items", ())) and any(a in said for a in wake.get("asks", ()))
 
 
+def is_question(text: str) -> bool:
+    return text.rstrip().endswith(("?", "주세요"))
+
+
 class VoiceNode(Node):
     def __init__(self, cfg: dict, prob, transcribe, speak):
         super().__init__("voice")
@@ -45,6 +50,8 @@ class VoiceNode(Node):
         self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"])
         self.endpointer = Endpointer(prob, cfg["vad"])
         self.speaking = False
+        self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가
+        self.answered = False                   # 묻는 중에 이미 대답을 받았다
         self.open_until = 0.0                   # 이 시각까지는 호출어 없이 한 마디를 받는다
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
@@ -92,11 +99,13 @@ class VoiceNode(Node):
             self.pub_emergency.publish(m)
             self.show(f"{heard} → {'긴급' if kind == EMERGENCY else '정지'} 보냄")
             return
-        if speaking:                            # 로봇 자기 목소리
+        # 묻는 중에 한 긍정 대답은 받는다. 로봇이 묻는 말에는 긍정어를 넣지 않는다 (fsm)
+        answer = speaking and self.asking and is_yes(text)
+        if speaking and not answer:             # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
         wake = self.cfg["wake"]
-        if wake["words"]:
+        if wake["words"] and not answer:
             rest = after_wake(text, wake["words"])
             if rest is None and time.monotonic() > self.open_until and not is_request(text, wake):
                 self.show(f"{heard} → 버림: 호출어 없음")
@@ -112,6 +121,7 @@ class VoiceNode(Node):
             self.show(f"{heard} → 버림: {'잡음' if not text else '너무 긴 말'}")
             return
         self.open_until = 0.0                   # 한 마디를 받았으면 닫는다
+        self.answered |= answer
         m = Utterance(request_id=uuid.uuid4().hex, text=text, confidence=float(confidence))
         m.header.stamp = self.get_clock().now().to_msg()
         self.pub_utterance.publish(m)
@@ -130,6 +140,7 @@ class VoiceNode(Node):
 
     def _talk(self) -> None:
         while (text := self.says.get()) is not None:
+            self.asking, self.answered = is_question(text), False
             self.speaking = True
             try:
                 self.speak(text)
@@ -139,7 +150,7 @@ class VoiceNode(Node):
 
     def said_by_robot(self, text: str) -> None:
         """로봇이 물었으면 대답은 호출어 없이 받는다."""
-        if text.rstrip().endswith(("?", "주세요")):
+        if is_question(text) and not self.answered:
             self.open_until = time.monotonic() + self.cfg["wake"]["answer_s"]
 
     def close(self) -> None:

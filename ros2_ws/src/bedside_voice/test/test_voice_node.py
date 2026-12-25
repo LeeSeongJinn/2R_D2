@@ -164,3 +164,37 @@ def test_one_syllable_answers_get_through(node, word):
     node.process(AUDIO, speaking=False)
     node.spin()
     assert [m.text for m in of(node, Utterance)] == [word]
+
+
+# ── 로봇이 묻는 중에 한 긍정 대답 (2026-12-25, 사용자 요청) ──
+def _say_over_robot(node, text, asking=True):
+    node.asking = asking
+    node.transcribe = lambda a: (text, 0.6)
+    node.process(AUDIO, speaking=True)
+    node.spin()
+
+
+@pytest.mark.parametrize("word", ["응", "네", "맞아", "그래 줘"])
+def test_yes_while_robot_asks_gets_through_without_wake_word(node, word):
+    _say_over_robot(node, word)
+    assert [m.text for m in of(node, Utterance)] == [word]
+
+
+@pytest.mark.parametrize("text", ["아니", "응 아니로 대답해 주세요", "물 드릴까요", "맞나 봐"])
+def test_other_speech_while_robot_asks_is_still_dropped(node, text):
+    _say_over_robot(node, text)
+    assert of(node, Utterance) == []
+
+
+def test_yes_while_robot_is_not_asking_is_dropped(node):
+    _say_over_robot(node, "응", asking=False)
+    assert of(node, Utterance) == []
+
+
+def test_window_does_not_reopen_after_answer_during_question(node):
+    node.speak = lambda text: _say_over_robot(node, "응")
+    node.says.put("물 드릴까요?")
+    node.says.put(None)
+    node.threads[1].join(timeout=2)
+    node.spin()
+    assert [m.text for m in of(node, Utterance)] == ["응"] and node.open_until == 0.0

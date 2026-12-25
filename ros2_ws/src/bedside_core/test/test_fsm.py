@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 import pytest
@@ -410,3 +411,12 @@ def test_stop_words_still_cancel_looking():
     d = dialog(objs=[])
     ask(d)
     assert d.state == "LOOKING" and of(d.on_emergency("STOP", "e1", "멈춰"), Cancel)
+
+
+def test_questions_contain_no_yes_word():
+    # 안내 중에도 긍정 대답을 받으므로, 로봇이 묻는 말에 긍정어가 있으면 자기 목소리를 승낙으로 들을 수 있다
+    d = dialog()
+    said = of(ask(d), Say) + of(d.on_utterance("r2", "글쎄"), Say)
+    assert len(said) == 2
+    for s in said:
+        assert not re.search("응|네|예|어|그래|맞|좋|오케이|그럼", s.text), s.text
