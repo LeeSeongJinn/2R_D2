@@ -24,6 +24,7 @@ from backend.app.input import deliver, pin_mock_env, same_page  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
 BODY_MAX = 200
+NO_CACHE = {"Cache-Control": "no-cache"}
 
 
 def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
@@ -113,9 +114,16 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
 
     @app.get("/")
     def index():
-        return FileResponse(web / "index.html")
+        return FileResponse(web / "index.html", headers=NO_CACHE)
 
-    app.mount("/static", StaticFiles(directory=web), name="static")
+    class Screen(StaticFiles):
+        # 예전 js가 새 화면과 섞이지 않게, 브라우저가 매번 바뀌었는지 물어보게 한다
+        def file_response(self, *args, **kw):
+            response = super().file_response(*args, **kw)
+            response.headers.update(NO_CACHE)
+            return response
+
+    app.mount("/static", Screen(directory=web), name="static")
     return app
 
 

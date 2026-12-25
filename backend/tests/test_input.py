@@ -172,3 +172,11 @@ def test_without_tracker_there_is_no_gaze(serve):
     assert calib(url, "start")[0] == 404
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         assert json.load(r)["gaze_url"] == ""
+
+
+def test_screen_files_are_not_reused_from_browser_cache(serve):
+    """예전 js가 새 화면과 섞이면 화면이 '연결하는 중'에서 멈춘다. 매번 바뀌었는지 물어보게 한다."""
+    url = serve(None)
+    for path in ("/", "/static/app.js", "/static/gaze.js"):
+        with urllib.request.urlopen(url + path, timeout=2) as r:
+            assert r.headers.get("Cache-Control") == "no-cache", path
