@@ -15,7 +15,7 @@ const THING = {
   충전기: '<path d="M62 70h56v60H62z" rx="8" fill="#fff" stroke="#0c2f47" stroke-width="3"/><path d="M76 70V48M104 70V48" stroke="#0c2f47" stroke-width="7"/><path d="M90 130c0 42 70 34 70-10V92" fill="none" stroke="#0c2f47" stroke-width="7"/><path d="M149 72h22v22h-22z" fill="#0c2f47"/>',
 };
 const pic = n => `<span class="pic"><svg viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[n]}</svg></span>`;
-const live = (label, thing = "") => `<div class="live"><svg class="scene" viewBox="0 0 800 340" preserveAspectRatio="xMidYMid slice" aria-label="로봇 그림">
+const live = (label, thing = "") => `<div class="live"><img alt="로봇 카메라 화면" hidden><svg class="scene" viewBox="0 0 800 340" preserveAspectRatio="xMidYMid slice" aria-label="로봇 그림">
   <rect width="800" height="340" fill="#dbe7f1"/><path d="M0 250h800v90H0z" fill="#b9cbdb"/>
   <path d="M120 168h40v92h-40z" fill="#fff" opacity=".5"/>
   <g class="robot-arm"><path d="M690 340V250L610 100L450 92L420 150" fill="none" stroke="#64748b" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>

@@ -34,7 +34,7 @@ function body(v) {
   if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => tile(t.id, "", `${figure(t.id)}<b>${esc(t.name)}</b>`)).join("") + nurse(v.called);
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
-    return live(v.screen === "stopped" ? "멈춤" : "그림 (카메라 영상은 나중에)", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "stopped" ? "" : stopTile()) + nurse(v.called);
+    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "stopped" ? "" : stopTile()) + nurse(v.called);
   return nurse(v.called);                        // 거부, 실패
 }
 
@@ -88,3 +88,28 @@ async function poll() {
   setTimeout(poll, 250);
 }
 poll();
+
+// 로봇 카메라: 움직이거나 멈춘 화면의 그림 자리에 한 장씩 받아 덮는다. 못 받으면 숨겨 그림이 보인다 (멈춘 옛 화면을 남기지 않는다)
+let camUrl = "";
+async function camera() {
+  if (!document.querySelector(".live img")) return setTimeout(camera, 300);
+  let next = "";
+  try {
+    const r = await fetch("/api/camera", { cache: "no-store", signal: AbortSignal.timeout(1500) });
+    if (r.ok) next = URL.createObjectURL(await r.blob());
+  } catch { /* 아래에서 숨긴다 */ }
+  const img = document.querySelector(".live img");        // 그 사이 화면이 다시 그려졌을 수 있다
+  if (img) {
+    img.hidden = !next;
+    if (next) img.src = next;
+    const label = img.parentElement.querySelector("span");
+    if (label) {
+      label.dataset.plain ??= label.textContent;
+      label.textContent = next && label.dataset.plain === "그림" ? "카메라" : label.dataset.plain;
+    }
+  }
+  if (camUrl) URL.revokeObjectURL(camUrl);
+  camUrl = next;
+  setTimeout(camera, next ? 100 : 1000);
+}
+camera();

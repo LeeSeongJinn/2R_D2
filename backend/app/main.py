@@ -21,7 +21,7 @@ from backend.app.state import State  # noqa: E402
 
 def make_app(state, cfg: dict, mock: bool):
     from fastapi import FastAPI
-    from fastapi.responses import FileResponse
+    from fastapi.responses import FileResponse, Response
     from fastapi.staticfiles import StaticFiles
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     web = ROOT / "frontend" / "patient"
@@ -29,6 +29,14 @@ def make_app(state, cfg: dict, mock: bool):
     @app.get("/api/state")
     def get_state():
         return {**state.view(), "mock": mock, "input_url": cfg["input_url"], "gaze_url": cfg["gaze_url"]}
+
+    @app.get("/api/camera")
+    def get_camera():
+        image = state.frame()
+        if image is None:
+            return Response(status_code=404)
+        kind = "image/png" if image[:4] == b"\x89PNG" else "image/jpeg"
+        return Response(image, media_type=kind, headers={"Cache-Control": "no-store"})
 
     @app.get("/")
     def index():
@@ -54,7 +62,7 @@ def main() -> None:
     store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록만 읽는다
     state = State(cfg, {k: v.names for k, v in store.items().items()})
     rclpy.init()
-    node = Bridge(state)
+    node = Bridge(state, cfg.get("camera_topic", ""))
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)

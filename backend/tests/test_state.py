@@ -74,3 +74,12 @@ def test_josa():
 def test_screen_input_only_sends_known_phrases():
     assert phrase("water", ITEMS) == "물 줘" and phrase("yes", ITEMS) == "응" and phrase("nurse", ITEMS) == "간호사 불러"
     assert phrase("멈춰", ITEMS) == "" and phrase(["water"], ITEMS) == "" and phrase(None, ITEMS) == ""
+
+
+def test_camera_frame_is_given_only_while_fresh():
+    s, t, _ = make()
+    assert s.frame() is None
+    s.on_frame(b"jpg-bytes")
+    assert s.frame() == b"jpg-bytes"
+    t[0] += CFG["fresh_s"] + 0.1
+    assert s.frame() is None                    # 끊긴 뒤의 옛 화면을 지금 화면처럼 보이지 않는다

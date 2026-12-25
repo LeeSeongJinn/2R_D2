@@ -93,3 +93,6 @@ A: `TaskStatus` (`task_status`, manager → backend). 값: `request_id`, `step`(
 - 화면이 환자 카드를 읽어 타일을 미리 막지 않는다. 판정하는 곳이 둘이 되고, 거부할 때의 간호사 호출이 빠진다.
 - Neo4j가 끊기거나 카드가 오래되면 전달이 모두 거부된다. 간호사 화면이 생기기 전에는 시연 전에 카드의 `updated_at`을 새로 써야 한다.
 - DB 구조(`docs/DB.md`)는 바꾸지 않는다.
+
+## 로봇 카메라 화면 (2026-12-25 추가)
+손목 RealSense의 압축 컬러 영상(`backend.yaml`의 `camera_topic`)을 backend가 받아 최신 한 장만 메모리에 두고 `GET /api/camera`로 준다. 화면은 오른쪽 위에 작게 보여 주고, 1.5초 넘게 끊기면 숨긴다. 저장하지 않는다. backend는 여전히 구독만 한다.

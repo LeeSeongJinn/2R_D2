@@ -41,4 +41,5 @@
 - backend(`backend/app`)는 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
 - 화면에서 누른 것은 `tools/screen_input.py`(`127.0.0.1:8001`, 도메인 77 고정)가 `utterance`("물 줘", "응", "아니", "간호사 불러")로 보낸다. 말과 같은 확인·안전 판단을 거친다.
 
+- 환자 화면(`backend/app`)이 `/wrist_camera/color/image_raw/compressed`(sensor_msgs/CompressedImage)를 구독해 `GET /api/camera`로 보여 준다 (2026-12-25).
 - 음성: 명령은 호출어("귀요미")로 시작하거나 "물건 이름 + 달라는 말"이어야 `utterance`로 보낸다. 로봇이 물은 뒤 30초는 호출어 없이 받고, "멈춰"·"아파"는 항상 `emergency`로 보낸다 (`bedside_voice/config/voice.yaml`).

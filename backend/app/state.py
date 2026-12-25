@@ -32,6 +32,7 @@ class State:
         self.robot = {"stopped": False, "needs_release": False, "phase": ""}
         self.robot_at = self.voice_at = self.call_at = None
         self.prompt = ""
+        self.image, self.image_at = None, None      # 최신 카메라 화면 한 장. 메모리에만 둔다
 
     def on_task(self, **task) -> None:
         with self.lock:
@@ -57,6 +58,16 @@ class State:
     def on_call(self) -> None:
         with self.lock:
             self.call_at = self.clock()
+
+    def on_frame(self, jpeg: bytes) -> None:
+        with self.lock:
+            self.image, self.image_at = jpeg, self.clock()
+
+    def frame(self):
+        """fresh_s 안에 받은 화면. 없으면 None."""
+        with self.lock:
+            fresh = self.image_at is not None and self.clock() - self.image_at <= self.cfg["fresh_s"]
+            return self.image if fresh else None
 
     def view(self) -> dict:
         with self.lock:
