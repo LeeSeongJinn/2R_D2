@@ -5,7 +5,6 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 ## 프로젝트 한 줄
 침대에서 움직이기 어려운 환자가 말로 요청하면 물건을 가져다주고, 환자에게 해로운 요청은 거부하거나 바꿔서 하고 간호사를 부르는 로봇팔.
 
-## 현재 상태 (2026-12-25)
 ## 현재 상태 (2026-12-26, `main`과 `Pr_All`을 합침)
 새 구조로 음성 → 확인 → 집기 → 건네기 → 되돌리기가 **장비 없이(모의)** 끝까지 이어진다. 시선("저거"), 환자 카드와 간호사 화면, 환자 화면(`screen:=true`, 모의 전용), 사람 감시도 이어져 있다. 진행표는 `docs/superpowers/plans/2026-12-24-notion-features.md`.
 전달은 robot 노드가 로봇 서버(`tools/act/fetch_server.py`)에 맡긴다: 모의 `arm:=fetch`, 실제 `arm:=fetch_real`. `arm:=real`은 바라보기만 있다. LLM은 `llm:=claude` 또는 `gpt`. 저장소는 파일 또는 Neo4j(`store:=neo4j`)를 쓴다.

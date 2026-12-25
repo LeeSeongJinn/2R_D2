@@ -269,3 +269,15 @@ def test_wake_word_and_nurse_call_are_heard_while_robot_speaks(node, asked, text
 ])
 def test_robot_voice_is_still_dropped(node, asked, text):
     assert over(node, asked, text) == []
+
+
+@pytest.mark.parametrize("text", ["저거 가지고 와", "저기 있는거 달라고", "저거 줘"])
+def test_pointing_request_needs_no_wake_word(node, text):
+    node.gate.until = float("-inf")
+    assert hear(node, text) == [text]
+
+
+@pytest.mark.parametrize("text", ["저거 봐", "저거 말고 줘", "나 지갑 가지고 와서 괜찮아"])
+def test_talk_that_points_without_asking_is_dropped(node, text):
+    node.gate.until = float("-inf")
+    assert hear(node, text) == []

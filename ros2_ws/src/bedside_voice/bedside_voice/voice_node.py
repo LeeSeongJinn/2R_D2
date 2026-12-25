@@ -19,6 +19,7 @@ import yaml
 from rclpy.node import Node
 
 from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact, wants_help
+from bedside_core.dialog.commands import points_at
 from bedside_core.dialog.fsm import is_yes
 from bedside_core.env import load_env
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
@@ -39,11 +40,12 @@ def after_wake(text: str, words: list):
 
 
 def is_request(text: str, wake: dict) -> bool:
-    """물건 이름과 달라는 말이 같이 있는지. 또는 간호사를 부르는 말인지 (거절 뒤 환자가 부르는 길)."""
+    """물건(이름이나 "저거")과 달라는 말이 같이 있는지. 또는 간호사를 부르는 말인지 (거절 뒤 환자가 부르는 길)."""
     said = compact(text)
     if calls_nurse(said):
         return True
-    return any(i in said for i in wake.get("items", ())) and any(a in said for a in wake.get("asks", ()))
+    asked = any(a in said for a in wake.get("asks", ()))
+    return asked and (points_at(said) or any(i in said for i in wake.get("items", ())))   # "저거"는 문장 전체가 맞을 때만
 
 
 def is_question(text: str) -> bool:

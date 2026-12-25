@@ -295,3 +295,9 @@ def test_more_ways_to_undo(text):
 def test_one_letter_names_match_only_as_a_word(text, kind):
     items = {"water": ITEMS["water"]}
     assert FakeLLM().interpret(text, items).kind == kind
+
+
+@pytest.mark.parametrize("text", ["저거 가지고 와", "저거 가지고 와줘", "저거 가져와", "저기 있는거 가지고 와", "저기 있는거 달라고"])
+def test_bring_that_is_pointing(text):
+    from bedside_core.dialog.commands import points_at
+    assert points_at(text)
