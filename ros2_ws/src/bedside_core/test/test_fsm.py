@@ -294,3 +294,38 @@ def test_help_word_during_confirm_keeps_question():
     ask(d)
     assert of(d.on_utterance("r2", "어지러워"), CallNurse)
     assert d.state == "CONFIRMING"
+
+
+def test_status_follows_delivery():
+    d = dialog()
+    assert d.status.result == "idle"
+    ask(d)
+    assert (d.status.step, d.status.result, d.status.item) == ("confirm", "running", "water")
+    d.on_utterance("r2", "응")
+    assert (d.status.step, d.status.result) == ("grasp", "running") and d.request_id == "r1"
+    d.on_deliver_done(True, "")
+    assert (d.status.step, d.status.result) == ("done", "done")
+
+
+def test_status_refused_keeps_reason():
+    d = dialog(card={"npo": True})
+    ask(d)
+    d.on_utterance("r2", "응")
+    assert (d.status.step, d.status.result, d.status.reason) == ("safety", "refused", "지금은 금식 중이에요")
+
+
+def test_status_not_found_cancel_stop():
+    d = dialog(objs=())
+    ask(d)
+    d.on_look_done(True)
+    assert (d.status.step, d.status.result) == ("find", "not_found")
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "아니")
+    assert d.status.result == "cancelled"
+    d = dialog()
+    ask(d)
+    d.on_emergency("STOP", "e1", "멈춰")
+    assert (d.status.step, d.status.result) == ("confirm", "stopped")
+    d.on_released()
+    assert d.status.result == "idle"

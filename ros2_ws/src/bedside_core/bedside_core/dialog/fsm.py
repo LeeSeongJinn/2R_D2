@@ -56,6 +56,15 @@ class Cancel:
     pass
 
 
+@dataclass(frozen=True)
+class Status:
+    """화면에 보여 줄 요청의 진행. step·result 값은 TaskStatus.msg."""
+    step: str = ""
+    result: str = "idle"
+    item: str = ""
+    reason: str = ""
+
+
 class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0):
@@ -69,6 +78,10 @@ class Dialog:
         self.record_failed = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
         self.called: set = set()
+        self.status = Status()
+
+    def _mark(self, step: str, result: str = "running", reason: str = "") -> None:
+        self.status = Status(step, result, self.label, reason)
 
     # ── 입력 ──
     def on_objects(self, objs: list) -> list:
@@ -87,6 +100,7 @@ class Dialog:
             if self.llm.interpret(text, self.store.items()).kind == "cancel":
                 if self.state == LOOKING:
                     self.state = IDLE
+                    self._mark("find", "cancelled")
                 return [Cancel(), Say("취소할게요")]
             return [Say("지금 하는 중이에요")]
         if self.state == CONFIRMING:
@@ -107,6 +121,7 @@ class Dialog:
         if self.state != DELIVERING:
             return []
         self.state = IDLE
+        self._mark("done" if ok else "grasp", "done" if ok else "failed", "" if ok else reason)
         return [Say("가져다 드렸어요" if ok else "가져다 드리지 못했어요")]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
@@ -114,6 +129,8 @@ class Dialog:
         if self.state in (LOOKING, DELIVERING):
             out.append(Cancel())
         self.state, self.candidates = STOPPED, []
+        self.status = Status(self.status.step if self.status.result == "running" else "", "stopped",
+                             self.status.item, said)
         if kind == "EMERGENCY" and event_id not in self.called:
             self.called.add(event_id)
             out += [CallNurse(event_id, True, "긴급 호출", said), Say("간호사를 부를게요")]
@@ -123,12 +140,13 @@ class Dialog:
 
     def on_released(self) -> list:
         if self.state == STOPPED:
-            self.state = IDLE
+            self.state, self.status = IDLE, Status()
         return []
 
     def tick(self) -> list:
         if self.state == CONFIRMING and self.clock() > self.deadline:
             self.state, self.candidates = IDLE, []
+            self._mark("confirm", "no_answer")
             return [Say("대답이 없어서 취소할게요")]
         return []
 
@@ -137,6 +155,7 @@ class Dialog:
         items = self.store.items()
         intent = intent or self.llm.interpret(text, items)
         if not items and intent.kind in ("deliver", "unknown"):
+            self.label = ""
             return self._refuse("물건 정보를 확인할 수 없어요", text)
         if intent.kind == "call_nurse":
             return [CallNurse(uuid.uuid4().hex, False, "환자 요청", text), Say("간호사를 부를게요")]
@@ -158,8 +177,10 @@ class Dialog:
             return self._confirm()
         if not looked:
             self.state = LOOKING
+            self._mark("find")
             return [Look("table")]
         self.state = IDLE
+        self._mark("find", "not_found")
         return [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
 
     def _confirm(self) -> list:
@@ -167,16 +188,19 @@ class Dialog:
         if item is None:
             return self._refuse("물건 정보를 확인할 수 없어요", self.said)
         self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
+        self._mark("confirm")
         return [Say(f"{item.names[0]} 맞나요?", self.candidates[0].id)]
 
     def _refuse(self, reason: str, said: str) -> list:
         self.state, self.candidates = IDLE, []
+        self._mark("safety", "refused", reason)
         return [Say(reason), CallNurse(uuid.uuid4().hex, False, reason, said)]
 
     def _answer(self, request_id: str, text: str) -> list:
         t = compact(text)
         if "취소" in t:
             self.state, self.candidates = IDLE, []
+            self._mark("confirm", "cancelled")
             return [Say("취소할게요")]
         if t in YES:
             return self._deliver()
@@ -188,6 +212,7 @@ class Dialog:
             if self.candidates:
                 return self._confirm()
             self.state = IDLE
+            self._mark("confirm", "cancelled")
             return [Say("알겠어요. 무엇을 드릴지 다시 말씀해 주세요")]
         return [Say("응, 아니로 대답해 주세요")]
 
@@ -209,4 +234,5 @@ class Dialog:
             return self._refuse(reason, self.said)
         self.candidates = []
         self.state, self.pending = DELIVERING, item
+        self._mark("grasp")
         return [Say("가져다 드릴게요"), Deliver(self.request_id, obj.id, item.label, "delivery")]

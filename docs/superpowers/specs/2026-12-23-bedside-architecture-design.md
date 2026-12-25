@@ -56,6 +56,7 @@ colcon은 `ros2_ws`에서만 돌린다.
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 |
 |---|---|---|
 | 인식 문장 | `Utterance` | voice → manager |
+| 요청 진행 | `TaskStatus` | manager → backend |
 | 정지·긴급 | `Emergency` (STOP / EMERGENCY) | voice → robot, manager, backend |
 | 생존 신호 | `Heartbeat` | voice, gaze → robot |
 | 시선 | `GazeRay` | gaze → manager |

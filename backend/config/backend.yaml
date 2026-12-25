@@ -1,0 +1,9 @@
+# 환자 화면용 backend. 로그인이 없으므로 기본은 이 PC(127.0.0.1)에서만 연다.
+host: 127.0.0.1
+port: 8000
+input_url: http://127.0.0.1:8001     # 화면에서 누른 것을 받는 곳 (tools/screen_input.py). 시선이 생기면 시선 쪽이 맡는다
+gaze_url: http://127.0.0.1:5000/events/gaze    # 시선 서버 (gaze_ui/web/app.py). 없으면 눌러서만 고른다
+tiles: [water, tissue, charger]      # 화면에 보일 물건. 시선으로 고를 크기 때문에 3개까지
+fresh_s: 1.5                         # 이보다 오래된 생존 신호·상태는 끊긴 것으로 본다
+result_show_s: 8.0                   # 완료·거부 같은 결과를 보여 주는 시간
+call_show_s: 15.0                    # "호출을 보냈어요"를 보여 주는 시간

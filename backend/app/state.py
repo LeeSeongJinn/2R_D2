@@ -1,0 +1,100 @@
+"""받은 ROS 값을 모아 환자 화면이 그릴 내용으로 바꾼다. ROS를 모른다.
+
+화면 규칙 (docs/superpowers/specs/2026-12-24-patient-screen-design.md):
+  - "듣고 있어요"·"멈춰"는 voice 생존 신호가 최신일 때만.
+  - 호출은 NurseCall을 받은 뒤에만 "보냈어요"라고 한다.
+  - manager나 robot 소식이 끊기면 연결 끊김으로 본다.
+"""
+from __future__ import annotations
+
+import threading
+import time
+
+STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건네기"]
+AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
+HAND_PHASES = ("이동", "놓기")
+NAMES = {"water": "물통", "tissue": "휴지", "charger": "충전기"}
+ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
+
+
+def josa(word: str, with_final: str, without: str) -> str:
+    last = ord(word[-1]) - 0xAC00 if word else -1
+    return word + (with_final if 0 <= last < 11172 and last % 28 else without)
+
+
+class State:
+    def __init__(self, cfg: dict, items: dict, clock=time.monotonic):
+        """items: label → 이름들. cfg: backend.yaml."""
+        self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
+        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
+        self.task = {"request_id": "", "step": "", "result": "idle", "item": "", "reason": ""}
+        self.task_at = self.changed_at = None
+        self.robot = {"stopped": False, "needs_release": False, "phase": ""}
+        self.robot_at = self.voice_at = self.call_at = None
+        self.prompt = ""
+
+    def on_task(self, **task) -> None:
+        with self.lock:
+            key = lambda t: (t["request_id"], t["step"], t["result"])
+            if key(task) != key(self.task):
+                self.changed_at = self.clock()
+                if task["result"] == "idle":
+                    self.prompt = ""
+            self.task, self.task_at = task, self.clock()
+
+    def on_robot(self, stopped: bool, needs_release: bool, phase: str) -> None:
+        with self.lock:
+            self.robot, self.robot_at = {"stopped": stopped, "needs_release": needs_release, "phase": phase}, self.clock()
+
+    def on_voice(self) -> None:
+        with self.lock:
+            self.voice_at = self.clock()
+
+    def on_prompt(self, text: str) -> None:
+        with self.lock:
+            self.prompt = text
+
+    def on_call(self) -> None:
+        with self.lock:
+            self.call_at = self.clock()
+
+    def view(self) -> dict:
+        with self.lock:
+            now, c = self.clock(), self.cfg
+            fresh = lambda at, s=c["fresh_s"]: at is not None and now - at <= s
+            manager, robot, voice = fresh(self.task_at), fresh(self.robot_at), fresh(self.voice_at)
+            called = fresh(self.call_at, c["call_show_s"])
+            t, result = self.task, self.task["result"]
+            if result in ENDED and not fresh(self.changed_at, c["result_show_s"]):
+                result = "idle"
+            name = NAMES.get(t["item"], "물건")
+            stopped = self.robot["stopped"] or self.robot["needs_release"] or result == "stopped"
+            done, mark, screen, title, sub = 0, "", "idle", "무엇을 가져다 드릴까요?", "눌러서 고르거나 말씀하세요"
+            if not manager or not robot:
+                screen, title, sub = "offline", "화면 연결이 끊겼어요", "병상의 호출 버튼으로 간호사를 불러 주세요"
+            elif stopped:
+                screen, title, sub = "stopped", "로봇이 멈췄어요", "직원이 확인할 때까지 움직이지 않아요"
+                if t["step"] in AT and t["step"] != "done":
+                    done, mark = AT[t["step"]], "fail"
+            elif result == "running" and t["step"] == "find":
+                screen, title, sub, done, mark = "busy", josa(name, "을", "를") + " 찾고 있어요", "잠시만 기다려 주세요", 1, "now"
+            elif result == "running" and t["step"] == "confirm":
+                screen, title, sub, done, mark = "confirm", josa(name, "을", "를") + " 드릴까요?", "“응” 또는 “아니”라고 말하거나 누르세요", 2, "now"
+            elif result == "running" and t["step"] == "grasp":
+                done, mark = (5 if self.robot["phase"] in HAND_PHASES else 4), "now"
+                screen, title, sub = "moving", josa(name, "을", "를") + " 가져가고 있어요", "손은 가만히 두세요"
+            elif result == "done":
+                screen, title, sub, done = "done", josa(name, "을", "를") + " 가져다 드렸어요", "더 필요한 것이 있으면 말씀하세요", 6
+            elif result == "refused":
+                screen, title, sub, done, mark = "refused", "지금은 드릴 수 없어요", t["reason"], 3, "fail"
+            elif result == "failed":
+                screen, title, sub, done, mark = "failed", "가져다 드리지 못했어요", t["reason"], 4, "fail"
+            elif result == "not_found":
+                screen, title, sub, done, mark = "failed", josa(name, "이", "가") + " 안 보여요", "다시 말씀해 주세요", 1, "fail"
+            elif result == "cancelled":
+                title, sub = "취소했어요", "무엇을 드릴지 다시 고르세요"
+            elif result == "no_answer":
+                title, sub = "대답이 없어서 취소했어요", "필요하면 다시 고르세요"
+            return {"screen": screen, "title": title, "sub": sub, "steps": STEPS, "done": done, "mark": mark,
+                    "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
+                    "robot": robot, "called": called, "prompt": self.prompt if voice else ""}

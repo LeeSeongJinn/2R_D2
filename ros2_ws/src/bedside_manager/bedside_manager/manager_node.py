@@ -18,7 +18,7 @@ from bedside_core.llm.fake import FakeLLM
 from bedside_core.store import make_store
 from bedside_interfaces.action import Deliver, LookAt
 from bedside_interfaces.msg import (DetectedObjects, Emergency, NurseCall, PatientPrompt, RobotStatus,
-                                    Utterance)
+                                    TaskStatus, Utterance)
 
 
 class ManagerNode(Node):
@@ -33,6 +33,9 @@ class ManagerNode(Node):
                                  cfg["card_max_age_h"], cfg["objects_stale_s"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", 10)
+        self.pub_task = self.create_publisher(TaskStatus, "task_status", 10)
+        self.sent_status = None
+        self.create_timer(0.5, lambda: self._publish_status(always=True))   # 늦게 켠 화면, 죽은 manager 구분
         self.deliver = ActionClient(self, Deliver, "deliver")
         self.look = ActionClient(self, LookAt, "look_at")
         self.create_subscription(Utterance, "utterance", self._on_utterance, 10)
@@ -77,8 +80,20 @@ class ManagerNode(Node):
             self._run(self.dialog.on_released())
         self.was_latched = m.needs_release
 
+    def _publish_status(self, always: bool = False) -> None:
+        d = self.dialog
+        now = (d.request_id, d.status)
+        if not always and now == self.sent_status:
+            return
+        self.sent_status = now
+        s = d.status
+        m = TaskStatus(request_id=d.request_id, step=s.step, result=s.result, item=s.item, reason=s.reason)
+        m.header.stamp = self.get_clock().now().to_msg()
+        self.pub_task.publish(m)
+
     # ── 할 일 실행 ──
     def _run(self, actions: list) -> None:
+        self._publish_status()
         for a in actions:
             if isinstance(a, fsm.Say):
                 m = PatientPrompt(request_id=self.request_id, question=a.text, object_id=a.object_id)

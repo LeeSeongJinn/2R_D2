@@ -32,3 +32,11 @@
 
 ## 아직 없는 것
 - VLA PC 연결 규격 (담당자와 정한다)
+
+## 환자 화면 (2026-12-24)
+| 이름 | 종류 | 방향 | 내용 |
+|---|---|---|---|
+| `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다 |
+
+- backend(`backend/app`)는 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
+- 화면에서 누른 것은 `tools/screen_input.py`(`127.0.0.1:8001`, 도메인 77 고정)가 `utterance`("물 줘", "응", "아니", "간호사 불러")로 보낸다. 말과 같은 확인·안전 판단을 거친다.

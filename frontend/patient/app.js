@@ -1,0 +1,83 @@
+// backend의 /api/state를 그린다. 고른 것은 pick() 한 곳에서만 보낸다 (눈으로 고르기도 여기를 쓴다).
+const $ = id => document.getElementById(id);
+const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let inputUrl = "", drawn = "", sending = false;
+
+async function pick(target) {
+  if (sending || !inputUrl) return;
+  sending = true;
+  try {
+    const r = await fetch(`${inputUrl}/pick`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pick: target }) });
+    if (!r.ok) throw new Error(r.status);
+  } catch {
+    $("sub").textContent = "누른 것이 전달되지 않았어요. 말로 해 주세요";
+  }
+  setTimeout(() => (sending = false), 800);      // 연달아 누르기 방지
+}
+
+const tile = (pickId, cls, inner) => `<button type="button" class="tile ${cls}" data-pick="${esc(pickId)}">${inner}</button>`;
+const nurse = called => tile("nurse", called ? "nurse called" : "nurse", `${I.bell}<b>${called ? "호출을<br>보냈어요" : "간호사<br>부르기"}</b>`);
+const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
+  `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
+const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
+const THING_KEY = { water: "물통", tissue: "휴지", charger: "충전기" };
+
+function body(v) {
+  if (v.screen === "offline") return "";
+  if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + nurse(v.called);
+  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => tile(t.id, "", `${figure(t.id)}<b>${esc(t.name)}</b>`)).join("") + nurse(v.called);
+  if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
+    // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
+    return live(v.screen === "stopped" ? "멈춤" : "그림 (카메라 영상은 나중에)", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + nurse(v.called);
+  return nurse(v.called);                        // 거부, 실패
+}
+
+function render(v) {
+  inputUrl = v.input_url;
+  Gaze.connect(v.gaze_url);
+  Gaze.screen(v.screen);
+  const eye = Gaze.problem();
+  document.body.dataset.s = v.screen;
+  $("mock").hidden = !v.mock;
+  const lost = v.screen === "offline";
+  $("title").textContent = v.title;
+  $("sub").textContent = !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : v.sub;
+  $("cEye").innerHTML = `${I.eye}시선${eye ? " " + eye : ""}`;
+  $("cEye").classList.toggle("off", !!eye);
+  [["cMic", v.voice && !lost, I.mic, "음성"], ["cRobot", v.robot && !lost, I.bot, "로봇"]].forEach(([id, on, icon, name]) => {
+    $(id).innerHTML = `${icon}${name}${on ? "" : " 끊김"}`;
+    $(id).classList.toggle("off", !on);
+  });
+  const html = body(v);
+  if (html !== drawn) $("main").innerHTML = drawn = html;      // 같으면 다시 그리지 않는다 (움직임·초점 유지)
+  $("steps").style.display = v.show_steps && !lost ? "" : "none";
+  $("steps").innerHTML = v.steps.map((t, j) => {
+    const cls = j < v.done ? "done" : j === v.done ? v.mark : "";
+    return `<li class="${cls}">${I[{ done: "ok", now: "now", fail: "x" }[cls] || "todo"]}${esc(t)}</li>`;
+  }).join("");
+  $("say").style.display = lost ? "none" : "";
+  // "듣고 있어요"와 "멈춰"는 음성이 살아 있을 때만 말한다
+  $("say").innerHTML = v.voice
+    ? `<span class="micbtn" aria-hidden="true">${I.mic}</span><span>${esc(v.prompt ? `“${v.prompt}”` : "듣고 있어요")}</span><span class="stop"><em>멈춰</em> 하면 섭니다</span>`
+    : `<span>음성이 안 들려요. 급하면 병상의 호출 버튼을 누르세요</span>`;
+}
+
+$("main").addEventListener("click", e => {
+  const b = e.target.closest("[data-pick]");
+  if (b) pick(b.dataset.pick);
+});
+const tick = () => ($("clock").textContent = new Date().toTimeString().slice(0, 5));
+tick();
+setInterval(tick, 5000);
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store", signal: AbortSignal.timeout(1500) });
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+  } catch {
+    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "병상의 호출 버튼으로 간호사를 불러 주세요", steps: [], tiles: [], input_url: "", mock: false, voice: false, robot: false });
+  }
+  setTimeout(poll, 250);
+}
+poll();

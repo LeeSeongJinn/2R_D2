@@ -15,6 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RobotStatus.msg"
   "msg/NurseCall.msg"
   "msg/PatientPrompt.msg"
+  "msg/TaskStatus.msg"
   "msg/Heartbeat.msg"
   "msg/HumanState.msg"
   "srv/ReleaseStop.srv"

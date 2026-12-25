@@ -26,6 +26,22 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 launch bedside_bringup mock.launch.py          # 터미널 1
     ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파
 
+## 환자 화면 (팔은 가짜)
+    source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+    ros2 launch bedside_bringup mock.launch.py screen:=true            # store:=neo4j patient_id:=demo-02 도 됨
+    ros2 run bedside_bringup fake_inputs                                # 터미널 2 (음성 생존 신호, "멈춰" 입력)
+    # 브라우저: http://127.0.0.1:8000  (fake_inputs가 없으면 "음성이 안 들려요"로 보인다)
+
+"멈춰" 뒤에는 정지가 유지된다. 다시 하려면 launch를 다시 켠다.
+
+눈으로 고르기 (모의):
+
+    python3 -m venv ~/gaze_env && ~/gaze_env/bin/pip install -r gaze_ui/requirements.txt   # 처음 한 번
+    gaze_ui/run_web.sh          # http://127.0.0.1:5000 에서 '시선 보정'. 환자 화면과 같은 모니터에서 한다
+    # 그다음 http://127.0.0.1:8000 을 열고 F11(전체 화면). run_web.sh는 켜 둔다 (대시보드 탭은 그대로 두어도 된다)
+
+카메라 없이 고르기 규칙만 볼 때는 `http://127.0.0.1:8000/#gaze=mouse` (마우스 위치를 시선으로 본다).
+
 ## DB의 환자 상태로 실행 (팔은 가짜)
 `.env`에 `NEO4J_PASSWORD`가 있어야 하고 `neo4j` 드라이버가 필요하다 (`venvs/bedside.requirements.txt`).
 

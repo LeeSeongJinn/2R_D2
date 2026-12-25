@@ -33,6 +33,7 @@ POSE_MIN_TOL = np.array([0.12, 0.12, 0.06, 0.06, 0.12])    # 라디안, 라디�
 STOP = threading.Event()                             # Ctrl+C로 끌 때 카메라 작업을 멈추는 신호
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 robot = RobotLink()                                  # --robot 이 없으면 로봇 없이 선택만 기록
+SCREEN_ORIGIN = os.environ.get("BEDSIDE_SCREEN_ORIGIN", "http://127.0.0.1:8000")
 
 
 def read_json(path, default):
@@ -369,7 +370,9 @@ def gaze_events():
                 last = g["t"]
                 yield f"data: {json.dumps(g)}\n\n"
             time.sleep(0.01)
-    return Response(gen(), mimetype="text/event-stream", headers={"Cache-Control": "no-cache"})
+    # 환자 화면(backend, 8000)이 다른 포트에서 시선 좌표를 읽는다. 그 주소만 허용한다
+    headers = {"Cache-Control": "no-cache", "Access-Control-Allow-Origin": SCREEN_ORIGIN}
+    return Response(gen(), mimetype="text/event-stream", headers=headers)
 
 
 @app.get("/api/state")

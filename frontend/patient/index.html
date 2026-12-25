@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>침상 도우미</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-s="offline">
+<header><time id="clock"></time><span class="badge" id="mock" hidden>모의</span><span class="chips"><span class="chip" id="cEye"></span><span class="chip" id="cMic"></span><span class="chip" id="cRobot"></span></span></header>
+<div class="title" aria-live="polite"><h1 id="title">연결하는 중이에요</h1><p id="sub"></p></div>
+<main id="main"></main>
+<div id="gazehint" hidden>위쪽 글을 한 번 본 다음 골라 주세요</div>
+<div id="gazedot" hidden></div>
+<footer><ol id="steps" aria-label="처리 과정"></ol><div id="say"></div></footer>
+<script src="/static/art.js"></script>
+<script src="/static/dwell.js"></script>
+<script src="/static/gaze.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

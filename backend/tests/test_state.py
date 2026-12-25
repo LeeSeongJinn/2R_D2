@@ -1,0 +1,76 @@
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
+
+from backend.app.state import State, josa  # noqa: E402
+from screen_input import phrase  # noqa: E402
+
+CFG = {"tiles": ["water", "tissue", "milk"], "fresh_s": 1.5, "result_show_s": 8.0, "call_show_s": 15.0}
+ITEMS = {"water": ("물", "물통"), "tissue": ("곽티슈",)}
+
+
+def make():
+    t = [100.0]
+    s = State(CFG, ITEMS, lambda: t[0])
+
+    def task(step="", result="idle", item="", reason="", req="r1"):
+        s.on_task(request_id=req, step=step, result=result, item=item, reason=reason)
+        s.on_robot(False, False, "")
+        s.on_voice()
+    return s, t, task
+
+
+def test_offline_until_manager_and_robot_are_fresh():
+    s, t, task = make()
+    assert s.view()["screen"] == "offline"
+    task()
+    assert s.view()["screen"] == "idle" and s.view()["voice"]
+    t[0] += 2
+    assert s.view()["screen"] == "offline" and not s.view()["voice"]
+
+
+def test_tiles_skip_unknown_items():
+    s, _, _ = make()
+    assert [x["id"] for x in s.view()["tiles"]] == ["water", "tissue"]
+
+
+def test_steps_follow_the_request():
+    s, _, task = make()
+    task("confirm", "running", "water")
+    v = s.view()
+    assert (v["screen"], v["title"], v["done"]) == ("confirm", "물통을 드릴까요?", 2)
+    task("grasp", "running", "water")
+    assert s.view()["done"] == 4
+    s.on_robot(False, False, "이동")
+    assert s.view()["done"] == 5
+
+
+def test_result_stays_then_goes_back_to_idle():
+    s, t, task = make()
+    task("safety", "refused", "water", "지금은 금식 중이에요")
+    assert (s.view()["screen"], s.view()["sub"]) == ("refused", "지금은 금식 중이에요")
+    for _ in range(9):
+        t[0] += 1
+        task("safety", "refused", "water", "지금은 금식 중이에요")       # 다시 보내도 시간이 늘지 않는다
+    assert s.view()["screen"] == "idle"
+
+
+def test_stop_does_not_claim_a_call():
+    s, _, task = make()
+    task("confirm", "stopped", "water", "멈춰")
+    v = s.view()
+    assert v["screen"] == "stopped" and not v["called"]
+    s.on_call()
+    assert s.view()["called"]
+
+
+def test_josa():
+    assert josa("휴지", "을", "를") == "휴지를" and josa("물통", "을", "를") == "물통을"
+
+
+def test_screen_input_only_sends_known_phrases():
+    assert phrase("water", ITEMS) == "물 줘" and phrase("yes", ITEMS) == "응" and phrase("nurse", ITEMS) == "간호사 불러"
+    assert phrase("멈춰", ITEMS) == "" and phrase(["water"], ITEMS) == "" and phrase(None, ITEMS) == ""
