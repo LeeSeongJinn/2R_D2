@@ -198,3 +198,12 @@ def test_window_does_not_reopen_after_answer_during_question(node):
     node.threads[1].join(timeout=2)
     node.spin()
     assert [m.text for m in of(node, Utterance)] == ["응"] and node.open_until == 0.0
+
+
+@pytest.mark.parametrize("heard,sent", [("물 드릴까요?  어", ["어"]), ("물 드릴까요 네 줘", ["네줘"]),
+                                        ("물 드릴까요?", []), ("물 드릴까요 아니", [])])
+def test_answer_recorded_together_with_the_question(node, heard, sent):
+    # 마이크가 로봇의 질문과 대답을 한 덩어리로 녹음한다 (2026-12-25 시뮬에서 확인)
+    node.asked = "물 드릴까요?"
+    _say_over_robot(node, heard)
+    assert [m.text for m in of(node, Utterance)] == sent

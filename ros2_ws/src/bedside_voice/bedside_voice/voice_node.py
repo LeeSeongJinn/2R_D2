@@ -52,6 +52,7 @@ class VoiceNode(Node):
         self.speaking = False
         self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가
         self.answered = False                   # 묻는 중에 이미 대답을 받았다
+        self.asked = ""                         # 지금(마지막) 안내 문구
         self.open_until = 0.0                   # 이 시각까지는 호출어 없이 한 마디를 받는다
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
@@ -100,7 +101,15 @@ class VoiceNode(Node):
             self.show(f"{heard} → {'긴급' if kind == EMERGENCY else '정지'} 보냄")
             return
         # 묻는 중에 한 긍정 대답은 받는다. 로봇이 묻는 말에는 긍정어를 넣지 않는다 (fsm)
-        answer = speaking and self.asking and is_yes(text)
+        # 질문과 대답이 한 덩어리로 녹음되면 앞의 질문을 떼고 남은 말로 본다
+        reply, question = compact(text), compact(self.asked)
+        if question and reply.startswith(question):
+            reply = reply[len(question):]
+        else:
+            reply = text
+        answer = speaking and self.asking and is_yes(reply)
+        if answer:
+            text = reply
         if speaking and not answer:             # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
@@ -140,7 +149,7 @@ class VoiceNode(Node):
 
     def _talk(self) -> None:
         while (text := self.says.get()) is not None:
-            self.asking, self.answered = is_question(text), False
+            self.asked, self.asking, self.answered = text, is_question(text), False
             self.speaking = True
             try:
                 self.speak(text)
