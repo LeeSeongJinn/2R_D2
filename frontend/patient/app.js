@@ -45,6 +45,7 @@ function render(v) {
   Gaze.screen(v.screen);
   canCalibrate = !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
   if (v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
+  if (canCalibrate && !location.hash.includes("gaze=mouse")) Calib.offer();
   const eye = Gaze.problem();
   document.body.dataset.s = v.screen;
   $("mock").hidden = !v.mock;

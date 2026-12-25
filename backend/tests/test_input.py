@@ -180,3 +180,26 @@ def test_screen_files_are_not_reused_from_browser_cache(serve):
     for path in ("/", "/static/app.js", "/static/gaze.js"):
         with urllib.request.urlopen(url + path, timeout=2) as r:
             assert r.headers.get("Cache-Control") == "no-cache", path
+
+
+def test_face_preview_is_passed_through_and_not_cached(serve):
+    import base64
+
+    class Cam(FakeGaze):
+        reply = {"ok": True, "jpeg": base64.b64encode(b"\xff\xd8face").decode()}
+
+        def request(self, cmd, timeout=5.0, **kw):
+            assert cmd == "frame"
+            return self.reply
+
+    gaze = Cam()
+    url = serve(None, gaze)
+    with urllib.request.urlopen(f"{url}/api/face", timeout=2) as r:
+        assert (r.read(), r.headers["Content-Type"]) == (b"\xff\xd8face", "image/jpeg")
+        assert r.headers["Cache-Control"] == "no-store"
+        assert r.headers["Cross-Origin-Resource-Policy"] == "same-origin"      # 다른 웹 페이지가 끼워 넣지 못하게
+    gaze.reply = {"ok": False}
+    for u in (url, serve(None)):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(f"{u}/api/face", timeout=2)
+        assert e.value.code == 404

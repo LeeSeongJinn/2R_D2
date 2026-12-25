@@ -1,11 +1,12 @@
 """시선 계산 자식 프로그램. backend가 venvs/gaze의 파이썬으로 띄운다.
 
   표준출력(한 줄에 JSON 하나): {"type":"gaze",face,blink,x,y,t} 또는 {"type":"reply",id,...}
-  표준입력: {"id", "cmd": "start"|"collect"|"finish"|"reset"|"status", "x", "y", "ms"}
-  표준입력이 닫히면 끝난다. 영상은 저장하지도 보내지도 않는다. 사람 감시 신호(Heartbeat)와 상관없다.
+  표준입력: {"id", "cmd": "start"|"collect"|"finish"|"reset"|"status"|"frame", "x", "y", "ms"}
+  표준입력이 닫히면 끝난다. 영상은 저장하지 않는다. "frame"을 받았을 때만 지금 화면 한 장을 준다 (맞추기 화면의 미리보기). 사람 감시 신호(Heartbeat)와 상관없다.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
@@ -18,13 +19,16 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 BLINK_HOLD = 0.25        # 눈을 막 뜬 직후에는 시선이 튄다. 잠깐 깜빡임으로 본다
+FRAME_FRESH_S = 1.0      # 이보다 오래된 카메라 화면은 주지 않는다
+PREVIEW_WIDTH = 480
 
 
 class Worker:
     """프레임과 명령을 받아 내보낼 줄을 만든다. 카메라를 모른다."""
 
-    def __init__(self, calib):
-        self.calib = calib
+    def __init__(self, calib, encode=None):
+        self.calib, self.encode = calib, encode
+        self.image = None               # (프레임, 읽은 시각). 메모리에만 둔다
         self.blink_until = 0.0
         self.collecting = None          # (id, (x, y), 마감 시각, 특징들)
 
@@ -56,6 +60,11 @@ class Worker:
             reply.update(self.calib.finish())
         elif cmd == "reset":
             self.calib.reset()
+        elif cmd == "frame":
+            if self.image and now - self.image[1] <= FRAME_FRESH_S:
+                reply["jpeg"] = self.encode(self.image[0])
+            else:
+                reply.update(ok=False, msg="카메라 화면이 없어요")
         elif cmd == "status":
             reply["at"] = self.calib.at
         else:
@@ -82,8 +91,13 @@ def main() -> None:
 
     from backend.app.gaze_calib import Calibration
 
+    def encode(frame) -> str:                          # 거울처럼 좌우를 뒤집어 보여 준다
+        h, w = frame.shape[:2]
+        small = cv2.flip(cv2.resize(frame, (PREVIEW_WIDTH, h * PREVIEW_WIDTH // w)), 1)
+        return base64.b64encode(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 60])[1]).decode()
+
     engine = engines.EyetraxEngine(None)
-    worker = Worker(Calibration(Path(MODELS) / "screen" / "calib.npz", engine.version))
+    worker = Worker(Calibration(Path(MODELS) / "screen" / "calib.npz", engine.version), encode)
     inbox: queue.Queue = queue.Queue()
 
     def read() -> None:
@@ -122,6 +136,7 @@ def main() -> None:
             cap.release()
             cap, retry_at = None, time.time() + 1.0
             continue
+        worker.image = (frame, time.time())
         try:
             obs = engine.step(frame)
         except Exception as e:                         # 한 프레임 실패로 멈추지 않는다

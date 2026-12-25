@@ -118,3 +118,12 @@ def test_worker_treats_frames_right_after_a_blink_as_blink():
 def test_worker_reports_no_face():
     out = Worker(Calib()).frame(Obs(face=False), 1.0)
     assert (out["face"], out["x"]) == (False, None)
+
+
+def test_worker_gives_a_preview_only_while_the_camera_is_alive():
+    w = Worker(Calib(), encode=lambda frame: f"jpg:{frame}")
+    ask = {"id": 3, "cmd": "frame"}
+    assert w.command(ask, 10.0)["ok"] is False
+    w.image = ("f1", 10.0)
+    assert w.command(ask, 10.5) == {"type": "reply", "id": 3, "ok": True, "jpeg": "jpg:f1"}
+    assert w.command(ask, 12.0)["ok"] is False          # 끊긴 뒤의 옛 화면은 주지 않는다

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import sys
@@ -72,6 +73,15 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
                     yield f"data: {json.dumps(g)}\n\n"
                 await asyncio.sleep(0.02)
         return StreamingResponse(lines(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/face")
+    async def face():
+        """맞추기 화면의 웹캠 미리보기 한 장. 저장하지 않는다."""
+        got = await run_in_threadpool(tracker.request, "frame", 1.0) if tracker else {}
+        if not got.get("jpeg"):
+            return Response(status_code=404)
+        return Response(base64.b64decode(got["jpeg"]), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"})
 
     @app.get("/api/calib")
     async def calib_status():

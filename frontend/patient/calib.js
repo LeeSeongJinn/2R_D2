@@ -34,7 +34,7 @@ async function calibrate(io) {
 const Calib = (() => {
   if (typeof document === "undefined") return null;
   const el = id => document.getElementById(id);
-  let active = false, run = 0;                              // run: 닫거나 새로 시작하면 이전 것은 버린다
+  let active = false, run = 0, opened = 0, offered = false;   // run: 닫거나 새로 시작하면 이전 것은 버린다
   const post = async (cmd, body) => {
     try {
       const r = await fetch(`/api/calib/${cmd}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -45,11 +45,31 @@ const Calib = (() => {
     el("calibMsg").textContent = text;
     const dot = el("calibDot");
     dot.hidden = !point;
+    el("calibCam").classList.toggle("off", !!point);        // 점을 볼 때는 눈이 영상으로 가지 않게 숨긴다
     if (point) Object.assign(dot.style, { left: point[0] * 100 + "%", top: point[1] * 100 + "%" });
   }
+  // 웹캠이 어떻게 보이는지. 맞추기 화면이 열려 있는 동안만 받는다
+  let camUrl = "";
+  async function camera(mine) {
+    if (!active || mine !== opened) return;
+    const img = el("calibCam");
+    let next = "";
+    if (!img.classList.contains("off")) {
+      try {
+        const r = await fetch("/api/face", { cache: "no-store", signal: AbortSignal.timeout(1500) });
+        if (r.ok) next = URL.createObjectURL(await r.blob());
+      } catch { /* 아래에서 숨긴다 */ }
+    }
+    if (camUrl) URL.revokeObjectURL(camUrl);
+    camUrl = next;
+    img.hidden = !next || !active;
+    if (next) img.src = next;
+    setTimeout(() => camera(mine), next ? 100 : 500);
+  }
+  const lastAt = async () => (await (await fetch("/api/calib", { cache: "no-store" })).json()).at;
   async function status() {
     try {
-      const at = (await (await fetch("/api/calib", { cache: "no-store" })).json()).at;
+      const at = await lastAt();
       return at ? `지난 맞춤: ${at}. 다른 사람이면 다시 맞춰 주세요` : "아직 맞춘 적이 없어요";
     } catch { return "시선 상태를 알 수 없어요"; }
   }
@@ -57,7 +77,6 @@ const Calib = (() => {
     const mine = ++run, alive = () => active && run === mine;
     el("calibButtons").hidden = true;
     try { await document.documentElement.requestFullscreen?.(); } catch { /* F11로 이미 전체 화면일 수 있다 */ }
-    el("calibCancel").hidden = false;
     const result = await calibrate({ post, show, alive, sleep: ms => new Promise(r => setTimeout(r, ms)),
       face: () => !["끊김", "얼굴 안 보임"].includes(Gaze.problem()) });
     if (!alive() || !result) return;
@@ -69,6 +88,8 @@ const Calib = (() => {
     active = false;
     run++;
     el("calib").hidden = true;
+    el("calibCam").hidden = true;
+    el("calibCam").removeAttribute("src");              // 닫으면 영상을 남기지 않는다
     Gaze.pause(false);
   }
   async function open() {
@@ -78,8 +99,15 @@ const Calib = (() => {
     el("calib").hidden = false;
     el("calibButtons").hidden = false;
     show("시선 맞추기", null);
+    camera(++opened);
     const text = await status();
     if (active) show(text, null);
+  }
+  // 맞춘 적이 없으면 처음 한 번은 스스로 연다 (웹캠에 얼굴이 어떻게 보이는지 바로 보이게)
+  async function offer() {
+    if (offered) return;
+    offered = true;
+    try { if (!(await lastAt())) open(); } catch { offered = false; }
   }
   addEventListener("DOMContentLoaded", () => {
     el("calibStart").addEventListener("click", start);
@@ -89,6 +117,6 @@ const Calib = (() => {
       show(r.ok ? "지웠어요" : r.msg, null);
     });
   });
-  return { open, close, get active() { return active; } };
+  return { open, close, offer, get active() { return active; } };
 })();
 if (typeof module !== "undefined") module.exports = { calibrate };
