@@ -1,7 +1,6 @@
 # 환자 화면용 backend. 로그인이 없으므로 기본은 이 PC(127.0.0.1)에서만 연다.
 host: 127.0.0.1
 port: 8000
-input_url: http://127.0.0.1:8001     # 화면에서 누른 것을 받는 곳 (tools/screen_input.py). 시선이 생기면 시선 쪽이 맡는다
 gaze_url: http://127.0.0.1:5000/events/gaze    # 시선 서버 (gaze_ui/web/app.py). 없으면 눌러서만 고른다
 # 화면에 보여 줄 카메라 압축 영상 (손목 RealSense). 비우면 안 보여 준다. 영상은 저장하지 않고 최신 한 장만 메모리에 둔다
 camera_topic: /wrist_camera/color/image_raw/compressed

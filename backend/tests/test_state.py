@@ -3,10 +3,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
 
 from backend.app.state import State, josa  # noqa: E402
-from screen_input import phrase  # noqa: E402
+from backend.app.input import phrase  # noqa: E402
 
 CFG = {"tiles": ["water", "tissue", "milk"], "fresh_s": 1.5, "result_show_s": 8.0, "call_show_s": 15.0}
 ITEMS = {"water": ("물", "물통"), "tissue": ("곽티슈",)}
