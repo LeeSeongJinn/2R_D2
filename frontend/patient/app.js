@@ -41,6 +41,7 @@ function body(v) {
 function render(v) {
   canInput = v.input;
   Gaze.connect(v.gaze_url);
+  Gaze.relock(v.relock_s);
   Gaze.screen(v.screen);
   canCalibrate = !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
   if (v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다

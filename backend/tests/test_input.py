@@ -163,7 +163,8 @@ def test_gaze_stream_and_state(serve):
     with urllib.request.urlopen(f"{url}/events/gaze", timeout=2) as r:
         assert json.loads(r.readline().decode()[6:])["x"] == 0.5
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
-        assert json.load(r)["gaze_url"] == "/events/gaze"
+        v = json.load(r)
+        assert (v["gaze_url"], v["relock_s"]) == ("/events/gaze", 20)
 
 
 def test_without_tracker_there_is_no_gaze(serve):

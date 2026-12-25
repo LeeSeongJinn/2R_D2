@@ -39,7 +39,8 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
 
     @app.get("/api/state")
     def get_state():
-        return {**state.view(), "mock": mock, "input": sender is not None, "gaze_url": "/events/gaze" if tracker else ""}
+        return {**state.view(), "mock": mock, "input": sender is not None, "gaze_url": "/events/gaze" if tracker else "",
+                "relock_s": (cfg.get("gaze") or {}).get("relock_s", 20)}
 
     async def read_json(request: Request):
         """같은 화면의 작은 JSON만 받는다. (본문, None) 또는 (None, 거절 응답)."""
