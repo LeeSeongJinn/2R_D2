@@ -7,6 +7,7 @@ import pytest
 
 rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("bedside_interfaces")
+from action_msgs.msg import GoalStatus                                  # noqa: E402
 from geometry_msgs.msg import Point                                      # noqa: E402
 from rclpy.action import ActionClient                                    # noqa: E402
 from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
@@ -325,3 +326,87 @@ def test_screen_stop_says_screen(ok):
     ok.pub["emergency"].publish(Emergency(kind=Emergency.STOP, event_id="s1", source="screen", text="화면 멈춤"))
     assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
     assert ok.state().stop_cause == RobotStatus.CAUSE_VOICE_STOP and ok.state().reason == "화면 정지"
+
+
+# ── 취소하면 제자리에 돌려놓고 출발 위치로 ──
+ORIGIN, START = (0.5, -0.2, 0.1), (0.3, 0.0, 0.4)
+
+
+def _start_and_wait(rig, phase):
+    handle = rig.deliver()
+    result = handle.get_result_async()
+    assert rig.wait(lambda: phase in rig.phases)
+    return handle, result
+
+
+def _cancel(rig, handle):
+    return rig.future(handle.cancel_goal_async()).goals_canceling
+
+
+def _record(rig):
+    seen, run = [], rig.node.arm.run_phase
+
+    def spy(name, stop, targets):
+        seen.append((name, [tuple(t) for t in targets]))
+        return run(name, stop, targets)
+    rig.node.arm.run_phase = spy
+    return seen
+
+
+def _assert_back(rig, result):
+    r = rig.future(result, 10)
+    assert r.status == GoalStatus.STATUS_CANCELED
+    assert not r.result.success and r.result.reason == "취소"
+    assert rig.node.arm.position()[0] == pytest.approx(START)
+    assert rig.wait(lambda: rig.state().state == RobotStatus.IDLE and rig.state().holding_object_id == "")
+
+
+def test_cancel_before_grasp_goes_home(ok):
+    handle, result = _start_and_wait(ok, "접근")
+    assert _cancel(ok, handle)
+    _assert_back(ok, result)
+    assert ok.phases == ["접근", "복귀"]
+
+
+def test_cancel_while_holding_puts_object_back(ok):
+    moves = _record(ok)
+    handle, result = _start_and_wait(ok, "이동")
+    assert _cancel(ok, handle)
+    _assert_back(ok, result)
+    assert ok.phases == ["접근", "잡기", "이동", "되돌리기", "놓기", "복귀"]
+    assert dict(moves)["놓기"][0] == pytest.approx(ORIGIN)
+    assert ok.deliver().accepted            # 다음 요청을 받는다
+
+
+def test_cancel_during_place_is_rejected(ok):
+    handle, result = _start_and_wait(ok, "놓기")
+    assert not _cancel(ok, handle)
+    assert ok.future(result).result.success
+
+
+def test_second_cancel_does_not_break_return(ok):
+    handle, result = _start_and_wait(ok, "이동")
+    assert _cancel(ok, handle)
+    assert ok.wait(lambda: "되돌리기" in ok.phases)
+    assert not _cancel(ok, handle)
+    _assert_back(ok, result)
+
+
+def test_stop_during_return_keeps_holding(ok):
+    handle, result = _start_and_wait(ok, "이동")
+    _cancel(ok, handle)
+    assert ok.wait(lambda: "되돌리기" in ok.phases)
+    ok.stop()
+    assert not ok.future(result).result.success
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+    assert ok.state().holding_object_id == "1" and "놓기" not in ok.phases
+
+
+def test_hand_on_return_route_stops(ok):
+    handle, result = _start_and_wait(ok, "이동")
+    ok.hands = [(0.5, -0.2, 0.2)]           # 돌려놓을 자리 위의 손
+    _cancel(ok, handle)
+    r = ok.future(result)
+    assert not r.result.success and r.result.reason != "취소"
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+    assert ok.state().holding_object_id == "1"

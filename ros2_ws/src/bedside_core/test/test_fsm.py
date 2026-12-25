@@ -329,3 +329,59 @@ def test_status_not_found_cancel_stop():
     assert (d.status.step, d.status.result) == ("confirm", "stopped")
     d.on_released()
     assert d.status.result == "idle"
+
+
+# ── 전달 중 취소 ──
+def _delivering(phase="", holding=False):
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.on_robot_phase(phase, holding)
+    return d
+
+
+@pytest.mark.parametrize("phase,holding,said", [("접근", False, "취소할게요"),
+                                                 ("이동", True, "취소하고 제자리에 둘게요")])
+def test_cancel_says_what_robot_will_do(phase, holding, said):
+    out = _delivering(phase, holding).on_utterance("r3", "취소")
+    assert of(out, Cancel) and of(out, Say)[0].text == said
+
+
+def test_cancel_during_place_finishes_delivery():
+    out = _delivering("놓기", True).on_utterance("r3", "취소")
+    assert not of(out, Cancel) and of(out, Say)[0].text == "거의 다 왔어요. 마저 드릴게요"
+
+
+@pytest.mark.parametrize("phase", ["되돌리기", "놓기", "복귀"])
+def test_second_cancel_while_returning_does_not_cancel_again(phase):
+    d = _delivering("이동", True)
+    d.on_utterance("r3", "취소")
+    d.on_robot_phase(phase, phase != "복귀")
+    out = d.on_utterance("r4", "취소")
+    assert not of(out, Cancel) and of(out, Say)[0].text == "제자리에 두는 중이에요"
+
+
+def test_cancel_done_is_cancelled_not_failed():
+    d = _delivering("이동", True)
+    d.on_utterance("r3", "취소")
+    out = d.on_deliver_done(False, "취소")
+    assert d.status.result == "cancelled" and d.state == "IDLE"
+    assert of(out, Say)[0].text == "취소하고 제자리로 돌아왔어요" and not of(out, CallNurse)
+
+
+def test_return_failure_calls_nurse():
+    d = _delivering("이동", True)
+    d.on_utterance("r3", "취소")
+    out = d.on_deliver_done(False, "가까이에 사람이 있어요")
+    assert of(out, CallNurse) and d.status.result == "failed"
+
+
+def test_cancel_flag_does_not_leak_into_next_delivery():
+    d = _delivering("이동", True)
+    d.on_utterance("r3", "취소")
+    d.on_deliver_done(False, "취소")
+    d.on_robot_phase("", False)
+    ask(d)
+    d.on_utterance("r5", "응")
+    out = d.on_deliver_done(False, "동작 실패")
+    assert not of(out, CallNurse) and d.status.result == "failed"

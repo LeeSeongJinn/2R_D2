@@ -78,6 +78,8 @@ class Dialog:
         self.record_failed = False
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
         self.called: set = set()
+        self.phase, self.holding = "", False     # robot이 알려 준 지금 단계
+        self.cancelling = False                  # 전달 중 취소를 보냈고 결과가 아직 없다
         self.status = Status()
 
     def _mark(self, step: str, result: str = "running", reason: str = "") -> None:
@@ -86,6 +88,10 @@ class Dialog:
     # ── 입력 ──
     def on_objects(self, objs: list) -> list:
         self.objects, self.objects_at = list(objs), self.clock()
+        return []
+
+    def on_robot_phase(self, phase: str, holding: bool) -> list:
+        self.phase, self.holding = phase, holding
         return []
 
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
@@ -101,7 +107,13 @@ class Dialog:
                 if self.state == LOOKING:
                     self.state = IDLE
                     self._mark("find", "cancelled")
-                return [Cancel(), Say("취소할게요")]
+                    return [Cancel(), Say("취소할게요")]
+                if self.cancelling:
+                    return [Say("제자리에 두는 중이에요")]
+                if self.phase == "놓기":                  # robot도 거부한다
+                    return [Say("거의 다 왔어요. 마저 드릴게요")]
+                self.cancelling = True
+                return [Cancel(), Say("취소하고 제자리에 둘게요" if self.holding else "취소할게요")]
             return [Say("지금 하는 중이에요")]
         if self.state == CONFIRMING:
             return self._answer(request_id, text)
@@ -112,6 +124,7 @@ class Dialog:
 
     def on_deliver_done(self, ok: bool, reason: str) -> list:
         item, self.pending = self.pending, None
+        cancelling, self.cancelling = self.cancelling, False
         if ok and item:                       # 정지 알림이 먼저 와도 전달된 것은 기록한다
             if item.intake != "none":
                 try:
@@ -121,6 +134,12 @@ class Dialog:
         if self.state != DELIVERING:
             return []
         self.state = IDLE
+        if cancelling and not ok:
+            if reason == "취소":
+                self._mark("grasp", "cancelled")
+                return [Say("취소하고 제자리로 돌아왔어요")]
+            self._mark("grasp", "failed", reason)      # 돌려놓지 못함: 쥔 채 멈췄을 수 있다
+            return [CallNurse(uuid.uuid4().hex, False, reason, ""), Say("제자리에 두지 못했어요. 간호사를 부를게요")]
         self._mark("done" if ok else "grasp", "done" if ok else "failed", "" if ok else reason)
         return [Say("가져다 드렸어요" if ok else "가져다 드리지 못했어요")]
 
@@ -234,5 +253,6 @@ class Dialog:
             return self._refuse(reason, self.said)
         self.candidates = []
         self.state, self.pending = DELIVERING, item
+        self.phase, self.holding, self.cancelling = "", False, False
         self._mark("grasp")
         return [Say("가져다 드릴게요"), Deliver(self.request_id, obj.id, item.label, "delivery")]
