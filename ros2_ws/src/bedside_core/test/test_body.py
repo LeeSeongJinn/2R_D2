@@ -79,3 +79,20 @@ def test_shell_points_sit_on_the_surface(round_):
     s = body.shell(post, 0.0)
     assert np.abs(body.distance(s[(s[:, 2] > 0.02) & (s[:, 2] < 0.09)], post)).max() < 0.0405     # 안쪽 점(윗면·밑면)은 음수로 나온다
     assert body.distance(s, post).max() < 1e-6 and s[:, 2].min() == 0.0 and s[:, 2].max() == pytest.approx(0.12)
+
+
+def test_a_wall_is_seen_by_the_parts_that_stick_out():
+    """벽을 금지 구역으로 적어도 손끝 선만 보면, 12cm 튀어나온 카메라가 벽을 친다 (2026-12-25 시뮬에서 117N, 실물 2026-12-24 19:19에 118N)."""
+    p, r = frame(Q, LINKS)
+    camera = {"카메라": [[[0.06, -0.02, -0.16], [0.12, 0.02, -0.12]]]}
+    out = p + r @ [0.12, 0, -0.14]                                    # 이 자세에서 손의 x가 세계의 y
+    side = np.sign(out[1] - p[1])
+    face = out[1] - side * 0.01                                       # 카메라 끝이 1cm 들어간다
+    lo, hi = sorted((face, face + side * 0.5))
+    wall = {"name": "벽", "min": [-1, lo, 0], "max": [2, hi, 2]}
+    assert body.check(Q, [Q], LINKS, camera, -1.0, walls=[wall]) == "카메라가 금지 구역에 너무 가까워요 (벽)"
+    assert body.check(Q, [Q], LINKS, {"손끝": [[[0, 0, -0.01], [0.001, 0.001, 0]]]}, -1.0, walls=[wall]) == ""
+    apart = {**wall, "min": [-1, lo + side * 0.03, 0], "max": [2, hi + side * 0.03, 2]}      # 2cm 떨어진 벽
+    assert body.check(Q, [Q], LINKS, camera, -1.0, space=0.015, walls=[apart]) == "" and "벽" in body.check(Q, [Q], LINKS, camera, -1.0, space=0.025, walls=[apart])
+    held = body.in_hand(np.array([out + [0, 0, -0.1]]), Q, LINKS)      # 쥔 물건만 벽에 닿는 경우
+    assert "든 물건이 금지 구역" in body.check(Q, [Q], LINKS, {"없음": [[[0, 0, -0.01], [0.001, 0.001, 0]]]}, -1.0, walls=[wall], held=held)

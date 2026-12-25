@@ -408,6 +408,7 @@ class RealBackend:
         self.node = node
         self.arm.listen(node)                            # 잰 시각이 붙은 관절값. 없으면 속도를 두 배로 잘못 재어 헛멈춤이 난다 (real_trial.py와 같게)
         self.arm.ready()
+        self.avoid, self.bumps, self.st = {}, [], None        # 물건마다 못 집은 자세, 모두가 함께 피할 부딪힌 자리, 지금 물건의 Station
         self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
         self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
         self.det = open_gate_detector(cfg)
@@ -432,7 +433,7 @@ class RealBackend:
 
     def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         rt = self.rt
-        self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
+        self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
         if task != TISSUE:
             return self._thing(task, watch, say, state, hold, note)
         c = copy.deepcopy(self.cfg)
@@ -491,7 +492,10 @@ class RealBackend:
         self.eyes = self.eyes or open_eyes(settings()["eyes"])
         self.now, self.arm.g.g["force_n"], self.arm.speed = cfg, cfg["things"][label]["force_n"], cfg["speed"]
         say(f"{cfg['things'][label]['name']}: {'모델이 가까이까지 가요' if policy else '재어서 가요'}")
-        return ft.rp.Station(self.arm, self.cam, self.eyes, cfg, label, None, ROOT / "logs/fetch", "fetch", policy), ""
+        st = ft.rp.Station(self.arm, self.cam, self.eyes, cfg, label, None, ROOT / "logs/fetch", "fetch", policy)
+        st.avoid = self.avoid.setdefault(label, st.avoid)          # 전에 못 집은 자세와 부딪힌 자리. 프로그램을 끄면 잊는다
+        st.avoid.bumps, self.st = self.bumps, st
+        return st, ""
 
     def recover(self, ask, stopped) -> bool:
         """멈춘 뒤: 사람이 확인하고, 원하면 그리퍼를 열고 홈으로 간다. 홈이 아니면 받지 않는다.
@@ -505,11 +509,19 @@ class RealBackend:
             if why:
                 print("홈으로 가지 못함:", why, "— 로봇은 그 자리에 있습니다. 더 움직이지 말고 알려 주세요")
                 return False
+        if self.bumps and not ask("로봇이 부딪힌 것이 아직 그 자리에 있나요? 그러면 다음부터 그 자리를 피해 갑니다 (치웠거나 아무것도 없었으면 n)"):
+            self.bumps.clear()
         return self.rt.at_home(self.arm, self.cfg) and self.arm.width() >= self.cfg["gripper"]["open_min"]
-
 
     def _home(self, watch) -> str:
         """멈춘 자리에서 홈으로. 옆으로 잡던 중이면 손이 누워 있어 옆 잡기의 돌아오는 길을 쓴다. 문제면 이유."""
+        came = self.st.came if self.st else None
+        if came:                                         # 방금 지나온 길을 거꾸로 가는 것이 먼저다
+            from bedside_robot import side_pick
+            self.st.came = None
+            why = side_pick.retrace(self.arm, self.now, came, watch)
+            if why or self.rt.at_home(self.arm, self.cfg):
+                return why or ""
         if "things" not in self.now or top_down(self.arm.joints(), self.cfg):
             return self.rt.go_home(self.arm, self.now, watch)
         from bedside_robot import side_pick
@@ -813,6 +825,7 @@ def main() -> int:
         cfg["model"] = real_trial.pick_model(cfg, a.smolvla)
         print("⚠ 실제 팔을 씁니다. " + ("사람 감시가 끊기거나 사람이 가까우면 멈춥니다. 이불과 팔에 가린 손은 못 봅니다." if a.human else "사람 감시(HumanState)가 없어 사람 손을 보지 못합니다."))
         print(f"  모델 {cfg['model']['name']} v{cfg['model']['version']} (승인 전), 건네줄 곳 {[round(v * 1000) for v in cfg['give']['xyz']]}mm (★확인 전)")
+        real_trial.warn_zones()
         ok = input("비상정지 옆에 사람이 있고, 건네줄 곳 근처에는 비상정지를 누를 수 있는 사람만 있습니까? (yes 입력) ").strip()
         if ok != "yes":
             print("시작하지 않음")

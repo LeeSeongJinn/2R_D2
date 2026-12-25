@@ -45,6 +45,15 @@ def test_other_things_are_measured_where_they_stand():
     assert near["컵"].half >= cfg["things"]["cup"]["half"]         # 뚜껑보다 넓은 몸통까지
 
 
+def test_the_first_way_is_chosen_with_room_to_spare(monkeypatch):
+    """틈이 겨우 맞는 길로 떠나면, 가까이에서 다시 잰 1mm 차이로 막혀 되돌아왔다 (2026-12-25 시뮬). 다시 잴 때의 한계는 그대로다."""
+    st, _, cfg = station("charger", TABLE)
+    seen, plan, space = [], st.kind.plan, cfg["side"]["space"]
+    monkeypatch.setattr(st.kind, "plan", lambda spot, thing, c, *a, **k: seen.append(c["side"]["space"]) or plan(spot, thing, c, *a, **k))
+    st.measure()
+    assert seen == [pytest.approx(space + cfg["side"]["spare"])] and cfg["side"]["spare"] > 0 and st.cfg["side"]["space"] == space
+
+
 def test_recording_still_wants_one_thing_only():
     st, _, _ = station("bottle", TABLE, mode="mock")
     with pytest.raises(ft.rp.sp.NotYet, match="만 두세요"):
@@ -99,6 +108,7 @@ def test_undo_grasps_with_a_tilt_that_also_fits_the_old_place():
     """옆에서 잡는 물건은 집은 기울기로만 내려놓는다. 전에는 20도로 집고 나서 원래 자리에는 15도만 된다고 거부했다."""
     from bedside_robot import put_back, side_pick
     cfg = fs.thing_config("bottle", moves=False)
+    cfg["side"]["back"] = 0.0                   # 지금 값(1cm)에서는 두 기울기가 갈리는 자리를 150곳에서 찾지 못했다. 갈리던 값으로 고르는 방법을 본다
     th, now, was = cfg["things"]["bottle"], side_pick.Spot(0.56, -0.11, 0.0975, 2.52, 0.195), side_pick.Spot(0.68, -0.16, 0.0975, 1.36, 0.195)
 
     def undo(c):

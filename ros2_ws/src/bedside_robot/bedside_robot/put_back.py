@@ -93,7 +93,7 @@ def _places(goal: Spot, tilt: float, thing: dict, cfg: dict, whys: list):
     if top_pick.from_top(thing):
         for flip in (False, True):
             try:
-                yield top_pick.plan(goal, thing, cfg, flip=flip)
+                yield top_pick.plan(goal, thing, cfg, flip=flip, turns=(0.0,))          # 쥔 물건은 이미 손가락에 맞춰져 있다
             except NoWay as e:
                 whys.append(str(e))
         return

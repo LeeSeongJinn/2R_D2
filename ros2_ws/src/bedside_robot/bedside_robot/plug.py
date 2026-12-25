@@ -61,7 +61,7 @@ def spiral(step: float, most: float) -> list:
 def plan(thing: dict, cfg: dict) -> tuple:
     """(거치대에서 집는 길, 든 채로 옮기는 길, 멀티탭에 놓는 길). 없으면 NoWay."""
     start, goal = spot_of(thing, HOLDER), spot_of(thing, SOCKET)
-    pick = top_pick.plan(start, thing, cfg)
+    pick = top_pick.plan(start, thing, cfg, turns=(0.0,))
     held = held_by(pick, start, thing, cfg["limits"]["links"])
     over, put = put_back.plan(pick.legs["up"][-1], pick.tilt, goal, thing, cfg, held)
     return pick, over, put

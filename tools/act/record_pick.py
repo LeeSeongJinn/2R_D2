@@ -36,6 +36,7 @@ from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_core.safety import body, joint_path  # noqa: E402
 from bedside_robot import plug, side_pick, top_pick  # noqa: E402
+from bedside_robot.act_run import Touch  # noqa: E402
 from bedside_robot.vla_side import VlaSideRun  # noqa: E402
 from bedside_vla.client import PolicyClient, model_for  # noqa: E402
 from bedside_vla.record import Recorder, check_episode, usable  # noqa: E402
@@ -114,18 +115,25 @@ class Station:
         if hasattr(arm, "g"):
             arm.g.on_width = lambda m: self.rec.width(m * 1000)
         self.watch, self.spots = rt.Watch(cam), self._old_spots()
+        self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
+        self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
         self.alone = mode != "fetch"                       # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
     def _old_spots(self) -> list:
         return [json.loads((d / "meta.json").read_text(encoding="utf-8"))["xy"] for d in usable(self.root)]
 
-    def measure(self) -> tuple:
-        """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay."""
+    def measure(self, first=lambda s: "", ok=None) -> tuple:
+        """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay.
+        first(자리): 길을 찾기 전에 볼 것, 안 되면 이유. ok(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 다른 관절 자세를 찾는다."""
         s = self.look()
         hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
         if hint:
             raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
-        return s, self.kind.plan(s, self.thing, self.cfg)
+        why = first(s)
+        if why:
+            raise side_pick.NoUse(why)
+        side = self.cfg["side"]                              # 홈에서 잰 자리는 몇 mm 틀린다. 여유 없이 통과한 길은 가까이에서 다시 재면 막혀 헛걸음이 된다
+        return s, self.kind.plan(s, self.thing, {**self.cfg, "side": {**side, "space": side["space"] + side["spare"]}}, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid)
 
     def look(self) -> sp.Spot:
         """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다."""
@@ -175,7 +183,7 @@ class Station:
         """앞에 선 자리에서, 물건이 벌린 손가락 사이로 들어올 자리에 있는지 깊이로 본다. 아니면 그 이유."""
         _, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
         p, r = joint_path.frame(q, self.links)
-        n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing)
+        n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing, self.cfg.get("others", ()), self.cfg["side"]["space"])
         lo, hi = self.c["between"]
         if n < self.c["ahead_points"]:
             return f"손 앞에 {josa(self.thing['name'], '이가')} 안 보여요"
@@ -241,6 +249,8 @@ class Station:
         self._log(run, spot, plan, ok, why, bad)
         if ok and not test and not bad:
             self.spots.append(self.rec.meta["xy"])
+        if why and not isinstance(run.why, side_pick.Miss) and isinstance(run.why, Touch):
+            self.avoid.bump(run.gone(), self.arm.joints(), self.cfg)              # 다음 번에는 부딪힌 자리를 덜 지나는 길로 간다
         if why and not isinstance(run.why, side_pick.Miss) and wait("  로봇이 서 있습니다. 온 길로 돌아 홈에 갈까요? (Enter = 예, q = 그대로 둠)") != "":
             return why
         self.watch.why = ""
@@ -347,6 +357,10 @@ def main() -> int:
         cfg = top_pick.setup(*(load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")), a.thing, moves=mode not in ("check", "mock"))
     except (KeyError, top_pick.NotApproved) as e:
         raise SystemExit(e.args[0]) from e
+    from fetch_server import zones
+    zones(cfg, "mock" if mode == "mock" else "real")     # 벽·기기 자리. 2026-12-24 19:19에 실물에서 46N, 118N으로 부딪힌 것이 이 프로그램이다
+    if mode != "mock":
+        rt.warn_zones()
     if a.near:
         from fetch_thing import near_people
         near_people(cfg, load_config(config_path(ROOT, "act.yaml")))

@@ -112,6 +112,7 @@ class ActRun:
         aim(관절): 깊이로 잰 집을 자리(tissue.Grasp), 못 재면 NoTissue. 있으면 모델은 갑 위까지만 가고 집기는 여기에 맞춘다."""
         self.c, self.arm, self.camera, self.policy, self.watch, self.say, self.before = cfg, arm, camera, policy, watch, say, before
         self.box, self.outside, self.aim = box, None, aim
+        self.pressed = False                                   # 무언가에 닿은 채로 서 있다. 다음 움직임은 힘이 풀리는지 보며 떨어지는 것부터 (_ease)
         self.r, self.unseen = Result(False, ""), ""             # unseen: 티슈를 마지막으로 못 잰 이유
 
     def _tip(self, q):
@@ -146,8 +147,22 @@ class ActRun:
         q = self.arm.joints()
         return (a + time.monotonic()) / 2, q
 
-    def _move(self, now, points) -> None:
-        c, f = self.c, self.c["force"]
+    def _ease(self, now, points) -> tuple:
+        """닿은 채로 서 있다가 처음 force.free만큼 떨어지는 동안. 눌린 힘에서 시작하므로 '처음과의 차이'로는 떨어지는 것과 더 누르는 것을 가릴 수 없다.
+        그래서 닿기 전 힘(force0)과의 차이가 줄어드는지를 본다: 평소 한계를 넘은 채로 지금까지 가장 작았던 값보다 force.ease 넘게 커지면 바로 멈춘다. 남은 길 (지금, 점들)을 돌려준다."""
+        q = joint_path.split(now, points, 0.02)
+        far = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff([self._tip(x)[0] for x in q], axis=0), axis=1))])
+        k = min(int(np.searchsorted(far, self.c["force"]["free"])), len(q) - 1)
+        ActRun._move(self, now, list(q[1:k + 1]), easing=True)
+        return np.asarray(self.arm.joints(), float), list(q[k + 1:])
+
+    def _move(self, now, points, easing: bool = False) -> None:
+        if self.pressed:
+            self.pressed = False
+            now, points = ActRun._ease(self, now, points)
+            if not points:
+                return
+        c, f, least = self.c, self.c["force"], float("inf")
         points = joint_path.even(now, points, c["limits"], c["speed"])
         why = joint_path.check(now, points, c["limits"])             # 실제로 보내는 점들로 한 번 더 검사
         if why:
@@ -176,7 +191,8 @@ class ActRun:
             push, total = float(np.linalg.norm(ft - base)), float(np.linalg.norm(ft - self.force0))
             self.r.peak_n = max(self.r.peak_n, total)
             seg["push"], seg["total"] = round(max(seg["push"], push), 2), round(max(seg["total"], total), 2)
-            if not np.isfinite(total) or push > limit or total > f["total"]:
+            least = min(least, total)
+            if not np.isfinite(total) or (total > max(min(limit, f["total"]), least + f["ease"]) if easing else push > limit or total > f["total"]):
                 raise Touch(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")
             if time.monotonic() - seen_t >= 0.1:         # 예상보다 빠르면 멈춘다
                 t, q = self._joints_at()

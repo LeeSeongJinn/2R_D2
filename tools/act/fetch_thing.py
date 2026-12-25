@@ -14,6 +14,7 @@ import record_pick as rp  # noqa: E402
 import spot as sp  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_robot import plug, push, put_back as way, side_pick, top_pick  # noqa: E402
+from bedside_robot.act_run import Touch  # noqa: E402
 from bedside_robot.give import Straight, give, slow_cfg  # noqa: E402
 from bedside_robot.side_give import Sideways  # noqa: E402
 
@@ -26,26 +27,36 @@ def near_people(cfg: dict, act: dict) -> dict:
     return cfg
 
 
-def _measure(st, watch, looks: int) -> tuple:
+def _measure(st, watch, looks: int, first, ok) -> tuple:
     """((자리, 길), "") 또는 (None, 이유). 흔들려서 못 잰 것은 looks번까지 다시 본다."""
     why = ""
     for _ in range(looks):
         if watch():
             return None, watch()
         try:
-            return st.measure(), ""
+            return st.measure(first, ok), ""
+        except side_pick.NoUse as e:                 # 다시 재도 같다
+            return None, str(e)
         except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
             why = str(e)
         time.sleep(st.cfg["loop"]["settle_s"])
     return None, why
 
 
-def _grab(st, watch, say, state, tries: int, looks: int, ready, note) -> tuple:
+def _halted(st, watch, path: list, force0, touched: bool) -> None:
+    """그 자리에 멈춘 뒤: 온 길을 남기고(사람이 확인하면 그 길로 돌아온다), 닿아서 멈췄으면 부딪힌 자리를 기억한다."""
+    st.came = (path, force0, touched)
+    if touched and not watch():                      # 정지 명령이나 사람 때문에 선 자리는 다시 지나가도 된다
+        st.avoid.bump(path, st.arm.joints(), st.cfg)
+
+
+def _grab(st, watch, say, state, tries: int, looks: int, ready, note, first=lambda spot: "") -> tuple:
     """재고, 갈 수 있는지 보고, 가서 집어 올린다. (든 채로 선 SideRun, None) 또는 (None, (결과, 글)).
-    ready(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 이유. note(자리, 테이블): 처음 움직이기 바로 전에 한 번."""
+    first(자리): 길을 찾기 전에 볼 것. ready(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 이유, 그러면 다른 관절 자세를 찾는다. note(자리, 테이블): 처음 움직이기 바로 전에 한 번.
+    못 집었거나 부딪힌 자세는 st.avoid에 남는다. 다시 할 때는 그 자세를 지나지 않는 길부터 쓴다."""
     name, why = st.thing["name"], ""
     for k in range(tries):
-        got, why = _measure(st, watch, looks)
+        got, why = _measure(st, watch, looks, first, ready)
         if watch():
             return None, ("refused" if not k else "missed", watch())
         if not got:
@@ -53,18 +64,19 @@ def _grab(st, watch, say, state, tries: int, looks: int, ready, note) -> tuple:
                 break
             return None, ("refused", why)
         spot, plan = got
-        bad = ready(spot, plan)
-        if bad:
-            return None, ("refused" if not k else "missed", bad)
         if not k:
             note(spot, st.scene)
         say(f"{josa(name, '을를')} 찾았어요. {'다시 ' if k else ''}가지러 가요")
         run = st.runner(spot, plan, watch=watch, say=say, before=lambda text: "")
+        run.ok, run.avoid = lambda p: ready(run.fresh, p), st.avoid
         why = run.pick()
         if not why:
             return run, None
         if not isinstance(run.why, side_pick.Miss) or run.lost:
+            if run.leg:
+                _halted(st, watch, run.gone(), run.force0, isinstance(run.why, Touch))
             return None, ("halted", f"집다가 멈춤: {why}. {CALL}")
+        st.avoid.add(run.p.legs["near"][-1])
         state("returning")
         back = run.leave()
         if back:
@@ -84,12 +96,19 @@ def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, w
         bad = hand.ready(slow) or hand.lifted(plan, slow)
         return f"집어도 건네줄 수 없는 자리예요: {bad}" if bad else ""
 
+    def along(plan) -> list:
+        way = hand.there(plan.legs["up"][-1], slow_cfg(st.cfg))
+        return [] if isinstance(way, str) else way
+
+    st.avoid.along = along
     run, out = _grab(st, watch, say, state, tries, looks, ready, note)
     if out:
         return out
     hand.held = run.load
     state("handover")
     r = give(st.arm, st.cfg, watch, say, waiting, hand, clear)
+    if not r.ok and r.stage in ("carry", "wait", "open"):
+        _halted(st, watch, [run.p.legs["up"][-1], *along(run.p)], run.force0, r.stage == "carry" and "닿은 것" in r.reason)
     return ("handed", r.reason) if r.ok else ("gone" if r.released else "halted", f"{r.reason} (단계: {r.stage}{', 놓음' if r.released else ''}). {CALL}")
 
 
@@ -99,7 +118,7 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
     name, near = st.thing["name"], st.cfg["fetch"]["undo"]["near"]
     here = []
 
-    def ready(spot, plan) -> str:
+    def first(spot) -> str:
         if np.hypot(spot.x - goal.x, spot.y - goal.y) < near:
             here.append(1)
             return f"{josa(name, '이가')} 이미 제자리에 있어요"
@@ -108,6 +127,9 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
             return f"원래 자리에 {josa(block, '이가')} 있어요"
         if st.beside(goal):
             return "원래 자리에 손이나 모르는 물건이 있어요. 비켜 주세요"
+        return ""
+
+    def ready(spot, plan) -> str:
         try:
             way.plan(plan.legs["up"][-1], plan.tilt, goal, st.thing, slow_cfg(st.cfg), side_pick.held_by(plan, spot, st.thing, st.links))
         except side_pick.NoWay as e:
@@ -116,7 +138,7 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
 
     if st.kind is not top_pick:
         st.cfg["side"]["tilt"] = way.leans(goal, st.thing, st.cfg)      # 이 작업에만 쓰는 설정이다 (Station마다 새로 읽는다)
-    run, out = _grab(st, watch, say, state, tries, looks, ready, note)
+    run, out = _grab(st, watch, say, state, tries, looks, ready, note, first)
     if out:
         return ("already", out[1]) if here else out
     slow, now = slow_cfg(st.cfg), []
@@ -131,13 +153,14 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
         return ("halted", f"{e}. 도로 내려놓다가 멈춤: {back}. {CALL}") if back else ("missed", f"원래 자리로 옮길 길이 없어 도로 내려놓았어요: {e}")
     state("returning")
     say(f"{josa(name, '을를')} 원래 자리로 옮겨요")
-    run.c = slow
+    run.c, free = slow, run.force0
 
     def carry() -> None:
         run.force0 = np.asarray(st.arm.force(), float)
         run._go(path, "원래 자리로 옮기기")
     why = run.then(carry)
     if why:
+        _halted(st, watch, [now[0], *path], free, isinstance(run.why, Touch))
         return "halted", f"옮기다가 멈춤: {why}. {CALL}"
     run.c, run.p, run.spot, run.post = st.cfg, plan, goal, side_pick.post_of(goal, st.thing)
     why = run.leave()

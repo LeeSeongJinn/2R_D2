@@ -11,7 +11,7 @@ places:                  # 놓는 자리. 실물에서 잰 뒤 [x, y, z]로 적�
 workspace:               # 실물 배치에서 다시 잰 뒤 적는다
   min: null
   max: null
-forbidden_boxes: null
+forbidden_boxes: null    # 벽, 침대, 줄, 기기. [{name: 벽, min: [x, y, z], max: [x, y, z]}]. 로봇은 적어 준 벽만 피한다. 팔이 지나는 넓이는 tools/act/sweep.py
 motion:                  # 실물 배치에서 잰 뒤 적는다. vel은 손끝 속도(m/s)
   travel_z: null
   approach_dz: null

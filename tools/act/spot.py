@@ -179,10 +179,13 @@ def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> int:
     return int(((np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)).sum())
 
 
-def ahead(depth_m, k, t, tip, r, table: float, thing: dict) -> tuple:
-    """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다."""
+def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:
+    """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다.
+    others: 이미 재어 둔 옆 물건들(body.Post). 그 자리에서 near 안의 점은 뺀다. 손가락이 그것에 닿는지는 길 검사가 따로 본다."""
     p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
     p = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
+    for o in others:
+        p = p[body.distance(p, o) > near]
     q = (p - tip) @ r
     x = q[(q[:, 2] > 0.005) & (q[:, 2] < 0.10) & (np.abs(q[:, 0]) < 0.12), 0]
     return (len(x), *np.percentile(x, [1, 99]).tolist()) if len(x) else (0, 0.0, 0.0)

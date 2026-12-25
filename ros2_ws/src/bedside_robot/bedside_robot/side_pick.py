@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import math
 import time
 from dataclasses import dataclass
@@ -25,6 +26,10 @@ LEGS = ("far", "front", "near", "up")          # 멀리서 오기, 앞에 서기
 
 class NoWay(RuntimeError):
     """이 자리의 물건은 옆에서 잡을 수 없다. 이유."""
+
+
+class NoUse(NoWay):
+    """잡을 수는 있는데 그다음 할 일(건네기, 내려놓기)까지 되는 길이 하나도 없다. 다시 재도 같다."""
 
 
 class Miss(Halt):
@@ -178,9 +183,9 @@ def post_of(spot: Spot, thing: dict) -> body.Post:
 
 
 def guard(now, points, cfg: dict, post=None, held=None) -> str:
-    """그리퍼·카메라·손목이 테이블, 잡을 물건, 옆의 다른 물건(cfg["others"])에 닿는지. held: 쥔 물건의 점들 (body.in_hand)."""
+    """그리퍼·카메라·손목이 테이블, 잡을 물건, 옆의 다른 물건(cfg["others"]), 금지 구역에 닿는지. held: 쥔 물건의 점들 (body.in_hand)."""
     s = cfg["side"]
-    return body.check(now, points, cfg["limits"]["links"], cfg["body"], s["floor"], post, s["gap"], cfg.get("others", ()), s["space"], held)
+    return body.check(now, points, cfg["limits"]["links"], cfg["body"], s["floor"], post, s["gap"], cfg.get("others", ()), s["space"], held, cfg["limits"]["forbidden_boxes"])
 
 
 def held_by(p: Plan, spot: Spot, thing: dict, links) -> np.ndarray:
@@ -193,7 +198,7 @@ def _why_not(p: Plan, post: body.Post, cfg: dict, legs=LEGS) -> str:
     c, held = cfg["limits"], None
     for name in legs:
         now, points = p.legs[name][0], p.legs[name][1:]
-        if name == "up" and cfg.get("others"):
+        if name == "up":
             held = body.in_hand(body.shell(post, p.table), now, c["links"])
         why = joint_path.check(now, points, c) or guard(now, points, cfg, None if name == "up" else post, held)
         if why:
@@ -216,16 +221,147 @@ def ways(spot: Spot, s: dict, near=None, free: bool = False) -> list:
     return [w[-2:] for w in sorted(out)]
 
 
-def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None) -> Plan:
-    """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay(처음 고른 방향의 이유)."""
-    whys = []
-    for turn, tilt in ways(spot, cfg["side"], old and old.turn, thing.get("round", False)):
-        p = _paths(spot, turn, tilt, cfg, old and old.legs["far"])
-        why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS) if p else "팔이 닿지 않아요"
-        if not why:
+def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, avoid=()) -> Plan:
+    """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay(처음 고른 방향의 이유). ok, avoid: choose 참고."""
+    whys, far = [], []
+
+    def found():
+        for turn, tilt in ways(spot, cfg["side"], old and old.turn, thing.get("round", False)):
+            p = _paths(spot, turn, tilt, cfg, old and old.legs["far"])
+            why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS) if p else "팔이 닿지 않아요"
+            if why:
+                whys.append(why)
+                far.append(p)
+            else:
+                yield p
+        if not old:
+            yield from by_detour(far, post_of(spot, thing), cfg)
+    return choose(found(), whys, thing["name"], cfg, ok, avoid, None if old else lambda p: _why_not(p, post_of(spot, thing), cfg, LEGS[:1]))
+
+
+class Avoid(list):
+    """다음에 피할 것. 목록에는 못 집은 관절 자세들, bumps에는 부딪힌 것이 있을 만한 점들. 새것만 몇 개 남긴다.
+    along(길): 집은 다음에 지나갈 관절 자세들 (건네러 가는 길도 보려고)."""
+    along = None
+
+    def __init__(self):
+        super().__init__()
+        self.bumps: list = []
+
+    def add(self, q, most: int = 5) -> None:
+        self.append(np.asarray(q, float))
+        del self[:-most]
+
+    def bump(self, path, q, cfg: dict, most: int = 5) -> None:
+        """path를 가다가 q에서 부딪혔다. 닿은 곳은 모르지만, 거기까지 손이 지나온 자리는 비어 있던 곳이다. 그래서 q에서 처음 들어간 자리의 점들만 남긴다."""
+        links, boxes = cfg["limits"]["links"], [b for bs in cfg["body"].values() for b in bs]
+        p, r = joint_path.frame(q, links)
+        pts = np.concatenate([body.skin(b, 0.015) for b in boxes]) @ r.T + p
+        path = np.asarray(path, float)
+        if np.linalg.norm(p - joint_path.pose(path[0], links)[0]) < cfg["side"]["moved"]:
+            return
+        path = joint_path.split(path[0], path[1:int(np.abs(path - q).max(1).argmin()) + 1], 0.02) if len(path) > 1 else path
+        fresh = np.ones(len(pts), bool)
+        for x in path:
+            p2, r2 = joint_path.frame(x, links)
+            if np.abs((p + r @ [0, 0, -0.2]) - (p2 + r2 @ [0, 0, -0.2])).max() > 0.02:             # 멈추기 전 2cm에서 이미 닿았을 수 있다
+                fresh &= ~_inside(pts, p2, r2, boxes, 0.0)
+        self.bumps.append(pts[fresh] if fresh.any() else pts)
+        del self.bumps[:-most]
+
+    def risk(self, poses, cfg: dict, most: float = float("inf")) -> float:
+        """이 관절 자세들을 지날 때, 부딪힌 것이 있을 만한 점들 가운데 손이 다시 지나는 비율 (부딪힌 일마다 0~1, 더한 값). most를 넘으면 더 세지 않는다."""
+        links, boxes = cfg["limits"]["links"], [b for bs in cfg["body"].values() for b in bs]
+        fr = [joint_path.frame(q, links) for q in poses]
+        out, home = 0.0, joint_path.frame(cfg["start_joints"], links)
+        for pts in self.bumps:
+            pts = pts[~_inside(pts, *home, boxes, cfg["side"]["shy"])]                      # 홈에 서 있을 때도 손에 붙어 있는 자리는 어느 길로 가도 같다
+            if not len(pts):
+                continue
+            hit = np.zeros(len(pts), bool)
+            for p, r in fr:
+                hit |= _inside(pts, p, r, boxes, cfg["side"]["shy"])
+                if out + hit.mean() > most:
+                    return float("inf")
+            out += float(hit.mean())
+        return out
+
+
+def _inside(pts, p, r, boxes, near: float) -> np.ndarray:
+    at, out = (pts - p) @ r, np.zeros(len(pts), bool)
+    for lo, hi in boxes:
+        out |= ((at > np.asarray(lo) - near) & (at < np.asarray(hi) + near)).all(1)
+    return out
+
+
+def detours(p: Plan, cfg: dict):
+    """홈에서 다가가는 구간만 다르게 가는 길들, 짧은 것부터: 다른 관절 자세 하나를 거쳐 간다. 같은 물음에는 늘 같은 길들이다."""
+    home, end, m, s = np.asarray(p.legs["far"][0], float), np.asarray(p.legs["far"][-1], float), cfg["limits"], cfg["side"]
+    lo = np.maximum(np.minimum(home, end) - s["around"], np.array(m["joint_min"]) + 0.02)
+    hi = np.maximum(np.minimum(np.maximum(home, end) + s["around"], np.array(m["joint_max"]) - 0.02), lo)
+    vias = [np.r_[end[0], home[1:]], np.r_[home[0], end[1:]], *np.random.default_rng(0).uniform(lo, hi, (s["detours"], 6))]
+    for via in sorted(vias, key=lambda v: np.abs(v - home).max() + np.abs(end - v).max()):
+        q = copy.copy(p)
+        q.legs = {**p.legs, "far": [home, *joint_path.split(home, [via, end], 0.05)[1:]]}
+        yield q
+
+
+def by_detour(plans, post, cfg: dict):
+    """홈에서 다가가는 구간만 막힌 길들(plans)을, 다른 관절 자세를 거쳐 돌아가서 되는 길로 바꾼 것들."""
+    tried = []
+    for p in plans:
+        end = p and np.asarray(p.legs["near"][-1], float)
+        if p is None or any(np.abs(end - x).max() < cfg["side"]["other"] for x in tried) or _why_not(p, post, cfg, LEGS[1:]):
+            continue
+        tried.append(end)
+        good = next((d for d in detours(p, cfg) if not _why_not(d, post, cfg, LEGS[:1])), None)
+        if good:
+            yield good
+
+
+def choose(found, whys: list, name: str, cfg: dict, ok=None, avoid=(), look=None) -> Plan:
+    """길들(found, 좋은 것부터) 가운데 처음으로 되는 것. 하나가 안 되면 다른 관절 자세로 넘어간다.
+    ok(길): 집은 다음 할 일까지 되는지, 안 되면 이유. avoid(Avoid): 전에 못 집은 자세를 지나는 길은 다른 길이 없을 때만 쓰고, 부딪힌 적이 있으면 그 자리를 가장 덜 지나는 길부터 쓴다.
+    look(길): 돌아가는 길(detours)이 검사를 통과하는지. 없으면(이미 출발했으면) 돌아가는 길을 보지 않는다."""
+    near, later, bad, first = cfg["side"]["other"], [], [], ""
+
+    def grasp(p):
+        return np.asarray(p.legs["near"][-1], float)
+
+    def whole(p, legs=LEGS) -> np.ndarray:
+        more = avoid.along(p) if getattr(avoid, "along", None) else []
+        return np.concatenate([np.array(p.legs[n], float) for n in legs] + ([joint_path.split(p.legs["up"][-1], more, 0.05)] if len(more) else []))
+
+    def good(p) -> bool:
+        nonlocal first
+        why = ok(p) if ok else ""
+        if why:
+            first = first or why
+            bad.append(grasp(p))
+        return not why
+    if getattr(avoid, "bumps", None):
+        some = []
+        for p in found:
+            if not any(np.abs(grasp(p) - grasp(x)).max() < near for x in some):             # 거의 같은 자세는 하나만
+                some.append(p)
+        most, found = cfg["side"]["again"], []
+        for p in some:
+            left = most - avoid.risk(whole(p, LEGS[1:]), cfg)                                # 물건 앞부터 건네주기까지는 자세가 정한다
+            if left >= 0:
+                found += [d for d in itertools.islice((d for d in itertools.chain([p], detours(p, cfg) if look else ()) if avoid.risk(d.legs["far"], cfg, left) <= left and (d is p or not look(d))), 1)]
+        if some and not found:
+            raise NoUse(f"전에 부딪힌 자리를 피해 갈 길이 없어요. {josa(name, '을를')} 옮기거나 로봇이 가는 길을 치워 주세요")
+    for p in found:
+        if len(avoid) and any(np.abs(whole(p) - x).max(1).min() < near for x in avoid):
+            later.append(p)
+        elif not any(np.abs(grasp(p) - x).max() < near for x in bad) and good(p):            # 방금 안 된 자세와 거의 같은 것은 건너뛴다
             return p
-        whys.append(why)
-    raise no_way(whys, thing["name"])
+    for p in later:
+        if good(p):
+            return p
+    if first:
+        raise NoUse(first)
+    raise no_way(whys or ["팔이 닿지 않아요"], name)
 
 
 def no_way(whys: list, name: str) -> NoWay:
@@ -268,6 +404,27 @@ def way_home(now, cfg: dict):
     return why
 
 
+def retrace(arm, cfg: dict, came, watch) -> str:
+    """멈춘 자리에서 온 길을 거꾸로 간다. 방금 지나온 길이라 비어 있는 것을 안다. came: (온 길의 관절 점들, 닿기 전의 힘, 닿아서 멈췄는지).
+    길의 처음까지 가면 "", 사람이 팔을 옮겨 두어 온 길 위가 아니면 None, 문제면 이유."""
+    path, force0, touched = came
+    now = np.asarray(arm.joints(), float)
+    q = joint_path.split(path[0], path[1:], 0.02)
+    k = int(np.abs(q - now).max(1).argmin())
+    if np.abs(q[k] - now).max() > cfg["side"]["strayed"]:
+        return None
+    if not k:
+        return ""
+    run = ActRun(widen(cfg, now), arm, None, None, watch)
+    run.end, run.force0, run.pressed = time.monotonic() + cfg["loop"]["max_s"], np.asarray(force0, float), touched
+    try:
+        run._move(now, list(q[:k][::-1]))
+    except Exception as e:                     # 무엇이 잘못되든 그 자리에 세운다
+        arm.stop()
+        return str(e)
+    return ""
+
+
 class SideRun(ActRun):
     """Plan 하나를 따라 간다: pick()으로 가서 잡아 올리고 leave()로 내려놓고 온 길로 돌아온다. 문제가 있으면 멈춘 뒤 이유를, 잘 되면 ""를 돌려준다."""
 
@@ -277,6 +434,8 @@ class SideRun(ActRun):
         """rec: 녹화기 (event). aim(관절): 가까이 간 자리에서 다시 잰 Spot, 못 재면 RuntimeError. ahead(관절): 물건이 손가락 사이로 들어올 자리에 없으면 그 이유."""
         super().__init__(cfg, arm, None, None, watch, say, before, aim=aim)
         self.p, self.spot, self.post, self.thing, self.rec, self.ahead = p, spot, post_of(spot, thing), thing, rec, ahead
+        self.fresh = spot                                                       # 가장 마지막에 잰 자리
+        self.ok, self.avoid = None, ()                                          # 다시 재고 길을 새로 고를 때 쓰는 것 (choose 참고)
         self.load = None                                                        # 쥔 물건의 점들 (옆의 다른 물건과 부딪히는지 볼 때)
         self.leg, self.held, self.lost, self.why = "", False, False, None      # 지금 있는 구간, 쥐고 있는지, 올리다 놓쳤는지, 멈춘 이유
 
@@ -285,6 +444,11 @@ class SideRun(ActRun):
 
     def leave(self) -> str:
         return self._safely(self._leave)
+
+    def gone(self) -> list:
+        """홈에서 지금까지 온 길 (관절 점들)."""
+        k = LEGS.index(self.leg) if self.leg else 0
+        return [np.asarray(q, float) for n in LEGS[:k + 1] for q in self.p.legs[n]]
 
     def then(self, todo) -> str:
         """들고 있는 동안의 다른 움직임 하나를 같은 감시로."""
@@ -296,6 +460,7 @@ class SideRun(ActRun):
             try:
                 todo()
             except Halt as e:
+                self.pressed = isinstance(e, Touch)
                 self.why = e                   # 왜 멈췄는지 (Miss인지) 부른 쪽이 안다
                 raise
         self._loop, self.r.ok = loop, False
@@ -331,14 +496,14 @@ class SideRun(ActRun):
 
     def _plan(self, spot: Spot) -> Plan:
         """다시 잰 자리로, 지금까지 온 길에서 이어 가는 길."""
-        return plan(spot, self.thing, self.c, self.p)
+        return plan(spot, self.thing, self.c, self.p, self.ok, self.avoid)
 
     def _again(self) -> None:
         """티슈처럼, 가까이 와서 다시 재고 남은 길을 새로 만든다."""
         if not self.aim:
             return
         try:
-            spot = self.aim(self.arm.joints())
+            spot = self.fresh = self.aim(self.arm.joints())
             p = self._plan(spot)
         except Halt:
             raise

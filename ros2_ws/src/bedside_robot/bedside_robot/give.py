@@ -90,8 +90,8 @@ class Straight:
     held = None
 
     def _clear(self, now, legs, cfg: dict, held=None) -> str:
-        """옆에 다른 물건이 있다고 알려졌으면(cfg["others"]) 부딪히는지 본다."""
-        if not cfg.get("others"):
+        """옆의 다른 물건(cfg["others"])이나 금지 구역에 그리퍼·카메라·든 물건이 부딪히는지. 그리퍼 모양을 모르는 설정(티슈)이면 팔 선만 본다."""
+        if "body" not in cfg:
             return ""
         from .side_pick import guard
         for leg in legs:

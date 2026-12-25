@@ -13,7 +13,7 @@ from bedside_core.korean import josa
 from bedside_core.safety import joint_path
 
 from .act_run import over
-from .side_pick import LEGS, NoWay, Plan, SideRun, Spot, _why_not, merge, no_way, post_of
+from .side_pick import LEGS, NoWay, Plan, SideRun, Spot, _why_not, by_detour, choose, merge, post_of
 from .vla_side import VlaSideRun
 
 
@@ -61,45 +61,57 @@ def _above(home, spot: Spot, h: float, angle: float, links, step: float):
     return q
 
 
-def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, flip: bool = False) -> Plan:
-    """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay. flip: 손목을 반대로(180도) 돌린 쪽부터 찾는다."""
+def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, avoid=(), flip: bool = False, turns=None) -> Plan:
+    """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay. flip: 손목을 반대로(180도) 돌린 쪽부터 찾는다.
+    ok, avoid: side_pick.choose 참고. turns: 짧은 쪽에서 손을 이만큼 돌려 잡는 것들 (없으면 side.turns). 앞의 것이 안 될 때 다음 것을 쓴다."""
     s, links, home = cfg["side"], cfg["limits"]["links"], np.asarray(cfg["start_joints"], float)
     across, grasp, whys = spot.yaw + np.pi / 2, np.array([spot.x, spot.y, spot.z]), []
-    if old:
-        now = old.legs["far"][-1]
-        front = over(now, SimpleNamespace(x=spot.x, y=spot.y, angle=across), cfg)
-        starts = [(list(old.legs["far"]), [now, *front])] if front else []
-    else:
+
+    def starts():
+        if old:
+            now = old.legs["far"][-1]
+            front = over(now, SimpleNamespace(x=spot.x, y=spot.y, angle=across + old.turn), cfg)
+            if front:
+                yield old.turn, list(old.legs["far"]), [now, *front]
+            return
         r = joint_path.frame(home, links)[1]
         yaw = float(np.arctan2(r[1, 0], r[0, 0]))
         near = (across - yaw + np.pi / 2) % np.pi - np.pi / 2               # 손가락은 앞뒤가 같아 180도는 같은 방향
-        starts = []
-        turns = (near, near - np.sign(near or 1.0) * np.pi)
-        for turn in turns[::-1] if flip else turns:
-            for h in s["hover"]:
-                q = _above(home, spot, h, yaw + turn, links, cfg["aim"]["turn_step"])
-                if q is not None:
-                    starts.append((list(joint_path.split(home, [q], 0.05)), [q, q]))
-    for far, front in starts:
-        down = joint_path.line(front[-1], grasp, links)
-        up = down and joint_path.line(down[-1], grasp + [0, 0, s["lift"]], links)
-        put = down and joint_path.reach(down[-1], grasp + [0, 0, s["drop"]], joint_path.frame(down[-1], links)[1], links)
-        if not up or put is None:
-            whys.append("팔이 닿지 않아요")
-            continue
-        p = Plan(0.0, np.pi / 2, grasp, {"far": far, "front": front, "near": [front[-1], *down], "up": [down[-1], *up]}, put, spot.table)
-        why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS)
-        if not why:
-            return p
-        whys.append(why)
-    raise no_way(whys or ["팔이 닿지 않아요"], thing["name"])
+        half = (near, near - np.sign(near or 1.0) * np.pi)
+        for skew in s["turns"] if turns is None else turns:
+            for turn in half[::-1] if flip else half:
+                for h in s["hover"]:
+                    q = _above(home, spot, h, yaw + turn + skew, links, cfg["aim"]["turn_step"])
+                    if q is not None:
+                        yield skew, list(joint_path.split(home, [q], 0.05)), [q, q]
+
+    blocked: list = []
+
+    def found():
+        for skew, far, front in starts():
+            down = joint_path.line(front[-1], grasp, links)
+            up = down and joint_path.line(down[-1], grasp + [0, 0, s["lift"]], links)
+            put = down and joint_path.reach(down[-1], grasp + [0, 0, s["drop"]], joint_path.frame(down[-1], links)[1], links)
+            if not up or put is None:
+                whys.append("팔이 닿지 않아요")
+                continue
+            p = Plan(skew, np.pi / 2, grasp, {"far": far, "front": front, "near": [front[-1], *down], "up": [down[-1], *up]}, put, spot.table)
+            why = _why_not(p, post_of(spot, thing), cfg, LEGS[1:] if old else LEGS)
+            if why:
+                whys.append(why)
+                blocked.append(p)
+            else:
+                yield p
+        if not old:
+            yield from by_detour(blocked, post_of(spot, thing), cfg)
+    return choose(found(), whys, thing["name"], cfg, ok, avoid, None if old else lambda p: _why_not(p, post_of(spot, thing), cfg, LEGS[:1]))
 
 
 class TopRun(SideRun):
     FRONT, NEAR = "위로 맞추기", "곧게 내려가기"
 
     def _plan(self, spot: Spot) -> Plan:
-        return plan(spot, self.thing, self.c, self.p)
+        return plan(spot, self.thing, self.c, self.p, self.ok, self.avoid)
 
 
 class VlaTopRun(TopRun, VlaSideRun):

@@ -7,7 +7,7 @@ import pytest
 from bedside_core.safety import joint_path
 from bedside_robot import side_pick as sp
 from bedside_robot.vla_side import VlaSideRun, approach
-from test_side_pick import BOTTLE, CFG, HOME, LINKS, Arm, Rec, spot
+from test_side_pick import BOTTLE, CFG, HOME, LINKS, Arm, Rec, middle, spot
 
 
 class Model:
@@ -47,7 +47,7 @@ def run_of(way, arm=None, watch=lambda: "", aim=None, **model):
 def test_model_brings_the_arm_and_the_measurement_does_the_rest(way, off):
     run, arm, rec, m = run_of(way, off=off)
     assert run.pick() == "" and rec.names == ["model_done", "look", "close", "close_done", "lift_done"]
-    assert np.allclose(run.r.closed_at, [way[0].x, way[0].y, way[0].z], atol=2e-3)           # 모델이 조금 빗나가도 잰 자리에서 닫는다
+    assert np.allclose(middle(run.p, way[0], run.r.closed_at), [way[0].x, way[0].y, way[0].z], atol=2e-3)           # 모델이 조금 빗나가도 잰 자리에서 닫는다
     end = joint_path.pose(run.p.legs["far"][-1], LINKS)[0]
     away = np.linalg.norm(end - [way[0].x, way[0].y, way[0].z])
     assert end[2] >= CFG["side"]["split_z"] and CFG["side"]["look"] <= away < CFG["side"]["look"] + 0.06      # 다시 재기로 정한 거리
@@ -58,7 +58,7 @@ def test_follows_a_bottle_that_moved_while_the_model_was_going(way):
     s = way[0]
     moved = sp.Spot(s.x - 0.02, s.y - 0.03, s.z, s.yaw + 0.2, s.top)
     run, *_ = run_of(way, aim=lambda q: moved)
-    assert run.pick() == "" and np.allclose(run.r.closed_at, [moved.x, moved.y, moved.z], atol=2e-3)
+    assert run.pick() == "" and np.allclose(middle(run.p, moved, run.r.closed_at), [moved.x, moved.y, moved.z], atol=2e-3)
 
 
 def still(path, grip, n):

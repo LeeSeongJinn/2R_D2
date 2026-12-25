@@ -11,6 +11,7 @@ import numpy as np
 
 from ..korean import josa
 from .joint_path import frame, split
+from .path import zone
 
 
 @dataclass
@@ -76,15 +77,16 @@ def in_hand(pts: np.ndarray, q, links) -> np.ndarray:
     return (np.asarray(pts, float) - p) @ r
 
 
-def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None) -> str:
+def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None, walls=()) -> str:
     """안전하면 "", 아니면 이유. floor보다 낮아지거나 물건(post)과 gap보다 가까워지면 안 된다.
-    others: 테이블의 다른 물건들. 그리퍼도, 쥔 물건(held, in_hand의 점들)도 space보다 가까이 지나가지 않는다."""
+    others: 테이블의 다른 물건들. 그리퍼도, 쥔 물건(held, in_hand의 점들)도 space보다 가까이 지나가지 않는다.
+    walls: 금지 구역의 상자들 (벽, 기기, 환자 자리. {min, max}). others와 같게 본다. 손끝 선만 보면 12cm 튀어나온 카메라가 벽을 친다 (2026-12-25 시뮬)."""
     for name, (low, near) in room(now, points, links, body, post).items():
         if not low >= floor:
             return f"테이블에 너무 가까워요 ({name}, 높이 {low * 1000:.0f}mm)"
         if not near >= gap:
             return f"{post.name}에 너무 가까워요 ({name}, 틈 {near * 1000:.0f}mm)"
-    if not others:
+    if not others and not len(walls):
         return ""
     parts = [(name, np.concatenate([skin(b, 0.015) for b in boxes])) for name, boxes in body.items()] + ([("든 물건", held)] if held is not None else [])
     for q in split(now, points, 0.035):
@@ -95,4 +97,9 @@ def check(now, points, links, body: dict, floor: float, post: Post | None = None
                 near = float(distance(at, o).min())
                 if not near >= space:
                     return f"가는 길에 {josa(o.name, '이가')} 있어요 ({name}, 틈 {near * 1000:.0f}mm)"
+            for x in walls:
+                e = np.maximum(np.asarray(x["min"], float) - at, at - np.asarray(x["max"], float))
+                near = float((np.linalg.norm(np.maximum(e, 0), axis=1) + np.minimum(e.max(1), 0)).min())      # 안에 있으면 음수
+                if not near >= space:
+                    return f"{josa(name, '이가')} 금지 구역에 너무 가까워요{zone(x)}"
     return ""
