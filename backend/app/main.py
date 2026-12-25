@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -25,10 +26,12 @@ from backend.app.state import State  # noqa: E402
 BODY_MAX = 200
 
 
-def make_app(state, cfg: dict, mock: bool, sender=None):
-    """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다."""
+def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
+    """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다.
+    tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다."""
     from fastapi import FastAPI
-    from fastapi.responses import FileResponse, Response
+    from fastapi.concurrency import run_in_threadpool
+    from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
     from fastapi.staticfiles import StaticFiles
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     web = ROOT / "frontend" / "patient"
@@ -36,24 +39,68 @@ def make_app(state, cfg: dict, mock: bool, sender=None):
 
     @app.get("/api/state")
     def get_state():
-        return {**state.view(), "mock": mock, "input": sender is not None, "gaze_url": cfg.get("gaze_url", "")}
+        return {**state.view(), "mock": mock, "input": sender is not None, "gaze_url": "/events/gaze" if tracker else ""}
+
+    async def read_json(request: Request):
+        """같은 화면의 작은 JSON만 받는다. (본문, None) 또는 (None, 거절 응답)."""
+        if not same_page(request.headers.get("origin"), request.headers.get("content-type"), origin):
+            return None, Response(status_code=403)
+        body = b""
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > BODY_MAX:
+                return None, Response(status_code=400)
+        try:
+            data = json.loads(body)
+        except ValueError:
+            data = None
+        return (data, None) if isinstance(data, dict) else (None, Response(status_code=400))
+
+    @app.get("/events/gaze")
+    async def gaze_events(request: Request):
+        if tracker is None:
+            return Response(status_code=404)
+
+        async def lines():
+            last = None
+            while not await request.is_disconnected():
+                g = tracker.latest()
+                if g and g["t"] != last:
+                    last = g["t"]
+                    yield f"data: {json.dumps(g)}\n\n"
+                await asyncio.sleep(0.02)
+        return StreamingResponse(lines(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/calib")
+    async def calib_status():
+        if tracker is None:
+            return Response(status_code=404)
+        return JSONResponse(await run_in_threadpool(tracker.request, "status"))
+
+    @app.post("/api/calib/{cmd}")
+    async def calib(cmd: str, request: Request):
+        if tracker is None or cmd not in ("start", "collect", "finish", "reset"):
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        kw, timeout = {}, 10.0
+        if cmd == "collect":
+            try:
+                kw = {"x": float(data["x"]), "y": float(data["y"]), "ms": min(3000, int(data["ms"]))}
+            except (KeyError, TypeError, ValueError):
+                return Response(status_code=400)
+            timeout = kw["ms"] / 1000 + 3
+        return JSONResponse(await run_in_threadpool(tracker.request, cmd, timeout, **kw))
 
     @app.post("/pick")
     async def pick(request: Request):
         if sender is None:
             return Response(status_code=404)
-        if not same_page(request.headers.get("origin"), request.headers.get("content-type"), origin):
-            return Response(status_code=403)
-        body = b""
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > BODY_MAX:
-                return Response(status_code=400)
-        try:
-            picked = json.loads(body).get("pick")
-        except (ValueError, AttributeError):
-            picked = None
-        return Response(status_code=deliver(picked, state.items, sender.send, sender.stop))
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop))
 
     @app.get("/api/camera")
     def get_camera():
@@ -95,10 +142,22 @@ def main() -> None:
     if a.input:
         from backend.app.ros_send import Sender
         sender = Sender(node)
+    # 시선은 입력을 켤 때만 (보기 전용 backend가 gaze_ui가 쓸 웹캠을 잡지 않게)
+    tracker, gaze = None, cfg.get("gaze") or {}
+    if a.input and gaze.get("enabled"):
+        from backend.app.gaze_proc import GazeProcess
+        env = {"GAZE_FACE_CAM": str(gaze["camera"])} if str(gaze.get("camera", "")) else {}
+        tracker = GazeProcess([str(ROOT / gaze["python"]), str(ROOT / "backend/app/gaze_child.py")], env, gaze["restart_s"])
+        tracker.start()
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)
-    uvicorn.run(make_app(state, cfg, mock, sender), host=cfg["host"], port=cfg["port"], log_level="warning")
+    try:
+        uvicorn.run(make_app(state, cfg, mock, sender, tracker), host=cfg["host"], port=cfg["port"], log_level="warning",
+                    timeout_graceful_shutdown=1)     # 열려 있는 시선 연결 때문에 안 꺼지지 않게
+    finally:
+        if tracker:
+            tracker.close()
 
 
 if __name__ == "__main__":

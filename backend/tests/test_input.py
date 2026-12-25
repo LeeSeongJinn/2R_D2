@@ -70,9 +70,9 @@ def serve():
     import uvicorn
     servers = []
 
-    def start(sender):
+    def start(sender, tracker=None):
         state = State(CFG, ITEMS)
-        app = make_app(state, CFG, True, sender=sender)
+        app = make_app(state, CFG, True, sender=sender, tracker=tracker)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -121,3 +121,53 @@ def test_state_says_whether_input_is_on(serve):
     for sender, expected in ((Recorder(), True), (None, False)):
         with urllib.request.urlopen(f"{serve(sender)}/api/state", timeout=2) as r:
             assert json.load(r)["input"] is expected
+
+
+class FakeGaze:
+    def __init__(self):
+        self.asked = []
+
+    def latest(self):
+        return {"type": "gaze", "face": True, "blink": False, "x": 0.5, "y": 0.5, "t": 1.0}
+
+    def request(self, cmd, timeout=5.0, **kw):
+        self.asked.append((cmd, kw))
+        return {"ok": True, "at": "2026-12-25 10:00"}
+
+
+def calib(url, cmd, body=b"{}", origin=ORIGIN):
+    req = urllib.request.Request(f"{url}/api/calib/{cmd}", body, {"Origin": origin, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def test_calib_routes(serve):
+    gaze = FakeGaze()
+    url = serve(Recorder(), gaze)
+    assert calib(url, "start")[0] == 200
+    assert calib(url, "collect", b'{"x":0.1,"y":0.9,"ms":99999}')[0] == 200
+    assert gaze.asked == [("start", {}), ("collect", {"x": 0.1, "y": 0.9, "ms": 3000})]
+    assert calib(url, "collect", b'{"x":"a"}')[0] == 400
+    assert calib(url, "shutdown")[0] == 404
+    assert calib(url, "reset", origin="http://evil.test")[0] == 403
+    assert len(gaze.asked) == 2
+    with urllib.request.urlopen(f"{url}/api/calib", timeout=2) as r:
+        assert json.load(r)["at"] == "2026-12-25 10:00"
+
+
+def test_gaze_stream_and_state(serve):
+    url = serve(Recorder(), FakeGaze())
+    with urllib.request.urlopen(f"{url}/events/gaze", timeout=2) as r:
+        assert json.loads(r.readline().decode()[6:])["x"] == 0.5
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        assert json.load(r)["gaze_url"] == "/events/gaze"
+
+
+def test_without_tracker_there_is_no_gaze(serve):
+    url = serve(Recorder())
+    assert calib(url, "start")[0] == 404
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        assert json.load(r)["gaze_url"] == ""

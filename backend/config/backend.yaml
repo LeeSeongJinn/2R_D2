@@ -1,7 +1,13 @@
 # 환자 화면용 backend. 로그인이 없으므로 기본은 이 PC(127.0.0.1)에서만 연다.
 host: 127.0.0.1
 port: 8000
-gaze_url: http://127.0.0.1:5000/events/gaze    # 시선 서버 (gaze_ui/web/app.py). 없으면 눌러서만 고른다
+# 눈으로 고르기 (--input일 때만). backend가 venvs/gaze의 파이썬으로 자식 프로그램(app/gaze_child.py)을 띄운다
+gaze:
+  enabled: true
+  python: venvs/gaze/bin/python    # 저장소 최상위 기준
+  camera: ""                       # 얼굴 웹캠. 번호나 이름 일부. 비면 gaze_ui의 기본값
+  relock_s: 20                     # 풀린 뒤 이 시간 동안 안 고르면 다시 잠근다 (임시값, 써 보고 정함)
+  restart_s: 5                     # 자식이 죽으면 다시 띄우기까지
 # 화면에 보여 줄 카메라 압축 영상 (손목 RealSense). 비우면 안 보여 준다. 영상은 저장하지 않고 최신 한 장만 메모리에 둔다
 camera_topic: /wrist_camera/color/image_raw/compressed
 tiles: [water, tissue, charger]      # 화면에 보일 물건. 시선으로 고를 크기 때문에 3개까지
