@@ -29,6 +29,7 @@ from bedside_interfaces.srv import ReleaseStop
 from .mock_arm import MockArm
 
 PARTS = (("heads", "head"), ("bodies", "body"), ("hands", "hand"))
+NO_CANCEL = ("놓기", "되돌리기", "복귀")     # 건네는 중이거나 이미 돌려놓는 중
 
 
 class RobotNode(Node):
@@ -42,6 +43,7 @@ class RobotNode(Node):
         self.halt = threading.Event()         # 지금 동작을 끊는다
         self.armed = False                    # 신호가 한 번 다 들어온 뒤부터 끊김을 정지로 본다
         self.busy = False
+        self.cancelled = False                # 지금 동작에 취소가 들어왔다
         self.phase = self.request_id = self.holding = ""
         self.objects, self.frame, self.objects_at = {}, "", 0.0
         self.people, self.people_frame, self.people_at, self.people_lag = [], "", 0.0, 0.0
@@ -194,7 +196,7 @@ class RobotNode(Node):
         if why:
             self.get_logger().warn(f"목표 거부: {why}")
             return GoalResponse.REJECT
-        self.busy = True
+        self.busy, self.cancelled = True, False
         self.halt.clear()
         return GoalResponse.ACCEPT
 
@@ -216,8 +218,12 @@ class RobotNode(Node):
             return self._take(why)
 
     def _on_cancel(self, handle):
-        self.halt.set()
-        self.arm.stop()
+        with self.lock:
+            if self.phase in NO_CANCEL:
+                return CancelResponse.REJECT
+            self.cancelled = True
+            self.halt.set()
+            self.arm.stop()
         return CancelResponse.ACCEPT
 
     # ── 동작 ──
@@ -225,6 +231,10 @@ class RobotNode(Node):
         with self.lock:
             self.busy, self.phase, self.grasp = False, "", None
             stopped, reason = self.latch.stopped, self.latch.reason
+        # 취소 수락이 목표 상태에 반영되기 전에 여기 올 수 있다
+        end = time.monotonic() + 1.0
+        while self.cancelled and not handle.is_cancel_requested and time.monotonic() < end:
+            time.sleep(0.01)
         result.success = ok
         result.reason = "" if ok else (reason if stopped else "취소")
         if ok:
@@ -260,7 +270,10 @@ class RobotNode(Node):
             why = self._deliver_refusal(goal)
             if not why:
                 plan = self._plan(goal)
-                self.grasp = (goal.object_id, self.objects[goal.object_id][1])
+                origin = self.objects[goal.object_id][1]
+                self.grasp = (goal.object_id, origin)
+                where = self.arm.position()
+                start = None if where is None else where[0]
         if why:
             r = self._finish(handle, Deliver.Result(), False)
             r.reason = why
@@ -272,6 +285,7 @@ class RobotNode(Node):
                     self.grasp = None          # 내려가면 물체가 가려진다
             if not self._step(handle, Deliver.Feedback(), name,
                               lambda halt, n=name, t=targets: self._grip_phase(goal.object_id, n, halt, t), targets):
+                self._return(handle, start, origin)
                 return self._finish(handle, Deliver.Result(), False)
         return self._finish(handle, Deliver.Result(), True)
 
@@ -282,6 +296,29 @@ class RobotNode(Node):
         if ok and name == "놓기":
             self.holding = ""
         return ok
+
+    def _return(self, handle, start, origin) -> None:
+        """취소로 끊긴 전달을 되돌린다: 쥐고 있으면 원래 자리에 놓고, 출발 위치로. 정지가 걸렸으면 움직이지 않는다."""
+        with self.lock:
+            where = self.arm.position()
+            if not self.cancelled or self.latch.stopped or start is None or where is None:
+                if self.cancelled and self.holding and not self.latch.stopped:
+                    self._trip(safety.SAFETY, "팔 위치를 몰라 되돌릴 수 없어요")
+                return
+            self.halt.clear()
+            self.grasp = None
+        x, y, z = where[0]
+        lift = (x, y, max(z, self.cfg["motion"]["travel_z"]))
+        steps = []
+        if self.holding:
+            above = (origin[0], origin[1], lift[2])
+            steps = [("되돌리기", [lift, above]), ("놓기", [tuple(origin), above]), ("복귀", [start])]
+        else:
+            steps = [("복귀", [lift, start])]
+        for name, targets in steps:
+            if not self._step(handle, Deliver.Feedback(), name,
+                              lambda halt, n=name, t=targets: self._grip_phase(self.holding, n, halt, t), targets):
+                return
 
     def _look(self, handle):
         self.request_id = handle.request.request_id

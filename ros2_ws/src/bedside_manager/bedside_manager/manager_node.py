@@ -76,6 +76,7 @@ class ManagerNode(Node):
             self.dialog.on_objects([fsm.Obj(o.id, o.label, o.confidence) for o in m.objects])
 
     def _on_status(self, m) -> None:
+        self.dialog.on_robot_phase(m.phase, bool(m.holding_object_id))
         if self.was_latched and not m.needs_release:
             self._run(self.dialog.on_released())
         self.was_latched = m.needs_release
