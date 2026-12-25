@@ -88,6 +88,7 @@ class Dialog:
         self.called: set = set()
         self.phase, self.holding = "", False     # robot이 알려 준 지금 단계
         self.cancelling = False                  # 전달 중 취소를 보냈고 결과가 아직 없다
+        self.latched = False                     # robot이 정지해 해제를 기다린다 (감시 끊김 등, 긴급 신호 없이도)
         self.status = Status()
 
     def _mark(self, step: str, result: str = "running", reason: str = "") -> None:
@@ -102,6 +103,10 @@ class Dialog:
         self.phase, self.holding = phase, holding
         return []
 
+    def on_robot_latched(self, latched: bool) -> list:
+        self.latched = latched
+        return []
+
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
         help_wanted = wants_help(text)
@@ -109,6 +114,11 @@ class Dialog:
             reason = "도움 요청" if help_wanted else "환자 요청"
             return [CallNurse(uuid.uuid4().hex, False, reason, text), Say("간호사를 부를게요")]
         if self.state == STOPPED:
+            return [Say("해제를 기다리고 있어요")]
+        if self.latched and self.state != DELIVERING:      # 전달 중이면 결과를 기다린다
+            if self.state == CONFIRMING:
+                self._mark("confirm", "cancelled")
+            self.state, self.candidates = IDLE, []
             return [Say("해제를 기다리고 있어요")]
         if self.state in (LOOKING, DELIVERING):
             if self.llm.interpret(text, self.store.items()).kind == "cancel":

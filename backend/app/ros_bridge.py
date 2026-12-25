@@ -27,7 +27,7 @@ class Bridge(Node):
         def on_robot(m) -> None:
             stopped = m.state == RobotStatus.STOPPED
             changed("로봇", ("정지" if stopped else "동작 가능", m.reason, m.phase))
-            state.on_robot(stopped, m.needs_release, m.phase)
+            state.on_robot(stopped, m.needs_release, m.phase, m.reason)
 
         sub(TaskStatus, "task_status", on_task)
         sub(RobotStatus, "robot_status", on_robot)

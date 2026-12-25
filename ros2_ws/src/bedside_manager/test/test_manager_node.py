@@ -169,3 +169,11 @@ def test_hung_db_does_not_delay_emergency_call_and_refuses(rig):
     finally:
         store.close()
         release.set()
+
+
+def test_latched_robot_is_told_before_asking(rig):
+    rig.pub[RobotStatus].publish(RobotStatus(needs_release=True))
+    time.sleep(0.3)
+    rig.say("물 줘")
+    assert rig.wait(lambda: any(p.question == "해제를 기다리고 있어요" for p in rig.prompts))
+    assert not any(p.object_id for p in rig.prompts)

@@ -22,6 +22,13 @@ def josa(word: str, with_final: str, without: str) -> str:
     return word + (with_final if 0 <= last < 11172 and last % 28 else without)
 
 
+# robot의 정지 이유(일부) → 화면 말. 앞의 것이 먼저. 모르는 이유(오류 원문 등)는 보이지 않는다
+STOP_WHY = (("긴급", "긴급 호출로 멈췄어요"), ("화면 정지", "화면에서 멈춤을 눌렀어요"),
+            ("음성 정지", "멈춰 달라고 하셔서 섰어요"), ("voice 생존", "마이크 신호가 끊겼어요"),
+            ("사람 감시", "사람 감시가 끊겼어요"), ("gaze 생존", "사람 감시가 끊겼어요"),
+            ("가까이에 사람", "가까이에 사람이 있어요"))
+
+
 class State:
     def __init__(self, cfg: dict, items: dict, clock=time.monotonic):
         """items: label → 이름들. cfg: backend.yaml."""
@@ -29,7 +36,7 @@ class State:
         self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
         self.task = {"request_id": "", "step": "", "result": "idle", "item": "", "reason": ""}
         self.task_at = self.changed_at = None
-        self.robot = {"stopped": False, "needs_release": False, "phase": ""}
+        self.robot = {"stopped": False, "needs_release": False, "phase": "", "reason": ""}
         self.robot_at = self.voice_at = self.call_at = None
         self.prompt = ""
         self.image, self.image_at = None, None      # 최신 카메라 화면 한 장. 메모리에만 둔다
@@ -43,9 +50,10 @@ class State:
                     self.prompt = ""
             self.task, self.task_at = task, self.clock()
 
-    def on_robot(self, stopped: bool, needs_release: bool, phase: str) -> None:
+    def on_robot(self, stopped: bool, needs_release: bool, phase: str, reason: str = "") -> None:
         with self.lock:
-            self.robot, self.robot_at = {"stopped": stopped, "needs_release": needs_release, "phase": phase}, self.clock()
+            self.robot = {"stopped": stopped, "needs_release": needs_release, "phase": phase, "reason": reason}
+            self.robot_at = self.clock()
 
     def on_voice(self) -> None:
         with self.lock:
@@ -85,6 +93,9 @@ class State:
                 screen, title, sub = "offline", "화면 연결이 끊겼어요", "병상의 호출 버튼으로 간호사를 불러 주세요"
             elif stopped:
                 screen, title, sub = "stopped", "로봇이 멈췄어요", "직원이 확인할 때까지 움직이지 않아요"
+                why = next((said for key, said in STOP_WHY if key in self.robot["reason"]), "")
+                if why:
+                    sub = f"{why} · {sub}"
                 if t["step"] in AT and t["step"] != "done":
                     done, mark = AT[t["step"]], "fail"
             elif result == "running" and t["step"] == "find":
