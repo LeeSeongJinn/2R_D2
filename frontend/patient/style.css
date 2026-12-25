@@ -21,10 +21,10 @@
 
   main { min-height: 0; display: flex; justify-content: center; gap: 2vw; }
   /* 연결 끊김: 안내만 화면 가운데에 크게 */
-  body[data-s="offline"] .title { grid-row: 2 / -1; align-self: center; text-align: center; }
+  body[data-s="offline"]:has(main:empty) .title { grid-row: 2 / -1; align-self: center; text-align: center; }
   body[data-s="offline"] .title h1 { font-size: min(13vh, 8vw); }
   body[data-s="offline"] .title p { font-size: min(6vh, 4vw); margin-top: 3vh; }
-  body[data-s="offline"] main, body[data-s="offline"] footer { display: none; }
+  body[data-s="offline"] main:empty, body[data-s="offline"] footer { display: none; }
   /* 바라보기 대상 */
   .tile { --p: 0; flex: 1; min-width: 0; min-height: 0; position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; background: var(--card);
           border: .5vh solid var(--line); border-radius: 3vh; overflow: hidden; text-align: center; box-shadow: 0 1vh 3vh #0c4a6e14; }
@@ -41,6 +41,11 @@
   .tile.nurse b { padding: 0; font-size: min(4.4vh, 3vw); }
   .tile.nurse.called { background: var(--danger); color: #fff; }
   .tile.nurse:only-child { flex: 0 0 60%; }
+  .tile.stop { flex: 1; background: var(--danger); border-color: var(--danger); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
+  .tile.stop svg { width: 16vh; height: 16vh; }
+  .tile.stop b { padding: 0; font-size: min(8vh, 5vw); }
+  .tile.stop.looking::after { background: #fff; }
+  body[data-s="offline"] .tile.stop { flex: 0 0 34%; }   /* 다 덮으면 눈을 둘 곳이 없어 저절로 눌린다 */
 
   .live { flex: 2.6; min-width: 0; min-height: 0; position: relative; border-radius: 3vh; overflow: hidden; background: #cfdde9; border: .5vh solid var(--tone); }
   .live svg.scene { width: 100%; height: 100%; }

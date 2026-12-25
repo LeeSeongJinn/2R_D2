@@ -1,39 +1,45 @@
 // backend의 /api/state를 그린다. 고른 것은 pick() 한 곳에서만 보낸다 (눈으로 고르기도 여기를 쓴다).
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let inputUrl = "", drawn = "", sending = false;
+let inputUrl = "", drawn = "", sending = false, stopFailedAt = -1e9;
 
 async function pick(target) {
-  if (sending || !inputUrl) return;
+  const stop = target === "stop";                 // 멈춤은 다른 타일의 입력 잠금을 기다리지 않는다
+  if ((sending && !stop) || !inputUrl) return;
   sending = true;
   try {
     const r = await fetch(`${inputUrl}/pick`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pick: target }) });
     if (!r.ok) throw new Error(r.status);
+    if (stop) stopFailedAt = -1e9;
   } catch {
-    $("sub").textContent = "누른 것이 전달되지 않았어요. 말로 해 주세요";
+    if (stop) stopFailedAt = performance.now();
+    $("sub").textContent = stop ? STOP_FAILED : "누른 것이 전달되지 않았어요. 말로 해 주세요";
   }
   setTimeout(() => (sending = false), 800);      // 연달아 누르기 방지
 }
 
+const STOP_FAILED = "멈춤이 전달되지 않았어요. “멈춰”라고 말해 주세요";
 const tile = (pickId, cls, inner) => `<button type="button" class="tile ${cls}" data-pick="${esc(pickId)}">${inner}</button>`;
 const nurse = called => tile("nurse", called ? "nurse called" : "nurse", `${I.bell}<b>${called ? "호출을<br>보냈어요" : "간호사<br>부르기"}</b>`);
+const stopTile = () => tile("stop", "stop", `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg><b>멈춤</b>`);
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
   `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
 const THING_KEY = { water: "물통", tissue: "휴지", charger: "충전기" };
 
 function body(v) {
-  if (v.screen === "offline") return "";
+  // 연결이 끊기면 로봇이 움직이는지 알 수 없으므로, 입력 주소를 아는 한 멈춤을 남긴다
+  if (v.screen === "offline") return inputUrl ? stopTile() : "";
   if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + nurse(v.called);
   if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => tile(t.id, "", `${figure(t.id)}<b>${esc(t.name)}</b>`)).join("") + nurse(v.called);
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
-    return live(v.screen === "stopped" ? "멈춤" : "그림 (카메라 영상은 나중에)", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + nurse(v.called);
+    return live(v.screen === "stopped" ? "멈춤" : "그림 (카메라 영상은 나중에)", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "stopped" ? "" : stopTile()) + nurse(v.called);
   return nurse(v.called);                        // 거부, 실패
 }
 
 function render(v) {
-  inputUrl = v.input_url;
+  if (v.input_url) inputUrl = v.input_url;        // 끊긴 뒤에도 멈춤을 보낼 수 있게 남긴다
   Gaze.connect(v.gaze_url);
   Gaze.screen(v.screen);
   const eye = Gaze.problem();
@@ -42,6 +48,7 @@ function render(v) {
   const lost = v.screen === "offline";
   $("title").textContent = v.title;
   $("sub").textContent = !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : v.sub;
+  if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   $("cEye").innerHTML = `${I.eye}시선${eye ? " " + eye : ""}`;
   $("cEye").classList.toggle("off", !!eye);
   [["cMic", v.voice && !lost, I.mic, "음성"], ["cRobot", v.robot && !lost, I.bot, "로봇"]].forEach(([id, on, icon, name]) => {

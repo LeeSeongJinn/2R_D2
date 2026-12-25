@@ -72,7 +72,7 @@ class RobotNode(Node):
         if m.kind == Emergency.EMERGENCY:
             self._trip(safety.EMERGENCY, "긴급 호출")
         else:
-            self._trip(safety.VOICE_STOP, "음성 정지")
+            self._trip(safety.VOICE_STOP, "화면 정지" if m.source == "screen" else "음성 정지")
         self._publish()
 
     def _on_heartbeat(self, m) -> None:

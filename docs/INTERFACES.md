@@ -8,7 +8,7 @@
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
-| `Emergency` | voice → robot, manager, backend | kind(STOP/EMERGENCY), event_id, text |
+| `Emergency` | voice, screen_input(STOP만, 모의) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
 | `Heartbeat` | voice, gaze → robot | source |
 | `GazeRay` | gaze → manager | origin, direction, confidence |
 | `HumanState` | gaze → robot | valid, heads[], bodies[], hands[] |

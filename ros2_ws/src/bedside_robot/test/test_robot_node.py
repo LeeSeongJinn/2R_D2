@@ -319,3 +319,9 @@ def test_hung_db_refuses_delivery_and_does_not_delay_stop(rig):
     finally:
         rig.node.store.close()
         db.release.set()
+
+
+def test_screen_stop_says_screen(ok):
+    ok.pub["emergency"].publish(Emergency(kind=Emergency.STOP, event_id="s1", source="screen", text="화면 멈춤"))
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+    assert ok.state().stop_cause == RobotStatus.CAUSE_VOICE_STOP and ok.state().reason == "화면 정지"

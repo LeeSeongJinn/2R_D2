@@ -1,7 +1,7 @@
 // 시선을 받아 타일을 고른다. 시선 계산은 gaze_ui/web/app.py가 하고 여기서는 그 좌표(화면 비율)만 받는다.
 // 좌표는 보정한 화면 기준이므로 보정과 같은 모니터에서 전체 화면(F11)으로 써야 한다.
 // 카메라 없이 시험: 주소 끝에 #gaze=mouse (마우스 위치를 시선으로 본다)
-const HOLD = { yes: 2000, no: 2000 }, HOLD_ITEM = 3000, STALE_MS = 700;
+const HOLD = { yes: 2000, no: 2000, stop: 1000 }, HOLD_ITEM = 3000, STALE_MS = 700;
 const Gaze = (() => {
   const dwell = new Dwell(), mouse = location.hash.includes("gaze=mouse");
   let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "";
@@ -57,5 +57,10 @@ const Gaze = (() => {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  return { connect, problem, screen(name) { if (name !== screen) { screen = name; dwell.reset(); } } };
+  return { connect, problem, screen(name) {
+    if (name === screen) return;
+    screen = name;
+    // 멈춤을 보는 중에 화면이 바뀌어도 (찾는 중 → 가져오는 중) 세던 것을 잇는다
+    if (!(dwell.cand === "stop" && ["busy", "moving", "offline"].includes(name))) dwell.reset();
+  } };
 })();

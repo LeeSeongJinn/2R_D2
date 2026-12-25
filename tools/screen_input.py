@@ -1,9 +1,11 @@
 """환자 화면에서 누른 것을 '말'(Utterance)로 바꿔 보낸다. 로봇에 직접 명령하지 않는다: manager의 확인과 안전 판단을 그대로 거친다.
 
+"멈춤"만은 말이 아니라 정지(Emergency STOP)로 robot에 바로 보낸다.
+
 모의 전용: 도메인 77, 이 PC 안으로 고정한다 (실제 로봇에서는 누르기만으로 팔이 움직일 수 있어 아직 열지 않는다).
 눈으로 고르기가 붙으면 시선 쪽이 같은 일을 맡는다.
 
-  venvs/bedside/bin/python tools/screen_input.py        # POST http://127.0.0.1:8001/pick {"pick": "water|yes|no|nurse"}
+  venvs/bedside/bin/python tools/screen_input.py        # POST http://127.0.0.1:8001/pick {"pick": "water|yes|no|nurse|stop"}
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ def phrase(pick, items: dict) -> str:
     return f"{items[pick][0]} 줘" if pick in items else ""
 
 
-def handler(send, items: dict, origin: str):
+def handler(send, stop, items: dict, origin: str):
     class H(BaseHTTPRequestHandler):
         def _reply(self, code: int, body: dict) -> None:
             data = json.dumps(body, ensure_ascii=False).encode()
@@ -55,6 +57,9 @@ def handler(send, items: dict, origin: str):
                 pick = json.loads(self.rfile.read(n)).get("pick") if 0 < n <= 200 else None
             except Exception:
                 pick = None
+            if self.path == "/pick" and pick == "stop":      # 정지는 말로 바꾸지 않고 robot에 바로 (manager를 거치지 않는다)
+                stop()
+                return self._reply(200, {"ok": True})
             text = phrase(pick, items) if self.path == "/pick" else ""
             if not text:
                 return self._reply(400, {"ok": False})
@@ -73,20 +78,27 @@ def main() -> None:
     sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
     import rclpy
 
-    from bedside_interfaces.msg import Utterance
+    from bedside_interfaces.msg import Emergency, Utterance
     cfg = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
     mock = yaml.safe_load((ROOT / "ros2_ws/src/bedside_bringup/config/mock.yaml").read_text(encoding="utf-8"))["mock"]
     items = {k: v["names"] for k, v in yaml.safe_load((ROOT / mock["items"]).read_text(encoding="utf-8")).items()}
     rclpy.init()
     node = rclpy.create_node("screen_input")
     pub = node.create_publisher(Utterance, "utterance", 10)
+    pub_stop = node.create_publisher(Emergency, "emergency", 10)
+
+    def stop() -> None:
+        node.get_logger().warn("화면에서: 멈춤")
+        m = Emergency(kind=Emergency.STOP, event_id=uuid.uuid4().hex, source="screen", text="화면 멈춤")
+        m.header.stamp = node.get_clock().now().to_msg()
+        pub_stop.publish(m)
 
     def send(text: str) -> None:
         node.get_logger().info(f"화면에서: {text}")
         pub.publish(Utterance(request_id=uuid.uuid4().hex, text=text, confidence=1.0))
 
     host, port = cfg["input_url"].rsplit("/", 1)[1].split(":")
-    server = ThreadingHTTPServer((host, int(port)), handler(send, items, f"http://{cfg['host']}:{cfg['port']}"))
+    server = ThreadingHTTPServer((host, int(port)), handler(send, stop, items, f"http://{cfg['host']}:{cfg['port']}"))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         rclpy.spin(node)
