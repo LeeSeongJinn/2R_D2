@@ -1,4 +1,4 @@
-"""뽑은 티슈를 건네줄 곳(act.yaml give.xyz)으로 가져가 들고 기다린다. 사람이 위로 당기면 열고 홈으로 간다. 길이 m, 각도 rad, 힘 N.
+"""집은 것(티슈, 물건)을 건네줄 곳(act.yaml give.xyz)으로 가져가 들고 기다린다. 사람이 위로 당기면 열고 홈으로 간다. 길이 m, 각도 rad, 힘 N.
 
 두산 드라이버를 import하지 않는다. 팔은 act_arm.ActArm 또는 act_mock.MockJointArm (open_gripper가 있어야 한다).
 이동은 ActRun과 같은 검사(구간 전체 joint_path.check, 힘, 잰 손끝 속도)를 쓴다. 사람 쪽으로 가므로 속도와 힘 한계는
@@ -50,9 +50,9 @@ def reachable(cfg: dict) -> str:
     return f"건네줄 곳이 검사를 통과하지 못해요: {why}" if why else ""
 
 
-def carry_path(now, cfg: dict):
-    """지금 자세에서 건네줄 곳까지 손끝을 곧게 옮기는 관절 점들 (방향은 그대로). 못 가면 이유(str)."""
-    pts = joint_path.line(np.asarray(now, float), cfg["give"]["xyz"], cfg["limits"]["links"])
+def carry_path(now, cfg: dict, turn: float = 0.0):
+    """지금 자세에서 건네줄 곳까지 손끝을 곧게 옮기는 관절 점들 (기울기는 그대로, 손목은 turn만큼 돌린다). 못 가면 이유(str)."""
+    pts = joint_path.line(np.asarray(now, float), cfg["give"]["xyz"], cfg["limits"]["links"], turn=turn)
     if not pts:
         return "건네줄 곳까지 곧게 갈 수 없어요"
     return joint_path.check(now, pts, cfg["limits"]) or pts
@@ -85,42 +85,93 @@ def wait_lift(arm, cfg: dict, stop_if, base) -> float | None:
     return None
 
 
-def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None) -> GiveResult:
-    """watch(): 밖에서 멈춰야 할 이유 (정지 명령, 화면 끊김, 사람 감시). waiting(): 들고 기다리기 시작할 때 한 번 (모의에서 당김 흉내).
+class Straight:
+    """수직으로 잡은 것 (티슈, 충전기, 에어팟): 곧게 옮기고, 놓은 뒤 위로 올라가 홈으로."""
+    held = None
+
+    def _clear(self, now, legs, cfg: dict, held=None) -> str:
+        """옆의 다른 물건(cfg["others"])이나 금지 구역에 그리퍼·카메라·든 물건이 부딪히는지. 그리퍼 모양을 모르는 설정(티슈)이면 팔 선만 본다."""
+        if "body" not in cfg:
+            return ""
+        from .side_pick import guard
+        for leg in legs:
+            why = guard(now, leg, cfg, None, held)
+            if why:
+                return why
+            now = leg[-1]
+        return ""
+
+    def ready(self, cfg: dict) -> str:
+        return reachable(cfg)
+
+    def lifted(self, plan, cfg: dict) -> str:
+        """잡으러 가기 전에: 들어 올린 자세(plan.legs["up"]의 끝)에서 건네줄 곳까지, 거기서 홈까지 길이 있는지. 괜찮으면 ""."""
+        pts = self.there(plan.legs["up"][-1], cfg)
+        back = self.home(pts[-1], cfg) if not isinstance(pts, str) else pts
+        return back if isinstance(back, str) else ""
+
+    def there(self, now, cfg: dict):
+        """손목이 범위를 벗어나면 옮기면서 조금 돌린다 (give.turns). 아래를 보고 있어 어느 쪽으로 돌아가 있어도 건네는 데는 같다."""
+        first = ""
+        for turn in cfg["give"]["turns"]:
+            pts = carry_path(now, cfg, turn)
+            why = pts if isinstance(pts, str) else self._clear(now, [pts], cfg, self.held)
+            if not why:
+                return pts
+            first = first or why
+        return first
+
+    def home(self, now, cfg: dict):
+        legs = home_paths(now, cfg)
+        return legs if isinstance(legs, str) else self._clear(now, legs, cfg) or legs
+
+
+def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: None, way=None, clear=lambda: "") -> GiveResult:
+    """way: 어떤 길로 옮기고 돌아올지. 없으면 Straight, 옆으로 잡은 것은 side_give.Sideways. watch(): 밖에서 멈춰야 할 이유 (정지 명령, 화면 끊김, 사람 감시). waiting(): 들고 기다리기 시작할 때 한 번 (모의에서 당김 흉내).
+    clear(): 놓은 뒤 아직 물러나면 안 되는 이유 (손이 가까이 있음). 비켜날 때까지 그 자리에서 기다린다.
     무엇이 잘못되든 먼저 arm.stop()을 부르고 그 자리에 선다."""
-    c, r = slow_cfg(cfg), GiveResult(False, "")
+    c, r, way = slow_cfg(cfg), GiveResult(False, ""), way or Straight()
     mover = ActRun(c, arm, None, None, watch)          # 이동과 감시(_move, _stop_if)만 빌려 쓴다
     mover.end = time.monotonic() + c["give"]["max_s"]
     try:
         r.stage = "carry"
-        why = reachable(c)
+        why = way.ready(c)
         if why:
             raise Halt(why)
         now = np.asarray(arm.joints(), float)
-        pts = carry_path(now, c)
+        pts = way.there(now, c)
         if isinstance(pts, str):
             raise Halt(pts)
         mover._stop_if()
         say("건네줄 곳으로 가요")
         mover.force0 = np.asarray(arm.force(), float)
         mover._move(now, pts)
-        r.stage = "wait"
+        r.stage, held = "wait", np.asarray(arm.force(), float)      # 받으라고 알리기 전에 잰다. 알린 뒤에 재면 바로 당긴 힘이 기준에 들어가 당겨도 놓지 않는다
         say("위로 살짝 당기면 놓아요")
         waiting()
-        lift = wait_lift(arm, c, mover._stop_if, np.asarray(arm.force(), float))
+        lift = wait_lift(arm, c, mover._stop_if, held)
         if lift is None:
             raise Halt(f"{c['give']['wait_s']:.0f}초 동안 받지 않았어요. 들고 그 자리에 있어요")
         r.lift_n, r.stage = round(lift, 2), "open"
         mover._stop_if()
         arm.open_gripper()
-        r.released = True
-        say("놓았어요")
         end = time.monotonic() + c["give"]["after_open_s"]
         while time.monotonic() < end:
             mover._stop_if()
             time.sleep(c["loop"]["poll_s"])
+        if arm.width() < c["gripper"]["open_min"]:         # 쥔 채로 물러나면 받던 사람의 손이 끌려간다
+            raise Halt("그리퍼가 열리지 않았어요. 그 자리에 있어요")
+        r.released = True
+        say("놓았어요")
+        end, near = time.monotonic() + c["give"]["clear_s"], clear()
+        while near:
+            mover._stop_if()
+            if time.monotonic() > end:
+                raise Halt(f"{near}. 물러나지 않고 그 자리에 있어요")
+            time.sleep(c["loop"]["poll_s"])
+            near = clear()
         r.stage = "home"
-        paths = home_paths(np.asarray(arm.joints(), float), c)
+        paths = way.home(np.asarray(arm.joints(), float), c)
         if isinstance(paths, str):
             raise Halt(paths)
         for p in paths:
@@ -139,5 +190,9 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
             return r
         if not isinstance(e, Exception):
             raise
+        try:                                           # 막 여는 중에 멈췄으면, 이미 열렸는지 (받은 것으로 기록해야 한다)
+            r.released = r.released or r.stage == "open" and arm.width() >= c["gripper"]["open_min"]
+        except Exception:
+            r.released = True                          # 모르면 받은 것으로 친다 (마신 양을 적게 세지 않게)
         r.reason = str(e) or type(e).__name__
     return r

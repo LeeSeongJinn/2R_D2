@@ -59,6 +59,19 @@ def test_duration_keeps_both_speed_limits():
     assert jp.duration(HOME, [HOME], C, s) == s["min_s"]
 
 
+def test_duration_holds_the_tip_back_even_if_time_goes_by_joint_turn():
+    """2026-12-25 물리 시뮬: 손목만 도는 앞부분 뒤에 손끝이 멀리 가는 길에서, 관절이 도는 만큼 시간을 쓰는 로봇은 101mm/s가 나와 헛멈춤했다."""
+    s = CFG["speed"]
+    spin = [np.array(HOME) + [0, 0, 0, 0, 0, 0.1 * k] for k in range(1, 6)]
+    pts = [*spin, *jp.line(spin[-1], jp.pose(spin[-1], C["links"])[0] + [0, 0, 0.12], C["links"])]
+    t, q = jp.duration(HOME, pts, C, s), jp.split(HOME, pts, C["check_step"])
+    dl = np.linalg.norm(np.diff([jp.pose(x, C["links"])[0] for x in q], axis=0), axis=1)
+    dq = np.abs(np.diff(q, axis=0)).max(1)
+    fastest = (dl / dq).max() * dq.sum()                                  # 1초에 간다면 가장 빠른 순간의 손끝 속도
+    old = jp.duration(HOME, pts, C, {k: v for k, v in s.items() if k != "uneven"})
+    assert fastest / t <= s["tip_max"] * s["uneven"] * 1.001 and t >= old
+
+
 def test_line_goes_straight_and_keeps_direction():
     q = DOWN + np.radians([10, 12, 0, 0, -12, 5])
     p, r = jp.frame(q, C["links"])
@@ -66,6 +79,15 @@ def test_line_goes_straight_and_keeps_direction():
     ps = [jp.frame(x, C["links"]) for x in up]
     assert ps[-1][0][2] == pytest.approx(0.375, abs=1e-4) and all(np.linalg.norm(a[:2] - p[:2]) < 1e-3 and np.abs(b - r).max() < 1e-3 for a, b in ps)
     assert np.all(np.diff([a[2] for a, _ in ps]) > 0) and jp.line(q, [p[0], p[1], 1.5], C["links"]) is None
+
+
+def test_line_can_turn_the_wrist_on_the_way_without_tilting():
+    q = DOWN + np.radians([10, 12, 0, 0, -12, 5])
+    p, r = jp.frame(q, C["links"])
+    out = [jp.frame(x, C["links"]) for x in jp.line(q, p + [0.0, 0.05, 0.0], C["links"], turn=0.5)]
+    turned = out[-1][1] @ r.T
+    assert np.arctan2(turned[1, 0], turned[0, 0]) == pytest.approx(0.5, abs=1e-3)
+    assert all(np.abs(b[:, 2] - r[:, 2]).max() < 1e-3 for _, b in out) and np.allclose(out[-1][0], p + [0.0, 0.05, 0.0], atol=1e-4)
 
 
 def test_low_segments_use_the_slow_speed():
@@ -113,3 +135,54 @@ def test_even_spreads_uneven_points_without_changing_the_end():
     assert worst(pts) > 3 and worst(out) < 1.5
     assert np.allclose(out[-1], pts[-1]) and not jp.check(now, out, c)
     assert jp.duration(now, out, c, cfg["speed"]) <= jp.duration(now, pts, c, cfg["speed"]) * 1.01
+
+
+def test_bones_end_at_the_tip():
+    b = jp.bones(DOWN, C["links"])
+    assert b.shape == (6, 3) and np.allclose(b[-1], jp.pose(DOWN, C["links"])[0]) and 0.40 < np.linalg.norm(b[1] - b[0]) < 0.42
+
+
+@pytest.mark.parametrize("part", [1, 2, 3])
+def test_the_whole_arm_keeps_out_of_a_zone(part):
+    """손끝은 멀어도 팔꿈치나 손목이 링거 줄에 닿으면 거부하고 무엇인지 알려 준다."""
+    c, q = copy.deepcopy(C), DOWN + 0.02
+    p = jp.bones(q, C["links"])[part] + [0, 0.05, 0]
+    c["forbidden_boxes"] = [{"name": "링거 줄", "min": (p - 0.01).tolist(), "max": (p + 0.01).tolist()}]
+    assert "링거 줄" in jp.check(DOWN, [q], c)
+    c["arm_radius"] = 0.01
+    assert part == 3 or jp.check(DOWN, [q], c) == ""
+
+
+def test_elbow_above_the_table():
+    c, q = copy.deepcopy(C), np.radians([0, 88, 60, 0, 30, 0])
+    c["joint_min"], c["joint_max"], c["first_jump"], c["low"]["min"], c["low"]["max"], c["low"]["tilt"] = [-7] * 6, [7] * 6, 7, [-2] * 3, [2, 2, 1.0], 7
+    assert "팔꿈치" in jp.check(q, [q], c)
+
+
+def test_every_joint_is_held_to_both_ends_of_its_range():
+    for k in range(6):
+        for end, sign in (("joint_max", 1), ("joint_min", -1)):
+            c, q = copy.deepcopy(C), DOWN.copy()
+            c[end] = list(c[end])
+            c[end][k] = q[k] - sign * 0.001
+            assert f"{k + 1}번 관절" in jp.check(q, [q], c)
+
+
+def test_every_side_of_the_zone_is_held():
+    p = jp.pose(DOWN, C["links"])[0]
+    for k in range(3):
+        for end, sign in (("max", 1), ("min", -1)):
+            c = copy.deepcopy(C)
+            for zone in ("low", "high"):
+                c[zone][end] = list(c[zone][end])
+                if (k, end) != (2, "max") or zone == "high":           # low의 위 끝은 두 구역의 경계다
+                    c[zone][end][k] = p[k] - sign * 0.001
+            if (k, end) == (2, "max"):
+                c["low"]["max"][2] = p[2] - 0.01
+            assert "허용 범위" in jp.check(DOWN, [DOWN], c), (k, end)
+
+
+@pytest.mark.parametrize("now,word", [([math.nan] * 6, "숫자"), ([0.0] * 5, "모양"), (None, "모양")])
+def test_a_broken_present_pose_is_refused(now, word):
+    assert word in jp.check(now, [HOME], C)
+    assert "모양" in jp.check(HOME, np.zeros((0, 6)), C)

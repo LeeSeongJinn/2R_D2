@@ -11,7 +11,7 @@ places:                  # 놓는 자리. 실물에서 잰 뒤 [x, y, z]로 적�
 workspace:               # 실물 배치에서 다시 잰 뒤 적는다
   min: null
   max: null
-forbidden_boxes: null
+forbidden_boxes: null    # 벽, 침대, 줄, 기기. [{name: 벽, min: [x, y, z], max: [x, y, z]}]. 로봇은 적어 준 벽만 피한다. 팔이 지나는 넓이는 tools/act/sweep.py
 motion:                  # 실물 배치에서 잰 뒤 적는다. vel은 손끝 속도(m/s)
   travel_z: null
   approach_dz: null
@@ -26,14 +26,69 @@ safety:                  # 거리 값은 legacy/config/config.yaml에서 옮김 
   monitor_period_s: 0.1  # legacy 감시 주기(10Hz). 실제 감시는 더 자주 하지만 여유는 줄이지 않는다
   object_shift: 0.03     # 잡기 전에 물체가 이보다 움직이면 정지
   position_stale_s: 0.5  # 임시값. 팔 위치가 이보다 오래되면 정지
+gaze:                    # "저거"가 무엇인지 고르는 규칙 (모두 임시값, 실제 시선으로 재기 전)
+  window_s: 4.0          # 말이 도착하기 전 이만큼을 본다 (글자로 바꾸는 시간이 있어 넉넉히)
+  min_dwell_s: 1.0       # 가장 오래 본 물건이 이만큼은 되어야 한다
+  ratio: 2.0             # 2등의 이 배수 이상
+  max_gap_s: 0.5         # 시선 한 건을 이만큼까지만 센다 (시선이 끊기면 멈춤)
+gaze_ray:                # 물건 이름을 모를 때 시선 직선으로 고른다. 각도 rad (모두 임시값). 시선 오차는 고개를 움직일 때 평균 1.9도, 최대 3.5도 (2026-12-24)
+  same: 0.12             # 이 안의 시선은 한곳을 본 것
+  limit: 0.14            # 가장 가까운 물건이 이보다 멀면 고르지 않는다 (gaze_real.py LIMIT 8도와 같음)
+  next: 0.28             # "아니"라고 하면 이 안의 다음 물건을 묻는다
+  desk_max_err: 0.012    # 책상 위치를 잴 때(tools/probe/desk_to_robot.py) 마커가 이보다 어긋나면 저장하지 않는다
+human:                   # 고정 카메라의 사람 감시 (bedside_gaze/human_node.py). 모두 임시값, 실제 자리에서 재기 전
+  file: logs/gaze/fixed_camera.json      # 렌즈와 카메라 자리. tools/probe/fixed_camera.py가 잰다. 카메라를 건드리면 다시 잰다
+  models: ~/.cache/bedside               # MediaPipe 모델. 없으면 처음 켤 때 받는다
+  lag_s: 0.1             # 찍혀서 프로그램이 받기까지. 메시지 시각을 이만큼 앞당긴다
+  seen: 0.5              # 관절이 보인다고 치는 값 (0~1)
+  misfit: 0.12           # 몸 모양이 화면과 이보다 안 맞으면 자리를 못 잰 것
+  depth_error: 0.25      # 거리의 오차 비율. 사진 2장에서 얼굴로 잰 거리와 7%, 20% 차이 (2026-12-25)
+  miss_s: 0.3            # 사람이 이보다 오래 안 보이면 감시 실패. 그 전에는 마지막 자리를 그대로 두고 여유만 늘어난다
+  frozen_s: 0.4          # 똑같은 그림이 이만큼 이어지면 카메라가 멈춘 것
+  most: 4                # 한꺼번에 보는 사람 수
+  recheck_s: 5.0         # 책상 마커로 카메라가 움직였는지 보는 간격
+  moved_px: 8.0          # 마커가 이보다 옮겨 보이면 감시를 멈춘다. 다시 재야 한다
+look:                    # 시선이 닿는 곳으로 손목 카메라를 돌릴 때
+  table_z: 0.001         # 시선이 닿는 높이. 확인함: 2026-12-23 맨 테이블 약 1mm
+fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서버 tools/act/fetch_server.py
+  url: http://127.0.0.1:8765     # 다른 PC면 그 주소. 토큰은 환경변수 ROBOT_TOKEN
+  poll_s: 0.1            # 손끝 위치를 묻는 간격. 서버는 2초(act.yaml fetch.link_timeout_s) 넘게 묻지 않으면 멈춘다
+  timeout_s: 0.5
+  stale_s: 1.0           # 이보다 오래된 상태는 없는 것으로 친다
+  stop_timeout_s: 3.0    # 정지를 보낸 뒤 이 안에 일이 끝나지 않으면 비상정지를 누르라고 한다
+  destination: delivery  # 서버가 건네는 곳 (act.yaml give.xyz, side.yaml side.give.xyz)
+  origin: origin         # 이 이름이면 건네기가 아니라 되돌리기
+  items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, airpods: 에어팟}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
+  closer: {destination: closer, items: {tissue: 휴지 상자}}      # "휴지 가까이 놔줘": 건네지 않고 환자 쪽으로 민다 (top.yaml tissue_box)
+  search: [water, cup, charger]   # 홈의 화면에 없어도 서버가 좌우를 돌아보고 찾는 물건 (side.yaml·top.yaml side.glance). object_id를 비워 보낸다
+  phases: {working: 집기, handover: 건네기, waiting: 받기 기다림, returning: 돌아오기, stopping: 멈추는 중}
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5
   confirm_answer_s: 30   # 10초는 짧아 대답 전에 취소됨 (2026-12-25, 사용자 요청)
+  look_wait_s: 3.0       # 카메라를 돌린 뒤 물건이 보일 때까지
   llm_s: 5
+  refused_wait_s: 0.3    # 목표가 거부된 뒤 robot이 상태(0.1초마다)로 이유를 알릴 때까지
 db:                      # store:=neo4j일 때. 비밀번호는 .env (NEO4J_PASSWORD, POSTGRES_PASSWORD)
   patient_id: demo-01
   timeout_s: 1.0         # 마지막으로 성공한 조회가 이보다 오래되면 전달 거부
   refresh_s: 0.3         # 다시 읽는 간격. 카드 변경은 최대 timeout_s 늦게 반영된다
   neo4j_uri: bolt://192.168.1.5:7687      # 환경변수 NEO4J_URI가 앞선다
   postgres: {host: 192.168.1.5, port: 5434, dbname: bedside, user: rokey}   # POSTGRES_HOST 등이 앞선다
+card_max_age_h: 12
+objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 않는다
+llm:
+  claude_model: claude-opus-5-6 # 2026-12-24에 가장 새 Opus. ★확인: 키로 호출해 5초 안에 답하는지 재고, 늦으면 더 빠른 모델로
+  openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
+card_recheck_s: 0.5         # 가져다주는 동안 환자 카드를 다시 보는 간격. 그 사이 금식 등으로 바뀌면 정지
+files:                      # store:=file일 때. data/는 git에 올리지 않는다. 환자는 가명만 적는다
+  card: data/patient/card.yaml          # 간호사 화면이 만든다. 없으면 전달을 모두 거부
+  items: ros2_ws/src/bedside_bringup/config/items.yaml
+  intakes: data/patient/intakes.jsonl
+  history: data/patient/card_history.jsonl    # 누가 언제 무엇을 바꿨는지
+  calls: data/patient/calls.jsonl             # 간호사 호출과 확인 시각 (환자가 한 말은 적지 않는다)
+backend:                    # 간호사 화면(frontend/nurse.py)과 표정 프로그램이 부른다. 비밀번호는 .env의 NURSE_PASSWORD
+  host: 127.0.0.1           # 다른 PC에서 보려면 0.0.0.0
+  port: 8775
+  stale_s: 2.0              # 로봇·마이크·감시 신호가 이보다 오래되면 화면에 "끊김"
+  calls_keep: 200

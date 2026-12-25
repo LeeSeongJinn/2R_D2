@@ -1,3 +1,0 @@
-water:   {names: [물, 물통, 생수], intake: drink, ml: 200, ingredients: []}
-tissue:  {names: [곽티슈, 휴지, 티슈], intake: none, ml: 0, ingredients: []}
-charger: {names: [충전기, 충전선], intake: none, ml: 0, ingredients: []}

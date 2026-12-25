@@ -10,18 +10,23 @@ import re
 import threading
 import time
 import uuid
+from collections import deque
+from pathlib import Path
 
+import numpy as np
 import rclpy
 import yaml
 from rclpy.node import Node
 
-from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact
+from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact, wants_help
 from bedside_core.dialog.fsm import is_yes
-from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, Utterance
+from bedside_core.env import load_env
+from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
 
 from .mic import MicHealth
-from .stt import clean_transcript
+from .stt import clean_transcript, is_silent
 from .vad import CHUNK, SR, Endpointer
+from .wake import Gate
 
 
 def after_wake(text: str, words: list):
@@ -46,24 +51,34 @@ def is_question(text: str) -> bool:
 
 
 class VoiceNode(Node):
-    def __init__(self, cfg: dict, prob, transcribe, speak):
+    def __init__(self, cfg: dict, prob, transcribe, speak, detect=None):
+        """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다)."""
         super().__init__("voice")
         self.cfg, self.transcribe, self.speak = cfg, transcribe, speak
-        self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"])
+        self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"], cfg["mic"]["floor"])
         self.endpointer = Endpointer(prob, cfg["vad"])
+        self.gate, self.detect = Gate(cfg["wake"]), detect
         self.speaking = False
         self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가
         self.answered = False                   # 묻는 중에 이미 대답을 받았다
         self.asked = ""                         # 지금(마지막) 안내 문구
-        self.open_until = 0.0                   # 이 시각까지는 호출어 없이 한 마디를 받는다
+        self.moving = False                     # 로봇이 움직이는 중인가. "잠깐만"·"안 돼"를 정지로 받는다
+        self.arm_on = False                     # 배달 중인가 (들고 서서 기다릴 때도)
+        n = cfg["stop"]
+        self.tail: deque = deque(maxlen=round(n["peek_tail_s"] * SR / CHUNK))      # 방금 들은 소리
+        self.peek_at, self.peek_every = round(n["peek_after_s"] * SR / CHUNK), round(n["peek_every_s"] * SR / CHUNK)
+        self.run = 0                            # 쉬지 않고 이어진 말의 조각 수
+        self.peeked: dict = {}                  # 말이 끝나기 전에 먼저 보낸 정지·긴급 → 그 소리가 끝난 시각
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
         self.jobs: queue.Queue = queue.Queue()
+        self.since = None                       # 지금 글자로 바꾸는 소리를 다 들은 시각
         self.says: queue.Queue = queue.Queue()
         self.pub_emergency = self.create_publisher(Emergency, "emergency", 10)
         self.pub_utterance = self.create_publisher(Utterance, "utterance", 10)
         self.pub_heartbeat = self.create_publisher(Heartbeat, "heartbeat", 10)
         self.create_subscription(PatientPrompt, "patient_prompt", lambda m: self.says.put(m.question), 10)
+        self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)
         self.create_timer(cfg["mic"]["heartbeat_s"], self._heartbeat)
         self.threads = [threading.Thread(target=self._work, daemon=True),
                         threading.Thread(target=self._talk, daemon=True)]
@@ -73,19 +88,37 @@ class VoiceNode(Node):
     def on_chunk(self, chunk) -> None:
         """마이크 조각 하나. 글자 변환은 다른 스레드에서 해서 듣기가 멈추지 않는다."""
         self.health.feed(chunk, time.monotonic())
+        if self.detect:
+            try:
+                if self.detect(chunk):
+                    self.gate.wake(time.monotonic())
+            except Exception as e:              # 호출어 찾기가 죽어도 "멈춰"는 계속 들어야 한다
+                self.detect = None
+                self.get_logger().error(f"소리로 호출어를 찾지 못합니다. 글자로만 찾습니다: {e}")
         audio = self.endpointer.feed(chunk)
         self.overlap |= self.speaking
+        self.tail.append(chunk)
         if audio is not None:
-            self.jobs.put((audio, self.overlap))
+            self._ask(audio, False)
+        self.run = self.run + 1 if audio is not None or self.endpointer.buf is not None else 0      # 너무 길어 잘린 말은 이어진 말
+        if self.arm_on and self.run >= self.peek_at and (self.run - self.peek_at) % self.peek_every == 0 and self.jobs.empty():
+            audio = np.concatenate(self.tail)   # 옆에서 말소리가 이어져도 "멈춰"를 그 말이 끝날 때까지 기다리지 않는다
+            self._ask(audio, True)
         if self.endpointer.buf is None:
             self.overlap = self.speaking
+
+    def _ask(self, audio, peek: bool) -> None:
+        now = time.monotonic()
+        self.jobs.put((now, audio, self.overlap, now - len(audio) / SR, peek))
 
     def show(self, line: str) -> None:
         """터미널에만 찍는다. ROS 로그는 파일로 남아서 환자가 한 말을 넣지 않는다."""
         print(f"[voice] {line}", flush=True)
 
-    def process(self, audio, speaking: bool) -> None:
+    def process(self, audio, speaking: bool, began: float | None = None, peek: bool = False) -> None:
+        """began: 말을 시작한 시각. peek: 아직 안 끝난 말의 끝부분. 정지·긴급만 찾는다."""
         started = time.monotonic()
+        began = started if began is None else began
         try:
             text, confidence = self.transcribe(audio)
         except Exception as e:
@@ -94,7 +127,13 @@ class VoiceNode(Node):
             return
         took = f"변환 {time.monotonic() - started:.1f}초, 소리 {len(audio) / 16000:.1f}초"
         heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f})"
-        kind = classify(text)
+        kind = classify(text, self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
+        if kind and self.peeked.get(kind, float("-inf")) > began:      # 말이 끝나기 전에 이미 보낸 것
+            return
+        if peek and not kind:
+            return
+        if peek:
+            self.peeked[kind] = began + len(audio) / SR
         if kind:                                # 안내 중에도, 긴 말 속에서도 보낸다
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
                           event_id=uuid.uuid4().hex, source="voice", text=text)
@@ -112,19 +151,23 @@ class VoiceNode(Node):
         answer = speaking and self.asking and is_yes(reply)
         wake = self.cfg["wake"]
         # 안내 중에도 호출어를 붙인 말과 간호사 호출은 받는다. 로봇은 "귀요미"·"간호사 불러"를 말하지 않는다
-        over = speaking and not answer and (after_wake(reply, wake["words"]) is not None or calls_nurse(reply))
+        over = speaking and not answer and (after_wake(reply, wake["names"]) is not None or calls_nurse(reply))
         if answer or over:
             text = reply
         if speaking and not (answer or over):   # 로봇 자기 목소리
             self.show(f"{heard} → 버림: 안내 음성과 겹침")
             return
-        if wake["words"] and not answer:
-            rest = after_wake(text, wake["words"])
-            if rest is None and time.monotonic() > self.open_until and not is_request(text, wake):
+        help_ = wants_help(text) or calls_nurse(text)
+        if not help_ and is_silent(audio, self.cfg["stt"]["command_rms"]):       # 잡음을 "네"로 잘못 적어 출발하지 않게
+            self.show(f"{heard} → 버림: 너무 작은 소리")
+            return
+        if self.gate.on and not answer:
+            rest = after_wake(text, wake["names"])
+            if rest is None and not help_ and began > self.gate.until and not is_request(text, wake):
                 self.show(f"{heard} → 버림: 호출어 없음")
                 return
             if rest is not None and not compact(rest):
-                self.open_until = time.monotonic() + wake["answer_s"]
+                self.gate.wake(time.monotonic())
                 self.show(f"{heard} → 호출어. 이어서 말하세요")
                 if wake.get("reply"):
                     self.says.put(wake["reply"])          # 들렸는지 환자가 알 수 있게
@@ -135,15 +178,23 @@ class VoiceNode(Node):
         if not text or len(compact(text)) > stt["max_command_chars"]:
             self.show(f"{heard} → 버림: {'잡음' if not text else '너무 긴 말'}")
             return
-        self.open_until = 0.0                   # 한 마디를 받았으면 닫는다
+        self.gate.close()                       # 한 마디를 받았으면 닫는다
         self.answered |= answer
         m = Utterance(request_id=uuid.uuid4().hex, text=text, confidence=float(confidence))
         m.header.stamp = self.get_clock().now().to_msg()
         self.pub_utterance.publish(m)
         self.show(f"{heard} → 보냄")
 
+    def _on_status(self, m) -> None:
+        """물건을 들고 서서 받기를 기다릴 때는 움직이는 중이 아니다. 그때 "잠깐만"으로 멈추면 환자가 받을 수 없다."""
+        self.arm_on = m.state == RobotStatus.MOVING
+        self.moving = m.state == RobotStatus.MOVING and m.phase not in self.cfg["stop"]["still"]
+
     def _heartbeat(self) -> None:
-        if self.failed or not self.health.ok(time.monotonic()):
+        now, since = time.monotonic(), self.since
+        if self.failed or not self.health.ok(now):
+            return
+        if since is not None and now - since > self.cfg["stt"]["late_s"]:      # 글자 변환이 멎었거나 밀렸다. "멈춰"를 못 듣는다
             return
         m = Heartbeat(source="voice")
         m.header.stamp = self.get_clock().now().to_msg()
@@ -151,7 +202,9 @@ class VoiceNode(Node):
 
     def _work(self) -> None:
         while (job := self.jobs.get()) is not None:
-            self.process(*job)
+            self.since = job[0]
+            self.process(*job[1:])
+            self.since = None
 
     def _talk(self) -> None:
         while (text := self.says.get()) is not None:
@@ -166,7 +219,7 @@ class VoiceNode(Node):
     def said_by_robot(self, text: str) -> None:
         """로봇이 물었으면 대답은 호출어 없이 받는다."""
         if is_question(text) and not self.answered:
-            self.open_until = time.monotonic() + self.cfg["wake"]["answer_s"]
+            self.gate.asked(time.monotonic())
 
     def close(self) -> None:
         self.jobs.put(None)
@@ -182,14 +235,16 @@ def main() -> None:
     from . import tts
     from .stt import WhisperSTT
     from .vad import SileroVAD
+    from .wake import make_detector
 
     torch.set_num_threads(1)    # 말소리 감지는 작아서 1개면 된다. 여러 개면 쉬지 않고 돌며 CPU를 쓴다
     rclpy.init()
     path = rclpy.create_node("voice_config").declare_parameter("config", "ros2_ws/src/bedside_voice/config/voice.yaml").value
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    load_env(Path(".env"))                          # 호출어를 소리로 찾을 때의 키
     stt = WhisperSTT(cfg["stt"])
-    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]))
+    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]))
     chunks: queue.Queue = queue.Queue()
 
     def listen() -> None:

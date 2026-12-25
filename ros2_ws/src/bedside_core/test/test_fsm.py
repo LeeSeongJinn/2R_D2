@@ -3,6 +3,7 @@ from datetime import datetime
 
 import pytest
 
+from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import classify
 from bedside_core.dialog.fsm import (CallNurse, Cancel, Deliver, Dialog, Look, Obj, Say)
 from bedside_core.llm.fake import FakeLLM
@@ -103,7 +104,27 @@ def test_npo_only_tells_the_reason():          # 2026-12-25 사용자 결정: �
 def test_not_found_looks_then_asks():
     d = dialog(objs=[])
     assert of(ask(d), Look)[0].place == "table"
-    assert of(d.on_look_done(True), Say) and d.state == "IDLE"
+    assert not d.on_look_done(True) and not d.tick() and d.state == "LOOKING"     # 멈춘 뒤 새로 볼 때까지 기다린다
+    d.now["t"] = 3.1
+    assert of(d.tick(), Say) and d.state == "IDLE"
+
+
+def test_object_seen_after_the_arm_stopped():
+    d = dialog(objs=[])
+    ask(d)
+    d.on_look_done(True)
+    assert not d.on_objects([Obj("9", "tissue", 0.9)]) and d.state == "LOOKING"
+    assert of(d.on_objects([WATER1]), Say)[0].object_id == "1" and d.state == "CONFIRMING"
+    d = dialog(objs=[])
+    ask(d)
+    assert of(d.on_look_done(False), Say) and d.state == "IDLE"                    # 카메라를 못 돌렸으면 기다리지 않는다
+
+
+def test_objects_do_not_interrupt_other_states():
+    d = dialog()
+    assert d.on_objects([WATER1]) == []
+    ask(d)
+    assert d.on_objects([WATER1]) == [] and d.state == "CONFIRMING"
 
 
 def test_found_after_look():
@@ -191,6 +212,20 @@ def test_release_goes_idle_without_resume():
     assert d.on_released() == [] and d.state == "IDLE"
 
 
+def test_failed_delivery_calls_the_nurse_but_a_cancelled_one_does_not():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    out = d.on_deliver_done(False, "2번 시도했지만 집지 못했어요")
+    assert "집지 못했어요" in of(out, CallNurse)[0].reason and not of(out, CallNurse)[0].urgent and d.state == "IDLE"
+    d.on_objects([WATER1])
+    ask(d)
+    d.on_utterance("r3", "응")
+    assert of(d.on_utterance("r4", "취소"), Cancel)
+    out = d.on_deliver_done(False, "취소")
+    assert not of(out, CallNurse) and of(out, Say) and d.state == "IDLE"
+
+
 def test_record_failure_blocks_next_drink():
     d = dialog()
     d.store.fail = True
@@ -200,6 +235,27 @@ def test_record_failure_blocks_next_drink():
     d.on_objects([WATER1])
     ask(d)
     assert not of(d.on_utterance("r3", "응"), Deliver)
+
+
+def delivering():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    return d
+
+
+def test_water_given_before_the_robot_stopped_is_counted():
+    """건넨 뒤 물러나다 멈추면 전달은 실패지만 물은 환자에게 있다."""
+    d = delivering()
+    out = d.on_deliver_done(False, "관절값이 오지 않아요", True)
+    assert d.store.intakes == [("water", 200)] and d.state == "IDLE"
+    assert "가져다 드렸어요" in of(out, Say)[0].text and "건넨 뒤" in of(out, CallNurse)[0].reason
+    d = delivering()
+    d.on_emergency("STOP", "e", "멈춰")
+    assert d.on_deliver_done(False, "음성 정지", True) == [] and d.store.intakes == [("water", 200)]
+    d = delivering()
+    d.on_deliver_done(False, "못 집음")
+    assert d.store.intakes == []
 
 
 def test_zz_spoken_texts_have_no_trigger_words():
@@ -333,7 +389,7 @@ def test_status_refused_keeps_reason():
 def test_status_not_found_cancel_stop():
     d = dialog(objs=())
     ask(d)
-    d.on_look_done(True)
+    d.on_look_done(False)
     assert (d.status.step, d.status.result) == ("find", "not_found")
     d = dialog()
     ask(d)
@@ -400,7 +456,7 @@ def test_cancel_flag_does_not_leak_into_next_delivery():
     ask(d)
     d.on_utterance("r5", "응")
     out = d.on_deliver_done(False, "동작 실패")
-    assert not of(out, CallNurse) and d.status.result == "failed"
+    assert [c.reason for c in of(out, CallNurse)] == ["전달 실패: 동작 실패"] and d.status.result == "failed"   # 취소가 아니라 실패로 본다
 
 
 @pytest.mark.parametrize("kind", ["STOP", "EMERGENCY"])
@@ -443,3 +499,67 @@ def test_not_yes(answer):
 def test_misheard_nurse_call_still_calls(text):      # 2026-12-25 실제 글자 변환 '강호사 불러'
     out = dialog().on_utterance("r1", text)
     assert [c.said for c in of(out, CallNurse)] == [text]
+
+
+def lost(**card):
+    """이름을 말했는데 화면에 없는 물. 둘러볼 수 있는 물건은 물뿐이다."""
+    d = dialog(objs=[], card=card)
+    d.search = ("water",)
+    ask(d)
+    return d, d.on_look_done(False)
+
+
+def test_a_named_thing_out_of_view_is_searched_for_after_a_yes():
+    d, out = lost()
+    assert "안 보여요" in of(out, Say)[0].text and "둘러보고" in out[0].text and d.state == "CONFIRMING"
+    out = d.on_utterance("r2", "응")
+    assert of(out, Deliver) == [Deliver("r1", "", "water", "delivery")] and d.state == "DELIVERING"
+    d.on_deliver_done(True, "")
+    assert d.store.intakes == [("water", 200)]
+
+
+def test_no_search_without_a_yes_or_against_the_card():
+    d, _ = lost()
+    out = d.on_utterance("r2", "아니")
+    assert not of(out, Deliver) and d.state == "IDLE"
+    d, _ = lost(npo=True)
+    out = d.on_utterance("r2", "응")
+    assert not of(out, Deliver) and not of(out, CallNurse) and of(out, Say)[0].text == "지금은 금식 중이에요"
+    d, _ = lost()
+    d.now["t"] = 10.1
+    assert of(d.tick(), Say) and d.state == "IDLE"
+
+
+def test_no_search_when_the_camera_is_silent_or_the_robot_cannot_look_around():
+    d = dialog(objs=[])
+    d.search = ("water",)
+    ask(d)
+    d.now["t"] = 5.0                                              # 그동안 목록이 한 번도 오지 않았다
+    assert "둘러보고" not in d.on_look_done(False)[0].text and d.state == "IDLE"
+    d = dialog(objs=[])
+    d.search = ("water",)
+    ask(d, "휴지 줘")
+    assert "둘러보고" not in d.on_look_done(False)[0].text and d.state == "IDLE"
+
+
+def test_a_thing_that_shows_up_before_the_yes_is_used():
+    d, _ = lost()
+    d.on_objects([WATER2])
+    assert of(d.on_utterance("r2", "응"), Deliver) == [Deliver("r1", "2", "water", "delivery")]
+
+
+@pytest.mark.parametrize("holding,nurse", [(False, 0), (True, 1)])
+def test_cancel_on_an_arm_that_cannot_put_back_does_not_claim_it_did(holding, nurse):
+    d = _delivering("가져오기", holding)
+    out = d.on_utterance("r3", "취소")
+    assert of(out, Say)[0].text == "취소할게요"
+    out = d.on_deliver_done(False, fsm.STAYED)
+    assert "제자리" not in of(out, Say)[0].text and len(of(out, CallNurse)) == nurse and d.status.result == "cancelled"
+
+
+def test_put_back_is_said_even_though_the_arm_ends_in_the_return_phase():
+    d = _delivering("이동", True)
+    d.on_utterance("r3", "취소")
+    d.on_robot_phase("되돌리기", True)
+    d.on_robot_phase("복귀", False)
+    assert of(d.on_deliver_done(False, "취소"), Say)[0].text == "취소하고 제자리로 돌아왔어요"

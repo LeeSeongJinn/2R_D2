@@ -27,6 +27,13 @@ class MockArm:
     def can_look(self, place: str) -> bool:
         return True
 
+    def can_look_at(self, point) -> bool:
+        return True
+
+    def look_at(self, point, stop: threading.Event) -> bool:
+        self.looked_at = tuple(point)
+        return self.run_phase("바라보기", stop, [])
+
     def stop(self) -> None:
         pass                        # 정지는 stop 이벤트로 끝난다
 

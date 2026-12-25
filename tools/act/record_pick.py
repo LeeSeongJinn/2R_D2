@@ -1,10 +1,12 @@
 """⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--check, --mock 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
 
-병을 옆에서 잡아 올리는 시연을 녹화한다. 카메라 토픽이 켜져 있어야 한다: CAM_FPS=30 tools/robot/camera_topic.sh
+물건을 잡아 올리는 시연을 녹화한다. --thing bottle(기본)·cup은 옆에서, charger·airpods는 위에서 잡는다. 카메라 토픽이 켜져 있어야 한다: CAM_FPS=30 tools/robot/camera_topic.sh
 
   python tools/act/record_pick.py --check    로봇을 움직이지 않는다: 병 찾기, 자리 재기, 길 검사
   python tools/act/record_pick.py --mock     가짜 팔과 진짜 카메라로 녹화까지 (임시 폴더에 저장)
   python tools/act/record_pick.py --test     실제로 한 번, 천천히, 구간마다 Enter. 처음에는 이것부터 (학습에는 안 쓴다)
+  python tools/act/record_pick.py --test --near    위와 같되 힘 한계는 사람에게 건넬 때의 것(내려갈 때 8N)으로. 병을 건네기 전에 헛멈춤이 없는지 본다
+  python tools/act/record_pick.py --vla      모델(SmolVLA)이 가까이까지 데려가고 재어서 잡는다. 천천히, 구간마다 Enter. 모델 서버(8790)를 먼저 켠다 (학습에는 안 쓴다)
   python tools/act/record_pick.py            녹화: 병을 놓고 Enter → 잡아 올린다(여기까지 저장) → 제자리에 내려놓고 홈으로
 
 자리는 매번 카메라로 새로 잰다: 홈에서 한 번, 가까이 가서 한 번 더 (티슈와 같은 방법). 저장하는 곳은 data/vla/<물건>/<시각>/ (형식은 bedside_vla/record.py).
@@ -31,8 +33,12 @@ for _p in ("tools/act", "tools/probe", "ros2_ws/src/bedside_core", "ros2_ws/src/
 import real_trial as rt  # noqa: E402
 import spot as sp  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
+from bedside_core.korean import josa  # noqa: E402
 from bedside_core.safety import body, joint_path  # noqa: E402
-from bedside_robot import side_pick  # noqa: E402
+from bedside_robot import plug, side_pick, top_pick  # noqa: E402
+from bedside_robot.act_run import Touch  # noqa: E402
+from bedside_robot.vla_side import VlaSideRun  # noqa: E402
+from bedside_vla.client import PolicyClient, model_for  # noqa: E402
 from bedside_vla.record import Recorder, check_episode, usable  # noqa: E402
 from cam import topic_camera  # noqa: E402
 from eyes import open_eyes, settings  # noqa: E402
@@ -59,6 +65,14 @@ def tcp_of(q_deg, links) -> list:
     return [*(p * 1000).tolist(), math.degrees(math.atan2(r[1, 2], r[0, 2])), math.degrees(math.acos(max(-1.0, min(1.0, r[2, 2])))), math.degrees(math.atan2(r[2, 1], -r[2, 0]))]
 
 
+def eye_of(links):
+    """관절각 → 손목 카메라의 자세 (4x4, 로봇 기준 m)를 주는 함수."""
+    vis = ROOT / "vision/config"
+    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+    tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
+    return lambda q: sp.camera_pose(q, links, hand, tcp)
+
+
 class MockStream:
     """가짜 팔의 관절을 100Hz로 받아 적는다."""
 
@@ -80,10 +94,20 @@ class MockStream:
         self.on = False
 
 
+class Stuck(RuntimeError):
+    """돌아보다가 멈춰 그 자리에 서 있다. came: 온 길 (side_pick.retrace)."""
+
+    def __init__(self, why: str, came: tuple):
+        super().__init__(why)
+        self.came = came
+
+
 class Station:
     """한 물건을 되풀이해 잡으며 녹화한다."""
 
-    def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str):
+    def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None):
+        """policy: PolicyClient가 있으면 물건 가까이까지는 모델이 데려간다 (vla_side.py)."""
+        self.policy, self.kind = policy, top_pick if top_pick.from_top(cfg["things"][label]) else side_pick
         self.arm, self.cam, self.eyes, self.cfg, self.label, self.thing, self.mode = arm, cam, eyes, cfg, label, cfg["things"][label], mode
         self.links, self.c, self.root = cfg["limits"]["links"], cfg["record"], root / label
         vis, pick = ROOT / "vision/config", settings()
@@ -92,34 +116,133 @@ class Station:
         self.names, self.keep = pick["names"], pick["eyes"]["keep_px"]
         self.pcfg = load_config(ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml")["objects"]
         self.k = cam.depth()[1]
+        self.all_things = {**load_config(config_path(ROOT, "side.yaml"))["things"], **load_config(config_path(ROOT, "top.yaml"))["things"]}
+        self.fixed = plug.fixed(self.all_things["adapter"])        # 자리를 아는 것 (body.Post): 멀티탭과 어댑터. 찾은 것에서 빼고, 피해 갈 것에 넣는다
         self.rec = Recorder(self.root, cam.read, self.c["fps"], stream=stream, fk=lambda q: tcp_of(q, self.links), info={
             "camera_K": [[self.k[0], 0.0, self.k[2]], [0.0, self.k[1], self.k[3]], [0.0, 0.0, 1.0]], "depth_unit_mm": 1, "camera_clock": "capture"})
         if hasattr(arm, "g"):
             arm.g.on_width = lambda m: self.rec.width(m * 1000)
         self.watch, self.spots = rt.Watch(cam), self._old_spots()
+        self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
+        self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
+        self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
+        self.alone = mode != "fetch"                       # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
     def _old_spots(self) -> list:
         return [json.loads((d / "meta.json").read_text(encoding="utf-8"))["xy"] for d in usable(self.root)]
 
-    def measure(self) -> tuple:
-        """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay."""
+    def measure(self, first=lambda s: "", ok=None, spot=None) -> tuple:
+        """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay.
+        first(자리): 길을 찾기 전에 볼 것, 안 되면 이유. ok(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 다른 관절 자세를 찾는다. spot: 이미 잰 자리 (glance)."""
+        s = spot or self.look()
+        hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
+        if hint:
+            raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
+        why = first(s)
+        if why:
+            raise side_pick.NoUse(why)
+        side = self.cfg["side"]                              # 홈에서 잰 자리는 몇 mm 틀린다. 여유 없이 통과한 길은 가까이에서 다시 재면 막혀 헛걸음이 된다
+        return s, self.kind.plan(s, self.thing, {**self.cfg, "side": {**side, "space": side["space"] + side["spare"]}}, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid)
+
+    def look(self) -> sp.Spot:
+        """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다."""
         if not rt.at_home(self.arm, self.cfg):
             raise sp.NotYet("홈 자세가 아니에요")
+        self.table, self.views = [], []
+        return self._look()
+
+    def _look(self) -> sp.Spot:
+        """지금 선 자세에서 잰 자리. 앞서 다른 자세로 본 옆 물건들(self.table)에 더한다."""
         pose, since, out = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), []
         while len(out) < self.c["frames"]:
             img, mm, t = self.cam.read()
             if t > since:
-                found, d = self.eyes.find(img), mm * 0.001
-                out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c))
-        s = sp.steady(out, self.c["same"])
-        if self.c["size_from_depth"]:
+                every, d = self.eyes.find(img), mm * 0.001
+                found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
+                out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
+        s = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
+        if self.c["size_from_depth"] and self.kind is side_pick:       # 잰 높이로 길을 고른다
             self.thing = sp.sized(self.cfg["things"][self.label], s)
-        if sp.beside(next(f.mask for f in found if f.label == self.label), d, self.k, pose, s, self.thing, self.c) > self.c["around_points"]:
+        before, now = self.views, (np.any([np.asarray(f.mask) for f in every], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
+        self.views = [*before, now]
+        if self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)]):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
-        hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
-        if hint:
-            raise sp.NotYet(f"{self.thing['name']}을 {hint} 옮겨 주세요")
-        return s, side_pick.plan(s, self.thing, self.cfg)
+        self._around([] if self.alone else found, d, pose)
+        return s
+
+    def _around(self, found: list, d, pose) -> None:
+        """찾은 것들을 재어 피해 갈 것(cfg["others"])과 저장할 테이블(scene)에 더한다. 앞서 잰 물건이 이 화면에서는 끝에 걸려 있으면 다시 재지 않는다."""
+        seen = [f.label for f in self.table]
+        now = sp.table_of([f for f in found if f.label not in seen or not (np.asarray(f.mask) & ~sp.inside(d.shape, self.keep, self.c["edge_px"])).any()],
+                          d, self.k, pose, self.label, self.names, self.pcfg) if found else []
+        self.table += [f for f in now if not any(o.label == f.label and np.hypot(o.x - f.x, o.y - f.y) < 0.05 for o in self.table)]
+        self.scene, self.cfg["others"] = sp.scene_of(self.table, self.names), [*sp.around(self.table, self.label, self.names, self.all_things), *self.fixed]
+
+    def beside(self, at) -> bool:
+        """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면."""
+        return self._crowded(at, self.views)
+
+    def _crowded(self, at, views: list, known=()) -> bool:
+        return any(sp.beside(m, d, self.k, pose, at, self.thing, self.c, [*self.fixed, *known]) > self.c["around_points"] for m, d, pose in views)
+
+    def sees(self, at) -> bool:
+        """그 자리(Spot)에 이 물건이 있다면 통째로 보였을 화면을 이미 봤는지."""
+        pts = side_pick.body.shell(side_pick.post_of(at, self.thing), at.table)
+        for _, d, pose in self.views:
+            u = np.round(sp.pixels(pts, self.k, pose)).astype(int)
+            on = ((u >= 0) & (u < d.shape[::-1])).all(1)
+            if on.all() and sp.inside(d.shape, self.keep, self.c["edge_px"])[u[:, 1], u[:, 0]].all():
+                return True
+        return False
+
+    def glance(self, watch, at=None):
+        """홈에서 안 보이는 물건을, 홈 자세에서 1번 관절만 돌려(side.glance) 찾아 잰 자리. 볼 때마다 홈으로 돌아온다. 손은 탁자에서 49cm 위라 물건에 닿지 않는다.
+        at(Spot)이 있으면 물건 대신 그 자리 둘레를 본다. 못 찾으면 NotYet, 도는 중에 멈췄으면 Stuck."""
+        def other():
+            img, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
+            pose, every = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), self.eyes.find(img)
+            self.views.append((np.any([np.asarray(f.mask) for f in every], axis=0) if every else np.zeros(d.shape, bool), d, pose))
+            self._around([f for f in every if f.label != self.label and not sp.standing_at(f.mask, d, self.k, pose, self.fixed)], d, pose)
+        sides, why = self.cfg["side"]["glance"], None
+        if at is None:
+            self.table, self.views = [], []
+            other()                                      # 돌기 전에, 홈에서 보이는 옆 물건부터 잰다
+        else:
+            sides = [g for g in sides if (g > 0) == (at.y > 0)]
+        for by in sides:
+            cfg, home = side_pick.turned(self.cfg), np.asarray(self.cfg["start_joints"], float)
+            way = joint_path.split(home, [home + [by, 0, 0, 0, 0, 0]], 0.05)
+            bad = joint_path.check(way[0], way[1:], cfg["limits"]) or side_pick.guard(way[0], way[1:], cfg)
+            if bad:
+                why = why or sp.NotYet(f"옆을 돌아볼 수 없어요: {bad}")
+                continue
+            self._turn(cfg, way, way[1:], watch)
+            got = None
+            try:
+                got = other() if at is not None else self._look()
+            except sp.NotYet as e:
+                why = e if why is None or not isinstance(e, sp.Unseen) or "안 보여요" in str(why) else why
+            except RuntimeError as e:                    # 카메라가 끊겼다. 더 움직이지 않는다
+                self.arm.stop()
+                raise Stuck(str(e), (way, np.asarray(self.arm.force(), float), False)) from e
+            self._turn(cfg, way, way[:-1][::-1], watch)
+            if got or at is not None and self.sees(at):
+                return got
+        raise why or sp.NotYet("원래 자리가 카메라에 안 보여요")
+
+    def _turn(self, cfg: dict, way, points, watch) -> None:
+        run = rt.ActRun(cfg, self.arm, None, None, watch)
+        run.end, run.force0 = time.monotonic() + cfg["loop"]["max_s"], np.asarray(self.arm.force(), float)
+        try:
+            run._move(self.arm.joints(), list(points))
+        except Exception as e:                           # 무엇이 잘못되든 그 자리에 세운다
+            self.arm.stop()
+            raise Stuck(str(e), (way, run.force0, isinstance(e, Touch))) from e
+
+    def tall(self, x: float, y: float, r: float = 0.015):
+        """홈에서 본 그 자리의 높이 (m). 거기가 안 보이면 None."""
+        _, d, _ = self._new(time.monotonic())
+        return sp.tall(d, self.k, sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), x, y, r)
 
     def _new(self, since: float) -> tuple:
         """since 뒤에 찍힌 (사진, 깊이 m, 찍힌 시각). 녹화가 쓰는 read()의 차례는 건드리지 않는다."""
@@ -137,18 +260,18 @@ class Station:
         while len(out) < self.c["frames"]:
             img, d, since = self._new(since)
             out.append(sp.again(self.eyes.find(img, whole=True), d, self.k, pose, self.label, self.thing, self.pcfg, self.c, self.spot))
-        self.spot = sp.steady(out, self.c["same"])
+        self.spot = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
         return self.spot
 
     def ahead(self, q) -> str:
         """앞에 선 자리에서, 물건이 벌린 손가락 사이로 들어올 자리에 있는지 깊이로 본다. 아니면 그 이유."""
         _, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
         p, r = joint_path.frame(q, self.links)
-        n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.top - self.thing["height"], self.thing)
+        n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing, self.cfg.get("others", ()), self.cfg["side"]["space"])
         lo, hi = self.c["between"]
         if n < self.c["ahead_points"]:
-            return f"손 앞에 {self.thing['name']}이 안 보여요"
-        return "" if lo <= a and b <= hi else f"{self.thing['name']}이 손 가운데에서 {abs(a + b) / 2 * 1000:.0f}mm 벗어나 있어요"
+            return f"손 앞에 {josa(self.thing['name'], '이가')} 안 보여요"
+        return "" if lo <= a and b <= hi else f"{josa(self.thing['name'], '이가')} 손 가운데에서 {abs(a + b) / 2 * 1000:.0f}mm 벗어나 있어요"
 
     def show(self) -> None:
         """기다리는 동안의 화면: 놓아도 되는 곳(초록 선)과 이미 녹화한 자리(노란 점)."""
@@ -178,17 +301,25 @@ class Station:
                 return why
         return ""
 
+    def runner(self, spot, plan, **kw):
+        """이 물건을 이 길로 잡을 SideRun(옆) 또는 TopRun(위). policy가 있으면 가까이까지는 모델이 간다."""
+        self.spot, eyes = spot, self.mode != "mock"                    # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
+        kw.update(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
+        kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
+        if self.policy:
+            return kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
+        return kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw)
+
     def once(self, spot, plan) -> str:
         """한 번 잡아 올리고 제자리에 내려놓고 홈으로. 로봇이 멈춰 선 채로 끝났으면 이유."""
-        test, name = self.mode == "test", self.thing["name"]
+        test, name = self.mode in ("test", "vla"), self.thing["name"]
         before = (lambda text: "" if wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if test else (lambda text: "")
         say = lambda s: print("  " + s, flush=True)  # noqa: E731
         self.watch.why = ""
         self.rec.begin(task=self.thing["task"], said="", object=self.label, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)], top_z=round(spot.top * 1000, 1),
                        angle=round(math.degrees(spot.yaw), 1), turn=round(math.degrees(plan.turn), 1), speed_tip=self.cfg["speed"]["tip"])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
-        self.spot, eyes = spot, self.mode != "mock"                    # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
-        run = side_pick.SideRun(self.cfg, self.arm, plan, spot, self.thing, self.watch, say, before, self.rec, aim=self.again if eyes else None, ahead=self.ahead if eyes else None)
+        run = self.runner(spot, plan, watch=self.watch, say=say, before=before, rec=self.rec)
         t0, why = time.monotonic(), run.pick()
         ok, home_xy, spot, plan = not why, self.rec.meta["xy"], run.spot, run.p
         self.rec.meta.update(width_mm=round(run.r.widths[-1] * 1000, 1) if run.r.widths else None, why=why, home_xy=home_xy, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)],
@@ -196,17 +327,20 @@ class Station:
         self.rec.end("test" if test and ok else "success" if ok else "fail")
         bad = check_episode(self.rec.last)
         took = time.monotonic() - t0
-        force = ", ".join(f"{TEXT[n]} {s['push']:.0f}/{s['limit'][0]:.0f}N" for n, s in zip(side_pick.LEGS, run.r.trace))
+        legs = [*["far"] * (len(run.r.trace) - 3), *side_pick.LEGS[1:]] if self.policy and ok else side_pick.LEGS      # 모델은 여러 번 나눠 간다
+        force = ", ".join(f"{TEXT[n]} {s['push']:.0f}/{s['limit'][0]:.0f}N" for n, s in zip(legs, run.r.trace))
         print(f"  {'잡아 올림' if ok else '멈춤: ' + why} ({took:.0f}초, 사진 {len(self.rec.frames)}장{', 저장 문제: ' + ', '.join(bad) if bad else ''})\n  힘(최대/한계): {force or '없음'}", flush=True)
         self._log(run, spot, plan, ok, why, bad)
         if ok and not test and not bad:
             self.spots.append(self.rec.meta["xy"])
+        if why and not isinstance(run.why, side_pick.Miss) and isinstance(run.why, Touch):
+            self.avoid.bump(run.gone(), self.arm.joints(), self.cfg)              # 다음 번에는 부딪힌 자리를 덜 지나는 길로 간다
         if why and not isinstance(run.why, side_pick.Miss) and wait("  로봇이 서 있습니다. 온 길로 돌아 홈에 갈까요? (Enter = 예, q = 그대로 둠)") != "":
             return why
         self.watch.why = ""
         back = run.leave()
         if back and run.lost:
-            if wait(f"  {name}을 떨어뜨렸어요. 치우고 물러난 뒤 Enter (홈으로 갑니다, q = 그대로 둠)") != "":
+            if wait(f"  {josa(name, '을를')} 떨어뜨렸어요. 치우고 물러난 뒤 Enter (홈으로 갑니다, q = 그대로 둠)") != "":
                 return back
             back = self.home()
             if not back:
@@ -231,7 +365,7 @@ class Station:
         if wait(f"비상정지 옆에 있고, 테이블에 {name}만 있고, 로봇 앞과 오른쪽 50cm 안에 사람과 물건이 없습니까? 맞은편에 앉아 있으면 얼굴이 찍히니 비켜 주세요 (Enter = 예, q = 아니오)") != "":
             return 0
         while True:
-            said = wait(f"[{len(self.spots)}/{self.c['target']}] {name}을 초록 선 안에 놓고 손을 뗀 뒤 Enter. 그 뒤로는 건드리지 마세요 (q = 끝, 실패 = 방금 것 빼기)", self.show)
+            said = wait(f"[{len(self.spots)}/{self.c['target']}] {josa(name, '을를')} 초록 선 안에 놓고 손을 뗀 뒤 Enter. 그 뒤로는 건드리지 마세요 (q = 끝, 실패 = 방금 것 빼기)", self.show)
             if said == "q":
                 break
             if said:
@@ -246,7 +380,7 @@ class Station:
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 print(f"  출발하지 않음: {e}")
                 continue
-            print(f"  {name}: 앞으로 {spot.x * 100:.1f}cm, 왼쪽으로 {spot.y * 100:.1f}cm. 잡을 높이 {(spot.z - spot.top + self.thing['height']) * 100:.1f}cm (테이블에서)", flush=True)
+            print(f"  {name}: 앞으로 {spot.x * 100:.1f}cm, 왼쪽으로 {spot.y * 100:.1f}cm. 잡을 높이 {(spot.z - spot.table) * 100:.1f}cm (테이블에서)", flush=True)
             why = self.once(spot, plan)
             if why:
                 print(f"로봇이 서 있습니다: {why}. 더 움직이지 말고 알려 주세요")
@@ -268,7 +402,7 @@ def check(st: Station, dr) -> int:
         return 1
     c, links, post = st.cfg, st.links, side_pick.post_of(s, st.thing)
     face = (s.yaw - math.atan2(s.y, s.x) - p.turn + math.pi / 4) % (math.pi / 2) - math.pi / 4
-    print(f"{st.thing['name']}: 앞으로 {s.x * 1000:.0f}, 왼쪽으로 {s.y * 1000:.0f}mm, 테이블 {(s.top - st.thing['height']) * 1000:.0f}mm, 잡을 높이 {s.z * 1000:.0f}mm, 돌아간 각도 {math.degrees(s.yaw):.0f}도")
+    print(f"{st.thing['name']}: 앞으로 {s.x * 1000:.0f}, 왼쪽으로 {s.y * 1000:.0f}mm, 테이블 {s.table * 1000:.0f}mm, 잡을 높이 {s.z * 1000:.0f}mm, 돌아간 각도 {math.degrees(s.yaw):.0f}도")
     print(f"들어가는 방향 {math.degrees(p.turn):.0f}도, 손 기울기 {math.degrees(p.tilt):.0f}도, 옆면과 {math.degrees(face):+.0f}도 비뚤어짐")
     total = 0.0
     for n in side_pick.LEGS:
@@ -277,7 +411,7 @@ def check(st: Station, dr) -> int:
         sec = joint_path.duration(leg[0], pts, c["limits"], c["speed"])
         room = body.room(leg[0], leg[1:], links, c["body"], None if n == "up" else post)
         total += sec
-        print(f"  {TEXT[n]:6s} {sec:4.1f}초, 가장 낮은 곳 {min(v[0] for v in room.values()) * 1000:.0f}mm" + ("" if n == "up" else f", 병과 틈 {min(v[1] for v in room.values()) * 1000:.0f}mm"))
+        print(f"  {TEXT[n]:6s} {sec:4.1f}초, 가장 낮은 곳 {min(v[0] for v in room.values()) * 1000:.0f}mm" + ("" if n == "up" else f", 물건과 틈 {min(v[1] for v in room.values()) * 1000:.0f}mm"))
     q = np.array([q for n in side_pick.LEGS for q in p.legs[n]])
     print(f"  합계 {total:.1f}초, 관절 {np.degrees(q.min(0)).round().astype(int).tolist()} ~ {np.degrees(q.max(0)).round().astype(int).tolist()}도")
     if dr is not None:                                   # 처음 가는 자세라, 우리 계산과 두산 제어기의 계산이 같은지 본다
@@ -297,18 +431,30 @@ def tested(label: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--mock", "--test"):
+    for k in ("--check", "--mock", "--test", "--vla"):
         ap.add_argument(k, action="store_true")
+    ap.add_argument("--near", action="store_true", help="힘 한계를 fetch_server.py(사람에게 건네기)와 같게 낮춘다")
     ap.add_argument("--thing", default="bottle")
     a = ap.parse_args()
-    mode = "check" if a.check else "mock" if a.mock else "test" if a.test else "record"
-    cfg = side_pick.merge(load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "side.yaml")))
-    if a.thing not in cfg["things"]:
-        raise SystemExit(f"side.yaml에 없는 물건입니다: {a.thing} (있는 것: {', '.join(cfg['things'])})")
-    if mode == "record" and not tested(a.thing):
-        raise SystemExit("먼저 --test로 한 번 성공해야 녹화할 수 있습니다: python tools/act/record_pick.py --test")
-    cfg["speed"] = rt.pick_speed(cfg["speed"], mode == "test")
-    if mode == "test":
+    mode = "check" if a.check else "mock" if a.mock else "test" if a.test else "vla" if a.vla else "record"
+    try:
+        cfg = top_pick.setup(*(load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")), a.thing, moves=mode not in ("check", "mock"))
+    except (KeyError, top_pick.NotApproved) as e:
+        raise SystemExit(e.args[0]) from e
+    from fetch_server import zones
+    zones(cfg, "mock" if mode == "mock" else "real")     # 벽·기기 자리. 2026-12-24 19:19에 실물에서 46N, 118N으로 부딪힌 것이 이 프로그램이다
+    if mode != "mock":
+        rt.warn_zones()
+    if a.near:
+        from fetch_thing import near_people
+        near_people(cfg, load_config(config_path(ROOT, "act.yaml")))
+    if "push" in cfg["things"][a.thing]:
+        raise SystemExit("미는 물건은 녹화하지 않습니다. tools/act/fetch_server.py에서 '휴지 상자'를 고르세요")
+    if mode in ("record", "vla") and not tested(a.thing):
+        raise SystemExit("먼저 --test로 한 번 성공해야 합니다: python tools/act/record_pick.py --thing " + a.thing + " --test")
+    policy = PolicyClient(model_for(cfg, a.thing, cfg["things"][a.thing]["task"]), cfg["limits"]["links"]) if mode == "vla" else None      # 배우지 않은 물건이면 여기서 끝난다
+    cfg["speed"] = rt.pick_speed(cfg["speed"], mode in ("test", "vla"))
+    if mode in ("test", "vla"):
         cfg["loop"]["max_s"] = 1800                      # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     cam = topic_camera()
     if cam is None:
@@ -316,8 +462,8 @@ def main() -> int:
     eyes = stream = None
     try:
         gap = np.median(np.diff([cam.read()[2] for _ in range(9)]))
-        print(f"카메라 {1 / gap:.0f}장/초, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
-        if gap > 0.045 and mode in ("test", "record"):
+        print(f"카메라 {1 / gap:.0f}장/초, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s, 내려갈 때 힘 한계 {cfg['force']['down']:.0f}N")
+        if gap > 0.045 and mode in ("test", "record", "vla"):
             raise SystemExit("카메라가 느립니다. 녹화하려면 30장/초로 다시 켜 주세요: CAM_FPS=30 tools/robot/camera_topic.sh")
         eyes = open_eyes(settings()["eyes"])
         if mode == "mock":
@@ -332,7 +478,7 @@ def main() -> int:
             if mode != "check":
                 from bedside_vla.stream import RobotStream
                 stream = RobotStream(real["arm"]["id"], cfg["record"]["force_hz"])
-        st = Station(arm, cam, eyes, cfg, a.thing, stream, root, mode)
+        st = Station(arm, cam, eyes, cfg, a.thing, stream, root, mode, policy)
         if mode == "check":
             return check(st, dr)
         with st.watch:

@@ -31,8 +31,9 @@ class Rig:
         self.card_path = tmp_path / "card.yaml"
         self.write_card(npo="false")
         cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
-        store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "mock" / "items.yaml", tmp_path / "intakes.jsonl")
+        store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "items.yaml", tmp_path / "intakes.jsonl")
         self.node = RobotNode(cfg, store, MockArm(PHASE_S, cfg["mock"]["start"]))
+        self.node.start()
         self.probe = rclpy.create_node("probe")
         p = self.probe
         self.pub = {t: p.create_publisher(m, t, 10) for m, t in (
@@ -137,6 +138,16 @@ def test_delivers(ok):
     assert ok.wait(lambda: ok.state().state == RobotStatus.IDLE and not ok.state().holding_object_id)
 
 
+def test_refused_just_before_start_does_not_say_the_last_one_was_handed(ok, monkeypatch):
+    """받아들인 뒤 출발 직전에 거부된 물은 마신 양에 들어가면 안 된다. 앞 전달의 '건넸음'이 남아 있었다."""
+    first = ok.future(ok.deliver().get_result_async(), 10).result
+    assert first.success and first.handed
+    answers = ["", "금식 중이에요"]                                    # 받을 때, 출발 직전
+    monkeypatch.setattr(ok.node, "_deliver_refusal", lambda goal: answers.pop(0))
+    second = ok.future(ok.deliver().get_result_async()).result
+    assert not second.success and second.reason == "금식 중이에요" and not second.handed
+
+
 def test_stop_during_motion(ok):
     handle = ok.deliver()
     result = handle.get_result_async()
@@ -174,7 +185,7 @@ def test_heartbeat_loss_stops_and_blocks_release(ok):
     ok.sources = ["gaze"]
     assert ok.wait(lambda: ok.state() and ok.state().stop_cause == RobotStatus.CAUSE_LOST)
     r = ok.release()
-    assert not r.success and "voice" in r.reason
+    assert not r.success and "마이크" in r.reason
 
 
 def test_human_invalid_stops(ok):
@@ -185,6 +196,12 @@ def test_human_invalid_stops(ok):
 def test_card_turns_npo_before_start(ok):
     ok.write_card(npo="true")
     assert not ok.deliver().accepted
+
+
+def test_status_says_why_the_goal_was_refused(ok):
+    assert not ok.deliver(label="cup").accepted
+    assert ok.wait(lambda: ok.state().refused == "물체와 이름이 달라요"), ok.state().refused
+    assert ok.deliver().accepted and ok.wait(lambda: not ok.state().refused)
 
 
 def test_wrong_label_rejected(ok):
@@ -199,6 +216,23 @@ def test_look_at_place_only(ok):
     assert not look(LookAt.Goal.PLACE, "nowhere").accepted
     handle = look(LookAt.Goal.PLACE, "table")
     assert handle.accepted and ok.future(handle.get_result_async()).result.success
+
+
+def test_look_where_the_gaze_lands(ok):
+    def look(to, frame="base_link"):
+        goal = LookAt.Goal(request_id="r1", target_type=LookAt.Goal.GAZE)
+        goal.ray.header.frame_id = frame
+        goal.ray.origin.x, goal.ray.origin.y, goal.ray.origin.z = 0.9, 0.0, 0.6
+        goal.ray.direction.x, goal.ray.direction.y, goal.ray.direction.z = to
+        return ok.future(ok.look_client.send_goal_async(goal))
+    assert not look((-0.4, 0.1, -0.6), "camera").accepted
+    assert not look((-0.4, 0.1, 0.6)).accepted and not look((0.9, 0.0, -0.6)).accepted     # 위를 봄, 작업 영역 밖
+    ok.node.arm.can_look_at = lambda p: False
+    assert not look((-0.4, 0.1, -0.6)).accepted
+    ok.node.arm.can_look_at = lambda p: True
+    handle = look((-0.4, 0.1, -0.6))
+    assert handle.accepted and ok.future(handle.get_result_async()).result.success
+    assert ok.node.arm.looked_at == pytest.approx((0.5, 0.1, 0.001), abs=0.002)
 
 
 def _look(rig):
@@ -242,7 +276,7 @@ def test_forbidden_box_between_points_rejected(ok):
 
 def test_hand_on_route_rejects_goal(ok):
     ok.hands = [(0.4, 0.3, 0.25)]
-    assert ok.wait(lambda: ok.node.people)
+    assert ok.wait(lambda: ok.node.crowd.people)
     assert not ok.deliver().accepted
 
 
@@ -258,6 +292,18 @@ def test_hand_appears_while_moving(ok):
     ok.hands = []                               # 손이 빠져도 스스로 다시 움직이지 않는다
     time.sleep(2 * PHASE_S)
     assert ok.state().state == RobotStatus.STOPPED and "놓기" not in ok.phases
+
+
+def test_release_waits_until_the_hand_is_gone(ok):
+    """정지 원인이 남은 채로 풀리면 안 된다."""
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.hands = [ok.node.arm.position()[0]]
+    _stopped_by_safety(ok, result)
+    r = ok.release()
+    assert not r.success and "사람" in r.reason
+    ok.hands = []
+    assert ok.wait(lambda: ok.release().success)
 
 
 def test_object_moves_before_grasp(ok):
@@ -286,7 +332,7 @@ def test_stop_while_gripping_keeps_holding(ok):
 
 def test_hand_without_stamp_is_refused(ok):
     ok.stamped, ok.hands = False, [(5.0, 5.0, 5.0)]
-    assert ok.wait(lambda: ok.node.people_lag is None and ok.node.people)
+    assert ok.wait(lambda: ok.node.crowd.lag is None and ok.node.crowd.people)
     assert not ok.deliver().accepted
 
 
@@ -410,3 +456,94 @@ def test_hand_on_return_route_stops(ok):
     assert not r.result.success and r.result.reason != "취소"
     assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
     assert ok.state().holding_object_id == "1"
+
+
+def test_card_changed_on_the_way_stops_the_robot(ok):
+    handle = ok.deliver()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.write_card(npo="true")
+    r = ok.future(handle.get_result_async()).result
+    assert not r.success and "금식" in r.reason and "놓기" not in ok.phases
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+
+
+def test_unreadable_card_on_the_way_does_not_stop_what_was_allowed(ok):
+    handle = ok.deliver()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.card_path.unlink()
+    assert ok.future(handle.get_result_async()).result.success
+    assert not ok.deliver().accepted                       # 다음 것은 거부
+
+
+def test_a_second_request_while_moving_is_refused_and_the_first_goes_on(ok):
+    first = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    assert not ok.deliver().accepted and ok.wait(lambda: ok.state().refused == "다른 동작 중")
+    assert ok.future(first).result.success
+
+
+@pytest.mark.parametrize("deaf", ["halt", "stop", ""])
+def test_cancel_stops_the_arm_without_a_latched_stop(ok, deaf):
+    """취소는 두 길로 간다: 동작을 끊는 신호와 팔의 정지. 어느 하나가 안 돼도 멈춘다."""
+    stops, real = [], ok.node.arm.stop
+    ok.node.arm.stop = lambda: stops.append(1) or (None if deaf == "stop" else real())
+    handle = ok.deliver()
+    assert ok.wait(lambda: "이동" in ok.phases)
+    done = handle.get_result_async()
+    ok.future(handle.cancel_goal_async())
+    r = ok.future(done).result
+    assert not r.success and r.reason == "취소" and stops and not r.handed      # 제자리에 놓은 것은 건넨 것이 아니다
+    assert "되돌리기" in ok.phases and ok.phases.index("놓기") > ok.phases.index("되돌리기")
+    assert ok.wait(lambda: ok.state().state == RobotStatus.IDLE) and ok.state().holding_object_id == ""
+
+
+def test_leaving_the_workspace_on_the_way_stops(ok):
+    """출발할 때 본 길이 가는 동안에도 맞는지 본다."""
+    result = ok.deliver().get_result_async()
+    assert ok.wait(lambda: "접근" in ok.phases)
+    ok.node.arm.position = lambda: ((0.4, 0.0, 9.0), time.monotonic())
+    _stopped_by_safety(ok, result)
+    assert "작업 영역" in ok.state().reason
+
+
+def test_unknown_things_are_refused_by_name(ok):
+    ok.node.objects["1"] = ("unknown", (0.5, -0.2, 0.1))
+    assert ok.node._card_refusal("unknown") == "모르는 물건"
+
+
+def _fetch_arm(**kw):
+    from types import SimpleNamespace as N
+    return N(**{**dict(fetches=True, can_deliver=True, fault="", undo=("e1", "컵"), gone=False, stop=lambda: None, refuse=lambda label, to: "",
+                       position=lambda: ((0.45, 0.0, 0.3), time.monotonic()), remaining=lambda: []), **kw})
+
+
+@pytest.mark.parametrize("change,word", [
+    ({}, ""), (dict(object_id="9"), "보이지 않아요"), (dict(label="tissue"), "이름이 달라요"), (dict(frame="camera"), "좌표 기준"), (dict(stale=True), "보이지 않아요"),
+    (dict(arm=dict(refuse=lambda label, to: "아직 가져올 수 없는 물건")), "아직 가져올 수 없는"), (dict(arm=dict(position=lambda: None)), "팔 위치를 몰라요"),
+    (dict(arm=dict(position=lambda: ((0.45, 0.0, 9.0), time.monotonic()))), "작업 영역"), (dict(hand=True), "사람"), (dict(npo="true"), "금식"),
+    (dict(object_id=""), ""), (dict(object_id="", label="tissue"), "보이지 않아요"), (dict(object_id="", stale=True), "보이지 않아요"), (dict(object_id="", npo="true"), "금식"),
+    (dict(object_id="", hand=True), "사람"), (dict(object_id="", to="closer"), "보이지 않아요")])
+def test_what_is_checked_before_the_server_is_asked(ok, change, word):
+    n = ok.node
+    if change.get("hand"):
+        ok.hands = [(0.45, 0.0, 0.3)]
+        assert ok.wait(lambda: n.crowd.people)
+    if "npo" in change:
+        ok.write_card(npo=change["npo"])
+    with n.lock:                                     # 새 신호가 끼어들지 못하게
+        n.arm, objects, frame, at = _fetch_arm(**change.get("arm", {})), n.objects, n.frame, n.objects_at
+        n.frame, n.objects_at = change.get("frame", "base_link"), time.monotonic() - (99 if change.get("stale") else 0)
+        why = n._deliver_refusal(Deliver.Goal(request_id="r", object_id=change.get("object_id", "1"), label=change.get("label", "water"), destination=change.get("to", "delivery")))
+        n.frame, n.objects, n.objects_at = frame, objects, at
+    assert word in why if word else why == ""
+
+
+@pytest.mark.parametrize("change,word", [
+    ({}, ""), (dict(object_id="e0"), "되돌릴 것이 없어요"), (dict(object_id=""), "되돌릴 것이 없어요"), (dict(arm=dict(fault="로봇 서버와 연결이 끊겼어요")), "끊겼어요"),
+    (dict(arm=dict(position=lambda: None)), "팔 위치"), (dict(arm=dict(position=lambda: ((0.45, 0.0, 9.0), time.monotonic()))), "작업 영역")])
+def test_what_is_checked_before_putting_back(ok, change, word):
+    n = ok.node
+    with n.lock:
+        n.arm = _fetch_arm(**change.get("arm", {}))
+        why = n._deliver_refusal(Deliver.Goal(request_id="r", object_id=change.get("object_id", "e1"), label="cup", destination=n.cfg["fetch_link"]["origin"]))
+    assert word in why if word else why == ""

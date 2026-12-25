@@ -10,6 +10,7 @@
   <exec_depend>bedside_core</exec_depend>
   <exec_depend>bedside_robot</exec_depend>
   <exec_depend>bedside_manager</exec_depend>
+  <exec_depend>bedside_gaze</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <export><build_type>ament_python</build_type></export>
 </package>

@@ -27,6 +27,14 @@ def pick_model(cfg: dict, smolvla: bool) -> dict:
     return {**cfg["model"], **cfg["smolvla"]} if smolvla else cfg["model"]
 
 
+def model_for(cfg: dict, thing: str, task: str) -> dict:
+    """물건 하나를 시킬 SmolVLA 설정. 배우지 않은 물건이면 PolicyError: 모델은 모르는 말에도 그럴듯한 길을 답한다."""
+    m = pick_model(cfg, True)
+    if thing not in m.get("knows", []):
+        raise PolicyError(f"{m['name']} v{m['version']}은 {thing}을 배우지 않았습니다 (배운 것: {', '.join(m.get('knows', [])) or '없음'})")
+    return {**m, "task": task}
+
+
 class PolicyClient:
     def __init__(self, m: dict, links=None):
         """m["answer"]가 moves면 손끝 움직임으로 답하는 모델이라, 관절 길로 바꾸는 데 links(act.yaml limits.links)가 필요하다."""

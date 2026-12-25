@@ -30,8 +30,9 @@ class Net:
         from lerobot.policies.factory import get_policy_class, make_pre_post_processors
         self.many, self.smooth, self.zero = many, smooth, zero
         self.torch, self.kind = torch, json.loads((Path(path) / "config.json").read_text(encoding="utf-8"))["type"]
-        self.net = get_policy_class(self.kind).from_pretrained(str(path)).eval().cuda()
-        self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=str(path))
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.net = get_policy_class(self.kind).from_pretrained(str(path)).eval().to(self.device)
+        self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=str(path), preprocessor_overrides={"device_processor": {"device": self.device}})
 
     def answers(self, rgb, state, task: str, n: int = 1, seed: int = 0, zero: bool = False) -> np.ndarray:
         """rgb: (240, 424, 3) uint8, state: 관절 6(도)와 폭(0~1). 답 [n, 50, 7]. ACT는 늘 같은 답이라 하나만 준다."""
@@ -43,7 +44,7 @@ class Net:
             if self.kind != "act":
                 c = self.net.config
                 shape = (n, c.chunk_size, c.max_action_dim)
-                more["noise"] = t.zeros(shape, device="cuda") if zero else t.randn(shape, device="cuda", generator=t.Generator("cuda").manual_seed(seed))
+                more["noise"] = t.zeros(shape, device=self.device) if zero else t.randn(shape, device=self.device, generator=t.Generator(self.device).manual_seed(seed))
                 b = {k: v.expand(n, *v.shape[1:]) if t.is_tensor(v) and v.dim() and v.shape[0] == 1 else v for k, v in b.items()}
             return self.post(self.net.predict_action_chunk(b, **more)).float().cpu().numpy()
 

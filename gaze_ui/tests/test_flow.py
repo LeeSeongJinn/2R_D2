@@ -79,6 +79,39 @@ def test_no_sends_nothing_and_goes_back_to_select():
     assert f.state == fl.SELECT and robot.calls == []
 
 
+def three():
+    return make([{"label": n, "angle": a, "poly": [], "box": [0, 0, 1, 1]} for n, a in
+                 (("휴지", [-10.0, -40.0]), ("컵", [3.0, -40.0]), ("물통", [15.0, -40.0]))])
+
+
+def test_no_asks_the_next_nearest_then_the_name():
+    f, robot, clock = three()
+    said = []
+    f.say = said.append
+    f.start()
+    look_at(f, clock, [-8.0, -40.0], fl.HOLD + 0.2)
+    assert f.items[f.target]["label"] == "휴지"
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "컵"
+    look_at(f, clock, NO, fl.CONFIRM_HOLD * 2)                   # 카드에서 눈을 떼지 않았다: 두 번째 답이 아니다
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "컵"
+    look_at(f, clock, AWAY, 0.3)
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.SELECT and robot.calls == [] and any("이름을 말씀해 주세요" in s for s in said)
+    look_at(f, clock, [15.0, -40.0], fl.HOLD + 0.2)              # 다시 고를 수 있고, 답도 다시 받는다
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert robot.calls == [("fetch", "물통")]
+
+
+def test_yes_to_the_next_candidate_is_sent():
+    f, robot, clock = three()
+    f.start()
+    look_at(f, clock, [-8.0, -40.0], fl.HOLD + 0.2)
+    look_at(f, clock, NO, fl.CONFIRM_HOLD + 0.2)
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert robot.calls == [("fetch", "컵")]
+
+
 def test_no_answer_sends_nothing():
     f, robot, clock = make()
     f.start()
@@ -171,3 +204,47 @@ def test_robot_link_lost_marks_failure():
     robot.state = lambda: {"connected": False}
     look_at(f, clock, AWAY, fl.ROBOT_LOST_S + 1)
     assert f.state == fl.FAIL and "연결이 끊겼어요" in f.message
+
+
+def test_robot_that_came_home_empty_handed_ends_the_wait():
+    """두 번 못 집고 빈손으로 돌아온 결과(missed)를 모르면 화면이 끝없이 '가져오는 중'에 머문다."""
+    f, robot, clock = make()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    robot.fetch = lambda item: robot.calls.append(("fetch", item)) or {"ok": True, "accepted": True}
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert f.state == fl.RUN
+    robot._set(state="idle", result="missed", message="직원을 불러 주세요")
+    look_at(f, clock, AWAY, 1.0)
+    assert f.state == fl.FAIL and "직원" in f.message
+
+
+class UndoRobot(CountingRobot):
+    """되돌릴 일이 하나 있는 로봇."""
+    def undo(self, i=""):
+        self.calls.append(("undo", i))
+        self._set(state="working", result="", message="원래 자리로 옮겨요")
+        return {"accepted": True}
+
+
+def test_undo_button_follows_the_robot_to_the_end():
+    f, _, clock = make()
+    f.robot = robot = UndoRobot()
+    assert f.undo("e1") == (True, "") and f.state == fl.RUN and robot.calls == [("undo", "e1")]
+    look_at(f, clock, AWAY, 0.5)
+    assert f.undo("e1")[0] is False and f.start()[0] is False                # 하는 중에는 새로 받지 않는다
+    robot._set(state="idle", result="returned", message="제자리에 돌려놓았어요 (차이 1mm)")
+    look_at(f, clock, AWAY, 0.5)
+    assert f.state == fl.DONE and "제자리" in f.message
+
+
+def test_undo_can_be_stopped_and_refused():
+    f, robot, clock = make()
+    assert f.undo("e1") == (False, "되돌릴 것이 없어요") and f.state == fl.IDLE
+    f.robot = robot = UndoRobot()
+    f.undo("e1")
+    f.stop()
+    assert f.state == fl.STOPPED and robot.calls[-1] == ("stop",)
+    f, robot, clock = make()
+    f.start()
+    assert not f.undo("e1")[0] and robot.calls == []

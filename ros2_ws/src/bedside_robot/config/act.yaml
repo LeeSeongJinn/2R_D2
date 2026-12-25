@@ -13,7 +13,8 @@ smolvla:                       # --smolvla를 붙이면 위 model에서 이것�
   version: 1
   port: 8790
   sha256: c440c51d4379673359da61606f6dd32c93af052c9dc910bb867a3ba9b5b3ce5b
-  task: pull a tissue out of the box     # 배울 때 쓴 글 그대로
+  task: pull a tissue out of the box     # 배울 때 쓴 글 그대로 (티슈). 옆에서 잡는 물건의 글은 side.yaml things.<물건>.task
+  knows: [tissue]              # 이 모델이 배운 물건. 여기 없는 물건은 시켜도 출발하지 않는다. 여러 물건을 배운 모델로 바꿀 때 name·version·sha256과 같이 고친다
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)
   use_steps: 30                # 갑 위에서 내려가 집을 때: 답의 앞 3초까지 (닫으라는 때가 있으면 거기까지)
@@ -82,10 +83,13 @@ speed:                         # 2026-12-24 사용자 결정으로 20 → 100 �
   slow: {joint: 0.3491, tip: 0.050}   # --slow: 처음 해 보는 모델이나 길을 시험할 때 (20도/s, 50mm/s). 멈추는 한계는 그대로 둔다
   margin: 1.5
   min_s: 0.5
+  uneven: 0.65                 # 로봇이 점마다가 아니라 관절이 도는 만큼 시간을 쓰더라도 손끝이 tip_max의 이만큼을 넘지 않게 시간을 늘린다. 물리 시뮬 2026-12-25: 병 앞으로 돌아 내려가는 구간이 101mm/s로 헛멈춤. 0.65 × 출발·정지 1.18 × 실물 비율 1.19 = 0.91
 force:                         # legacy는 내려갈 때 8N, 그 밖에 15N. 이 시험 프로그램만 이동 중 한계를 40N으로 (2026-12-24 사용자 결정)
                                # 이유: 100mm/s에서 닿은 것이 없는데 힘 때문에 멈춘다는 보고. 같은 날 기록된 최대는 14.7N. 사람이 근처에 있으면 쓰면 안 되는 값
   down: 8.0                    # speed.low.below(24cm) 아래로 내려가는 구간만. 갑이나 테이블을 누르는 것을 막는다
   travel: 40.0
+  ease: 5.0                    # 부딪혀 멈춘 뒤 사람이 확인하고 물러날 때: 아직 한계를 넘은 힘이 줄다가 이만큼 다시 커지면 멈춘다 (물리 시뮬 2026-12-25, 실물 미확인)
+  free: 0.05                   # 그렇게 보는 처음 구간의 손끝 거리. 그 뒤는 평소 한계로 본다
   total: 40.0                  # 출발할 때 힘과의 차이. 구간마다 기준을 새로 잡으면 조금씩 커지는 힘을 놓친다. 녹화 50회 최대 13.5N
 limits:
   first_jump: 0.3491           # 20도. 지금 자세에서 첫 점(0.5초 뒤)까지. 녹화 최대 16도
@@ -101,7 +105,8 @@ limits:
     min: [0.0, -0.45, 0.36]
     max: [0.92, 0.45, 0.56]
     tilt: 0.7854               # 45도. 홈이 39도
-  forbidden_boxes:             # legacy safety.forbidden_boxes (테이블 끝 바깥)
+  arm_radius: 0.08             # 팔 굵기의 절반 (임시값, 눈대중보다 크게). 금지 구역과 사람에게서 이만큼 더 떨어진다. ★확인: 가장 굵은 곳을 재기
+  forbidden_boxes:             # 환자 몸, 줄, 기기는 common.yaml forbidden_boxes에 적는다 (여기에 더해진다). legacy safety.forbidden_boxes (테이블 끝 바깥)
     - {min: [0.92, -0.45, 0.0], max: [1.10, 0.45, 0.50]}
   links:                       # 바닥부터 손끝까지 관절 사이 길이. 녹화 50회의 관절·손끝에서 구함: 2026-12-24, 차이 최대 0.62mm
     - [0.000015, 0.000011, 0.068011]
@@ -116,6 +121,7 @@ give:                          # 뽑은 티슈를 환자에게 건네기 (give.p
                                #   계산으로만 확인 (2026-12-24): 뽑은 뒤 자세 9개(갑 x 0.35~0.45, y -0.05~0.05, 손가락 0/60/120도) → 여기 → 홈 길이
                                #   모두 limits 검사 통과. [0.50, -0.30]도 통과했지만 2·3번 관절이 배운 범위 끝에 가까워 7cm 안쪽으로
                                #   실물에서 시선 시험 8번 점(환자 쪽 줄 가운데) 쪽인지 느린 속도로 확인한다
+  turns: [0.0, 0.5236, -0.5236, 1.0472, -1.0472]   # 그대로 옮기면 손목이 배운 범위를 벗어날 때, 옮기면서 돌려 볼 각도 (30, 60도). 2026-12-24 계산: 안 돌리면 120자리 중 14자리를 거부했다
   joint: 0.1745                # 10도/s
   tip: 0.050                   # 50mm/s. legacy wrist.vel_handover 50
   tip_max: 0.100               # 잰 손끝 속도가 이보다 빠르면 멈춘다
@@ -124,15 +130,37 @@ give:                          # 뽑은 티슈를 환자에게 건네기 (give.p
   up_sign: 1                   # 위로 당길 때 fz가 커지면 1, 작아지면 -1 ★확인: legacy handover_up_sign도 미확인 (python tools/probe/lift_sign.py)
   wait_s: 30                   # 이 안에 안 받으면 들고 그 자리에 선다 (스스로 움직이지 않는다. 직원이 확인)
   after_open_s: 1.0            # 연 뒤 손을 뺄 시간을 주고 홈으로
+  clear_s: 30                  # 연 뒤에 손이 아직 가까이 있으면 이만큼 비켜나기를 기다린다. 그래도 있으면 그 자리에 선다 (사람 감시를 하는 쪽이 붙었을 때만)
   max_s: 180                   # 건네기 전체가 이보다 오래 걸리면 멈춘다
 fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetch_server.py)
-  items:                       # 화면에서 고른 이름 → 배운 모델(작업). 없는 물건은 거부하고 명령을 하나도 내지 않는다
+  items:                       # 화면에서 고른 이름 → 물건. 여기 없으면 거부하고 명령을 하나도 내지 않는다. 티슈 말고는 side.yaml·top.yaml의 이름이고, 거기서 승인하지 않은 것은 실제 팔에서 거부한다
+    물통: bottle
+    물병: bottle
+    물: bottle
+    병: bottle
+    bottle: bottle
+    컵: cup
+    cup: cup
+    충전기: charger
+    충전선: charger
+    charger: charger
+    에어팟: airpods
+    이어폰: airpods
+    airpods: airpods
     휴지: tissue
     티슈: tissue
     곽티슈: tissue
     화장지: tissue
     tissue_box: tissue
+    휴지 상자: tissue_box       # 한 장 뽑기가 아니라 상자를 환자 쪽으로 민다 (top.yaml tissue_box)
+    곽티슈 상자: tissue_box
+    티슈 상자: tissue_box
+  camera_lost_s: 1.0           # 집는 동안 손목 카메라 사진이 이보다 오래 안 오면 멈춘다 (임시값)
   link_timeout_s: 2.0          # 움직이는 동안 화면이 /state를 이보다 오래 안 물으면 (연결 끊김) 멈춘다
+  undo:                        # 되돌리기 ("되돌려줘", 화면의 버튼)
+    near: 0.030                # 원래 자리에서 이 안이면 제자리에 있는 것. 돌려놓은 뒤 확인할 때도 쓴다 (임시값)
+    max_age_s: 3600            # 이보다 오래된 일은 되돌리지 않는다 (그 사이 테이블을 사람이 정리했을 수 있다)
+    most: 10                   # 이만큼까지 거슬러 올라간다
   detector:                    # 출발 전 손목 카메라로 갑 확인 (gate.label을 gate.frames장 이어서). 실제 팔에서만
     kind: rfdetr               # 학습한 RF-DETR-Seg (objects-rfdetr v1, 리얼센스 사진으로 학습, 승인 전). yoloe면 real_trial.py와 같은 YOLOE (gate.conf 0.1)
     run: ""                    # 검출기 폴더. 비우면 vision/models/objects-rfdetr_v1 (MLflow에서 받은 것) → vision/runs/detect/의 가장 새 *_rfdetr_*
@@ -140,4 +168,6 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
   mock:                        # 모의 실행 (가짜 팔). 장비를 안 움직인다
     fast: 4.0                  # 가짜 팔이 실제 시간보다 이만큼 빨리 움직인다
     box: [0.40, 0.00, 0.36]    # 티슈를 뽑아 든 손끝 위치 (녹화의 done_z 근처)
+    things: {bottle: [0.65, -0.05, 0.4], cup: [0.65, -0.05], charger: [0.45, -0.05, 0.4], airpods: [0.45, 0.05, 2.0], tissue_box: [0.45, 0.06, 0.2]}   # 만들어 낸 테이블에 놓는 자리 (x, y, 방향)
+    put: {bottle: [0.62, 0.12, 0.9], cup: [0.62, 0.12], charger: [0.42, 0.10, 1.2], airpods: [0.42, -0.10, 0.5]}      # 건네받은 사람이 다시 내려놓는 자리 (되돌리기를 보려고)
     lift_s: 3.0                # 건네줄 곳에 선 뒤 이만큼 지나면 사람이 당긴 것으로 친다

@@ -46,3 +46,4 @@
 .face-box img { transform: none; }
 .setup-note { margin-top: 18px; color: var(--muted); font-size: 14px; }
 .setup-note code { background: #f3f4f6; padding: 2px 6px; border-radius: 6px; }
+#btnStop { grid-column: 1 / -1; }          /* 멈춤은 언제나 가장 크게 */

@@ -53,10 +53,19 @@ class RobotLink:
         except (OSError, ValueError):
             return None
 
-    def fetch(self, item):
-        code, d = self._call("/fetch", {"item": item})
+    def _ask(self, path, body):
+        code, d = self._call(path, body)
         d["accepted"] = code == 202
+        if code == 0 and self.enabled:          # 답만 못 받았을 수 있다. 로봇이 출발했더라도 멈추게 한다
+            self.stop()
         return d
+
+    def fetch(self, item):
+        return self._ask("/fetch", {"item": item})
+
+    def undo(self, i=""):
+        """마지막으로 건넨 물건을 원래 자리로 (i: 화면에 보이던 state의 undo.id)."""
+        return self._ask("/undo", {"id": i})
 
     def stop(self):
         """멈춤은 한 번 실패하면 바로 다시 보낸다."""

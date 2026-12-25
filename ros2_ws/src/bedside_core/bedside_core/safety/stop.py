@@ -23,7 +23,7 @@ class StopLatch:
 
 
 class Watch:
-    SOURCES = ("voice", "gaze")
+    SOURCES = {"voice": "음성(마이크)", "gaze": "시선"}
 
     def __init__(self, heartbeat_lost_s: float, monitor_stale_s: float):
         self.lost_s, self.stale_s = heartbeat_lost_s, monitor_stale_s
@@ -37,7 +37,7 @@ class Watch:
         self.seen = (valid, now)
 
     def faults(self, now: float) -> list:
-        out = [f"{s} 생존 신호 끊김" for s in self.SOURCES
+        out = [f"{name} 생존 신호 끊김" for s, name in self.SOURCES.items()
                if s not in self.beats or now - self.beats[s] > self.lost_s]
         if self.seen is None or not self.seen[0] or now - self.seen[1] > self.stale_s:
             out.append("사람 감시 끊김")

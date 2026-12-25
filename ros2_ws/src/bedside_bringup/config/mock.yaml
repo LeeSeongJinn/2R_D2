@@ -8,17 +8,16 @@ workspace:
 forbidden_boxes: []
 motion: {travel_z: 0.25, approach_dz: 0.1, vel: 0.2}
 safety: {head_radius: 0.12, body_radius: 0.2}     # 가짜 값
-card_max_age_h: 12
-objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 않는다
-llm:
-  openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
+files:                       # 시험용 카드와 기록. 실제 카드(data/)를 건드리지 않는다
+  card: logs/mock/card.yaml  # 실행할 때 mock.card_template에서 만든다. 간호사 화면이나 이 파일로 금식 등을 시험
+  intakes: logs/mock/intakes.jsonl
+  history: logs/mock/card_history.jsonl
+  calls: logs/mock/calls.jsonl
 mock:
   phase_s: 0.5
   start: [0.3, 0.0, 0.4]     # 가짜 팔의 처음 위치
   card_template: ros2_ws/src/bedside_bringup/config/mock/card.yaml
-  card: logs/mock/card.yaml          # 실행할 때 template에서 만든다. 이 파일을 고쳐 금식 등을 시험
-  items: ros2_ws/src/bedside_bringup/config/mock/items.yaml
-  intakes: logs/mock/intakes.jsonl
   objects:
     - {id: "1", label: water, position: [0.5, -0.2, 0.1]}
     - {id: "2", label: tissue, position: [0.5, 0.2, 0.1]}
+    - {id: "3", label: charger, position: [0.6, 0.0, 0.1]}

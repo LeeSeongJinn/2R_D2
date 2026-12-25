@@ -12,7 +12,7 @@ from rclpy.node import Node
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog.emergency_words import EMERGENCY, classify
-from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, Heartbeat, HumanState,
+from bedside_interfaces.msg import (DetectedObject, DetectedObjects, Emergency, GazeRay, GazeTarget, Heartbeat, HumanState,
                                     NurseCall, PatientPrompt, RobotStatus, Utterance)
 
 
@@ -25,13 +25,16 @@ class FakeInputs(Node):
         objects = self.declare_parameter("objects", True).value     # perception 노드를 쓸 때는 false
         self.pubs = {t: self.create_publisher(t, n, 10) for t, n in (
             (Heartbeat, "heartbeat"), (HumanState, "human_state"),
-            (Emergency, "emergency"), (Utterance, "utterance"))}
+            (Emergency, "emergency"), (Utterance, "utterance"), (GazeTarget, "gaze_target"),
+            (GazeRay, "gaze_ray"))}
+        self.ray_to = None                     # "시선 0.6 0.1"이면 테이블의 그 자리(m)를 보는 직선을 보낸다
+        self.looking = None                    # "보기 water"를 친 뒤에만 보낸다 (실제 시선과 섞이지 않게)
         if objects:
             self.pubs[DetectedObjects] = self.create_publisher(DetectedObjects, "detected_objects", 10)
         self.create_timer(0.2, self._beat)
         if objects:
             self.create_timer(0.5, self._objects)
-        self.last_status = None
+        self.last_status, self.still = None, cfg["fetch_link"]["phases"]["waiting"]
         self.create_subscription(PatientPrompt, "patient_prompt", lambda m: print(f"  로봇: {m.question}"), 10)
         self.create_subscription(
             NurseCall, "nurse_call",
@@ -51,6 +54,15 @@ class FakeInputs(Node):
         self.pubs[Heartbeat].publish(Heartbeat(source="gaze"))
         self.pubs[HumanState].publish(HumanState(valid=bool(self.human_valid)))
 
+        if self.looking:
+            self.pubs[GazeTarget].publish(GazeTarget(label=self.looking))
+        if self.ray_to:
+            m, eye = GazeRay(confidence=1.0), (0.9, 0.0, 0.6)
+            m.header.frame_id = self.cfg["frames"]["base"]
+            m.origin.x, m.origin.y, m.origin.z = eye
+            m.direction.x, m.direction.y, m.direction.z = [b - a for a, b in zip(eye, (*self.ray_to, 0.1))]
+            self.pubs[GazeRay].publish(m)
+
     def _objects(self) -> None:
         m = DetectedObjects()
         m.header.stamp = self.get_clock().now().to_msg()
@@ -62,7 +74,21 @@ class FakeInputs(Node):
         self.pubs[DetectedObjects].publish(m)
 
     def say(self, text: str) -> None:
-        kind = classify(text)
+        if text.split()[:1] == ["보기"]:
+            self.looking = text[2:].strip()
+            if not self.looking:
+                self.pubs[GazeTarget].publish(GazeTarget(label=""))
+            return
+        if text.split()[:1] == ["시선"]:
+            try:
+                self.ray_to = tuple(float(v) for v in text.split()[1:3])
+            except ValueError:
+                self.ray_to = ()
+            if len(self.ray_to) != 2:
+                self.ray_to = None
+            return
+        moving = bool(self.last_status) and self.last_status[0] == RobotStatus.MOVING and self.last_status[1] != self.still
+        kind = classify(text, moving)                    # voice_node와 같은 규칙
         if kind:
             m = Emergency(kind=Emergency.EMERGENCY if kind == EMERGENCY else Emergency.STOP,
                           event_id=uuid.uuid4().hex, source="fake", text=text)
@@ -85,7 +111,7 @@ def main() -> None:
             node.say(line.strip())
 
     threading.Thread(target=read, daemon=True).start()
-    print("글자로 말하세요 (예: 물 줘, 응, 멈춰, 아파). Ctrl+C로 끝냅니다.")
+    print("글자로 말하세요 (예: 물 줘, 응, 멈춰, 아파, 되돌려줘). 시선은 '보기 water' 뒤에 '저거 줘', 그만 보기는 '보기'. Ctrl+C로 끝냅니다.")
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

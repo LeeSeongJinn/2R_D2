@@ -21,6 +21,11 @@ def spot(r=0.68, y=0.0, yaw=0.3):
     return sp.Spot(math.sqrt(r * r - y * y), y, -0.005 + BOTTLE["height"] / 2, yaw, -0.005 + BOTTLE["height"])
 
 
+def middle(p, s, tip):
+    """닫는 자리(tip)에서 손끝이 향한 쪽으로 side.back만큼 간 점. RG2는 닫으면서 손끝이 그만큼 앞으로 나가 물건 가운데에 온다."""
+    return np.asarray(tip) + sp.facing(math.atan2(s.y, s.x) + p.turn, p.tilt)[:, 2] * CFG["side"]["back"]
+
+
 def z_of(arm):
     return joint_path.pose(arm.joints(), LINKS)[0][2]
 
@@ -38,10 +43,10 @@ def test_holds_the_middle_from_the_side_anywhere_in_the_area(r, y, yaw):
     s = spot(r, y, yaw)
     p = sp.plan(s, BOTTLE, CFG)
     tip, turn = joint_path.frame(p.legs["up"][0], LINKS)
-    assert np.allclose(tip, [s.x, s.y, s.z], atol=5e-4)                                # 병의 한가운데
+    assert np.allclose(middle(p, s, tip), [s.x, s.y, s.z], atol=5e-4)                                # 병의 한가운데
     assert turn[2, 2] == pytest.approx(-math.sin(p.tilt), abs=1e-3) and p.tilt in CFG["side"]["tilt"] and turn[2, 1] > 0.9      # 눕혀서, 카메라가 위
-    assert joint_path.pose(p.legs["up"][-1], LINKS)[0][2] == pytest.approx(s.z + CFG["side"]["lift"], abs=5e-4)
-    assert abs(p.turn - CFG["side"]["turn"]) <= CFG["side"]["spread"] + 1e-6           # 크게 돌아 들어가는 자세는 쓰지 않는다
+    assert joint_path.pose(p.legs["up"][-1], LINKS)[0][2] == pytest.approx(tip[2] + CFG["side"]["lift"], abs=5e-4)
+    assert -CFG["side"]["spread"] - 1e-6 <= p.turn - CFG["side"]["turn"] <= CFG["side"]["past"] + 1e-6           # 크게 돌아 들어가는 자세는 쓰지 않는다
     q = np.array([q for n in sp.LEGS for q in p.legs[n]])
     assert np.degrees(np.abs(np.diff(q, axis=0)).max()) < 8 and np.allclose(q[0], HOME)
 
@@ -55,6 +60,15 @@ def test_goes_home_from_a_pose_set_by_hand():
     assert not isinstance(legs, str) and np.allclose(legs[-1][-1], HOME)
     far = SHOWN + np.radians([0, 0, 10, 0, 0, 0])
     assert sp.widen(CFG, far)["limits"]["joint_max"] == CFG["limits"]["joint_max"]       # 많이 벗어나면 넓히지 않는다
+
+
+@pytest.mark.parametrize("by", CFG["side"]["glance"])
+def test_goes_home_from_where_it_looked_around(by):
+    """돌아보다 멈춘 자세에서만 1번 관절의 범위를 넓힌다. 보통 때 홈으로 돌아오는 길은 전과 같은 범위로 찾는다."""
+    now = HOME + np.array([by, 0, 0, 0, 0, 0])
+    legs = sp.way_home(now, sp.widen(CFG, now))
+    assert not isinstance(legs, str) and np.allclose(legs[-1][-1], HOME)
+    assert sp.widen(CFG, HOME)["limits"] == CFG["limits"]
 
 
 def test_stops_when_joint_values_stop_coming(way):
@@ -75,7 +89,7 @@ def test_camera_sees_the_bottle_all_the_way(way):
 
 
 def test_says_to_turn_the_bottle_when_no_side_faces_the_hand():
-    c = sp.merge(CFG, {"side": {"spread": 0.0, "skew": 0.0}})
+    c = sp.merge(CFG, {"side": {"spread": 0.0, "past": 0.0, "skew": 0.0}})
     with pytest.raises(sp.NoWay, match="조금 돌리거나 옮겨"):
         sp.plan(spot(yaw=0.0), BOTTLE, c)
 
@@ -114,9 +128,9 @@ def test_pick_lifts_and_leave_puts_it_back(way):
     arm = Arm()
     run, rec = run_of(way, arm)
     assert run.pick() == "" and rec.names == ["close", "close_done", "lift_done"]
-    assert z_of(arm) == pytest.approx(way[0].z + CFG["side"]["lift"], abs=2e-3) and arm.width() == 0.06
+    assert z_of(arm) == pytest.approx(way[1].grasp[2] + CFG["side"]["lift"], abs=2e-3) and arm.width() == 0.06
     assert run.leave() == "" and np.abs(arm.joints() - HOME).max() < 0.01 and arm.width() == 0.1
-    assert arm.opened == [pytest.approx(way[0].z + CFG["side"]["drop"], abs=2e-3)]     # 들고 있다가 테이블에서 놓았다
+    assert arm.opened == [pytest.approx(way[1].grasp[2] + CFG["side"]["drop"], abs=2e-3)]     # 들고 있다가 테이블에서 놓았다
 
 
 @pytest.mark.parametrize("dx,dy,turned", [(-0.019, -0.042, -0.25), (0.03, 0.05, 0.4)])
@@ -132,9 +146,9 @@ def test_follows_a_bottle_that_was_moved_after_it_left_home(way, dx, dy, turned)
     arm = Arm()
     run, rec = run_of(way, arm, before=lambda text: order.append(text) or "", aim=aim, ahead=lambda q: order.append("손 앞 보기") or "")
     assert run.pick() == "" and rec.names == ["look", "close", "close_done", "lift_done"] and run.spot is moved
-    assert np.allclose(run.r.closed_at, [moved.x, moved.y, moved.z], atol=2e-3)
+    assert np.allclose(middle(run.p, moved, run.r.closed_at), [moved.x, moved.y, moved.z], atol=2e-3)
     assert order == ["병 쪽으로 가기", "병 앞에 서기", "재기", "곧게 다가가기", "손 앞 보기", "그리퍼 닫기", "들어 올리기"]
-    assert run.leave() == "" and np.abs(arm.joints() - HOME).max() < 0.01 and arm.opened == [pytest.approx(moved.z + CFG["side"]["drop"], abs=2e-3)]
+    assert run.leave() == "" and np.abs(arm.joints() - HOME).max() < 0.01 and arm.opened == [pytest.approx(run.p.grasp[2] + CFG["side"]["drop"], abs=2e-3)]
 
 
 def cannot(q):
@@ -177,7 +191,7 @@ def test_stopped_while_lifting_sets_it_down_before_opening(way):
         return ""
     run, _ = run_of(way, arm, watch)
     assert run.pick() == "사람이 멈춤" and way[0].z + 0.04 < z_of(arm) < way[0].z + 0.115
-    assert run.leave() == "" and arm.opened == [pytest.approx(way[0].z + CFG["side"]["drop"], abs=2e-3)]
+    assert run.leave() == "" and arm.opened == [pytest.approx(way[1].grasp[2] + CFG["side"]["drop"], abs=2e-3)]
     assert np.abs(arm.joints() - HOME).max() < 0.01
 
 

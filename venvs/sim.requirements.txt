@@ -1,0 +1,6 @@
+# 물리 시뮬 (tools/sim). Python 3.12. 로봇이나 다른 프로그램에는 필요 없다.
+#   python3.12 -m venv venvs/sim && env -u PYTHONPATH venvs/sim/bin/pip install -r venvs/sim.requirements.txt
+mujoco==3.17.0
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+PyYAML==6.0.1

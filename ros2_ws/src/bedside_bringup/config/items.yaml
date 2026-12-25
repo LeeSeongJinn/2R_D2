@@ -1,0 +1,6 @@
+# 전달하는 물건과 섭취 정보 (이름은 말로 부르는 이름). 성분 []: 없음을 확인함. 목록을 지우면(null) 확인 안 됨 → 마실 것·음식은 거부
+water:   {names: [물, 물통, 생수], intake: drink, ml: 200, ingredients: []}
+cup:     {names: [컵, 물컵, 종이컵], intake: drink, ml: 200, ingredients: []}      # 비었는지 모르므로 물이 든 것으로 본다
+tissue:  {names: [곽티슈, 휴지, 티슈], intake: none, ml: 0, ingredients: []}
+charger: {names: [충전기, 충전선], intake: none, ml: 0, ingredients: []}
+airpods: {names: [에어팟, 이어폰], intake: none, ml: 0, ingredients: []}

@@ -32,7 +32,7 @@ from act_look import FRESH_S, open_camera, open_detector  # noqa: E402
 from cam import topic_camera  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
-from bedside_robot import real_arm, tissue  # noqa: E402
+from bedside_robot import real_arm, side_pick, tissue  # noqa: E402
 from bedside_robot.act_arm import ActArm  # noqa: E402
 from bedside_robot.act_run import ActRun, plan, rise  # noqa: E402
 from bedside_robot.rg2 import Rg2  # noqa: E402
@@ -251,6 +251,8 @@ def go_home(arm, cfg: dict, watch) -> str:
         return paths
     for p in paths:
         why = joint_path.check(now, p, cfg["limits"])
+        if not why and "side" in cfg:                    # 그리퍼 모양을 아는 물건이면 튀어나온 카메라와 그리퍼가 벽(금지 구역)에 닿는지도
+            why = side_pick.guard(now, p, cfg)
         if why:
             return why
         now = p[-1]
@@ -369,12 +371,20 @@ def connect(cfg: dict, real: dict) -> ActArm:
     return arm
 
 
+def warn_zones() -> None:
+    """벽·기기 자리를 적지 않았으면 알린다. 카메라는 바로 아래 책상만 보므로 로봇은 벽을 스스로 알 수 없다."""
+    if load_config(config_path(ROOT, "common.yaml"))["forbidden_boxes"] is None:
+        print("⚠ 벽·기기·침대 자리(common.yaml forbidden_boxes)가 비어 있어 로봇이 벽을 모릅니다. 팔이 지나는 넓이: python tools/act/sweep.py. 그 안에 벽이 없는지 먼저 보세요")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ("--check", "--stop-test", "--auto", "--model-only", "--smolvla", "--slow"):
         ap.add_argument(k, action="store_true")
     a = ap.parse_args()
-    cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
+    from fetch_server import zones
+    cfg, real = zones(load_config(config_path(ROOT, "act.yaml")), "real"), load_config(config_path(ROOT, "real.yaml"))
+    warn_zones()
     cfg["model"] = pick_model(cfg, a.smolvla)
     cfg["speed"] = pick_speed(cfg["speed"], a.slow)
     print(f"모델 {cfg['model']['name']} v{cfg['model']['version']}, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")

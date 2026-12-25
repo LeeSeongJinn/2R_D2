@@ -3,17 +3,18 @@
 정의 파일: `ros2_ws/src/bedside_interfaces/`. 길이 m, 각도 rad.
 
 ## 메시지
-토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
+토픽 이름: voice는 `utterance`, `emergency`, `heartbeat`로 보내고 `patient_prompt`를 읽어 준다(backend와 함께 받음). 그 밖의 토픽은 `gaze_target`, `gaze_ray`, `human_state`, `detected_objects`, `robot_status`, `nurse_call`, 액션은 `deliver`, `look_at`, 서비스는 `release_stop`. `gaze_ray`는 아직 쓰는 노드가 없다.
 
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
 | `Emergency` | voice, screen_input(STOP만, 모의) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
 | `Heartbeat` | voice, gaze → robot | source |
-| `GazeRay` | gaze → manager | origin, direction, confidence |
-| `HumanState` | gaze → robot | valid, heads[], bodies[], hands[] |
+| `GazeRay` | gaze → manager | origin, direction, confidence (책상 위치를 쟀을 때만 온다) |
+| `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
+| `HumanState` | human (고정 카메라) → robot | valid, heads[], bodies[], hands[]. 점 하나가 아니라 멀고 가까움을 모르는 만큼 시선 방향으로 늘어놓은 점들이다. valid=false: 아무도 안 보임, 자리를 못 잼, 영상이 멈춤, 카메라가 움직임 |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
-| `RobotStatus` | robot → manager, backend | state, phase, reason, stop_cause, needs_release, holding_object_id |
+| `RobotStatus` | robot → manager, backend, voice (움직이는 중인지: "잠깐만"도 정지로) | state, phase, reason, stop_cause, needs_release, refused (마지막 목표를 받지 않은 이유. 액션의 거부에는 이유가 실리지 않는다), holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
 | `NurseCall` | manager → backend | call_id, urgent, reason, said |
 | `PatientPrompt` | manager → backend, voice | question, object_id |
 
@@ -26,9 +27,9 @@
 ## 액션, 서비스
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |
 |---|---|---|---|
-| `LookAt` | action | manager → robot | 시선(GAZE) 또는 자리 이름(PLACE) |
-| `Deliver` | action | manager → robot | object_id, label, destination. 취소하면 원래 자리에 놓고 돌아간 뒤 끝난다 (놓기부터는 거부) |
-| `ReleaseStop` | srv | backend → robot | 정지 해제. 이전 동작은 이어서 하지 않는다 |
+| `LookAt` | action | manager → robot | 시선이 테이블에 닿는 곳(GAZE) 또는 자리 이름(PLACE) |
+| `Deliver` | action | manager → robot | object_id, label, destination → success, reason, handed (물건이 환자에게 갔는지. 건넨 뒤 멈추면 success는 false, handed는 true이고 섭취량에 넣는다). `object_id`가 비어 있으면 카메라 노드의 목록에 없는 물건이다: `fetch_link.search`의 물건만 받고, 로봇 서버가 홈 자세에서 좌우를 돌아보고 찾는다 (환자에게 먼저 묻는다). 되돌리기는 object_id=`undo_id`, destination=`origin`. "휴지 가까이 놔줘"는 destination=`closer` (건네지 않고 상자를 환자 쪽으로 민다. `arm:=fetch`, `fetch_real`에만 있다). 취소하면: 가짜 팔은 원래 자리에 놓고 돌아간 뒤 끝난다 (놓기부터는 거부). 로봇 서버에 맡기는 팔은 되돌리지 않고 그 자리에 선다 |
+| `ReleaseStop` | srv | backend → robot | 정지 해제. 원인이 남아 있으면(사람이 가까움, 신호 끊김, 정지 확인 실패) 거부하고 이유를 준다. 이전 동작은 이어서 하지 않는다 |
 
 ## 아직 없는 것
 - VLA PC 연결 규격 (담당자와 정한다)
@@ -43,3 +44,19 @@
 
 - 환자 화면(`backend/app`)이 `/wrist_camera/color/image_raw/compressed`(sensor_msgs/CompressedImage)를 구독해 `GET /api/camera`로 보여 준다 (2026-12-25).
 - 음성: 명령은 호출어("귀요미")로 시작하거나 "물건 이름 + 달라는 말"이어야 `utterance`로 보낸다. 로봇이 물은 뒤 30초는 호출어 없이 받고, "멈춰"·"아파"는 항상 `emergency`로 보낸다 (`bedside_voice/config/voice.yaml`).
+
+## 시선 입구 (HTTP)
+`bedside_gaze`가 `127.0.0.1:8766`에서 받는다. `POST /gaze` `{"name": "물통", "eye": [x, y, z], "to": [x, y, z]}`. `eye`와 `to`는 책상 좌표(m, 7번 점이 0, 오른쪽 x, 먼 쪽 y, 위 z)이고 없어도 된다.
+200 내보냄 / 400 형식이 틀림 / 404 다른 주소 / 503 물건 정보를 읽지 못함.
+
+`nurse_call`은 TRANSIENT_LOCAL(최근 10개)이라 늦게 켜진 backend도 받는다.
+
+## 간호사 화면 서버 (HTTP)
+`backend/app/nurse_main.py`가 `127.0.0.1:8775`에서 받는다. `GET /state`, `PUT /card`, `POST /calls/{id}/ack`, `POST /release`는 머리글 `X-Nurse-Password`가 있어야 한다. `POST /alerts {"kind", "reason"}`은 표정 프로그램(`gaze_ui/gaze/expression.py`)과 로봇 서버가 부른다 (다른 PC면 `X-Alert-Token`).
+
+## 로봇 서버 (HTTP)
+`tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
+화면에서 온 `POST /fetch`는 서버가 환자 카드를 검사하고 안 되면 403을 준다 (`tools/act/card_gate.py`). `who=robot`이면 robot 노드가 이미 검사했으므로 다시 보지 않는다.
+`POST /undo`는 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. 움직이기 전의 테이블과 한 일은 `logs/<mock|real>/scenes/*.json`, `episodes.jsonl`에 남는다 (사진과 환자 정보는 넣지 않는다).
+일을 맡긴 쪽(`who`)이 2초 넘게 `/state`를 묻지 않으면 서버가 스스로 멈춘다. 다른 쪽이 묻는 것은 치지 않는다.
+`GET /state?who=robot&near=0|1&where=1`: 손끝(`tip`)과 남은 길(`ahead`, 로봇 베이스 기준 m), 팔 뼈대(`arm`: 지금과 앞으로의 자세마다 어깨→손끝 점 6개)와 굵기의 절반(`thick`)을 함께 준다. `near=1`이면 물건을 놓은 뒤에도 물러나지 않고 기다린다.

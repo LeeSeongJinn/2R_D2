@@ -8,7 +8,9 @@ UNWIND [
   {id: 'juice',   names: ['주스', '오렌지주스'],         intake: 'drink', ml: 200, ingredients: ['sugar']},
   {id: 'milk',    names: ['우유'],                      intake: 'drink', ml: 200, ingredients: ['milk']},
   {id: 'tissue',  names: ['곽티슈', '휴지', '티슈'],     intake: 'none',  ml: 0,   ingredients: []},
-  {id: 'charger', names: ['충전기', '충전선'],           intake: 'none',  ml: 0,   ingredients: []}
+  {id: 'charger', names: ['충전기', '충전선'],           intake: 'none',  ml: 0,   ingredients: []},
+  {id: 'cup',     names: ['컵', '물컵', '종이컵'],       intake: 'drink', ml: 200, ingredients: []},
+  {id: 'airpods', names: ['에어팟', '이어폰'],           intake: 'none',  ml: 0,   ingredients: []}
 ] AS p
 MERGE (x:Product {id: p.id})
 SET x.names = p.names, x.intake = p.intake, x.ml = p.ml, x.info_checked = true

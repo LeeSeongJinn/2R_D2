@@ -5,7 +5,7 @@ const SVGNS = "http://www.w3.org/2000/svg";
 const ROBOT_WORDS = { idle: "기다리는 중", working: "가져오는 중", handover: "건네주는 중", returning: "돌아가는 중",
   stopping: "멈추는 중", stopped: "멈춤 (직원 확인 필요)", error: "멈춤 (오류, 직원 확인 필요)" };
 const RESULT_TAG = { "예": "yes", "아니오": "no", "무응답": "no" };
-let lastSpeech = 0, busy = false, lastHist = "";
+let lastSpeech = 0, busy = false, undoId = "", lastHist = "";
 
 function pill(id, on, text) {
   const el = $(id);
@@ -116,6 +116,9 @@ async function tick() {
   $("stateMsg").textContent = f.message;
   $("robotLine").textContent = f.state === "run" && f.robot.state ? `로봇: ${ROBOT_WORDS[f.robot.state] || f.robot.state}` : "";
   $("btnStart").disabled = busy || ["select", "confirm", "run"].includes(f.state) || !d.calibrated;
+  undoId = (ri.undo && ri.undo.id) || "";
+  $("btnUndo").disabled = busy || !undoId || ri.state !== "idle" || ["select", "confirm", "run"].includes(f.state);
+  $("btnUndo").textContent = undoId ? `${ri.undo.name} 되돌리기` : "되돌리기";
   $("deskMsg").hidden = d.cams.desk;
   $("faceBadge").textContent = !d.cams.face ? "연결 안 됨" : { ok: "시선 잡힘", blink: "눈 감음", noface: "얼굴이 안 보여요" }[d.gaze.state];
   $("faceBadge").className = "badge " + (d.cams.face && d.gaze.state === "ok" ? "ok" : "bad");
@@ -145,6 +148,13 @@ $("btnStart").onclick = async () => {
   busy = true;
   try {
     const d = await post("/api/start");
+    if (!d.ok) $("stateMsg").textContent = d.msg;
+  } finally { busy = false; }
+};
+$("btnUndo").onclick = async () => {
+  busy = true;
+  try {
+    const d = await post("/api/undo", { id: undoId });
     if (!d.ok) $("stateMsg").textContent = d.msg;
   } finally { busy = false; }
 };

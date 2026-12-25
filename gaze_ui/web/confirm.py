@@ -29,12 +29,19 @@ class GazeCards(Confirm):
 
     def __init__(self, dwell_cls, cards: list, hold: float, limit: float):
         self.dwell_cls, self.cards, self.hold, self.limit, self.d = dwell_cls, cards, hold, limit, None
+        self.last = None                           # 앞 질문에 답한 카드. 눈을 떼기 전에는 새 질문의 답으로 세지 않는다
 
     def begin(self, item: dict, now: float) -> None:
         self.d = self.dwell_cls([*self.cards, item["angle"]], self.hold, self.limit, now)
 
     def step(self, now: float, gaze: dict) -> str | None:
         got = self.d.step(now, gaze)
+        if self.last is not None:
+            if gaze.get("state") == "ok" and self.d.cur != self.last:
+                self.last = None
+            self.d.score[:] = 0
+            return None
+        self.last = got if got in (0, 1) else None
         return {0: YES, 1: NO}.get(got)            # 2(물건)를 다 봐도 답이 아니다: 계속 기다린다
 
     def progress(self) -> dict:

@@ -14,7 +14,7 @@ from bedside_voice.voice_node import VoiceNode                  # noqa: E402
 
 CFG = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "voice.yaml").read_text(encoding="utf-8"))
 AUDIO = np.full(16000, 0.1, np.float32)
-WAKE = CFG["wake"]["words"][0]
+WAKE = CFG["wake"]["names"][0]
 
 
 @pytest.fixture
@@ -93,7 +93,7 @@ def test_answer_without_wake_word_only_after_a_question(node):
 
 def test_answer_window_closes(node):
     node.said_by_robot("다시 말씀해 주세요")
-    node.open_until -= CFG["wake"]["answer_s"] + 1
+    node.gate.until -= CFG["wake"]["answer_s"] + 1
     assert hear(node, "응") == []
 
 
@@ -103,8 +103,8 @@ def test_clear_request_for_an_item_needs_no_wake_word(node, text):
 
 
 def test_no_wake_words_means_everything_is_a_command(node):
-    node.cfg = {**CFG, "wake": {"words": [], "answer_s": 8}}
-    assert hear(node, "물 줘") == ["물 줘"]
+    node.gate.on = False                                  # wake.engine: off
+    assert hear(node, "저 물건 좀") == ["저 물건 좀"]
 
 
 @pytest.mark.parametrize("text", ["멈춰", "아파"])
@@ -127,7 +127,7 @@ def test_robot_voice_and_long_talk_are_dropped(node):
 def test_heartbeat_only_with_live_mic(node):
     node.spin(0.6)
     assert not of(node, Heartbeat)
-    node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+    node.on_chunk(np.linspace(-0.1, 0.1, CHUNK, dtype=np.float32))      # 값이 일정한 신호는 음소거로 본다
     node.spin(0.3)
     assert of(node, Heartbeat)
 
@@ -137,7 +137,7 @@ def test_no_heartbeat_after_stt_failure(node):
         raise RuntimeError("stt")
     node.transcribe = boom
     node.process(AUDIO, speaking=False)
-    node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+    node.on_chunk(np.linspace(-0.1, 0.1, CHUNK, dtype=np.float32))      # 값이 일정한 신호는 음소거로 본다
     node.got.clear()
     node.spin(0.6)
     assert not of(node, Heartbeat)
@@ -152,7 +152,7 @@ def test_speech_overlapping_tts_is_dropped_even_if_tts_ends_first(node):
     for i in range(50):
         if i == 20:
             node.speaking = False
-        node.on_chunk(np.full(CHUNK, 0.1, np.float32))
+        node.on_chunk(np.linspace(-0.1, 0.1, CHUNK, dtype=np.float32))      # 값이 일정한 신호는 음소거로 본다
     node.spin()
     assert not of(node, Utterance)
 
@@ -197,7 +197,7 @@ def test_window_does_not_reopen_after_answer_during_question(node):
     node.says.put(None)
     node.threads[1].join(timeout=2)
     node.spin()
-    assert [m.text for m in of(node, Utterance)] == ["응"] and node.open_until == 0.0
+    assert [m.text for m in of(node, Utterance)] == ["응"] and node.gate.until == float("-inf")
 
 
 @pytest.mark.parametrize("heard,sent", [("물 드릴까요?  어", ["어"]), ("물 드릴까요 네 줘", ["네줘"]),

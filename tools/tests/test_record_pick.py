@@ -33,8 +33,8 @@ def test_does_not_start_when_the_table_is_not_ready(found, why):
 
 
 def test_says_which_way_to_move_the_bottle():
-    assert sp.move_hint(0.72, 0.0, AREA) == "" and "멀리 5cm" in sp.move_hint(0.50, 0.0, AREA) and "로봇 쪽으로" in sp.move_hint(0.85, 0.0, AREA)
-    assert "오른쪽으로 5cm" in sp.move_hint(0.65, 0.25, AREA) and "왼쪽으로 5cm" in sp.move_hint(0.65, -0.25, AREA)
+    assert sp.move_hint(0.72, 0.0, AREA) == "" and "멀리 5cm" in sp.move_hint(0.39, 0.0, AREA) and "로봇 쪽으로" in sp.move_hint(0.85, 0.0, AREA)
+    assert "오른쪽으로 5cm" in sp.move_hint(0.65, 0.39, AREA) and "왼쪽으로 5cm" in sp.move_hint(0.65, -0.39, AREA)
 
 
 @pytest.mark.parametrize("deg", [0, 25, 70])
@@ -77,6 +77,21 @@ def test_sees_whether_the_bottle_stands_between_the_fingers(off, ok):
     lo, hi = CFG["record"]["between"]
     assert n > CFG["record"]["ahead_points"] and (a + b) / 2 == pytest.approx(off, abs=0.002) and (lo <= a and b <= hi) == ok
     assert sp.ahead(np.zeros((480, 848)), k, t, tip, r, table, THING)[0] == 0
+
+
+def test_a_known_neighbour_does_not_push_the_bottle_out_of_the_middle():
+    """옆에 재어 둔 물건이 손 앞에 같이 보이면 둘을 하나로 세어, 바로 앞에 있는 컵을 36mm 벗어났다고 했다 (2026-12-25 시뮬). 모르는 것은 그대로 걸린다."""
+    k, r, tip, table = (603.0, 603.0, 423.0, 247.0), rp.side_pick.facing(0.3, 0.35), np.array([0.6, 0.0, 0.1]), 0.0
+    t = np.eye(4)
+    t[:3, :3], t[:3, 3] = r, tip - r[:, 2] * 0.2 + r[:, 1] * 0.03
+    u = (np.arange(848) - k[2]) / k[0] * 0.23
+    d = np.where((np.abs(u) < 0.03) | (np.abs(u - 0.09) < 0.02), 0.23, 0.0) * np.ones((480, 1))
+    at = tip + r[:, 0] * 0.09 + r[:, 2] * 0.03
+    post = rp.body.Post("컵", at[0], at[1], 0.022, 0.0, 0.4, round=True)
+    lo, hi = CFG["record"]["between"]
+    assert sp.ahead(d, k, t, tip, r, table, THING)[2] > hi
+    n, a, b = sp.ahead(d, k, t, tip, r, table, THING, [post], CFG["side"]["space"])
+    assert n > CFG["record"]["ahead_points"] and lo <= a and b <= hi and (a + b) / 2 == pytest.approx(0, abs=0.003)
 
 
 def test_a_hand_next_to_the_bottle_is_noticed():

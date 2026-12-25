@@ -1,4 +1,4 @@
-"""물건 하나의 자리와 방향 재기 (옆에서 잡기용). 홈에서 한 번, 가까이 가서 한 번 더 잰다. 로봇에 명령하지 않는다. 길이 m, 각도 rad.
+"""물건 하나의 자리와 방향 재기 (옆에서 잡기, 위에서 잡기). 홈에서 한 번, 가까이 가서 한 번 더 잰다. 로봇에 명령하지 않는다. 길이 m, 각도 rad.
 
 가운데는 팀의 objects.locate가 뚜껑으로 재고, 방향은 몸통의 깊이 점에 네모를 맞춰 구한다. 높이는 record.size_from_depth면 깊이로 재고, 아니면 자로 잰 값(side.yaml height)을 쓴다.
 몸통 폭은 재지 않는다. 정해진 물건이라 자로 잰 half를 쓴다.
@@ -11,21 +11,22 @@ import math
 import cv2
 import numpy as np
 
-from bedside_core.safety import joint_path
+from bedside_core.safety import body, joint_path
+from bedside_core.korean import josa
 from bedside_perception import objects
 from bedside_robot.side_pick import Spot
+from bedside_robot.top_pick import from_top, grasp_z
 
 
 class NotYet(RuntimeError):
     """지금은 출발할 수 없다. 사람에게 보여 줄 이유."""
 
 
-def camera_pose(q, links, hand, tcp: float) -> np.ndarray:
-    """관절각 → 카메라의 자리와 방향 (4x4, 로봇 기준 m). hand: 플랜지 → 카메라 (mm), tcp: 플랜지 → 손끝."""
-    p, r = joint_path.frame(q, links)
-    t = np.eye(4)
-    t[:3, :3], t[:3, 3] = r @ hand[:3, :3], p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000
-    return t
+class Unseen(NotYet):
+    """안 보이거나 화면 끝에 걸렸다. 카메라를 옆으로 돌리면 보일 수 있다."""
+
+
+camera_pose = joint_path.camera
 
 
 def square(xy, side: float, c0, step: float = 2.0) -> tuple:
@@ -57,30 +58,35 @@ def sized(thing: dict, s: Spot) -> dict:
     return {**thing, "height": 2 * (s.top - s.z)}
 
 
-def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None) -> Spot:
+def inside(shape, keep_px, e: int) -> np.ndarray:
+    """믿고 재는 화면 안쪽 (H, W): keep_px의 테두리에서 e 픽셀 들어온 곳."""
+    inner = np.zeros(shape, np.uint8)
+    cv2.fillPoly(inner, [np.asarray(keep_px, np.int32)], 1)
+    return cv2.erode(cv2.copyMakeBorder(inner, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((2 * e + 1, 2 * e + 1), np.uint8))[1:-1, 1:-1] > 0
+
+
+def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None, alone: bool = True) -> Spot:
     """찾은 물건들(eyes.Seen) → 잡을 물건의 자리. 출발하면 안 되는 상황이면 NotYet. k: (fx, fy, cx, cy), t: camera_pose, c: side.yaml의 record.
-    yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다."""
+    yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다. alone: 다른 물건이 보이면 출발하지 않는다 (시연 녹화)."""
     name, mine = thing["name"], [s for s in found if s.label == label]
     others = [names.get(s.label, s.label) for s in found if s.label != label]
     if not mine:
-        raise NotYet(f"{name}이 안 보여요")
+        raise Unseen(f"{josa(name, '이가')} 안 보여요")
     if len(mine) > 1:
-        raise NotYet(f"{name}이 {len(mine)}개 보여요. 하나만 두세요")
-    if others:
+        raise NotYet(f"{josa(name, '이가')} {len(mine)}개 보여요. 하나만 두세요")
+    if others and alone:
         raise NotYet(f"{', '.join(others)}도 보여요. 팔이 지나가니 {name}만 두세요")
     m = np.asarray(mine[0].mask)
-    inner = np.zeros(m.shape, np.uint8)
-    cv2.fillPoly(inner, [np.asarray(keep_px, np.int32)], 1)
-    e = c["edge_px"]
-    inner = cv2.erode(cv2.copyMakeBorder(inner, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((2 * e + 1, 2 * e + 1), np.uint8))[1:-1, 1:-1]
-    if (m & (inner == 0)).any():
-        raise NotYet(f"{name}이 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
+    if (m & ~inside(m.shape, keep_px, c["edge_px"])).any():
+        raise Unseen(f"{josa(name, '이가')} 화면 끝에 걸려요. 가운데 쪽으로 옮겨 주세요")
     pcfg = copy.deepcopy(pcfg)
-    measuring = c["size_from_depth"]
+    size = pcfg["sizes"][label]
+    # 서 있는 모양이 있는 물건만 높이를 깊이로 잴 수 있다. 위에서 잡는 물건은 자로 잰 값을 쓴다
+    measuring = c["size_from_depth"] and "standing" in size
     if measuring:
-        pcfg["sizes"][label]["standing"].pop("true_height", None)
-    else:
-        pcfg["sizes"][label]["standing"]["true_height"] = thing["height"]
+        size["standing"].pop("true_height", None)
+    elif "height" in thing:                           # 자로 잰 높이 (위에서 잡는 물건은 잰 값 그대로)
+        size.get("standing", size)["true_height"] = thing["height"]
     fx, fy, cx, cy = k
     try:
         got, skipped = objects.locate([(label, mine[0].conf, m)], depth_m, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), t, pcfg)
@@ -90,25 +96,29 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
         raise NotYet(skipped[0][2] if skipped else f"{name}의 거리를 못 쟀어요")
     f = got[0]
     if f.posture != "standing":
-        raise NotYet(f"{name}이 누워 있어요. 세워 주세요")
+        raise NotYet(f"{josa(name, '이가')} 누워 있어요. 세워 주세요")
     table = f.z - f.height / 2
-    height = f.height if measuring else thing["height"]
+    height = f.height if measuring else thing.get("height", f.height)
     if not c["table_z"][0] <= table <= c["table_z"][1]:
         raise NotYet(f"테이블 높이가 이상하게 재졌어요 ({table * 1000:.0f}mm)")
+    if from_top(thing):
+        return Spot(f.x, f.y, grasp_z(table, f.top_z, thing), f.yaw, f.top_z, table)
+    if thing.get("round"):
+        return Spot(f.x, f.y, table + height / 2, 0.0, table + height, table)
     p = _points(depth_m, cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
-    body = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
-    seen, miss = square(body[:, :2], 2 * thing["half"], (f.x, f.y)) if len(body) >= c["body_points"] else (None, 0.0)
+    part = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
+    seen, miss = square(part[:, :2], 2 * thing["half"], (f.x, f.y)) if len(part) >= c["body_points"] else (None, 0.0)
     if seen is not None and miss <= c["yaw_miss"]:
         yaw = seen
     elif yaw is None:
-        raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(body)}개)" if seen is None else f"{name}이 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
-    return Spot(f.x, f.y, table + height / 2, yaw, table + height)
+        raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(part)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
+    return Spot(f.x, f.y, table + height / 2, yaw, table + height, table)
 
 
 def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: dict, old: Spot) -> Spot:
     """가까이 간 자리에서 다시 잰 자리. 다른 물건이 보여도 된다 (홈에서 이미 봤다).
     old에서 c["moved"]보다 먼 것은 잘못 본 것으로 친다: 2026-12-24 맞은편에 앉은 사람을 0.95로 병이라고 했다."""
-    (h, w), why = depth_m.shape, f"{thing['name']}이 안 보여요"
+    (h, w), why = depth_m.shape, f"{josa(thing['name'], '이가')} 안 보여요"
     c = {**c, "size_from_depth": False}                 # 높이는 홈에서 잰 것(sized)을 쓴다. 가까이에서는 다시 재지 않는다
     for one in (s for s in found if s.label == label):
         try:
@@ -118,8 +128,41 @@ def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: di
             continue
         if math.hypot(s.x - old.x, s.y - old.y) <= c["moved"]:
             return s
-        why = f"{thing['name']}이 너무 멀리 옮겨졌어요"
+        why = f"{josa(thing['name'], '이가')} 너무 멀리 옮겨졌어요"
     raise NotYet(why)
+
+
+def table_of(found: list, depth_m, k, t, label: str, names: dict, pcfg: dict) -> list:
+    """테이블에 있는 물건 모두 (objects.Found). 크기까지 재야 한다. label 말고 하나라도 못 재면 NotYet."""
+    fx, fy, cx, cy = k
+    try:
+        got, skipped = objects.locate([(s.label, s.conf, np.asarray(s.mask)) for s in found], depth_m, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), t, pcfg)
+    except objects.NotGraspable as why:
+        raise NotYet(str(why)) from why
+    bad = [(n, why) for n, _, why in skipped if n != label and "테이블 구역 밖" not in why and "더 확실한" not in why]
+    if bad:
+        raise NotYet(f"옆에 있는 {josa(names.get(bad[0][0], bad[0][0]), '을를')} 못 쟀어요 ({bad[0][1]})")
+    return got
+
+
+def scene_of(got: list, names: dict) -> list:
+    """저장할 테이블 (memory/episodes.py)."""
+    return [{"label": f.label, "name": names.get(f.label, f.label), "posture": f.posture, "conf": round(float(f.conf), 3),
+             **{k: round(float(getattr(f, k)), 4) for k in ("x", "y", "z", "length", "width", "height", "yaw")}} for f in got]
+
+
+def around(got: list, label: str, names: dict, things: dict) -> list:
+    """label 말고 테이블에 같이 있는 물건들 (body.Post). 피해서 지나갈 때 쓴다.
+    things: side.yaml·top.yaml의 물건들. 몸통이 뚜껑보다 넓은 병과 컵은 자로 잰 폭을 쓴다."""
+    out = []
+    for f in (f for f in got if f.label != label):
+        name, mine = names.get(f.label, f.label), things.get(f.label, {})
+        if f.posture == "standing" and "half" in mine and not from_top(mine):
+            wide = mine.get("widest", mine["half"]) * (1.0 if mine.get("round") else math.sqrt(2))        # 네모난 병은 어느 쪽을 보는지 모르니 모서리까지
+            out.append(body.Post(name, f.x, f.y, wide, 0.0, f.top_z, round=True))
+        else:
+            out.append(body.Post(name, f.x, f.y, f.length / 2, f.yaw, f.top_z, f.width / 2))
+    return out
 
 
 def _points(depth_m, use, k, t) -> np.ndarray:
@@ -129,30 +172,51 @@ def _points(depth_m, use, k, t) -> np.ndarray:
     return np.c_[(u - k[2]) / k[0] * z, (v - k[3]) / k[1] * z, z] @ t[:3, :3].T + t[:3, 3]
 
 
-def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict) -> int:
-    """물건 바로 옆에 솟아 있는 점의 수: 손이나 다른 물건. 물건 윤곽 언저리는 깊이가 섞이므로 뺀다."""
+def tall(depth_m, k, t, x: float, y: float, r: float):
+    """(x, y) 둘레 r 안에서 가장 높은 곳 (튀는 점은 뺀다). 점이 모자라면 None."""
+    p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
+    z = p[np.hypot(p[:, 0] - x, p[:, 1] - y) < r, 2]
+    return float(np.percentile(z, 90)) if len(z) >= 30 else None
+
+
+def standing_at(mask, depth_m, k, t, posts: list) -> bool:
+    """찾은 물건이 자리를 이미 아는 것(posts) 가운데 하나인지."""
+    if not posts:
+        return False
+    p = _points(depth_m, np.asarray(mask).astype(bool), k, t)
+    return len(p) > 0 and any(np.hypot(*(np.median(p[:, :2], axis=0) - [o.x, o.y])) < o.half + 0.03 for o in posts)
+
+
+def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> int:
+    """물건 바로 옆에 솟아 있는 점의 수: 손이나 다른 물건. 물건 윤곽 언저리는 깊이가 섞이므로 뺀다.
+    known: 자리를 아는 것들 (body.Post). 그 점은 세지 않는다."""
     p = _points(depth_m, cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) == 0, k, t)
-    table = s.top - thing["height"]
-    return int(((np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > table + 0.03) & (p[:, 2] < s.top + 0.25)).sum())
+    for o in known:
+        p = p[body.distance(p, o) > 0.015]
+    return int(((np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)).sum())
 
 
-def ahead(depth_m, k, t, tip, r, table: float, thing: dict) -> tuple:
-    """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다."""
+def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:
+    """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다.
+    others: 이미 재어 둔 옆 물건들(body.Post). 그 자리에서 near 안의 점은 뺀다. 손가락이 그것에 닿는지는 길 검사가 따로 본다."""
     p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
     p = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
+    for o in others:
+        p = p[body.distance(p, o) > near]
     q = (p - tip) @ r
     x = q[(q[:, 2] > 0.005) & (q[:, 2] < 0.10) & (np.abs(q[:, 0]) < 0.12), 0]
     return (len(x), *np.percentile(x, [1, 99]).tolist()) if len(x) else (0, 0.0, 0.0)
 
 
-def steady(spots: list, same: float) -> Spot:
-    """이어서 잰 것들의 평균. 서로 same보다 다르면 NotYet (흔들리거나 잘못 잰 것)."""
+def steady(spots: list, same: float, fold: int = 4) -> Spot:
+    """이어서 잰 것들의 평균. 서로 same보다 다르면 NotYet (흔들리거나 잘못 잰 것). fold: 한 바퀴에 같은 모양이 몇 번 나오는지 (네모 4, 긴 물건 2)."""
     xy = np.array([[s.x, s.y] for s in spots])
     apart = float(np.linalg.norm(xy[:, None] - xy[None], axis=-1).max())
     if apart > same:
         raise NotYet(f"잴 때마다 자리가 달라요 ({apart * 1000:.0f}mm). 다시 해 주세요")
-    four = np.exp(4j * np.array([s.yaw for s in spots])).mean()                 # 90도마다 같은 방향
-    return Spot(*xy.mean(0).tolist(), float(np.mean([s.z for s in spots])), float(np.angle(four) / 4 % (math.pi / 2)), float(np.mean([s.top for s in spots])))
+    turn = np.exp(1j * fold * np.array([s.yaw for s in spots])).mean()          # 90도(긴 물건은 180도)마다 같은 방향
+    z, top, table = (float(np.mean([getattr(s, k) for s in spots])) for k in ("z", "top", "table"))
+    return Spot(*xy.mean(0).tolist(), z, float(np.angle(turn) / fold % (2 * math.pi / fold)), top, table)
 
 
 def move_hint(x: float, y: float, area: dict) -> str:

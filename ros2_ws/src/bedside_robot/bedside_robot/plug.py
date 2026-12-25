@@ -1,0 +1,146 @@
+"""충전기 어댑터를 거치대에서 집어 멀티탭에 꽂기. ROS 없음, 길이 m, 각도 rad.
+
+거치대와 멀티탭은 테이블에 고정하고, 자리는 사람이 팔을 손으로 끌어 한 번 잰다 (tools/probe/plug_points.py). 검출기는 세운 어댑터를 잘 못 찾는다.
+꽂기: 구멍 위에서 천천히 내려가다 닿으면 멈춘다. 핀 길이만큼 못 내려갔으면 구멍을 빗나간 것이라 조금 들고 옆으로 옮겨 다시 내려간다.
+핀이 들어갔으면 정한 힘까지만 눌러 끝까지 넣는다. 힘 제어 모드는 쓰지 않는다: 천천히 가는 이동을 힘으로 끊는다.
+"""
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+
+from bedside_core.safety import body, joint_path
+
+from . import put_back, top_pick
+from .act_run import Halt, Touch
+from .give import home_paths
+from .side_pick import Miss, Spot, held_by, post_of
+from .top_pick import TopRun
+
+HOLDER, SOCKET, STRIP = "holder", "socket", "strip"
+
+
+def spot_of(thing: dict, where: str) -> Spot:
+    """재어 둔 자리 [x, y, z, 손가락이 벌어지는 방향] → Spot. z는 잡고 있을 때(꽂혔을 때)의 손끝 높이."""
+    x, y, z, across = thing["plug"][where]
+    top = z + thing["bite"]
+    return Spot(x, y, z, across - np.pi / 2, top, top - thing["height"])
+
+
+def missing(thing: dict) -> str:
+    bad = [name for k, name in ((HOLDER, "거치대"), (SOCKET, "멀티탭 구멍"), (STRIP, "멀티탭")) if not thing["plug"].get(k)]
+    return f"{', '.join(bad)} 자리를 아직 재지 않았어요 (tools/probe/plug_points.py)" if bad else ""
+
+
+def fixed(thing: dict) -> list:
+    """꽂기를 쓸 때 테이블에 늘 있는 것들 (body.Post): 멀티탭, 거치대와 멀티탭의 어댑터. 다른 물건을 재거나 옮길 때 피해 간다."""
+    p = thing["plug"]
+    if not p["use"] or missing(thing):
+        return []
+    x, y, half, half2, yaw = p[STRIP]
+    here, there = spot_of(thing, HOLDER), spot_of(thing, SOCKET)
+    return [body.Post("멀티탭", x, y, half, yaw, there.top - p["proud"], half2), post_of(there, thing), post_of(here, thing)]
+
+
+def slow(cfg: dict, thing: dict) -> dict:
+    """내려가고 찾고 누르는 동안의 속도."""
+    c = copy.deepcopy(cfg)
+    c["speed"]["low"]["tip"] = min(c["speed"]["low"]["tip"], thing["plug"]["tip"])
+    c["loop"]["max_s"] = thing["plug"]["max_s"]
+    return c
+
+
+def spiral(step: float, most: float) -> list:
+    """가운데부터 바깥으로, 빗나갔을 때 옮겨 볼 자리들."""
+    n = int(most / step + 1e-9)
+    grid = [(i * step, j * step) for i in range(-n, n + 1) for j in range(-n, n + 1)]
+    return sorted((g for g in grid if np.hypot(*g) <= most + 1e-9), key=lambda g: (round(np.hypot(*g), 6), np.arctan2(g[1], g[0])))
+
+
+def plan(thing: dict, cfg: dict) -> tuple:
+    """(거치대에서 집는 길, 든 채로 옮기는 길, 멀티탭에 놓는 길). 없으면 NoWay."""
+    start, goal = spot_of(thing, HOLDER), spot_of(thing, SOCKET)
+    pick = top_pick.plan(start, thing, cfg, turns=(0.0,))
+    held = held_by(pick, start, thing, cfg["limits"]["links"])
+    over, put = put_back.plan(pick.legs["up"][-1], pick.tilt, goal, thing, cfg, held)
+    return pick, over, put
+
+
+class PlugRun(TopRun):
+    """pick() → plug(). plug가 구멍을 못 찾으면 Miss이고 어댑터는 손에 있다: back()으로 거치대에 도로 둔다."""
+
+    def __init__(self, cfg: dict, arm, routes: tuple, thing: dict, watch=lambda: "", say=lambda s: None):
+        self.over, self.put = routes[1], routes[2]
+        super().__init__(cfg, arm, routes[0], spot_of(thing, HOLDER), thing, watch, say)
+        self.tries = 0
+
+    def plug(self) -> str:
+        return self._safely(self._plug)
+
+    def back(self) -> str:
+        def todo():
+            self._go([*self.over[-2::-1], self.p.legs["up"][-1]], "거치대로 돌아가기")
+            self.leg = "up"
+            self._leave()
+        return self._safely(todo)
+
+    def _down(self, xy, z: float, force: float, text: str) -> bool:
+        """곧게 내려간다. z까지 갔으면 True, 힘 force에 닿아 멈췄으면 False."""
+        old, links = self.c, self.c["limits"]["links"]
+        self.c = {**slow(old, self.thing), "force": dict.fromkeys(old["force"], force)}
+        try:
+            self._go(joint_path.line(self.arm.joints(), [*xy, z], links, 0.002), text)
+            return True
+        except Touch:
+            self.arm.stop()
+            return False
+        finally:
+            self.c = old
+
+    def _slide(self, xy, z: float, text: str) -> None:
+        self._go(joint_path.line(self.arm.joints(), [*xy, z], self.c["limits"]["links"], 0.002), text)
+
+    def _plug(self) -> None:
+        g, goal, name = self.thing["plug"], spot_of(self.thing, SOCKET), self.thing["name"]
+        self.end += g["max_s"]
+        full, face, clear = goal.z, goal.z + g["pin"], goal.z + g["pin"] + g["clear"]
+        self._go(self.over, "멀티탭 위로 옮기기")
+        old, self.c = self.c, slow(self.c, self.thing)
+        try:
+            self._slide((goal.x, goal.y), clear, "구멍 바로 위로")
+            for dx, dy in spiral(g["step"], g["search"]):
+                self.tries += 1
+                at = (goal.x + dx, goal.y + dy)
+                self._slide(at, clear, f"{self.tries}번째 자리")
+                self.force0 = np.asarray(self.arm.force(), float)      # 어댑터와 선의 무게는 뺀다. 눌러 넣는 힘도 여기서부터 센다
+                done = self._down(at, full, g["touch_n"], "내려가 보기")
+                z = float(self._tip(self.arm.joints())[0][2])
+                if done or face - z > g["catch"]:                      # 핀이 구멍에 들어갔다
+                    break
+                self._slide(at, clear, "들기")
+                self._check_held("search", "어댑터를 놓쳤어요")
+            else:
+                self._slide((goal.x, goal.y), float(joint_path.pose(self.over[-1], self.c["limits"]["links"])[0][2]), "올라가기")
+                self._go([self.over[-1]], "멀티탭 위")
+                raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요")
+            if not done and not self._down(at, full, g["push_n"], "눌러 넣기"):
+                z = float(self._tip(self.arm.joints())[0][2])
+                if z - full > g["short"]:
+                    raise Halt(f"{name}가 {(z - full) * 1000:.0f}mm 덜 들어가고 막혔어요")
+        finally:
+            self.c = old
+        self._stop_if()
+        self._event("open")
+        self.arm.open_gripper()
+        if self.arm.width() < self.c["gripper"]["open_min"]:
+            raise Halt("그리퍼가 다 열리지 않았어요")
+        self.held, self.load = False, None
+        self.post = None                                               # 핀을 넣은 자리가 잰 자리와 조금 다르다. 올라갈 때의 틈은 보지 않는다
+        self._slide(at, float(joint_path.pose(self.put.legs["near"][0], self.c["limits"]["links"])[0][2]), "올라가기")
+        ups = home_paths(np.asarray(self.arm.joints(), float), self.c)
+        if isinstance(ups, str):
+            raise Halt(ups)
+        for path in ups:
+            self._go(path, "홈으로")
+        self.leg = ""

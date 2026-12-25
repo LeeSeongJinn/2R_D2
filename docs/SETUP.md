@@ -24,7 +24,31 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     (cd ros2_ws && source /opt/ros/jazzy/setup.bash && colcon build)
     source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
     ros2 launch bedside_bringup mock.launch.py          # 터미널 1
-    ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파
+    ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파, 되돌려줘
+                                                        # 시선: "보기 water"를 치고 2초 뒤 "저거 줘"
+
+## 음성 요청을 로봇 서버까지 (모의)
+음성으로 온 전달을 시선 화면과 같은 로봇 서버(`tools/act/fetch_server.py`)가 집어서 건네게 한다. 터미널 세 개:
+
+    python tools/act/fetch_server.py                    # 터미널 1 (모의, 장비를 안 움직인다)
+    ros2 launch bedside_bringup mock.launch.py arm:=fetch    # 터미널 2
+    ros2 run bedside_bringup fake_inputs                # 터미널 3: 물 줘, 응
+
+건넨 뒤 `되돌려줘`, `응`을 치면 받은 사람이 다른 자리에 내려놓은 것으로 치고 원래 자리에 돌려놓는다. 시선 화면에서는 [되돌리기] 버튼이다.
+`휴지 가까이 놔줘`, `응`을 치면 휴지 상자를 환자 쪽으로 민다 (폭 12cm라 그리퍼로 잡지 못한다). 한 번 밀 때마다 홈에서 다시 재고, 끝까지 가는 길이 없으면 출발하지 않는다. 옮길 자리와 힘은 `top.yaml`의 `tissue_box`에 있고, 실제 팔은 `approved: true`로 바꾸기 전에는 거부한다.
+
+### 충전기 어댑터를 멀티탭에 꽂기 (기본은 꺼짐, 실물 미확인)
+
+켜면 `충전기 줘`에 어댑터를 먼저 꽂고 충전선 끝을 건넨다. 검출기가 세운 어댑터를 잘 못 찾으므로 자리를 한 번 재어 둔다.
+
+1. 거치대와 멀티탭을 테이블에 고정한다. **멀티탭의 전원을 뺀다.** 충전선 끝은 거치대와 멀티탭 구멍에서 6cm 넘게 떨어뜨린다.
+2. `tools/probe/plug_points.py holder`, `socket`으로 자리를 재어 `top.yaml`의 `adapter.plug`에 적는다 (로봇을 움직이지 않는다. 팔은 사람이 손으로 끈다).
+3. `python tools/probe/plug_points.py --check`로 길이 있는지 본다.
+4. 크기와 힘을 확인하고 `approved`와 `use`를 `true`로 바꾼다. `push_n`은 사람 근처 한계인 8N으로 두었다. 실제 콘센트에 모자라면 힘을 재어 본 뒤 사람이 정한다.
+물건이 테이블에 없거나 원래 자리에 다른 것이 있으면 이유를 말하고 움직이지 않는다. 휴지는 되돌리지 않는다. 기준값은 `act.yaml`의 `fetch.undo`.
+
+환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.
+실제 팔은 아래 "실제 로봇"을 본다.
 
 ## 환자 화면 (팔은 가짜)
     source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
@@ -50,6 +74,85 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 주소는 `bedside_bringup/config/common.yaml`의 `db`, 바꾸려면 `.env`의 `NEO4J_URI`, `POSTGRES_HOST`.
 시연 데이터는 12시간이 지나면 거부되므로 `tools/seed/demo_patients.cypher`를 다시 넣는다.
+
+## Claude로 해석하기
+`.env`의 `ANTHROPIC_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`). 모델은 `common.yaml`의 `llm.claude_model`.
+
+    ros2 launch bedside_bringup mock.launch.py llm:=claude
+
+대기 중에 들은 문장과 물건 이름이 Anthropic으로 전송된다. 환자 정보는 보내지 않는다. 기본 모델은 요청을 30일 동안 보관하는 조건으로 쓸 수 있다.
+"저거 줘", "되돌려줘", 간호사 호출은 규칙으로 처리해 보내지 않는다. 답이 5초 안에 안 오거나 인터넷이 끊기면 "물통 줘" 같은 짧은 말만 알아듣고 나머지는 되묻는다.
+**키가 없어 진짜 호출은 확인하지 못했다** (2026-12-24, 가짜 응답으로만 시험).
+
+## 간호사 화면
+환자 카드를 고치고 호출을 받는 화면이다. 처음 한 번: `.env`에 `NURSE_PASSWORD=비밀번호`를 적고 화면용 가상환경을 만든다.
+
+    python3 -m venv venvs/nurse
+    env -u PYTHONPATH venvs/nurse/bin/pip install -r venvs/nurse.requirements.txt
+
+mock launch를 켠 채로 터미널 두 개를 더 연다. 실제 로봇이면 첫 줄에 `--mode real`을 붙인다 (카드는 `data/patient/`, git에 안 올라간다).
+
+    venvs/bedside/bin/python -m backend.app.nurse_main     # 서버
+    ./frontend/run_nurse.sh                          # http://localhost:8501
+
+- 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다. 바뀐 것이 없어도 [저장]을 누르면 지금 확인한 것이 된다
+- 가져다주는 동안 금식으로 바꾸면 로봇이 그 자리에 선다 (0.5초마다 다시 본다)
+- `store:=neo4j`의 카드는 이 화면에서 못 고친다. 지금은 파일 카드만 된다
+- 화면을 연 뒤 브라우저에서 아무 곳이나 한 번 눌러야 호출 소리가 난다 (브라우저의 자동 재생 제한)
+
+표정 알림: 시선 프로그램에 `--expression http://127.0.0.1:8775`을 붙이면 표정이 평소와 다를 때 화면에 "확인 요청"이 뜬다. 처음 20초의 얼굴을 평소로 본다. **기준값은 실제 얼굴로 재지 않은 임시값이다** (`gaze_ui/gaze/expression.py`).
+
+## 시선 ("저거 줘")
+mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 붙이려면 다른 터미널에서:
+
+    ./gaze_ui/run_real.sh --engine gazetorch_vit --publish http://127.0.0.1:8766
+
+장비 없이는 `fake_inputs`에 `보기 water`(물건 이름) 또는 `시선 0.6 0.0`(테이블의 자리 m, 이름 없이 직선만)을 치고 2초 뒤 `저거 줘`.
+웹에 등록하지 않은 물건도 고르려면 책상 위치를 한 번 잰다. 로봇을 움직이지 않는다. 책상이나 로봇을 옮기면 다시 잰다.
+
+    python tools/probe/desk_to_robot.py --print logs/gaze/markers.png
+
+인쇄해 번호대로 책상 점 9개에 붙이고, 로봇 드라이버와 카메라 토픽을 켠 뒤:
+
+    python tools/probe/desk_to_robot.py
+
+카메라를 시선 쪽으로 돌리는 동작은 실제 팔에서 `real.yaml`의 `look_joints.table`을 재기 전까지 거부된다.
+
+## 사람 감시 (고정 카메라, 로봇을 움직이지 않음)
+고정 카메라로 환자와 간호사의 머리, 몸, 손을 찾아 로봇에 알린다. 이것이 없으면 실제 팔은 음성으로 온 전달을 거부한다. 처음 한 번:
+
+    python3 -m venv --system-site-packages venvs/human
+    venvs/human/bin/pip install -r venvs/human.requirements.txt
+    sudo apt install libegl1 libgles2                                    # libEGL.so.1이 없다고 할 때
+
+책상 자리(위의 `desk_to_robot.py`)를 먼저 잰 뒤 카메라를 고정하고 잰다. `--lens`는 카메라를 처음 쓸 때만. 자르지 않은 마커 인쇄물을 여러 방향으로 비춘다.
+
+    venvs/human/bin/python tools/probe/fixed_camera.py --camera 2 --lens
+
+로봇에서 카메라까지의 거리가 찍힌다. **줄자로 잰 값과 비교한다.** 마커 간격을 잘못 적으면 5cm까지는 프로그램이 알아채지 못한다.
+켜기: `venvs/human/bin/python -m bedside_gaze.human_node --ros-args -p root:=$PWD -p camera:=2` (real launch가 함께 켠다).
+카메라나 책상을 옮기면 다시 잰다. 책상 마커 두 개 이상이 보이면 카메라가 움직인 것을 스스로 알아채고 멈춘다.
+
+이불이나 팔에 가린 손은 못 본다. 위험한 자리는 `common.yaml`의 `forbidden_boxes`에도 적는다.
+
+## 실제 로봇
+**사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저이고, 처음이면 [FIRST_RUN.md](FIRST_RUN.md)를 위에서부터 따라간다.
+
+    python -m bedside_bringup.ready                                      # 빠진 것 보기. 로봇을 움직이지 않는다
+
+❌가 있으면 로봇이 전달을 거부한다. 모두 채운 뒤, 로봇 드라이버와 손목 카메라를 켜고 (도메인 60):
+
+    python tools/act/fetch_server.py --real                              # 터미널 1. 비상정지 확인을 묻는다
+    ros2 launch bedside_bringup real.launch.py camera:=2                 # 터미널 2
+    ./frontend/run_nurse.sh                                              # 터미널 3
+
+켜는 것만으로 팔은 움직이지 않는다. "로봇아, 물통 줘" → "응"이면 움직인다.
+시선 화면에서 바로 온 요청은 robot 노드를 거치지 않는다. 그때도 사람 감시를 받게 하려면 `fetch_server.py --real --human`.
+
+## 호출어
+음성 노드는 "로봇아"라고 부른 뒤 8초, 로봇이 말을 마친 뒤 10초 동안만 명령을 받는다 (`bedside_voice/config/voice.yaml`의 `wake`).
+"멈춰", "아파", "도와줘", "간호사"는 부르지 않아도 받는다. "잠깐만", "하지 마", "안 돼"는 로봇이 움직이는 중이면 정지로 받는다. 모든 말을 받으려면 `engine: off`.
+소리에서 바로 찾으려면(`engine: porcupine`) Picovoice Console에서 한국어 호출어 `.ppn`을 만들어 `keyword_file`, `porcupine_params_ko.pv`를 `model_file`에 적고, `.env`에 `PICOVOICE_ACCESS_KEY`를 넣는다. 없으면 글자로만 찾는다.
 
 ## GPT로 해석하기
 `.env`의 `OPENAI_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`).
@@ -89,9 +192,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 ROS 2 Jazzy, Python 3.12.3, Docker 29.1.3, GPU RTX 4060 Laptop 8GB
 
 ## 아직 없는 것
-- PostgreSQL(+pgvector) 설치
-- langchain, faster-whisper 등 새 구조의 패키지 (쓰는 단계에 추가)
-- `.env`: DB 접속 정보, Anthropic·OpenAI API 키, Langfuse 키
+- `.env`는 사람이 채운다: DB 접속 정보, `NURSE_PASSWORD`, Anthropic·OpenAI API 키
 
 ## 로봇
 장비 연결과 안전 설정은 `docs/HW_SETUP.md`, 로봇 터미널 설정은 `ros2_ws/src/bedside_robot/handover/tools/robot_env.sh`. 움직이는 명령은 사람이 실행한다.

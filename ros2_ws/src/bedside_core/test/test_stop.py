@@ -55,3 +55,33 @@ def test_precheck():
     assert not check(cfg={**CFG, "forbidden_boxes": None})
     assert not check(objs={"1": ("water", (2.0, 0, 0.1))})
     assert not check(cfg={**CFG, "forbidden_boxes": [{"min": [0.4, -0.3, 0], "max": [0.6, 0, 0.3]}]})
+
+
+def test_first_cause_stays_and_only_an_emergency_replaces_it():
+    latch = StopLatch()
+    latch.trip(1, "음성 정지")
+    latch.trip(4, "신호 끊김")
+    assert (latch.cause, latch.reason) == (1, "음성 정지")
+    latch.trip(2, "숨차")
+    assert (latch.cause, latch.reason) == (2, "숨차")
+    latch.trip(2, "아파")
+    assert latch.reason == "숨차"
+    latch.release([])
+    latch.trip(4, "신호 끊김")
+    assert latch.stopped and latch.cause == 4
+
+
+def test_each_heartbeat_is_watched_by_itself():
+    for quiet, name in (("voice", "음성"), ("gaze", "시선")):
+        w = healthy()
+        w.beat("gaze" if quiet == "voice" else "voice", 5.0)
+        w.human(True, 5.0)
+        got = w.faults(5.0)
+        assert len(got) == 1 and name in got[0]
+
+
+def test_precheck_refuses_when_any_setting_is_missing():
+    for k in ("travel_z", "approach_dz"):
+        assert precheck("1", "water", "delivery", OBJ, "base_link", {**CFG, "motion": {**CFG["motion"], k: None}}) == (False, "설정값이 없어요")
+    for k in ("motion", "places"):
+        assert precheck("1", "water", "delivery", OBJ, "base_link", {**CFG, k: None}) == (False, "설정값이 없어요")

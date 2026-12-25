@@ -72,6 +72,8 @@ class FaceLoop(threading.Thread):
                 time.sleep(0.5)
                 continue
             self.ok, now = True, time.time()
+            if S.get("expression"):
+                S["expression"].feed(frame)
             try:
                 feat, blink = self.est.extract_features(frame)
             except Exception as e:                          # 한 장 실패로 멈추지 않게
@@ -225,7 +227,7 @@ def flow_state():
                    cards=[table.px(*c) for c in table.cards], desk_size=[w, h],
                    engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title,
                    robot_mode=("mock-inapp" if isinstance(robot, MockRobot) else info.get("mode") or "?"),
-                   robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode")},
+                   robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode", "undo")},
                    robot_url=robot.url, setup=S["setup_note"], calib_cmd=S["calib_cmd"])
 
 
@@ -234,6 +236,12 @@ def start():
     if not S["calibrated"]:
         return jsonify(ok=False, msg="시선 보정이 없어요: " + S["calib_cmd"]), 400
     ok, why = S["flow"].start()
+    return jsonify(ok=ok, msg=why), (200 if ok else 409)
+
+
+@app.post("/api/undo")
+def undo():
+    ok, why = S["flow"].undo(str((request.get_json(silent=True) or {}).get("id") or ""))
     return jsonify(ok=ok, msg=why), (200 if ok else 409)
 
 
@@ -257,6 +265,7 @@ def main():
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
     a = p.parse_args()
 
     calib_cmd = f"./run_real.sh --engine {a.engine} --setup --calib --grid 45 45 --eye 55 60"
@@ -286,6 +295,9 @@ def main():
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
     print("로봇:", robot.url if a.robot else "화면 안의 가짜 로봇 (모의, 장비 안 움직임)", flush=True)
+    if a.expression:
+        import expression
+        S["expression"] = expression.Runner(a.expression)
     S["face"].start()
     S["desk"].start()
     FlowLoop(daemon=True).start()

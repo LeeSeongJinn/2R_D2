@@ -53,13 +53,18 @@ def choose(path: np.ndarray, grip: np.ndarray, now, closed: bool, c: dict) -> tu
 
 def over(now, g, cfg: dict):
     """티슈 바로 위로 옮기며 그리퍼를 수직으로, 손가락을 티슈에 직각으로 돌리는 점들. 갈 수 없으면 None."""
+    return next(overs(now, g, cfg), None)
+
+
+def overs(now, g, cfg: dict):
+    """over의 점들을 되는 것마다 하나씩: 지금 높이부터 aim.hover의 낮은 높이로."""
     links, a = cfg["limits"]["links"], cfg["aim"]
     p, r = joint_path.frame(now, links)
     yaw = float(np.arctan2(r[1, 0], r[0, 0]))                   # 손끝 x축이 손가락이 벌어지는 방향
     near = (g.angle - yaw + np.pi / 2) % np.pi - np.pi / 2       # 손가락은 앞뒤가 같아 180도는 같은 방향
     turns = (near, near - np.sign(near or 1.0) * np.pi)          # 가까운 쪽이 관절 범위 밖이면 반대로
     for h, turn in [(h, t) for t in turns for h in [p[2]] + [h for h in a["hover"] if h < p[2] - 0.005]]:
-        n = max(1, int(np.ceil(max(abs(turn) / a["turn_step"], np.linalg.norm([g.x - p[0], g.y - p[1]]) / 0.02))))
+        n = max(1, int(np.ceil(max(abs(turn) / a["turn_step"], np.linalg.norm([g.x - p[0], g.y - p[1], h - p[2]]) / 0.02))))
         q, out = np.asarray(now, float), []
         for i in range(1, n + 1):
             t = yaw + turn * i / n
@@ -69,8 +74,7 @@ def over(now, g, cfg: dict):
                 break
             out.append(q)
         if q is not None and not joint_path.check(now, out, cfg["limits"]):
-            return out
-    return None
+            yield out
 
 
 def rise(now, cfg: dict):
@@ -112,7 +116,8 @@ class ActRun:
         aim(관절): 깊이로 잰 집을 자리(tissue.Grasp), 못 재면 NoTissue. 있으면 모델은 갑 위까지만 가고 집기는 여기에 맞춘다."""
         self.c, self.arm, self.camera, self.policy, self.watch, self.say, self.before = cfg, arm, camera, policy, watch, say, before
         self.box, self.outside, self.aim = box, None, aim
-        self.r = Result(False, "")
+        self.pressed = False                                   # 무언가에 닿은 채로 서 있다. 다음 움직임은 힘이 풀리는지 보며 떨어지는 것부터 (_ease)
+        self.r, self.unseen = Result(False, ""), ""             # unseen: 티슈를 마지막으로 못 잰 이유
 
     def _tip(self, q):
         return joint_path.pose(q, self.c["limits"]["links"])
@@ -146,8 +151,22 @@ class ActRun:
         q = self.arm.joints()
         return (a + time.monotonic()) / 2, q
 
-    def _move(self, now, points) -> None:
-        c, f = self.c, self.c["force"]
+    def _ease(self, now, points) -> tuple:
+        """닿은 채로 서 있다가 처음 force.free만큼 떨어지는 동안. 눌린 힘에서 시작하므로 '처음과의 차이'로는 떨어지는 것과 더 누르는 것을 가릴 수 없다.
+        그래서 닿기 전 힘(force0)과의 차이가 줄어드는지를 본다: 평소 한계를 넘은 채로 지금까지 가장 작았던 값보다 force.ease 넘게 커지면 바로 멈춘다. 남은 길 (지금, 점들)을 돌려준다."""
+        q = joint_path.split(now, points, 0.02)
+        far = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff([self._tip(x)[0] for x in q], axis=0), axis=1))])
+        k = min(int(np.searchsorted(far, self.c["force"]["free"])), len(q) - 1)
+        ActRun._move(self, now, list(q[1:k + 1]), easing=True)
+        return np.asarray(self.arm.joints(), float), list(q[k + 1:])
+
+    def _move(self, now, points, easing: bool = False) -> None:
+        if self.pressed:
+            self.pressed = False
+            now, points = ActRun._ease(self, now, points)
+            if not points:
+                return
+        c, f, least = self.c, self.c["force"], float("inf")
         points = joint_path.even(now, points, c["limits"], c["speed"])
         why = joint_path.check(now, points, c["limits"])             # 실제로 보내는 점들로 한 번 더 검사
         if why:
@@ -161,6 +180,8 @@ class ActRun:
         seg = {"to": [round(float(v), 3) for v in self._tip(points[-1])[0]], "s": round(seconds, 2), "push": 0.0, "total": 0.0, "tip": 0.0, "limit": [limit, f["total"], fastest],
                "path": np.round(np.degrees([now, *points]), 2).tolist(), "speeds": []}         # 멈추면 원인을 찾을 수 있게 남긴다
         self.r.trace.append(seg)
+        if hasattr(self.arm, "trace"):
+            self.arm.trace.append(seg)                   # 집기·건네기·돌아오기가 저마다 다른 ActRun이라, 한 번의 일을 통째로 남기려면 팔에 모은다
         t0 = time.monotonic()
         self.arm.start_path(points, seconds)
         started, seen_t, seen_p = False, time.monotonic(), self._tip(now)[0]
@@ -174,7 +195,8 @@ class ActRun:
             push, total = float(np.linalg.norm(ft - base)), float(np.linalg.norm(ft - self.force0))
             self.r.peak_n = max(self.r.peak_n, total)
             seg["push"], seg["total"] = round(max(seg["push"], push), 2), round(max(seg["total"], total), 2)
-            if not np.isfinite(total) or push > limit or total > f["total"]:
+            least = min(least, total)
+            if not np.isfinite(total) or (total > max(min(limit, f["total"]), least + f["ease"]) if easing else push > limit or total > f["total"]):
                 raise Touch(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")
             if time.monotonic() - seen_t >= 0.1:         # 예상보다 빠르면 멈춘다
                 t, q = self._joints_at()
@@ -184,6 +206,8 @@ class ActRun:
                     continue
                 p = self._tip(q)[0]
                 v = float(np.linalg.norm(p - seen_p)) / (t - seen_t)
+                if not np.isfinite(v):
+                    raise Halt("관절값이 숫자가 아니에요")
                 seg["tip"] = round(max(seg["tip"], v), 3)
                 seg["speeds"].append([round(t - t0, 2), round(v * 1000)])
                 if v > fastest:
@@ -192,7 +216,7 @@ class ActRun:
             if time.monotonic() - t0 > seconds * 2 + c["loop"]["start_wait_s"]:
                 raise Halt("이동이 끝나지 않아요")
             time.sleep(c["loop"]["poll_s"])
-        if np.abs(np.asarray(self.arm.joints()) - points[-1]).max() > c["loop"]["start_tol"]:
+        if not np.abs(np.asarray(self.arm.joints()) - points[-1]).max() <= c["loop"]["start_tol"]:      # NaN도 도착이 아니다
             raise Halt("목표에 도착하지 못하고 멈췄어요")
 
     def _near_box(self, tip) -> None:
@@ -240,11 +264,13 @@ class ActRun:
         if why:
             if p[2] < a["turn_z"] + 0.01:                        # 모델이 데려다줄 수 있는 데까지 다 왔다
                 raise Halt(why)
+            self.unseen = why
             return False
         shift = float(np.hypot(g.x - p[0], g.y - p[1]))
         if shift > a["shift_max"]:
             if p[2] < a["turn_z"] + 0.01:
                 raise Halt(f"티슈가 {shift * 100:.0f}cm나 떨어져 있어요")
+            self.unseen = f"티슈가 {shift * 100:.0f}cm 떨어져 있어요"
             return False                                         # 아직 멀다. 모델이 더 데려간다
         self.r.aim = [round(float(v), 4) for v in (g.x, g.y, g.z, g.angle, g.peak, g.top)]
         self.say(f"티슈를 찾음 ({g.x * 1000:.0f}, {g.y * 1000:.0f})mm, 갑 위로 {(g.peak - g.top) * 1000:.0f}mm. 모델이 온 자리에서 {shift * 1000:.0f}mm")
@@ -265,7 +291,7 @@ class ActRun:
 
     def _loop(self) -> None:
         c, lc, closed, still = self.c, self.c["loop"], False, 0
-        if np.abs(np.asarray(self.arm.joints()) - c["start_joints"]).max() > lc["start_tol"]:
+        if not np.abs(np.asarray(self.arm.joints()) - c["start_joints"]).max() <= lc["start_tol"]:
             raise Halt("홈 자세가 아니에요")
         if self.arm.width() < c["gripper"]["open_min"]:
             raise Halt("그리퍼가 열려 있지 않아요")
@@ -303,7 +329,7 @@ class ActRun:
                 closed = True
             still = 0 if points or shut else still + 1
             if still >= lc["stuck"]:
-                raise Halt("모델이 움직이지 않으려 해요")
+                raise Halt("모델이 움직이지 않으려 해요" + (f" ({self.unseen})" if self.unseen and not closed else ""))
             if closed and self._lifted():
                 return
         raise Halt("정한 횟수 안에 끝나지 않았어요")

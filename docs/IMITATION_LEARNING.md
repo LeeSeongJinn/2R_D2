@@ -7,13 +7,13 @@
 - **모방학습**이다. 잘한 시연을 많이 보여 주고, 비슷한 장면에서 비슷하게 움직이게 한다. 점수를 주며 스스로 시도하게 하는 강화학습이 아니다.
 - 모델이 받는 것: 손목 카메라 사진, 관절각 6개, 그리퍼 폭. SmolVLA는 할 일을 적은 영어 문장도 받는다.
 - 모델이 답하는 것: 앞으로 5초 동안의 관절각과 그리퍼 여닫기 (0.1초 간격 50개).
-- 목표: 티슈, 병, 컵, 충전기를 **SmolVLA 모델 하나**로 잡는다. 어느 물건인지는 할 일 문장으로 알려 준다.
+- 목표: 티슈, 병, 컵, 충전기, 에어팟을 **SmolVLA 모델 하나**로 잡는다. 어느 물건인지는 할 일 문장으로 알려 준다.
 
 ## 2. 순서와 도구
 
 | 단계 | 하는 일 | 도구 |
 |---|---|---|
-| 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병: 만드는 중 |
+| 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병·컵·충전기·에어팟: `tools/act/record_pick.py --thing` (실물 확인 전) |
 | 2. 변환 | 문제 있는 녹화를 빼고 학습 형식(LeRobot)으로 바꿈 | `tools/act/episodes.py`, `tools/act/convert.py` |
 | 3. 학습 | 45회로 배우고 5회는 확인용으로 남김 | `tools/act/train.py` (ACT), `tools/act/train_smolvla.py` |
 | 4. 채점 | 안 배운 5회로 오차를 잼 | `tools/act/evaluate.py`, `tip_error.py`, `compare.py` |
@@ -45,8 +45,9 @@
 |---|---|---|---|
 | 티슈 | `pull a tissue out of the box` | 50회, 사진 11,039장 | 학습함 |
 | 병 | `pick up the bottle` | 0 / 50회 | 녹화 프로그램 마무리 중 |
-| 컵 | 정하지 않음 | 0 / 50회 | 병 다음 |
-| 충전기 | 정하지 않음 | 0 / 50회 | 컵 다음 |
+| 컵 | `pick up the cup` | 0 / 50회 | 병 다음 |
+| 충전기 | `pick up the charger` | 0 / 50회 | 컵 다음 |
+| 에어팟 케이스 | `pick up the earbuds case` | 0 / 50회 | 물체 인식이 케이스를 배운 다음 |
 
 - 티슈 갑을 놓은 자리: 로봇 중심에서 앞으로 27~58cm, 좌우 -21~+23cm.
 - 로봇이 멈춰 있던 구간은 한 장만 남긴다. 그대로 배우면 중간에 멈춰 버릴 수 있다. 티슈는 11,039장에서 9,019장이 됐다.
@@ -97,17 +98,36 @@
 3. 곧게 들어가 가운데를 쥐고 12cm 들어 올린다. **여기까지 녹화한다.**
 4. 제자리에 내려놓고 온 길로 홈에 돌아온다.
 
-계산으로 확인한 것: 로봇 중심에서 60~77cm, 좌우 20cm 안이면 병이 어느 쪽으로 돌아가 있어도 길이 있다. 가는 동안 그리퍼와 병의 틈은 6mm 이상이고, 병 가운데가 사진의 99% 이상에 보인다.
+물리 시뮬로 확인한 것: 로봇 앞 50~75cm, 좌우 34cm 안이면 병이 어느 쪽으로 돌아가 있어도 집었다 (37번. 더 가까우면 안 되는 자리가 있다. [SIM.md](SIM.md)). 녹화는 돌아보지 않으므로 홈의 화면에 다 들어오게 놓는다. 가는 동안 그리퍼와 병의 틈은 6mm 이상이고, 병 가운데가 사진의 99% 이상에 보인다.
 
 이 프로그램은 실물에서 확인한 뒤 main에 올린다.
 
 ## 9. 다음 할 일
 
-1. 병: 느린 확인 시험 → 50회 녹화
-2. 컵 50회, 충전기 50회
-3. 티슈와 합쳐 지금의 SmolVLA에 이어서 학습 (처음부터 다시 배우지 않는다)
-4. 안 배운 회로 채점하고 MLflow에 등록
-5. 실물에서 자리를 바꿔 여러 번 시험해 성공률 재기. 승인한 버전만 로봇에 쓴다
+아래 도구는 2026-12-24에 만들었고 합성 데이터와 가짜 팔로만 확인했다. **진짜 녹화, 진짜 학습, 실물은 아직이다.**
+
+1. **사람이 한계값을 보고 승인한다.** `config/side.yaml`의 `cup`, `config/top.yaml`의 `limits`·`charger`·`airpods`. 맞으면 `approved: true`로 바꾼다. 그 전에는 실제 팔이 거부한다.
+2. **녹화** (로봇이 움직인다. 사람이 비상정지 옆에서). 물건마다 먼저 `--check`, 다음에 `--test`, 그다음 녹화 50회.
+   ```bash
+   venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --check
+   ```
+   `--thing`은 `bottle`, `cup`, `charger`, `airpods`.
+3. **합치기.** 물건별 묶음은 `tools/config/act.yaml`의 `many:`에 있다.
+   ```bash
+   venvs/smolvla/bin/python tools/act/convert.py --many
+   ```
+4. **이어 배우기.** 로봇이 지금 쓰는 티슈 모델에서 시작한다. `--show`는 무엇을 할지만 보여 준다.
+   ```bash
+   venvs/smolvla/bin/python tools/act/train_smolvla.py --many --name many_v1 --show
+   ```
+   실제 학습은 `tools/train_register.py`로 감싸 MLflow에 바로 올린다 (`--change`, `--data`를 적어야 한다).
+5. **물건별 채점.**
+   ```bash
+   venvs/smolvla/bin/python tools/act/score_things.py --out logs/many_v1.json <pretrained_model 폴더>
+   ```
+6. 배운 물건을 `config/act.yaml`의 `smolvla.knows`에 더한다. 없는 물건은 모델에 묻지 않는다.
+7. **실물 확인:** `record_pick.py --thing <물건> --vla` (모델이 가까이까지, 재어서 잡기). 자리를 바꿔 여러 번 해서 성공률을 잰다. 승인한 버전만 로봇에 쓴다.
+8. **환자에게 건네기까지:** 화면에서 고르면 `tools/act/fetch_server.py`가 집고, 두 번까지 시도하고, 건네준다. 실제 팔은 `--real`, 티슈를 SmolVLA로 하려면 `--smolvla`. 녹화 때 병에만 쓴 힘 한계 40N은 여기서 쓰지 않는다(8N).
 
 ## 10. 알게 된 것
 

@@ -34,7 +34,7 @@ def mm(v):
 
 def episode(c, sp, e):
     import cv2
-    d = ROOT / c["raw"] / sp["source"][e]["name"]
+    d = ROOT / sp["source"][e].get("raw", c["raw"]) / sp["source"][e]["name"]
     rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
     rows, files = [rows[i] for i in sp["source"][e]["frames"]], [sorted((d / "frames").glob("*.jpg"))[i] for i in sp["source"][e]["frames"]]
     state, act = vectors(rows, c)
