@@ -1,4 +1,4 @@
-"""ROS를 아는 파일. 구독만 한다: publisher, 액션·서비스 클라이언트를 만들지 않는다."""
+"""받는 쪽. 구독만 한다 (보내는 것은 `--input`일 때의 ros_send.py): publisher, 액션·서비스 클라이언트를 만들지 않는다."""
 from __future__ import annotations
 
 from rclpy.node import Node
