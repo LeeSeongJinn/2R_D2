@@ -41,7 +41,9 @@ def fetch_models(c: dict, root: Path, kind: str = "") -> None:
     """설정에 적힌 팀 모델 폴더가 없으면 MLflow에서 받는다. 못 받으면 있는 것을 쓴다."""
     sys.path.append(str(ROOT / "tools"))
     import model_fetch
-    if kind in ("", "rfdetr") and not model_fetch.ensure(root / c["rfdetr"], root) and not kind:
+    if kind not in ("", "rfdetr"):
+        return
+    if not model_fetch.ensure(root / c["rfdetr"], root) and not kind:
         model_fetch.ensure(root / c["team"], root)
 
 

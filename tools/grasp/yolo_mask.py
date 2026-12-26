@@ -1,21 +1,20 @@
 """pick.py --target이 부른다 (venvs/detect). 로봇을 움직이지 않는다.
 사진에서 고른 종류의 마스크를 모두 합쳐 저장한다.  yolo_mask.py <사진> <종류> <저장할 .npy> [--close]
 
-파일 이름과 달리 모델은 objects-rfdetr v2다 (approve 전, 실물 미확인). 읽는 방법은 인식 노드의 Detector와 같다.
+파일 이름과 달리 모델은 RF-DETR이다. 폴더와 기준값은 tools/config/pick.yaml의 eyes.rfdetr, rfdetr_conf. 읽는 방법은 인식 노드의 Detector와 같다.
 """
 import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "ros2_ws/src/bedside_perception"), str(ROOT / "tools")]
 import model_fetch  # noqa: E402
 from bedside_perception.detector import SIZE, Detector  # noqa: E402
 
-MODEL = ROOT / "vision/models/objects-rfdetr_v2"
-CONF = 0.75     # 시험 사진 80장: 착각 최고 0.67, 맞음 최소 0.77 (2026-12-26)
 
 
 def target_mask(detector, full: np.ndarray, target: str, close: bool) -> np.ndarray:
@@ -30,6 +29,8 @@ def target_mask(detector, full: np.ndarray, target: str, close: bool) -> np.ndar
 
 if __name__ == "__main__":
     image, target, out, *flags = sys.argv[1:]
-    if not model_fetch.ensure(MODEL, ROOT):
-        sys.exit(f"검출기가 없어요: {MODEL}")
-    np.save(out, target_mask(Detector(MODEL, CONF), cv2.imread(image), target, "--close" in flags))
+    c = yaml.safe_load((ROOT / "tools/config/pick.yaml").read_text(encoding="utf-8"))["eyes"]
+    model = ROOT / c["rfdetr"]
+    if not model_fetch.ensure(model, ROOT):
+        sys.exit(f"검출기가 없어요: {model}")
+    np.save(out, target_mask(Detector(model, c["rfdetr_conf"]), cv2.imread(image), target, "--close" in flags))

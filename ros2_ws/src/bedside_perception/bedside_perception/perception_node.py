@@ -213,7 +213,7 @@ class PerceptionNode(Node):
 def main() -> None:
     rclpy.init()
     boot = rclpy.create_node("perception_params")
-    root = Path(boot.declare_parameter("root", ".").value)
+    root = Path(boot.declare_parameter("root", ".").value).resolve()
     from rcl_interfaces.msg import ParameterDescriptor
     values = boot.declare_parameter("fixed_pose", [0.0], ParameterDescriptor(dynamic_typing=True)).value
     boot.destroy_node()
@@ -222,10 +222,11 @@ def main() -> None:
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, "perception.yaml"))
     cfg["flange_to_cam"] = config_path(root, "perception.yaml").parent / "flange_to_cam.npy"
     from .detector import Detector
-    sys.path.append(str(root.resolve() / "tools"))
+    sys.path.append(str(root / "tools"))
     import model_fetch
-    model_fetch.ensure(root.resolve() / cfg["node"]["model_dir"], root.resolve())   # 없으면 MLflow에서 그 버전을 받는다
-    detector = Detector(root / cfg["node"]["model_dir"], cfg["node"]["conf"])
+    model_dir = root / cfg["node"]["model_dir"]
+    model_fetch.ensure(model_dir, root)                 # 없으면 MLflow에서 그 버전을 받는다
+    detector = Detector(model_dir, cfg["node"]["conf"])
     node = PerceptionNode(cfg, detector, pose)
     node.get_logger().info(f"모델 {cfg['node']['model_dir']} sha256 {detector.sha256}")
     exe, desk = SingleThreadedExecutor(), None          # 한 스레드: 두 노드가 모델을 같이 쓴다
