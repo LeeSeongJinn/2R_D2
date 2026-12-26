@@ -82,3 +82,26 @@ def test_camera_frame_is_given_only_while_fresh():
     assert s.frame() == b"jpg-bytes"
     t[0] += CFG["fresh_s"] + 0.1
     assert s.frame() is None                    # 끊긴 뒤의 옛 화면을 지금 화면처럼 보이지 않는다
+
+
+WAITS = "직원이 확인할 때까지 움직이지 않아요"
+
+
+def _stopped_sub(reason):
+    s, _, task = make()
+    task()
+    s.on_robot(True, True, "", reason)
+    return s.view()["sub"]
+
+
+def test_stopped_screen_says_why():
+    for reason, why in (("voice 생존 신호 끊김", "마이크 신호가 끊겼어요"),
+                        ("voice 생존 신호 끊김, 사람 감시 끊김", "마이크 신호가 끊겼어요"),
+                        ("사람 감시 끊김", "사람 감시가 끊겼어요"), ("gaze 생존 신호 끊김", "사람 감시가 끊겼어요"),
+                        ("가까이에 사람이 있어요", "가까이에 사람이 있어요"), ("음성 정지", "멈춰 달라고 하셔서 섰어요"),
+                        ("화면 정지", "화면에서 멈춤을 눌렀어요"), ("긴급 호출", "긴급 호출로 멈췄어요")):
+        assert _stopped_sub(reason) == f"{why} · {WAITS}", reason
+
+
+def test_unknown_stop_reason_is_not_shown():
+    assert _stopped_sub("RuntimeError: x") == WAITS and _stopped_sub("") == WAITS

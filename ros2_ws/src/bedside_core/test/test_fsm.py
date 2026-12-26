@@ -563,3 +563,45 @@ def test_put_back_is_said_even_though_the_arm_ends_in_the_return_phase():
     d.on_robot_phase("되돌리기", True)
     d.on_robot_phase("복귀", False)
     assert of(d.on_deliver_done(False, "취소"), Say)[0].text == "취소하고 제자리로 돌아왔어요"
+
+
+# ── robot이 정지해 있으면 묻지 않고 알린다 ──
+WAIT = "해제를 기다리고 있어요"
+
+
+def test_latched_robot_does_not_ask():
+    d = dialog()
+    d.on_robot_latched(True)
+    out = ask(d)
+    assert [s.text for s in of(out, Say)] == [WAIT] and d.state == "IDLE" and not of(out, Look)
+
+
+def test_latched_while_confirming_drops_the_question():
+    d = dialog()
+    ask(d)
+    d.on_robot_latched(True)
+    out = d.on_utterance("r2", "응")
+    assert not of(out, Deliver) and of(out, Say)[0].text == WAIT and d.state == "IDLE"
+
+
+def test_nurse_call_still_works_while_latched():
+    d = dialog()
+    d.on_robot_latched(True)
+    assert of(d.on_utterance("r1", "간호사 불러"), CallNurse)
+
+
+def test_release_allows_requests_again():
+    d = dialog()
+    d.on_robot_latched(True)
+    d.on_robot_latched(False)
+    assert of(ask(d), Say)[0].text.endswith("드릴까요?")
+
+
+def test_latch_during_delivery_keeps_the_result():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.on_robot_latched(True)
+    assert d.state == "DELIVERING"
+    d.on_deliver_done(False, "사람 감시 끊김")
+    assert d.status.result == "failed"
