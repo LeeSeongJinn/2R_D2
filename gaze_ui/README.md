@@ -227,6 +227,11 @@ python gaze/gaze_select.py
    (다른 PC면 양쪽에 같은 토큰: 로봇 PC `ROBOT_TOKEN=...`, GPU PC `GAZE_ROBOT_TOKEN=...`, 로봇 서버는 `--host 0.0.0.0`)
 4. 실제 팔: 로봇 PC에서 사람이 직접 `python tools/act/fetch_server.py --real` (브링업과 `bedside_vla/policy_server.py`를 먼저). 비상정지 옆에서
 
+- **시작할 때 시선 맞추기:** [시작]을 누르면 "책상 가운데 점을 봐 주세요"라고 하고, 안내 뒤 2초 가만히 보면 어긋난 만큼 맞춘다. 사람이나 자세가 바뀌어도 9점 보정을 다시 시키지 않으려는 것 (2026-12-26 사용자 결정)
+  - 가운데 점(5번)은 물건으로 가리지 않는다. 찾은 물건이 가리고 있으면 시작하지 않고 옮겨 달라고 한다. 맞춘 값은 저장하지 않고 시작할 때마다 새로 잰다
+  - 8도 넘게 어긋나면 고치지 않고 멈춘다. 웹캠이나 책상이 움직였으면 9점 보정(1번)을 다시 한다
+  - 가운데 점이 아니라 8도 안의 다른 곳을 가만히 보면 잘못 맞춰질 수 있다. 그래서 예/아니오 확인은 그대로 둔다
+  - 8도·3초·2초는 임시값이고 실제 얼굴로는 확인하지 않았다. 끄기: `./run_fetch.sh --no-align`
 - 물건 찾기 `--seg`: `rfdetr`(기본, 학습한 RF-DETR `objects-rfdetr`) / `manual`(웹에서 손으로 그린 상자) / `yoloe`(학습 안 함) / `trained:<폴더>`.
   폴더는 `GAZE_SEG_RUN` → `vision/models/objects-rfdetr_v2`(MLflow에서 받은 것) → `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 기준값 0.75 (vision 담당 검증 사진 제안). 필요한 패키지 `rfdetr==1.14.0`
   RF-DETR은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점하지 않았다. 채점·재학습은 vision 담당

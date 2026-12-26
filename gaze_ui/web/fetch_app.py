@@ -7,6 +7,7 @@
 먼저 한 번 (책상 점·시선 보정은 실제 물건 모드와 같은 파일을 쓴다. 웹과 동시에 켜지 마세요):
   ./run_real.sh --engine gazetorch_vit --setup --calib --grid 45 45 --eye 55 60
 
+시작하면 먼저 책상 가운데 점(5번)을 보게 해서 그 사람의 시선에 맞춘다 (--no-align이면 건너뜀). 가운데 점은 물건으로 가리지 않는다.
 흐름은 flow.py, 확인 입력은 confirm.py, 물건 찾기는 desk_seg.py. 얼굴 영상은 메모리에서만 쓰고 저장하지 않는다.
 화면의 [중지] 버튼(또는 Space)은 새 동작 명령을 멈추게 할 뿐, 비상정지 버튼을 대신하지 않는다.
 """
@@ -145,13 +146,15 @@ def look():
         return [], [], f"물건 찾기 오류 ({e!r})"
     cards = [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards]
     w, d = table.grid
+    cu, cv = table.px(*table.points[4])
     items, skipped = [], []
     for o in objs:
         a, b, c, e = o.box
         x, y = table.cm((a + c) / 2, e - min((c - a) / 4, (e - b) / 2))      # 물건이 책상에 닿은 자리의 가운데
         ang = table.angle(x, y, gr.HEIGHT.get(o.label, gr.HEIGHT.get(o.name, 4)))
         it = {"label": o.label, "name": o.name, "conf": round(o.conf, 2), "box": list(o.box), "poly": o.poly,
-              "xy": [round(float(x), 1), round(float(y), 1)], "angle": [float(v) for v in ang]}
+              "xy": [round(float(x), 1), round(float(y), 1)], "angle": [float(v) for v in ang],
+              "on_center": bool(a - 10 < cu < c + 10 and b - 10 < cv < e + 10)}     # 시작할 때 볼 가운데 점을 가림
         if not (-10 < x < w + 10 and -10 < y < d + 10):
             skipped.append({**it, "why": "책상 밖"})
         elif min(fl.apart(ang, k) for k in cards) <= gr.APART:
@@ -216,7 +219,7 @@ def flow_state():
     g = face.gaze
     spot = None
     if g.get("angle") is not None:
-        spot = table.px(*table.hit(g["angle"]))
+        spot = table.px(*table.hit(f.fixed(g)["angle"]))
     h, w = desk.frame.shape[:2] if desk.frame is not None else (480, 640)
     robot = S["robot"]
     info = snap["robot"] if snap["state"] == fl.RUN and snap["robot"] else S.get("robot_info") or {}
@@ -224,7 +227,7 @@ def flow_state():
         info = {**info, "connected": True}
     return jsonify(flow=snap, gaze={"state": g["state"], "spot": spot}, speech=list(SPEECH)[-1] if SPEECH else None,
                    cams={"face": face.ok, "desk": desk.ok, "fps": round(face.fps, 1)},
-                   cards=[table.px(*c) for c in table.cards], desk_size=[w, h],
+                   cards=[table.px(*c) for c in table.cards], center=table.px(*table.points[4]), desk_size=[w, h],
                    engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title,
                    robot_mode=("mock-inapp" if isinstance(robot, MockRobot) else info.get("mode") or "?"),
                    robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode", "undo")},
@@ -263,6 +266,7 @@ def main():
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (fetch_server.py). 없으면 화면 안의 가짜 로봇. 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
+    p.add_argument("--no-align", action="store_true", help="시작할 때 가운데 점(5번)을 보고 시선을 맞추는 단계를 건너뛴다")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
@@ -291,7 +295,8 @@ def main():
     confirm = GazeCards(fl.Dwell, [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards], fl.CONFIRM_HOLD, fl.LIMIT)
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, calib_cmd=calib_cmd,
              face=FaceLoop(est, 0.5), desk=DeskLoop())
-    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold)
+    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold,
+                        align=None if a.no_align else table.angle(*table.points[4]))
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
     print("로봇:", robot.url if a.robot else "화면 안의 가짜 로봇 (모의, 장비 안 움직임)", flush=True)
