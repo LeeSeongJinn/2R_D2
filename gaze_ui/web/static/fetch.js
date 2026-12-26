@@ -56,12 +56,18 @@ function draw(d) {
     el("rect", { class: "card-mark" + (on ? " on" : ""), x: x - 34, y: y - 22, width: 68, height: 44, rx: 8 }, svg);
     el("text", { x, y: y + 7, "text-anchor": "middle" }, svg).textContent = word;
   });
+  if (f.state === "align") {
+    const [x, y] = d.center, r = 26, len = 2 * Math.PI * r;
+    el("circle", { class: "align-mark", cx: x, cy: y, r: 8 }, svg);
+    el("circle", { class: "ring", cx: x, cy: y, r, "stroke-dasharray": `${len * f.align} ${len}`, transform: `rotate(-90 ${x} ${y})` }, svg);
+  }
   if (d.gaze.spot) el("circle", { class: "gaze", cx: d.gaze.spot[0], cy: d.gaze.spot[1], r: 14 }, svg);
 }
 
 function bars(f) {
   const box = $("bars");
   let rows = [];
+  if (f.state === "align") rows = [{ name: "가운데 점", v: f.align, cls: "" }];
   if (f.state === "select") rows = f.items.map((it, i) => ({ name: it.label, v: f.progress[i] || 0, cls: "" }));
   if (f.state === "confirm") rows = [{ name: "예", v: f.confirm.yes || 0, cls: "yes" }, { name: "아니오", v: f.confirm.no || 0, cls: "no" }];
   box.replaceChildren(...rows.map((r) => {
@@ -115,9 +121,9 @@ async function tick() {
   $("stateName").textContent = f.name;
   $("stateMsg").textContent = f.message;
   $("robotLine").textContent = f.state === "run" && f.robot.state ? `로봇: ${ROBOT_WORDS[f.robot.state] || f.robot.state}` : "";
-  $("btnStart").disabled = busy || ["select", "confirm", "run"].includes(f.state) || !d.calibrated;
+  $("btnStart").disabled = busy || ["align", "select", "confirm", "run"].includes(f.state) || !d.calibrated;
   undoId = (ri.undo && ri.undo.id) || "";
-  $("btnUndo").disabled = busy || !undoId || ri.state !== "idle" || ["select", "confirm", "run"].includes(f.state);
+  $("btnUndo").disabled = busy || !undoId || ri.state !== "idle" || ["align", "select", "confirm", "run"].includes(f.state);
   $("btnUndo").textContent = undoId ? `${ri.undo.name} 되돌리기` : "되돌리기";
   $("deskMsg").hidden = d.cams.desk;
   $("faceBadge").textContent = !d.cams.face ? "연결 안 됨" : { ok: "시선 잡힘", blink: "눈 감음", noface: "얼굴이 안 보여요" }[d.gaze.state];
