@@ -2,6 +2,7 @@
 import copy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/act"))
 import fake_episodes as fe  # noqa: E402
+import fake_scene as scene  # noqa: E402
 import fetch_server as fs  # noqa: E402
 import fetch_thing as ft  # noqa: E402
 
@@ -154,3 +156,55 @@ def test_the_fingertips_stay_above_the_height_that_jammed_the_gripper():
     """누운 컵: 손끝이 테이블 위 3.0cm일 때 그리퍼 안전 오류가 났다 (실물 2026-12-24). 3.9cm는 잡혔다 (2026-12-26)."""
     th = KINDS["cup_lying"]
     assert ft.top_pick.grasp_z(0.0, th["mid"], th) == pytest.approx(0.0385, abs=0.002)
+
+
+# ── 로봇 서버의 컵 (cup_fetch.py). 실제 팔에서 선 컵은 이 길로 간다 ──
+class _Still:
+    """움직이면 안 되는 팔. 홈에 서 있고 그리퍼는 열려 있다."""
+
+    def __init__(self, cfg):
+        self.q = np.array(cfg["start_joints"], float)
+
+    def joints(self):
+        return self.q
+
+    def width(self):
+        return 0.110
+
+
+def cup_job(lay: str, at):
+    import cup_fetch
+    import spot
+    from bedside_core.config import config_path, load_config
+    cfg = copy.deepcopy(load_config(config_path(fs.ROOT, "act.yaml")))
+    vis = fs.ROOT / "vision/config"
+    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+    tcp = load_config(config_path(fs.ROOT, "real.yaml"))["arm"]["tcp_length"]
+    arm = _Still(cfg)
+    pose = spot.camera_pose(arm.joints(), cfg["limits"]["links"], hand, tcp)
+    img, depth, masks = scene.render(pose, [getattr(scene, lay)(*at)])
+
+    class Cam:
+        def read(self):
+            return img, depth * 1000.0, 0.0
+
+        def depth(self):
+            return depth, scene.K
+
+    class Eyes:
+        def find(self, _):
+            return [SimpleNamespace(label="cup", conf=0.9, mask=masks[0])]
+    return cup_fetch.CupFetch(arm, Cam(), Eyes(), cfg, hand, tcp, True)
+
+
+@pytest.mark.parametrize("yaw", [0.3, 1.9, 3.4, 5.1])
+def test_the_side_grasp_never_goes_for_a_lying_cup(yaw):
+    """누운 컵도 재어지게 된 뒤로, 재기만 되면 선 컵으로 알고 옆에서 잡으러 갈 수 있었다 (2026-12-26 병합에서 찾음)."""
+    with pytest.raises(ft.sp.Turned) as e:
+        cup_job("cup_lying", (0.62, 0.0, yaw)).measure(lambda t: None)
+    assert e.value.other == "cup_lying"
+
+
+def test_the_side_grasp_still_measures_a_standing_cup():
+    xy = cup_job("cup", (0.62, 0.0, 0.0)).measure(lambda t: None)
+    assert np.hypot(xy[0] - 620, xy[1]) < 6

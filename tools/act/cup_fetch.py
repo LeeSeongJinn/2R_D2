@@ -2,7 +2,7 @@
 
 서 있는 컵: 홈에서 손목 카메라로 재고 → 옆에서 수평으로 잡아 → 건네고(위로 당기면 놓는다) → 홈.
 길은 bedside_robot/cup.py (pick.py와 같다), 이동은 정지·화면 끊김·사람 감시·힘 검사를 받는 real_trial.go와 give()를 쓴다.
-누운 컵은 여기서 잡지 않는다. 되돌리기도 없다.
+누운 컵은 여기서 잡지 않는다: spot.Turned를 내면 서버가 위에서 잡는 방법(top.yaml cup_lying)으로 바꾼다. 되돌리기는 없다.
 """
 import copy
 
@@ -76,9 +76,11 @@ class CupFetch:
         tall = {**pcfg, "sizes": {**pcfg["sizes"], "cup": {**pcfg["sizes"]["cup"], "height": [0.068, 0.125]}}}
         try:
             plane = objects.table_plane(on_table(cloud(depth, K, T, step=4), pcfg), pcfg)
-            objects.measure("cup", 1.0, mask, depth, K, T, plane, tall)       # 윗면이 둥글게 재져야 선 컵이다
+            f = objects.measure("cup", 1.0, mask, depth, K, T, plane, tall)       # 섰으면 윗면이 둥글게 재진다
         except objects.NotGraspable as e:
-            refuse(f"서 있는 컵으로 보이지 않아요 ({e}). 누운 컵은 아직 못 가져와요")
+            refuse(f"서 있는 컵으로 보이지 않아요 ({e})")
+        if f.posture != "standing":                      # 누운 컵도 재어진다. 재기만 됐다고 선 컵으로 알면 안 된다 (2026-12-26)
+            raise spot.Turned("컵이 누워 있어요", "cup_lying")
         T_mm = T.copy()
         T_mm[:3, 3] *= 1000.0
         table = float(objects.table_at(plane, T[0, 3], T[1, 3])) * 1000.0

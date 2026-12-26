@@ -540,7 +540,7 @@ class RealBackend:
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
         self.cup = None
         if task == "cup":
-            return self._cup(watch, say, state, hold)
+            return self._cup(watch, say, state, hold, note)
         if task != TISSUE:
             return self._thing(task, watch, say, state, hold, note)
         c = copy.deepcopy(self.cfg)
@@ -574,9 +574,10 @@ class RealBackend:
             return ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
         return ft.either(lambda name: self._station(name, say), label, go)
 
-    def _cup(self, watch, say, state, hold) -> tuple:
-        """서 있는 컵은 옆에서 잡는다 (cup_fetch.py). 되돌리기 기록은 남기지 않는다."""
+    def _cup(self, watch, say, state, hold, note) -> tuple:
+        """서 있는 컵은 옆에서 잡는다 (cup_fetch.py, 되돌리기 기록은 남기지 않는다). 누워 있으면 위에서 잡는다 (top.yaml cup_lying)."""
         import cup_fetch
+        import spot
         from eyes import open_eyes, settings
         if not hasattr(self.cam, "read"):
             return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
@@ -585,7 +586,11 @@ class RealBackend:
         hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
         approved = load_config(config_path(ROOT, "cup_side.yaml"))["approved"] is True
         self.cup = cup_fetch.CupFetch(self.arm, self.cam, self.eyes, self.cfg, hand, self.tcp, approved)
-        return self.cup.run(watch, say, state, hold)
+        try:
+            return self.cup.run(watch, say, state, hold)
+        except spot.Turned as e:                         # 재기만 했고 아직 움직이지 않았다
+            self.cup = None
+            return self._thing(e.other, watch, say, state, hold, note)
 
     def undo(self, label: str, goal, watch, say, state, note) -> tuple:
         self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
