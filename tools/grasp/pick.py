@@ -30,15 +30,17 @@ import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "ros2_ws/src/bedside_perception"), str(ROOT / "ros2_ws/src/bedside_core")]
+sys.path[:0] = [str(ROOT / "ros2_ws/src/bedside_perception"), str(ROOT / "ros2_ws/src/bedside_core"), str(ROOT / "ros2_ws/src/bedside_robot")]
 from bedside_perception import objects  # noqa: E402
 from bedside_perception.locate import cloud, on_table  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
+from bedside_robot import cup  # noqa: E402
+from bedside_robot.cup import zyz  # noqa: E402
 
 HAND_EYE = ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy"   # 플랜지 → 컬러 카메라 (mm)
 SRV = "/dsr01/dsr_controller2/"
-HOME_J = [18.846, -48.111, 66.782, -21.549, 124.077, 91.205]   # 처음 자세 [도]. act.yaml start_joints와 같은 홈
+HOME_J = cup.HOME_J                  # 처음 자세 [도]
 START_Z = 350.0            # 시작과 홈 이동의 손끝 최저 높이
 PERCEPTION = ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml"
 ACT = ROOT / "ros2_ws/src/bedside_robot/config/act.yaml"              # give.xyz, limits
@@ -55,8 +57,8 @@ MIN_OVER_TABLE = 30.0    # 손끝은 테이블에서 이보다 낮게 가지 않
 HOVER = 150.0            # 물건 위 대기 높이
 CLEAR = 90.0             # 다른 물건과 최소 거리
 CUP_STANDING_MM = 75.0   # 저장 사진의 세운 컵은 80mm 이상, 눕힌 컵 2장은 64~68mm (2026-12-25). 사진이 적어 임시값
-CUP_MOUTH = 78.0         # 컵 입구 지름 (바깥). 정해진 컵이라 재지 않는다 (R_D2 cup_shape: 높이 95, 밑 55, 위 78)
-CUP_HEIGHT = 94.0        # 정해진 컵의 높이 (사용자가 잼, side.yaml)
+CUP_MOUTH = cup.MOUTH         # 컵 입구 지름 (바깥). 정해진 컵이라 재지 않는다
+CUP_HEIGHT = cup.HEIGHT       # 정해진 컵의 높이
 CUP_AXIS_RATIO = 1.15    # 누운 컵: 위에서 본 긴 쪽 퍼짐이 짧은 쪽의 이 배수가 안 되면 방향을 모른다 (임시값)
 GIVE_ABOVE = 365.0       # --give: 건네는 위치 위 이 높이(높은 구간)까지 관절로 가고, 곧게 내려가고 올라온다. 380은 팔이 거의 펴져 3번 관절이 범위를 벗어난다
 RECHECK_MAX = 30.0       # 위에서 다시 잰 자리가 처음 자리와 이보다 멀면 내려가지 않는다 (임시값)
@@ -65,13 +67,6 @@ LYING_RATIO = 1.5        # 위에서 본 긴 쪽이 좁은 쪽의 이 배수를 
 GRIP_SLAB = 20.0         # 손가락 폭을 재는 띠의 절반 [mm]
 PATH_CLEAR = 80.0        # 관절 이동 중 손끝이 가장 높은 물건보다 이만큼 위여야 한다
 MAX_OUTSIDE = 0.15       # --target: 덩어리의 점이 YOLO 마스크 밖에 이보다 많으면 손이나 다른 것이 붙은 것으로 본다
-
-
-def zyz(abc) -> np.ndarray:
-    a, b, c = (math.radians(v) for v in abc)
-    rz = lambda t: np.array([[math.cos(t), -math.sin(t), 0], [math.sin(t), math.cos(t), 0], [0, 0, 1]])
-    ry = np.array([[math.cos(b), 0, math.sin(b)], [0, 1, 0], [-math.sin(b), 0, math.cos(b)]])
-    return rz(a) @ ry @ rz(c)
 
 
 def capture_usb() -> tuple:
@@ -292,30 +287,11 @@ def standing_cup(items: list, pick: int, view: dict, mask: np.ndarray) -> np.nda
 
 
 def rim_center(view: dict, mask: np.ndarray, table: float) -> np.ndarray:
-    """서 있는 컵 입구의 가운데 [mm]. 색 사진 윤곽의 먼 쪽 호는 테두리다: 그 시선을 컵 높이 평면에 내려 지름을 아는 원을 맞춘다.
-    깊이 점으로 맞추면 테두리가 듬성듬성해 흔들린다 (2026-12-26 실물: 3번 중 2번 실패). 맞지 않으면 끝낸다."""
-    import cv2
-    edge = max(cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len)[:, 0]
-    eye = view["T"][:3, 3]
-    rays = np.c_[edge, np.ones(len(edge))] @ np.linalg.inv(view["K"]).T @ view["T"][:3, :3].T
-    pts = (eye + rays * ((table + CUP_HEIGHT - eye[2]) / rays[:, 2])[:, None])[:, :2]
-    away = pts.mean(0) - eye[:2]
-    away /= np.linalg.norm(away)
-    r = CUP_MOUTH / 2
-    c = pts[np.argmax(pts @ away)] - away * r
-    for _ in range(30):
-        rel = pts - c
-        dist = np.linalg.norm(rel, axis=1)
-        far = rel @ away > 0.2 * r                                  # 먼 쪽 호만. 가까운 쪽은 몸통 옆면이다
-        use = far & (np.abs(dist - r) < 12.0)
-        if use.sum() < 10:
-            break
-        step = np.linalg.lstsq(-rel[use] / dist[use, None], r - dist[use], rcond=None)[0]
-        c = c + step
-    off = np.median(np.abs(np.linalg.norm(pts[use] - c, axis=1) - r)) if use.sum() >= 10 else math.inf
-    if off > 3.0 or use.sum() < 0.5 * far.sum():
-        sys.exit("컵 테두리를 원으로 못 쟀어요. 손가락이 테두리를 누를 수 있어 움직이지 않아요")
-    print(f"컵 테두리: 가운데 ({c[0]:.0f}, {c[1]:.0f}), 벗어남 {off:.1f}mm")
+    try:
+        c = cup.rim_center(view, mask, table)
+    except cup.CupError as e:
+        sys.exit(str(e))
+    print(f"컵 테두리: 가운데 ({c[0]:.0f}, {c[1]:.0f})")
     return c
 
 
