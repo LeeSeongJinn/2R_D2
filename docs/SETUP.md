@@ -101,7 +101,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 - 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다
 - 간호사 호출("간호사 불러", "아파")은 `nurse_call` 토픽으로 나가지만 **받아서 알려 주는 화면이 없다**
-- 정지 해제: `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
+- 정지 해제: 환자 화면의 멈춤 화면에서 "정지 해제" (화면에 닿는 누구나 누를 수 있다). 또는 `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
 
 ## 시선 ("저거 줘")
 mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 붙이려면 다른 터미널에서:

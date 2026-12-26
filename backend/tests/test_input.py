@@ -70,9 +70,8 @@ def serve():
     import uvicorn
     servers = []
 
-    def start(sender, tracker=None, level="all"):
-        state = State(CFG, ITEMS)
-        app = make_app(state, CFG, True, sender=sender, tracker=tracker, level=level)
+    def start(sender, tracker=None, level="all", state=None):
+        app = make_app(state or State(CFG, ITEMS), CFG, True, sender=sender, tracker=tracker, level=level)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -254,3 +253,40 @@ def test_route_checks_the_screen_and_tells_what_can_be_pressed(serve):
 def test_view_only_screen_offers_nothing(serve):
     with urllib.request.urlopen(f"{serve(None)}/api/state", timeout=2) as r:
         assert json.load(r)["picks"] == []
+
+
+# ── 화면의 정지 해제 ──
+class Releaser(Recorder):
+    released = 0
+
+    def release(self):
+        self.released += 1
+        return False, "마이크 신호 없음"
+
+
+class Stopped(State):
+    def view(self):
+        return {**super().view(), "screen": "stopped"}
+
+
+def release(url, body):
+    req = urllib.request.Request(f"{url}/release", body, {"Origin": ORIGIN, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=2) as r:
+            return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def test_release_on_the_stopped_screen_tells_why_the_robot_refused(serve):
+    sender = Releaser()
+    url = serve(sender, level="safe", state=Stopped(CFG, ITEMS))
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        assert json.load(r)["release"] is True
+    assert release(url, b"{}") == (200, {"ok": False, "reason": "마이크 신호 없음"}) and sender.released == 1
+
+
+def test_no_release_when_view_only_or_not_stopped(serve):
+    sender = Releaser()
+    assert release(serve(None, state=Stopped(CFG, ITEMS)), b"{}") == (404, None)
+    assert release(serve(sender), b"{}") == (409, None) and sender.released == 0

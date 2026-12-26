@@ -43,6 +43,23 @@ function body(v) {
   return nurse(v.called);                        // 거부, 실패
 }
 
+// 정지 해제. data-pick을 붙이지 않는다: 눈으로는 고를 수 없다
+const releaseTile = () => `<button type="button" class="tile no" data-release><span class="pic"></span><b>정지 해제</b></button>`;
+const closeRelease = () => { $("release").hidden = true; $("releaseMsg").textContent = ""; };
+
+async function release() {
+  $("releaseMsg").textContent = "요청하는 중이에요";
+  try {
+    const r = await fetch("/release", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    if (d.ok) return closeRelease();
+    $("releaseMsg").textContent = `풀지 못했어요: ${d.reason}`;
+  } catch {
+    $("releaseMsg").textContent = "전달되지 않았어요";
+  }
+}
+
 function render(v) {
   canInput = v.input;
   picks = v.picks || [];
@@ -68,7 +85,8 @@ function render(v) {
     $(id).innerHTML = `${icon}${name}${on ? "" : " 끊김"}`;
     $(id).classList.toggle("off", !on);
   });
-  const html = body(v);
+  if (v.screen !== "stopped") closeRelease();
+  const html = body(v) + (v.screen === "stopped" && v.release ? releaseTile() : "");
   if (html !== drawn) $("main").innerHTML = drawn = html;      // 같으면 다시 그리지 않는다 (움직임·초점 유지)
   $("steps").style.display = v.show_steps && !lost ? "" : "none";
   $("steps").innerHTML = v.steps.map((t, j) => {
@@ -82,7 +100,10 @@ function render(v) {
     : `<span>음성이 안 들려요. 급하면 병상의 호출 버튼을 누르세요</span>`;
 }
 
+$("releaseOk").addEventListener("click", release);
+$("releaseNo").addEventListener("click", closeRelease);
 $("main").addEventListener("click", e => {
+  if (e.target.closest("[data-release]")) return ($("release").hidden = false);
   const b = e.target.closest("[data-pick]");
   if (b) pick(b.dataset.pick);
 });
