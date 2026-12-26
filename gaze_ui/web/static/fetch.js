@@ -103,7 +103,10 @@ async function tick() {
   const f = d.flow;
   pill("pillEngine", true, `시선 ${d.engine}`);
   pill("pillCalib", d.calibrated, d.calibrated ? "보정 있음" : "보정 없음");
-  pill("pillFace", d.cams.face, `얼굴 카메라 ${d.cams.fps || 0}장/초`);
+  pill("pillFace", d.cams.face, d.mouse ? "얼굴 카메라 안 씀" : `얼굴 카메라 ${d.cams.fps || 0}장/초`);
+  MOUSE.on = d.mouse;
+  MOUSE.size = d.desk_size;
+  $("faceCard").hidden = d.mouse;
   pill("pillDesk", d.cams.desk);
   const ri = d.robot_info || {};
   pill("pillRobot", ri.connected, ri.connected ? `로봇 ${ROBOT_WORDS[ri.state] || ri.state || ""}` : "로봇 연결 안 됨");
@@ -162,6 +165,18 @@ $("btnStop").onclick = () => stopNow("버튼");
 document.addEventListener("keydown", (e) => {
   if (e.code === "Space") { e.preventDefault(); stopNow("Space"); }
 });
+
+// 시연(--mouse): 책상 화면 위 마우스 위치를 시선 대신 보낸다. 가만히 있어도 0.1초마다 다시 보낸다 (흐름은 0.5초 넘은 시선을 버림)
+const MOUSE = { on: false, size: [640, 480], u: null, v: null };
+$("deskStage").addEventListener("mousemove", (e) => {
+  const r = $("deskImg").getBoundingClientRect();
+  MOUSE.u = ((e.clientX - r.left) / r.width) * MOUSE.size[0];
+  MOUSE.v = ((e.clientY - r.top) / r.height) * MOUSE.size[1];
+});
+$("deskStage").addEventListener("mouseleave", () => { MOUSE.u = MOUSE.v = null; });
+setInterval(() => {
+  if (MOUSE.on) post("/api/mouse", { u: MOUSE.u, v: MOUSE.v }).catch(() => {});
+}, 100);
 
 function refreshImg(img, url) {
   // 이전 사진을 다 받은 뒤에만 다음 사진을 부른다 (밀리지 않게)
