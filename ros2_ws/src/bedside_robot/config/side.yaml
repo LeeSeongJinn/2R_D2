@@ -79,6 +79,7 @@ record:                        # 시연 녹화 (tools/act/record_pick.py)
 things:
   bottle:
     name: 병
+    other: bottle_lying        # 누워 있으면 이 방법(top.yaml, 위에서 잡기)으로 바꾼다. 거기가 approved: false면 세워 달라고 한다
     task: pick up the bottle   # VLA에 줄 말
     half: 0.030                # 몸통 한 변의 절반. 사용자가 잼: 2026-12-24 가로 6cm
     height: 0.195              # 뚜껑까지의 높이. 사용자가 잼: 2026-12-24 세로 19.5cm. 이 절반 높이를 잡는다

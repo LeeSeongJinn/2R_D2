@@ -20,7 +20,8 @@ ARGS = {"arm": ("fetch_real", "fetch_real: 집어서 건네기 (로봇 서버). 
         "camera": ("", "사람 감시용 고정 카메라: 번호, 이름 일부, 주소"),
         "llm": ("claude", "claude, gpt, fake"), "store": ("file", "file 또는 neo4j"), "patient_id": ("", "neo4j의 환자"),
         "voice": ("false", "마이크. pm2가 켠다"), "human": ("true", "사람 감시"), "perception": ("false", "물체 인식. pm2가 켠다"),
-        "wrist": ("false", "손목 카메라"), "vla": ("", "VLA 모델 폴더. 비우면 켜지 않는다")}
+        "wrist": ("false", "손목 카메라"), "vla": ("", "VLA 모델 폴더. 비우면 켜지 않는다"),
+        "watch_people": ("true", "false: 사람 감시 없이 움직인다. 팔 근처를 비운 시험에서만"), "direct": ("false", "true: 휴지는 '드릴까요?'를 묻지 않고 바로 뽑는다")}
 
 
 def generate_launch_description():
@@ -35,8 +36,8 @@ def generate_launch_description():
         py = lambda env: f"{root}/venvs/{env}/bin/python"  # noqa: E731
         db = {"root": root, "store": v["store"], "patient_id": v["patient_id"]}
         neo = py("bedside") if v["store"] == "neo4j" else None
-        out = [Node(package="bedside_robot", executable="robot", output="screen", prefix=neo, parameters=[{**db, "arm": v["arm"]}]),
-               Node(package="bedside_manager", executable="manager", output="screen", prefix=py("bedside"), parameters=[{**db, "llm": v["llm"], "mode": "real"}]),
+        out = [Node(package="bedside_robot", executable="robot", output="screen", prefix=neo, parameters=[{**db, "arm": v["arm"], "watch_people": v["watch_people"] != "false"}]),
+               Node(package="bedside_manager", executable="manager", output="screen", prefix=py("bedside"), parameters=[{**db, "llm": v["llm"], "mode": "real", "direct": v["direct"] == "true"}]),
                Node(package="bedside_gaze", executable="gaze", output="screen", prefix=neo, parameters=[db])]
         side = {"voice": [py("bedside"), "-m", "bedside_voice.voice_node"],
                 "human": [py("human"), "-m", "bedside_gaze.human_node", "--ros-args", "-p", f"root:={root}", "-p", f"camera:={v['camera']}"],

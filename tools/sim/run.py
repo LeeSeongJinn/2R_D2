@@ -28,7 +28,7 @@ import fetch_thing as ft  # noqa: E402
 import world as w  # noqa: E402
 from bedside_core.config import load_config  # noqa: E402
 
-THINGS = ("bottle", "cup", "charger", "airpods", "tissue_box")                  # tissue_box는 잡지 않고 민다
+THINGS = ("bottle", "cup", "charger", "airpods", "tissue_box", "bottle_lying")                  # tissue_box는 잡지 않고 민다
 KINDS = ("plain", "moved", "wall", "near", "halt", "undo", "bump")
 
 
@@ -61,7 +61,7 @@ def scenes(kind: str, label: str, seed: int, body, cfg: dict) -> dict:
         return {"walls": [{"name": "벽", "min": [*lo, -0.005], "max": [*hi, 1.2]}]}
     if kind == "near":
         out = []
-        for other in rng.permutation([t for t in THINGS[:4] if t != label])[:2]:
+        for other in rng.permutation([t for t in THINGS[:4] if t != label.removesuffix("_lying")])[:2]:
             for _ in range(50):
                 r, y = float(rng.uniform(area["r"][0], area["r"][1])), float(rng.uniform(-0.2, 0.2))
                 o = fe.MAKE[str(other)](math.sqrt(r * r - y * y), y, float(rng.uniform(-math.pi, math.pi)))

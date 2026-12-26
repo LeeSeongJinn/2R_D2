@@ -19,7 +19,7 @@ import fetch_server as srv
 import fetch_thing as ft
 from bedside_core.safety import joint_path
 
-ALL = ("bottle", "cup", "charger", "airpods")
+ALL = ("bottle", "bottle_lying", "cup", "charger", "airpods")
 
 
 def sweep(label: str, rows: int = 3, cols: int = 4, yaws=(0.0, 0.7)) -> tuple:

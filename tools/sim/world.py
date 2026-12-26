@@ -63,6 +63,9 @@ def thing_xml(body: fs.Body, rnd: float, mass: float, mu: float) -> tuple:
         a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
         ring = lambda r, z: np.stack([r * np.cos(a), r * np.sin(a), np.full(48, z)], -1)  # noqa: E731
         return f'<geom type="mesh" mesh="cup" mass="{mass}" {rgb(p)} {extra}/>', _hull("cup", np.r_[ring(0.030, 0.0), ring(0.0375, body.height)])
+    if body.label == "bottle" and body.height < 0.1:      # 누운 병: 네모난 몸통 16cm와 뚜껑 3.5cm. 무게는 몸통에 있어 가운데에서 1.75cm 치우친다
+        return (f'<geom type="box" pos="-0.0175 0 0.030" size="0.080 0.030 0.030" mass="{mass * 0.98}" {rgb(p)} {extra}/>'
+                f'<geom type="cylinder" fromto="0.0625 0 0.030 0.0975 0 0.030" size="0.026" mass="{mass * 0.02}" {rgb(p)} {extra}/>'), ""
     if rnd:
         return f'<geom type="mesh" mesh="round" mass="{mass}" {rgb(p)} {extra}/>', _hull("round", _rounded(p[1], p[2], p[4], rnd))
     out = []

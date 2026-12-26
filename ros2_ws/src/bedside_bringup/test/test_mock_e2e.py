@@ -19,13 +19,15 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class Stack:
-    def __init__(self, root: Path, arm: str = "mock", objects: bool = True):
+    def __init__(self, root: Path, arm: str = "mock", objects: bool = True, quick: str = ""):
+        """quick: 사람 감시 없이 (start.sh). direct면 휴지를 묻지도 않는다."""
         self.root = root
         self.procs = {}
         for name, module in (("robot", "bedside_robot.robot_node"), ("manager", "bedside_manager.manager_node"),
                              ("inputs", "bedside_bringup.fake_inputs")):
             self.procs[name] = subprocess.Popen(
                 [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else []),
+                 *(["-p", {"robot": "watch_people:=false", "manager": f"direct:={str(quick == 'direct').lower()}", "inputs": "human_valid:=false"}[name]] if quick else []),
                  *(["-p", "objects:=false"] if name == "inputs" and not objects else [])],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
         self.node = rclpy.create_node("probe")
@@ -194,7 +196,7 @@ def fetch(tmp_path, request):
     prepare_mock(tmp_path)
     server = subprocess.Popen([sys.executable, str(ROOT / "tools/act/fetch_server.py"), "--port", str(port), "--root", str(tmp_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rclpy.init()
-    stack = Stack(tmp_path, "fetch", objects=getattr(request, "param", "-") != "by-test")   # by-test: 카메라 목록을 시험이 보낸다
+    stack = Stack(tmp_path, "fetch", objects=getattr(request, "param", "-") != "by-test", quick={"tissue": "ask", "direct": "direct"}.get(getattr(request, "param", "-"), ""))   # by-test: 카메라 목록을 시험이 보낸다
     try:
         stack.spin(3.0)                                          # 서버가 켜질 시간
         yield stack
@@ -224,6 +226,27 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(fe
     assert (tmp_path / "logs/mock" / lines[0]["scene"]).exists()
     stack.say("되돌려줘")
     assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
+
+
+@pytest.mark.parametrize("fetch", ["tissue"], indirect=True)
+def test_saying_yes_pulls_a_tissue_the_wrist_camera_does_not_list(fetch):
+    """start.sh와 같은 설정: 사람 감시 없이, "드릴까요?" → "응" → 뽑기. 카메라 노드의 목록에는 휴지가 없다."""
+    fetch.say("휴지 갖다줘")
+    assert fetch.wait(lambda: any(p.question == "곽티슈 드릴까요?" for p in fetch.prompts), 20), [p.question for p in fetch.prompts]
+    fetch.spin(1.0)
+    assert not fetch.saw(RobotStatus.MOVING)
+    fetch.say("응")
+    assert fetch.wait(lambda: any(s.phase == "집기" for s in fetch.states), 20), ([p.question for p in fetch.prompts], fetch.states[-1].refused)
+    assert fetch.wait(lambda: any(p.question == "가져다 드렸어요" for p in fetch.prompts), 60), ([p.question for p in fetch.prompts], fetch.states[-1].reason)
+
+
+@pytest.mark.parametrize("fetch", ["direct"], indirect=True)
+def test_asking_for_a_tissue_pulls_one_without_a_question(fetch):
+    """manager direct:=true"""
+    fetch.say("휴지 갖다줘")
+    assert fetch.wait(lambda: any(s.phase == "집기" for s in fetch.states), 20), ([p.question for p in fetch.prompts], fetch.states[-1].refused)
+    assert not any("드릴까요" in p.question for p in fetch.prompts)
+    assert fetch.wait(lambda: any(p.question == "가져다 드렸어요" for p in fetch.prompts), 60), ([p.question for p in fetch.prompts], fetch.states[-1].reason)
 
 
 def test_voice_request_pushes_the_tissue_box_closer_and_back(fetch):

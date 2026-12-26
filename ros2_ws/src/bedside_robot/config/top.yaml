@@ -36,6 +36,23 @@ things:
     half2: 0.0275
     force_n: 15                # ★확인 (임시값)
     hold: [0.018, 0.062]
+  bottle_lying:                # 누운 병. 몸통을 가로질러 위에서 잡는다. 서 있으면 side.yaml의 bottle로 한다 (2026-12-26 사용자 요청)
+    approved: true             # 2026-12-26 사용자 승인: 손끝이 테이블 위 3.5cm까지 내려가고 40N으로 쥔다. ★확인: 실물 결과
+    name: 병
+    label: bottle              # 카메라가 부르는 이름
+    posture: lying
+    other: bottle              # 서 있으면 이 방법으로
+    task: pick up the bottle
+    from: top
+    bite: 0.025                # 두께 6cm의 가운데 근처. 손가락 마디가 손끝에서 4cm 위라 1.5cm 남는다. 0.035로는 닫으면서 손끝이 나갈 때(약 7mm) 마디가 병을 눌렀다 (물리 시뮬 2026-12-26)
+    over: 0.020
+    half: 0.0975               # 사용자가 잼: 2026-12-24 세로 19.5cm (뚜껑까지)
+    half2: 0.030               # 사용자가 잼: 2026-12-24 가로 6cm
+    height: 0.060              # 누운 두께. 되돌릴 때 서 있던 것인지 누워 있던 것인지 가리는 데 쓴다
+    force_n: 40                # side.yaml bottle과 같다 (무거운 병)
+    hold: [0.045, 0.080]       # side.yaml bottle과 같다
+    only:
+      side: {aside: 0.080}     # 다시 잴 때 카메라 반대쪽으로 비켜선다. 바로 위에서는 길이 19.5cm가 화면 끝에 걸렸다 (계산과 물리 시뮬 2026-12-26)
   airpods:                     # 케이스째. 검출기가 아직 이 물건을 배우지 않았다 (objects-yolo·rfdetr v1은 네 가지만 안다)
     approved: false            # ★확인
     name: 에어팟

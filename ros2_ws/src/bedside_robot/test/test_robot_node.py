@@ -27,12 +27,12 @@ PHASE_S = 0.4
 
 
 class Rig:
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, **kw):
         self.card_path = tmp_path / "card.yaml"
         self.write_card(npo="false")
         cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
         store = FileStore(self.card_path, config_path(ROOT, "mock.yaml").parent / "items.yaml", tmp_path / "intakes.jsonl")
-        self.node = RobotNode(cfg, store, MockArm(PHASE_S, cfg["mock"]["start"]))
+        self.node = RobotNode(cfg, store, MockArm(PHASE_S, cfg["mock"]["start"]), **kw)
         self.node.start()
         self.probe = rclpy.create_node("probe")
         p = self.probe
@@ -521,7 +521,7 @@ def _fetch_arm(**kw):
     ({}, ""), (dict(object_id="9"), "보이지 않아요"), (dict(label="tissue"), "이름이 달라요"), (dict(frame="camera"), "좌표 기준"), (dict(stale=True), "보이지 않아요"),
     (dict(arm=dict(refuse=lambda label, to: "아직 가져올 수 없는 물건")), "아직 가져올 수 없는"), (dict(arm=dict(position=lambda: None)), "팔 위치를 몰라요"),
     (dict(arm=dict(position=lambda: ((0.45, 0.0, 9.0), time.monotonic()))), "작업 영역"), (dict(hand=True), "사람"), (dict(npo="true"), "금식"),
-    (dict(object_id=""), ""), (dict(object_id="", label="tissue"), "보이지 않아요"), (dict(object_id="", stale=True), "보이지 않아요"), (dict(object_id="", npo="true"), "금식"),
+    (dict(object_id=""), ""), (dict(object_id="", label="tissue"), ""), (dict(object_id="9", label="tissue"), ""), (dict(object_id="", label="airpods"), "보이지 않아요"), (dict(object_id="", stale=True), "보이지 않아요"), (dict(object_id="", npo="true"), "금식"),
     (dict(object_id="", hand=True), "사람"), (dict(object_id="", to="closer"), "보이지 않아요")])
 def test_what_is_checked_before_the_server_is_asked(ok, change, word):
     n = ok.node
@@ -547,3 +547,25 @@ def test_what_is_checked_before_putting_back(ok, change, word):
         n.arm = _fetch_arm(**change.get("arm", {}))
         why = n._deliver_refusal(Deliver.Goal(request_id="r", object_id=change.get("object_id", "e1"), label="cup", destination=n.cfg["fetch_link"]["origin"]))
     assert word in why if word else why == ""
+
+
+def test_without_people_watch_it_delivers_but_a_stop_or_a_lost_voice_still_stops(tmp_path):
+    """2026-12-26 사용자 결정: 사람 감시 없이. 정지와 음성 신호 끊김은 그대로 멈춘다."""
+    rclpy.init()
+    r = Rig(tmp_path, watch_people=False)
+    try:
+        r.sources, r.human_valid = ["voice"], True
+        r.wait(lambda: r.node.objects)
+        r.human_valid = False                                          # 감시가 실패라고 해도 상관없다
+        assert r.wait(lambda: r.node.ready())
+        assert r.future(r.deliver().get_result_async(), 10).result.success
+        h = r.deliver()
+        assert h.accepted
+        r.stop()
+        assert not r.future(h.get_result_async(), 10).result.success and r.wait(lambda: r.state().state == RobotStatus.STOPPED)
+        assert r.release().success
+        r.sources = []
+        assert r.wait(lambda: r.state().state == RobotStatus.STOPPED and "음성" in r.state().reason)
+    finally:
+        r.close()
+        rclpy.shutdown()

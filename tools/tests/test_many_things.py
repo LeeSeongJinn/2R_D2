@@ -20,7 +20,7 @@ def test_the_robot_says_exactly_the_sentence_the_model_learned():
     for f in ("side.yaml", "top.yaml"):
         things |= read(ROBOT / f)["things"]
     many = c["many"]["things"]
-    assert set(many) - {"tissue"} == {k for k, v in things.items() if v.get("task", "").startswith("pick up")}      # 녹화할 수 있는 물건은 모두 학습에 들어간다
+    assert set(many) - {"tissue"} == {k for k, v in things.items() if v.get("task", "").startswith("pick up") and "label" not in v}      # 녹화할 수 있는 물건은 모두 학습에 들어간다. label이 있는 것(누운 병)은 같은 물건을 규칙으로 잡는 다른 방법이다
     assert many["tissue"]["task"] == c["task"] == act["smolvla"]["task"] and set(act["smolvla"]["knows"]) <= set(many)
     assert {k: v["task"] for k, v in many.items() if k != "tissue"} == {k: things[k]["task"] for k in many if k != "tissue"}
     assert len({v["task"] for v in many.values()}) == len(many)

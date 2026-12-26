@@ -24,6 +24,7 @@ camera:                        # 재는 오차 (시도마다 하나씩 정해 �
   depth: 0.0015                # 점마다 흔들리는 깊이
 things:                        # 무게와 마찰의 범위, 모서리 둥글기. 모양은 tools/act/fake_scene.py
   bottle: {mass: [1.2, 2.0], friction: [0.4, 0.7]}       # 자갈이 든 병. 사용자는 약 3kg, 부피로 계산하면 1.9kg 이하
+  bottle_lying: {mass: [1.2, 2.0], friction: [0.4, 0.7]}                 # 같은 병을 눕힌 것
   cup: {mass: [0.015, 0.25], friction: [0.4, 0.7]}       # 빈 컵부터 물이 든 컵까지
   charger: {mass: [0.04, 0.12], friction: [0.3, 0.6]}
   airpods: {mass: [0.045, 0.055], friction: [0.25, 0.5], round: 0.009}     # 매끈하고 모서리가 둥글다

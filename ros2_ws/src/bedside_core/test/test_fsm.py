@@ -623,6 +623,42 @@ def test_desk_camera_alone_is_not_enough_when_the_wrist_camera_is_silent():
     assert of(d.on_utterance("r1", "물 줘"), Look)
 
 
+# ── 묻지 않고 바로 (휴지, VLA) ──
+@pytest.mark.parametrize("said", ["휴지 갖다줘", "휴지 가져다줘", "휴지 줘"])
+@pytest.mark.parametrize("seen", [(), (Obj("2", "tissue", 0.9),)])
+def test_tissue_goes_straight_to_the_robot_without_asking(said, seen):
+    d = dialog(seen)
+    d.direct, d.at_once = ("tissue",), True
+    out = d.on_utterance("r1", said)
+    goal, = of(out, Deliver)
+    assert (goal.object_id, goal.label, goal.destination) == ("", "tissue", "delivery") and d.state == "DELIVERING"
+    assert not of(out, Look) and of(d.on_utterance("r2", "취소"), Cancel)
+
+
+def test_other_things_are_still_asked_about():
+    d = dialog((WATER1,))
+    d.direct = ("tissue",)
+    assert d.on_utterance("r1", "물 줘") == [Say("물 드릴까요?", "1")]
+
+
+@pytest.mark.parametrize("before, after", [((), ()), ((Obj("2", "tissue", 0.9),), ()), ((), (Obj("2", "tissue", 0.9),))])
+def test_tissue_is_asked_once_then_left_to_the_robot_even_when_the_wrist_camera_misses_it(before, after):
+    """2026-12-26 사용자 결정: "드릴까요?"를 묻고 "응"이면 바로 VLA. 손목 카메라에서 깜빡여도 다시 묻지 않는다."""
+    d = dialog(before)
+    d.direct = ("tissue",)
+    asked, = of(d.on_utterance("r1", "휴지 갖다줘"), Say)
+    assert asked.text == "휴지 드릴까요?" and d.state == "CONFIRMING"
+    d.on_objects(list(after))
+    goal, = of(d.on_utterance("r2", "응"), Deliver)
+    assert goal.label == "tissue" and d.state == "DELIVERING"
+
+
+def test_tissue_that_the_desk_camera_does_not_see_is_not_offered():
+    d = desk_dialog({}, absent=("tissue",))
+    d.direct = ("tissue",)
+    assert d.on_utterance("r1", "휴지 갖다줘") == [Say("휴지가 책상에 안 보여요")]
+
+
 # ── robot이 정지해 있으면 묻지 않고 알린다 ──
 WAIT = "해제를 기다리고 있어요"
 

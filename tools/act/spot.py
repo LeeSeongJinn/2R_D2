@@ -26,6 +26,14 @@ class Unseen(NotYet):
     """안 보이거나 화면 끝에 걸렸다. 카메라를 옆으로 돌리면 보일 수 있다."""
 
 
+class Turned(NotYet):
+    """선 것을 찾는데 누워 있거나 그 반대다. other: 그 자세로 놓인 것을 잡는 설정의 이름 (없으면 "")."""
+
+    def __init__(self, text: str, other: str = ""):
+        super().__init__(text)
+        self.other = other
+
+
 camera_pose = joint_path.camera
 
 
@@ -95,8 +103,8 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     if not got:
         raise NotYet(skipped[0][2] if skipped else f"{name}의 거리를 못 쟀어요")
     f = got[0]
-    if f.posture != "standing":
-        raise NotYet(f"{josa(name, '이가')} 누워 있어요. 세워 주세요")
+    if f.posture != thing.get("posture", "standing"):
+        raise Turned(f"{josa(name, '이가')} " + ("누워 있어요. 세워 주세요" if f.posture == "lying" else "서 있어요. 눕혀 주세요"), thing.get("other", ""))
     table = f.z - f.height / 2
     height = f.height if measuring else thing.get("height", f.height)
     if not c["table_z"][0] <= table <= c["table_z"][1]:

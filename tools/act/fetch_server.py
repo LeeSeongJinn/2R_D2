@@ -40,6 +40,7 @@ import hmac
 import importlib.util
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -242,7 +243,10 @@ def zones(cfg: dict, mode: str) -> dict:
 def undo(ft, st, goal, watch, say, state, note) -> tuple:
     if "push" in st.thing:                               # 민 것은 도로 민다
         return ft.slide(st, ft.around(goal, st.cfg["fetch"]["undo"]["near"] - st.thing["push"]["near"]), watch, say, state, note=note, done=("returned", "제자리에 돌려놓았어요"))
-    return ft.put_back(st, goal, watch, say, state, note=note)
+    try:
+        return ft.put_back(st, goal, watch, say, state, note=note)
+    except ft.sp.Turned as e:                            # 누워 있던 것을 세워 놓았거나 그 반대다. 원래 자세로는 돌려놓지 못한다
+        return "refused", str(e)
 
 
 def first_plug(label: str) -> bool:
@@ -296,9 +300,9 @@ class MockBackend:
         cfg["loop"].update(settle_s=0.0, poll_s=0.01)
         for k in ("wait_s", "after_open_s"):
             cfg["give"][k] = self.cfg["give"][k]
-        links, bodies = cfg["limits"]["links"], []
+        links, bodies, seen = cfg["limits"]["links"], [], cfg["things"][label].get("label", label)
         if label != "adapter":
-            bodies.append(fe.MAKE[label](*(self.at.get(label) or m["things"][label])))
+            bodies.append(fe.MAKE[m.get("lay", {}).get(seen, seen)](*(self.at.get(seen) or m["things"][seen])))
             self.world = w = fs.FakeWorld(cfg["start_joints"], links, bodies, fast=30.0 * m["fast"] / 4.0, slip=m.get("slip", ""))
         else:
             self.world = w = fs.PlugWorld(cfg["start_joints"], links, bodies, cfg["things"][label], fast=m["fast"])
@@ -319,13 +323,16 @@ class MockBackend:
             self.plugged = True
         ft, st, cfg, w = self._station(label)
         m = self.cfg["fetch"]["mock"]
-        lift = lambda: hold.begin() or threading.Timer(m["lift_s"], lambda: setattr(w, "push", np.array([0, 0, (cfg["give"]["lift_n"] + 1) * cfg["give"]["up_sign"]], float))).start()  # noqa: E731
         say("(모의) 만들어 낸 테이블에서 찾아요")
         if "push" in st.thing:
             out = ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
             self.at[label] = [(b := w.scene()[0]).x, b.y, b.yaw]
             return out
-        out = ft.fetch(st, watch, say, state, waiting=lift, clear=hold, note=note)
+
+        def go(st) -> tuple:
+            up = np.array([0, 0, (st.cfg["give"]["lift_n"] + 1) * st.cfg["give"]["up_sign"]], float)
+            return ft.fetch(st, watch, say, state, waiting=lambda: hold.begin() or threading.Timer(m["lift_s"], lambda: setattr(st.arm, "push", up)).start(), clear=hold, note=note)
+        out = ft.either(lambda name: (st if name == label else self._station(name)[1], ""), label, go)
         if out[0] == "handed":
             self.at[label] = m["put"][label]             # 받은 사람이 쓰고 테이블에 다시 놓았다고 친다
         return out
@@ -334,7 +341,7 @@ class MockBackend:
         ft, st, _, w = self._station(label)
         out = undo(ft, st, goal, watch, say, state, note)
         b = w.scene()[0]
-        self.at[label] = [b.x, b.y, b.yaw]
+        self.at[st.label] = [b.x, b.y, b.yaw]
         return out
 
     def look(self, point, watch, say) -> tuple:
@@ -554,10 +561,13 @@ class RealBackend:
             if res not in ("plugged", "already"):
                 return res, msg
             say(msg)
-        st, why = self._station(label, say)
-        if not why and "push" in st.thing:
-            return self.ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
-        return ("refused", why) if why else self.ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
+        import fetch_thing as ft
+
+        def go(st) -> tuple:
+            if "push" in st.thing:
+                return ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
+            return ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
+        return ft.either(lambda name: self._station(name, say), label, go)
 
     def undo(self, label: str, goal, watch, say, state, note) -> tuple:
         self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
@@ -792,8 +802,10 @@ class FetchService:
         why = self.backend.home(self.watch)
         if why:
             return "halted", why, None
+        import fetch_thing as ft
         goal = Spot(**e["from"])
-        res, msg = self.backend.undo(e["label"], goal, self.watch, self._say, lambda s: self.status.set(state=s),
+        kinds = {k: v for f in ("side.yaml", "top.yaml") for k, v in load_config(config_path(ROOT, f))["things"].items()}
+        res, msg = self.backend.undo(ft.as_it_was(e["label"], goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s),
                                      lambda spot, scene: note(self.past.begin(e["item"], e["label"], e["name"], asdict(spot), scene, e["id"])))
         if res == "already":                             # 움직이지 않았지만 이 일은 끝난 것으로 치고 그 앞의 일을 되돌릴 수 있게 한다
             note(self.past.begin(e["item"], e["label"], e["name"], e["from"], [], e["id"]))
@@ -937,6 +949,29 @@ def make_handler(svc: FetchService, token: str):
     return H
 
 
+def confirmed(go: bool, wait_s: float) -> bool:
+    """실제 팔을 켜기 전의 확인. go: 묻지 않는다. 명령을 치는 것이 확인이고, 알린 뒤 기다렸다가 켠다 (2026-12-26 사용자 결정)."""
+    if not go:
+        return input("비상정지 옆에 사람이 있고, 건네줄 곳 근처에는 비상정지를 누를 수 있는 사람만 있습니까? (yes 입력) ").strip() == "yes"
+    print(f"⚠ {wait_s}초 뒤 로봇 서버를 켭니다 (그만두기: Ctrl+C). 비상정지 옆에 서고 팔 근처를 비우세요. 홈이 아니면 홈으로 가고, 그리퍼가 닫혀 있으면 엽니다", flush=True)
+    try:
+        time.sleep(wait_s)
+    except KeyboardInterrupt:
+        return False
+    return True
+
+
+def settle(backend, ask) -> bool:
+    """켤 때 홈이 아니거나 그리퍼가 닫혀 있으면, 사람에게 묻고 맞춘다. 안 맞추면 오는 요청을 모두 거절하게 된다 (2026-12-26). Ctrl+C면 멈춘다."""
+    why = []
+    old = {s: signal.signal(s, lambda *_: why.append("사람이 멈춤")) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        return backend.recover(ask, lambda: why[0] if why else "")
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--real", action="store_true", help="실제 팔을 쓴다 (없으면 모의)")
@@ -946,6 +981,7 @@ def main() -> int:
     ap.add_argument("--store", choices=["file", "neo4j"], default="file", help="환자 카드를 읽는 곳")
     ap.add_argument("--patient", default="", help="neo4j의 환자. 비우면 설정값")
     ap.add_argument("--human", action="store_true", help="화면으로 온 일도 고정 카메라의 사람 감시를 받는다 (bedside_gaze/human_node.py를 먼저 켠다)")
+    ap.add_argument("--go", action="store_true", help="켤 때 묻지 않는다. 몇 초 알린 뒤 켠다")
     ap.add_argument("--smolvla", action="store_true", help="티슈를 ACT 대신 SmolVLA로 뽑는다 (모델 서버 8790)")
     a = ap.parse_args()
     token = os.environ.get("ROBOT_TOKEN", "")
@@ -963,11 +999,13 @@ def main() -> int:
         print("⚠ 실제 팔을 씁니다. " + ("사람 감시가 끊기거나 사람이 가까우면 멈춥니다. 이불과 팔에 가린 손은 못 봅니다." if a.human else "사람 감시(HumanState)가 없어 사람 손을 보지 못합니다."))
         print(f"  모델 {cfg['model']['name']} v{cfg['model']['version']} (승인 전), 건네줄 곳 {[round(v * 1000) for v in cfg['give']['xyz']]}mm (★확인 전)")
         real_trial.warn_zones()
-        ok = input("비상정지 옆에 사람이 있고, 건네줄 곳 근처에는 비상정지를 누를 수 있는 사람만 있습니까? (yes 입력) ").strip()
-        if ok != "yes":
+        if not confirmed(a.go, cfg["go_wait_s"]):
             print("시작하지 않음")
             return 0
         backend = RealBackend(cfg)
+        if not settle(backend, (lambda text: True) if a.go else real_trial.ask):      # 멈춘 뒤 다시 받을 때는 --go여도 묻는다
+            print("홈에 있지 않거나 그리퍼가 닫혀 있어 시작하지 않습니다")
+            return 1
     else:
         backend = MockBackend(cfg)
     from card_gate import make_gate
