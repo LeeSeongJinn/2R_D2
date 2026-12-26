@@ -62,6 +62,10 @@ def missing(rows):
 
 
 def test_nothing_is_measured_yet(root):
+    p = config_path(root, "common.yaml")          # 실제 설정값이 채워져도 시험이 바뀌지 않게 비워 놓고 본다
+    d = yaml.safe_load(p.read_text())
+    d["workspace"]["min"] = None
+    p.write_text(yaml.safe_dump(d, allow_unicode=True))
     bad = missing(ready.check(root, lambda url: None))
     assert "common.yaml workspace.min" in bad and "고정 카메라 자리" in bad and "환자 카드" in bad and "로봇 서버" in bad
 

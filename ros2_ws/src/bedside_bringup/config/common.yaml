@@ -8,20 +8,20 @@ frames:
 places:                  # 놓는 자리. 실물에서 잰 뒤 [x, y, z]로 적는다
   table: null            # 협탁 (LookAt 자리)
   delivery: null         # 환자에게 놓는 자리
-workspace:               # 실물 배치에서 다시 잰 뒤 적는다
-  min: null
-  max: null
+workspace:               # 2026-12-26 사용자 승인. act.yaml limits(low·high)와 legacy 작업 공간을 합친 범위. ★확인: 실물 배치에서 다시 재기
+  min: [0.0, -0.45, 0.07]
+  max: [0.92, 0.45, 0.56]
 forbidden_boxes: null    # 벽, 침대, 줄, 기기. [{name: 벽, min: [x, y, z], max: [x, y, z]}]. 로봇은 적어 준 벽만 피한다. 팔이 지나는 넓이는 tools/act/sweep.py
 motion:                  # 실물 배치에서 잰 뒤 적는다. vel은 손끝 속도(m/s)
   travel_z: null
   approach_dz: null
-  vel: null
+  vel: 0.2               # act.yaml speed.tip_max와 같게. 사람과의 여유를 정한다 (팔을 빠르게 하는 값이 아님). 2026-12-26 사용자 승인
 safety:                  # 거리 값은 legacy/config/config.yaml에서 옮김 (mm → m). 머리·몸 크기는 legacy에 없었다
   min_z: 0.005
   person_clearance: 0.15
   hand_radius: 0.08
-  head_radius: null      # null인 부위가 보이면 움직이지 않는다
-  body_radius: null
+  head_radius: 0.12      # null인 부위가 보이면 움직이지 않는다. 머리·몸은 ready.py의 제안값 (2026-12-26 사용자 승인). ★확인: 실제 사람으로 재기
+  body_radius: 0.20
   stop_latency_s: 0.15
   monitor_period_s: 0.1  # legacy 감시 주기(10Hz). 실제 감시는 더 자주 하지만 여유는 줄이지 않는다
   object_shift: 0.03     # 잡기 전에 물체가 이보다 움직이면 정지
