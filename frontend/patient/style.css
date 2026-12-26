@@ -92,3 +92,11 @@
   #gazedot { position: fixed; left: -18px; top: -18px; width: 36px; height: 36px; border-radius: 50%; background: #0369a155; border: 3px solid var(--primary); pointer-events: none; z-index: 10; }
   #gazehint { position: fixed; left: 50%; top: 2vh; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 99px; padding: 1vh 2vw; font-size: 3vh; font-weight: 700; pointer-events: none; z-index: 9; }
   [hidden] { display: none !important; }
+  /* ④ 시선 맞추기 */
+  button.chip { font: inherit; color: inherit; cursor: pointer; }
+  #calib { position: fixed; inset: 0; z-index: 20; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
+  #calib p { font-size: min(5vh, 3.4vw); font-weight: 800; text-align: center; padding: 0 6vw; }
+  #calibCam { height: 58vh; max-width: 90vw; object-fit: contain; border-radius: 3vh; border: .5vh solid var(--line); background: #000; }
+  #calib button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  #calib .row { display: flex; gap: 2vw; }
+  #calibDot { position: absolute; width: 4vh; height: 4vh; margin: -2vh 0 0 -2vh; border-radius: 50%; background: #ff5a4d; border: .6vh solid #fff; pointer-events: none; }

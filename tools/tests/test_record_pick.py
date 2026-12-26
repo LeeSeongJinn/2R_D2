@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import cv2
 import numpy as np
 import pytest
 
@@ -145,8 +146,9 @@ def test_camera_gives_color_and_depth_taken_at_the_same_moment():
     import time
     now = time.time()
     head = lambda i: NS(stamp=NS(sec=int(now), nanosec=int((now % 1) * 5e8) + i * 33_000_000))  # noqa: E731
-    color = lambda i: cam._color(NS(header=head(i), height=1, width=2, step=6, data=bytes([i] * 6), encoding="bgr8"))  # noqa: E731
-    depth = lambda i: cam._depth(NS(header=head(i), height=1, width=2, step=4, data=np.array([i, i], np.uint16).tobytes()))  # noqa: E731
+    png = lambda a: cv2.imencode(".png", a)[1].tobytes()  # noqa: E731
+    color = lambda i: cam._color(NS(header=head(i), format="bgr8; png compressed bgr8", data=png(np.full((1, 2, 3), i, np.uint8))))  # noqa: E731
+    depth = lambda i: cam._depth(NS(header=head(i), format="16UC1; compressedDepth png", data=bytes(12) + png(np.array([[i, i]], np.uint16))))  # noqa: E731
     color(1), color(2), depth(1)
     img, mm, _ = cam.read(0.1)
     assert img[0, 0, 0] == 1 and mm[0, 0] == 1

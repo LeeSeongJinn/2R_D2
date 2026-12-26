@@ -1,4 +1,4 @@
-"""ROS를 아는 파일. 구독만 한다: publisher, 액션·서비스 클라이언트를 만들지 않는다."""
+"""받는 쪽. 구독만 한다 (보내는 것은 `--input`일 때의 ros_send.py): publisher, 액션·서비스 클라이언트를 만들지 않는다."""
 from __future__ import annotations
 
 from rclpy.node import Node
@@ -27,7 +27,7 @@ class Bridge(Node):
         def on_robot(m) -> None:
             stopped = m.state == RobotStatus.STOPPED
             changed("로봇", ("정지" if stopped else "동작 가능", m.reason, m.phase))
-            state.on_robot(stopped, m.needs_release, m.phase)
+            state.on_robot(stopped, m.needs_release, m.phase, m.reason)
 
         sub(TaskStatus, "task_status", on_task)
         sub(RobotStatus, "robot_status", on_robot)

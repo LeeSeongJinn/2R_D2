@@ -8,7 +8,7 @@
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
-| `Emergency` | voice, screen_input(STOP만, 모의) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
+| `Emergency` | voice, backend `--input`(화면 멈춤, STOP만, 모의) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
 | `Heartbeat` | voice, gaze → robot | source |
 | `GazeRay` | gaze → manager | origin, direction, confidence (책상 위치를 쟀을 때만 온다) |
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
@@ -39,8 +39,9 @@
 |---|---|---|---|
 | `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다 |
 
-- backend(`backend/app`)는 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
-- 화면에서 누른 것은 `tools/screen_input.py`(`127.0.0.1:8001`, 도메인 77 고정)가 `utterance`("물 줘", "응", "아니", "간호사 불러")로 보낸다. 말과 같은 확인·안전 판단을 거친다.
+- backend(`backend/app`)는 기본으로 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
+- `--input`(모의 전용, 도메인 77 + 이 PC 안으로 고정)일 때만 `POST /pick`을 받아 `utterance`("물 줘", "응", "아니", "간호사 불러")로 보낸다. 말과 같은 확인·안전 판단을 거친다. "멈춤"은 `Emergency(STOP, source="screen")`로 robot에 바로 보낸다. 같은 화면의 Origin과 JSON만 받는다.
+- 눈으로 고르기(`--input`일 때): `GET /events/gaze`(화면 비율 좌표, SSE), `GET /api/calib`, `POST /api/calib/{start,collect,finish,reset}`. 계산은 backend가 띄우는 자식 `app/gaze_child.py`(`venvs/gaze`)가 한다. 이 시선은 `Heartbeat`를 내지 않는다 (사람 감시와 다른 것).
 
 - 환자 화면(`backend/app`)이 `/wrist_camera/color/image_raw/compressed`(sensor_msgs/CompressedImage)를 구독해 `GET /api/camera`로 보여 준다 (2026-12-25).
 - 음성: 명령은 호출어("귀요미")로 시작하거나 "물건 이름 + 달라는 말"이어야 `utterance`로 보낸다. 로봇이 물은 뒤 30초는 호출어 없이 받고, "멈춰"·"아파"는 항상 `emergency`로 보낸다 (`bedside_voice/config/voice.yaml`).
