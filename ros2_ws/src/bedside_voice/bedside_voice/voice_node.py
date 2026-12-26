@@ -72,6 +72,8 @@ class VoiceNode(Node):
         self.run = 0                            # 쉬지 않고 이어진 말의 조각 수
         self.peeked: dict = {}                  # 말이 끝나기 전에 먼저 보낸 정지·긴급 → 그 소리가 끝난 시각
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
+        self.laptop = False                     # 지금 말 구간이 노트북에서 나는 다른 소리(영상 등)와 겹쳤는가
+        self.played = self.spoke = float("-inf")      # 그 소리가 마지막으로 난 시각, 안내가 끝난 시각
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
         self.jobs: queue.Queue = queue.Queue()
         self.since = None                       # 지금 글자로 바꾸는 소리를 다 들은 시각
@@ -99,6 +101,8 @@ class VoiceNode(Node):
                 self.get_logger().error(f"소리로 호출어를 찾지 못합니다. 글자로만 찾습니다: {e}")
         audio = self.endpointer.feed(chunk)
         self.overlap |= self.speaking
+        playing = time.monotonic() - self.played <= self.cfg["laptop"]["hold_s"]
+        self.laptop |= playing
         self.tail.append(chunk)
         if audio is not None:
             self._ask(audio, False)
@@ -107,18 +111,24 @@ class VoiceNode(Node):
             audio = np.concatenate(self.tail)   # 옆에서 말소리가 이어져도 "멈춰"를 그 말이 끝날 때까지 기다리지 않는다
             self._ask(audio, True)
         if self.endpointer.buf is None:
-            self.overlap = self.speaking
+            self.overlap, self.laptop = self.speaking, playing
+
+    def on_speaker(self, chunk) -> None:
+        """이 노트북 스피커로 나간 소리 조각. 로봇의 안내는 speaking으로 따로 안다."""
+        n, now = self.cfg["laptop"], time.monotonic()
+        if not self.speaking and now - self.spoke > n["own_s"] and np.abs(chunk).max(initial=0.0) > n["peak"]:
+            self.played = now
 
     def _ask(self, audio, peek: bool) -> None:
         now = time.monotonic()
-        self.jobs.put((now, audio, self.overlap, now - len(audio) / SR, peek))
+        self.jobs.put((now, audio, self.overlap, now - len(audio) / SR, peek, self.laptop))
 
     def show(self, line: str) -> None:
         """터미널에만 찍는다. ROS 로그는 파일로 남아서 환자가 한 말을 넣지 않는다."""
         print(f"[voice] {line}", flush=True)
 
-    def process(self, audio, speaking: bool, began: float | None = None, peek: bool = False) -> None:
-        """began: 말을 시작한 시각. peek: 아직 안 끝난 말의 끝부분. 정지·긴급만 찾는다."""
+    def process(self, audio, speaking: bool, began: float | None = None, peek: bool = False, laptop: bool = False) -> None:
+        """speaking, laptop: 안내 음성, 노트북에서 나는 다른 소리와 겹쳤는가. began: 말을 시작한 시각. peek: 아직 안 끝난 말의 끝부분. 정지·긴급만 찾는다."""
         started = time.monotonic()
         began = started if began is None else began
         try:
@@ -148,16 +158,19 @@ class VoiceNode(Node):
         reply, question = compact(text), compact(self.asked)
         if question and reply.startswith(question):
             reply = reply[len(question):]
+            if not reply:                       # 로봇이 한 말 그대로다
+                return
         else:
             reply = text
-        answer = speaking and self.asking and is_yes(reply)
+        answer = speaking and not laptop and self.asking and is_yes(reply)
         wake = self.cfg["wake"]
-        # 안내 중에도 호출어를 붙인 말과 간호사 호출은 받는다. 로봇은 "귀요미"·"간호사 불러"를 말하지 않는다
-        over = speaking and not answer and (after_wake(reply, wake["names"]) is not None or calls_nurse(reply))
+        # 안내나 노트북 소리 중에도 호출어를 붙인 말과 간호사 호출은 받는다. 로봇은 "귀요미"·"간호사 불러"를 말하지 않는다
+        over = (speaking or laptop) and not answer and (after_wake(reply, wake["names"]) is not None or calls_nurse(reply))
+        over = over or (laptop and not speaking and wants_help(reply))        # 노트북 소리 때문에 도와달라는 말을 놓치지 않는다
         if answer or over:
             text = reply
-        if speaking and not (answer or over):   # 로봇 자기 목소리
-            self.show(f"{heard} → 버림: 안내 음성과 겹침")
+        if (speaking or laptop) and not (answer or over):      # 로봇 자기 목소리, 영상 소리
+            self.show(f"{heard} → 버림: {'안내 음성과' if speaking else '노트북에서 나는 소리와'} 겹침")
             return
         help_ = wants_help(text) or calls_nurse(text)
         if not help_ and is_silent(audio, self.cfg["stt"]["command_rms"]):       # 잡음을 "네"로 잘못 적어 출발하지 않게
@@ -215,6 +228,7 @@ class VoiceNode(Node):
             try:
                 self.speak(text)
             finally:
+                self.spoke = time.monotonic()
                 self.speaking = False
             self.said_by_robot(text)
 
@@ -234,7 +248,7 @@ def main() -> None:
     import sounddevice as sd
     import torch
 
-    from . import tts
+    from . import speaker, tts
     from .stt import WhisperSTT
     from .vad import SileroVAD
     from .wake import make_detector
@@ -254,6 +268,7 @@ def main() -> None:
             node.on_chunk(chunks.get())
 
     threading.Thread(target=listen, daemon=True).start()
+    threading.Thread(target=speaker.listen, args=(node.on_speaker, node.show), daemon=True).start()
     try:
         node.show(f"마이크를 듣고 있어요 (글자 변환: {stt.device})")
         with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=CHUNK,
