@@ -23,6 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXED = {"yes": "응", "no": "아니", "nurse": "간호사 불러"}
 
 
+def item_names() -> dict:
+    """물건 → 부르는 이름들. manager·robot이 쓰는 목록과 같다 (common.yaml files.items)."""
+    sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
+    from bedside_core.config import config_path, load_config
+    cfg = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
+    return {k: v["names"] for k, v in yaml.safe_load((ROOT / cfg["files"]["items"]).read_text(encoding="utf-8")).items()}
+
+
 def phrase(pick, items: dict) -> str:
     """화면이 고른 것 → 말. 정해 둔 것 밖이면 ""."""
     if not isinstance(pick, str):
@@ -75,13 +83,11 @@ def handler(send, stop, items: dict, origin: str):
 def main() -> None:
     os.environ["ROS_DOMAIN_ID"] = "77"
     os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "LOCALHOST"
-    sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
     import rclpy
 
     from bedside_interfaces.msg import Emergency, Utterance
     cfg = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
-    mock = yaml.safe_load((ROOT / "ros2_ws/src/bedside_bringup/config/mock.yaml").read_text(encoding="utf-8"))["mock"]
-    items = {k: v["names"] for k, v in yaml.safe_load((ROOT / mock["items"]).read_text(encoding="utf-8")).items()}
+    items = item_names()
     rclpy.init()
     node = rclpy.create_node("screen_input")
     pub = node.create_publisher(Utterance, "utterance", 10)
