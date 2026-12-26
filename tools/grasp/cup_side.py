@@ -14,95 +14,20 @@ import sys
 import numpy as np
 
 import pick
-from bedside_core.config import config_path, load_config
-from bedside_core.safety import body, joint_path
+sys.path.insert(0, str(pick.ROOT / "ros2_ws/src/bedside_robot"))
+from bedside_robot import cup  # noqa: E402
+from bedside_robot.cup import give_path, turned, why_not  # noqa: E402,F401
+
+from bedside_core.config import config_path, load_config  # noqa: E402,F401
 
 ROOT = pick.ROOT
-STEP = 0.0175                  # 길을 나눠 보는 관절 간격 [rad]
-
-
-def turned(abc, deg: float) -> list:
-    """posx 자세를 수직축으로만 돌린 것 (컵은 선 채다). ZYZ라서 첫 각도에 더하면 된다: 다른 각도는 그대로라 MoveLine이 곧게 돈다."""
-    return [abc[0] + deg, abc[1], abc[2]]
-
-
-def give_path(top, c: dict, links, steps: int = 40):
-    """든 자리 → 건네는 곳(직선, 손은 수직축으로만) → 곧게 빠지기. 관절 점 두 묶음. 닿지 않으면 None."""
-    g = c["give"]
-    start, rot = joint_path.frame(top, links)
-    goal, turn = np.array(g["xyz"]) / 1000.0, math.radians(g["turn"])
-    q, carry = np.asarray(top, float), []
-    for t in np.linspace(0, 1, steps + 1)[1:]:
-        a = turn * t
-        rz = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
-        q = joint_path.reach(q, start + (goal - start) * t, rz @ rot, links)
-        if q is None:
-            return None
-        carry.append(q)
-    end = joint_path.frame(q, links)[1]
-    back = joint_path.line(q, goal - g["back"] / 1000.0 * end[:, 2], links)
-    return (carry, back) if back else None
 
 
 def plan(xy=None, give: bool = False) -> tuple:
-    """xy: 카메라로 잰 컵 가운데 [mm]. 없으면 설정의 고정 자리. 높이와 손목 자세는 늘 설정의 값이다.
-    돌려주는 것: (길, 컵 설정, 팔 모형). 길은 구간 이름 → 관절 점들 [rad]. 첫 구간은 홈에서 출발한다."""
-    c = load_config(config_path(ROOT, "cup_side.yaml"))
-    side = load_config(config_path(ROOT, "side.yaml"))
-    limits = {**load_config(config_path(ROOT, "act.yaml"))["limits"], **side["limits"]}
-    limits["arm_radius"] = c["arm_radius"]
-    limits["joint_min"] = [math.radians(v) for v in c["joint_min"]]
-    limits["joint_max"] = [math.radians(v) for v in c["joint_max"]]
-    tilt = math.radians(c["tilt"])
-    limits["low"] = {**limits["low"], "min": [*limits["low"]["min"][:2], c["tip_min"] / 1000.0], "tilt": tilt}
-    limits["high"] = {**limits["high"], "tilt": tilt}
-    m = {"links": limits["links"], "body": side["body"], "limits": limits}
-    if xy is not None:
-        c["pose"] = [float(xy[0]), float(xy[1]), *c["pose"][2:]]
-    grasp, rot = np.array(c["pose"][:3]) / 1000.0, pick.zyz(c["pose"][3:])
-    q = joint_path.reach(np.radians(c["seed"]), grasp, rot, m["links"])
-    up = None if q is None else joint_path.line(q, grasp + [0, 0, c["above"] / 1000.0], m["links"])
-    if not up:
-        sys.exit("컵 자리에 닿는 길이 없어요")
-    above = up[-1]
-    down = joint_path.line(above, grasp, m["links"])
-    home = np.radians(pick.HOME_J)
-    if not give:
-        return {"to_above": [above], "down": down, "lift": up, "set_down": down, "leave": up, "home": [home]}, c, m
-    path = give_path(up[-1], c, m["links"])
-    if not path:
-        sys.exit("건네는 곳에 닿는 길이 없어요")
-    return {"to_above": [above], "down": down, "lift": up, "carry": path[0], "back": path[1], "home": [home]}, c, m
-
-
-def why_not(legs: dict, c: dict, m: dict) -> str:
-    """안전하면 "", 아니면 이유. 컵을 든 구간(lift, set_down)은 컵을 장애물로 보지 않는다."""
-    now = np.radians(pick.HOME_J)
-    grasp, table = np.array(c["pose"][:3]) / 1000.0, c["table"] / 1000.0
-    holder = body.Post("받침", grasp[0], grasp[1], c["holder"]["width"] / 2000.0, 0.0, table + c["holder"]["height"] / 1000.0)
-    skins = {k: np.concatenate([body.skin(b) for b in boxes]) for k, boxes in m["body"].items()}
-    top = table + (c["holder"]["cup_bottom"] + c["cup"]["height"]) / 1000.0
-    for name, points in legs.items():
-        path = joint_path.split(now, points, STEP)
-        why = joint_path.check(now, path[1:], m["limits"])     # 관절 범위, 손끝 작업 영역, 기울기, 금지 구역
-        if why:
-            return f"{name}: {why}"
-        for q in path:
-            p, r = joint_path.frame(q, m["links"])
-            for part, pts in skins.items():
-                w = p + pts @ r.T
-                if w[:, 2].min() * 1000.0 < c["floor"]:
-                    return f"{name}: 책상에 너무 가까워요 ({part}, z {w[:, 2].min() * 1000:.0f}mm)"
-                near = body.distance(w, holder).min()
-                if name not in ("lift", "set_down", "carry"):                  # 컵은 둥글다
-                    round_ = np.hypot(w[:, 0] - grasp[0], w[:, 1] - grasp[1]) - c["cup"]["radius"] / 1000.0
-                    above = w[:, 2] - top
-                    cup = np.hypot(np.maximum(round_, 0), np.maximum(above, 0)) + np.minimum(np.maximum(round_, above), 0)
-                    near = min(near, cup.min())
-                if near * 1000.0 < c["gap"]:
-                    return f"{name}: 컵이나 받침에 너무 가까워요 ({part}, 틈 {near * 1000:.0f}mm)"
-        now = np.asarray(points[-1])
-    return ""
+    try:
+        return cup.plan(ROOT, xy, give)
+    except cup.CupError as e:
+        sys.exit(str(e))
 
 
 def run(bot, legs: dict, c: dict, m: dict, ask) -> None:

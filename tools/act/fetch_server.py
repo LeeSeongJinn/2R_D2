@@ -492,6 +492,7 @@ class RealBackend:
         self.arm.ready()
         self.turn = Turned(cfg, self.arm)
         self.avoid, self.bumps, self.st = {}, [], None        # 물건마다 못 집은 자세, 모두가 함께 피할 부딪힌 자리, 지금 물건의 Station
+        self.cup, self.tcp = None, real["arm"]["tcp_length"]                  # cup: 지금 하는 컵 일 (멈춘 뒤 돌아올 때 쓴다)
         self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
         self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
         self.det = open_gate_detector(cfg)
@@ -517,6 +518,7 @@ class RealBackend:
     def _plain(self) -> None:
         """앞의 일에서 물건마다 바꾼 설정과 지나온 길을 지운다 (멈춘 뒤 돌아올 때 옛 길을 따라가지 않게)."""
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
+        self.cup = None
 
     def look(self, point, watch, say) -> tuple:
         self._plain()
@@ -529,6 +531,9 @@ class RealBackend:
     def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         rt = self.rt
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
+        self.cup = None
+        if task == "cup":
+            return self._cup(watch, say, state, hold)
         if task != TISSUE:
             return self._thing(task, watch, say, state, hold, note)
         c = copy.deepcopy(self.cfg)
@@ -558,6 +563,19 @@ class RealBackend:
         if not why and "push" in st.thing:
             return self.ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
         return ("refused", why) if why else self.ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
+
+    def _cup(self, watch, say, state, hold) -> tuple:
+        """서 있는 컵은 옆에서 잡는다 (cup_fetch.py). 되돌리기 기록은 남기지 않는다."""
+        import cup_fetch
+        from eyes import open_eyes, settings
+        if not hasattr(self.cam, "read"):
+            return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
+        self.eyes = self.eyes or open_eyes(settings()["eyes"])
+        vis = ROOT / "vision/config"
+        hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+        approved = load_config(config_path(ROOT, "cup_side.yaml"))["approved"] is True
+        self.cup = cup_fetch.CupFetch(self.arm, self.cam, self.eyes, self.cfg, hand, self.tcp, approved)
+        return self.cup.run(watch, say, state, hold)
 
     def undo(self, label: str, goal, watch, say, state, note) -> tuple:
         self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
@@ -596,6 +614,10 @@ class RealBackend:
         """멈춘 뒤: 사람이 확인하고, 원하면 그리퍼를 열고 홈으로 간다. 홈이 아니면 받지 않는다.
         stopped(): 홈으로 가는 중에 멈출 이유 (중지 버튼, Ctrl+C). 일하는 스레드에서 불리므로 real_trial.Watch(신호 처리)는 쓰지 않는다."""
         self.turn.forget()
+        if self.cup and self.cup.done:                   # 컵은 쥔 채 여기서 열지 않는다: 잡았던 자리까지 온 길로 내려가 연다
+            ok = self.cup.recover(ask, _Watch(stopped))
+            self.cup = None if ok else self.cup
+            return ok
         if self.arm.width() < self.cfg["gripper"]["open_min"] and ask("그리퍼를 열까요? (벌어질 자리에 손이 없을 때만)"):
             self.arm.open_gripper()
         if not self.rt.at_home(self.arm, self.cfg):
