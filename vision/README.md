@@ -170,7 +170,7 @@ env -u PYTHONPATH venvs/label/bin/labelme vision/datasets/labels/20261224_train 
 - 라벨 규칙: `cup`은 빨간 컵만. `bottle`은 뚜껑까지. `charger`는 흰 어댑터와 핀만 (선 제외). `tissue_box`는 곽만, 밖으로 나온 휴지는 빼고 안쪽 휴지는 넣는다. 가려진 부분은 그리지 않는다
 - 한 물건이 둘로 나뉘어 보이면 다각형 두 개로 두고 `group_id`를 같게 둔다
 - `--force`는 고친 라벨도 덮어쓴다. `--only 장면/번호`와 같이만 쓸 수 있다
-- 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`
+- 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`. 장면 목록과 다르게 놓인 사진(손만 있는 사진 등)은 `label.objects`에 실제로 놓인 물건만 적는다. 빈 책상 장면이 없는 세션은 `label.backgrounds`에 배경을 만들 장면을 적는다
 
 ## 검출기 학습 (GPU PC)
 
