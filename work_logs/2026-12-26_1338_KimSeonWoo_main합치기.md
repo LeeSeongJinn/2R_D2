@@ -63,3 +63,25 @@
 ### 14:01 [결정] 13:48 이후의 변경은 main에도 넣지 않음
 - 다른 세션이 `~/leash_arm`에서 아직 시험 중이고 실물 확인 전 (사람 감시 끄기 포함)
 - 주의: main에 들어가는 `common.yaml`의 `workspace`, `motion.vel`, 머리·몸 크기는 실물에서 잰 값이 아님. `forbidden_boxes`는 아직 비어 있어 전달은 거부됨
+
+### 14:04 [변경] main의 새 커밋 2개(0d2722e, 정지 해제 버튼)도 합침. 충돌 없음
+
+### 14:04 [변경] 안 쓰는 코드 정리 (사용자 요청)
+- `tools/robot/share_values.py`와 시험을 지움: 2026-12-24부터 `arm_driver.sh`가 드라이버를 유선에 직접 공개해 필요 없음. 부르는 곳 없음
+- 남긴 것: `evaluate_view.py`(`convert.py --view`의 채점), `handover/`(실물 확인 전). `gaze_ui/gaze/expression.py`는 알림을 받던 간호사 화면이 없어졌지만 `gaze_real.py`, `fetch_app.py`가 불러 써서 담당자 확인이 필요함
+
+### 14:12 [성공] 올리기 전 시험 (62387bf까지 합친 것, 142묶음, 도메인 분리)
+- 처음 136 통과, 6 실패 → 혼자 다시 돌려 3개 통과 (`test_npo`, `test_emergency_while_moving`, `test_manager_node.py`는 3번 모두). 처음 실패는 동시에 켜서로 추정
+- 0d2722e와 정리한 뒤: backend 54, 환자 화면 18, `test_ready.py` 9 통과. 나머지 묶음은 바뀐 파일이 없어 다시 돌리지 않음
+- 남은 실패 2파일(시험 3개)은 `generateImageMarker` (이 PC의 OpenCV)
+
+### 14:12 [실패] `test_look_then_fetch_goes_home_through_the_real_driver_code`가 되다 안 되다 함 (main에 원래 있던 문제)
+- 오류: `물통 높이가 147mm로 재졌어요 (정상 170~212mm). 가려졌거나 다른 물건일 수 있어요` → `refused`
+- 결과: main(0d2722e) 2 / 3 실패, 합친 것 1 / 3 실패 (같은 때 나란히 돌림)
+- 원인: 모름. 둘러본 뒤 홈으로 오면서 옛 사진이나 옛 자세로 재는 것으로 추정. 실물에서도 "저거" 뒤의 가져오기가 거부될 수 있음 (잘못 집는 쪽은 아님)
+- 조치: 고치지 않음
+
+## 마무리 (main)
+- 된 것: `main`에 올림, 안 쓰는 코드 정리
+- 안 된 것: 합친 코드를 실물에서 확인, `~/leash_arm`에 적용, 13:48 이후 변경
+- 다음 사람이 할 일: 위 14:12 실패의 원인 찾기. `~/leash_arm`은 앞의 마무리대로 적용
