@@ -227,6 +227,8 @@ python gaze/gaze_select.py
    (다른 PC면 양쪽에 같은 토큰: 로봇 PC `ROBOT_TOKEN=...`, GPU PC `GAZE_ROBOT_TOKEN=...`, 로봇 서버는 `--host 0.0.0.0`)
 4. 실제 팔: 로봇 PC에서 사람이 직접 `python tools/act/fetch_server.py --real` (브링업과 `bedside_vla/policy_server.py`를 먼저). 비상정지 옆에서
 
+- 안내 음성 `--voice`: `edge`(기본, Microsoft 신경망 음성 `ko-KR-SunHiNeural`, 팀 음성 노드와 같은 목소리) / `browser`(브라우저 음성만).
+  edge는 인터넷이 필요하고 안내 문장이 Microsoft 서버로 간다 (고정 문구와 물건 이름만, 개인정보 넣지 않음). 못 만들거나 3초 안에 소리가 안 나면 브라우저 음성으로 읽는다. 만든 소리는 메모리에만 둔다. 패키지 `edge-tts==7.4.2`
 - 물건 찾기 `--seg`: `rfdetr`(기본, 학습한 RF-DETR `objects-rfdetr`) / `manual`(웹에서 손으로 그린 상자) / `yoloe`(학습 안 함) / `trained:<폴더>`.
   폴더는 `GAZE_SEG_RUN` → `vision/models/objects-rfdetr_v2`(MLflow에서 받은 것) → `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 기준값 0.75 (vision 담당 검증 사진 제안). 필요한 패키지 `rfdetr==1.14.0`
   RF-DETR은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점하지 않았다. 채점·재학습은 vision 담당
