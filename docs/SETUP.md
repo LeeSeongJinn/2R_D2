@@ -141,6 +141,47 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 ROS는 프로그램끼리 말을 주고받는 방법이고, pm2는 프로그램을 뒤에서 켜 두는 방법이다. 음성과 물체 인식은 ROS 노드이면서 pm2로 켠다.
 **로봇을 움직이거나 정지를 기억하는 것은 pm2에 넣지 않는다.** 저절로 다시 켜지면 걸려 있던 정지가 풀린 채로 시작한다.
 
+```mermaid
+flowchart LR
+  subgraph HW["장비 (유선 192.168.1.x)"]
+    ARM["M0609 제어기 .100"]
+    GRIP["그리퍼 Compute Box .1"]
+  end
+  subgraph ROBOT["로봇 PC 192.168.1.2"]
+    MIC(["마이크"]) --> VOICE["voice 음성<br/>pm2"]
+    WCAM(["손목 카메라"]) --> ITEMS["items 물체 인식<br/>pm2"]
+    VOICE -- utterance --> MAN["manager"]
+    ITEMS -- "detected_objects, desk_objects" --> MAN
+    MAN -- Deliver --> ROB["robot 노드"]
+    VOICE -- "emergency (정지)" --> ROB
+    ROB -- ":8765" --> FETCH["로봇 서버<br/>fetch_server.py --real"]
+    FETCH -- ":8790" --> VLA["VLA 모델 서버<br/>(휴지)"]
+    FETCH --> DRV["로봇·그리퍼 드라이버"]
+  end
+  subgraph OTHER["다른 PC 192.168.1.5"]
+    SCREEN["환자 화면 :8000<br/>backend + frontend"]
+    DCAM(["책상 카메라"]) --> CAM["cam_stream.py :8770"]
+    DB[("Neo4j :7687<br/>PostgreSQL :5434")]
+  end
+  DRV --> ARM
+  DRV --> GRIP
+  CAM -- "desk.jpg (토큰)" --> ITEMS
+  MAN -- "task_status, patient_prompt" --> SCREEN
+  ROB -- robot_status --> SCREEN
+  SCREEN -- "누르기: utterance, emergency" --> MAN
+  WCAM -- "압축 영상" --> SCREEN
+  MAN -. "store:=neo4j일 때만" .-> DB
+```
+
+두 PC의 ROS는 모두 도메인 60이다. 저장소는 하나이고, PC마다 켜는 프로그램이 다르다 (2026-12-26에 켜져 있던 구성). 화면 누르기로 실제 로봇에 요청하는 것은 main 9635211부터다.
+
+| | 로봇 PC (192.168.1.2) | 다른 PC (192.168.1.5) |
+|---|---|---|
+| 쓰는 폴더 | `ros2_ws/`, `tools/act`, `tools/robot`, `vision/` | `backend/`, `frontend/`, `docker/` |
+| git에 없어서 PC마다 따로 두는 것 | `.env`, `venvs/`, `vision/models/`, SmolVLA 체크포인트, `data/patient/` | `.env`, `venvs/`, DB 데이터 |
+
+로봇 PC에서 켜는 방법:
+
 | 켜는 방법 | 프로그램 |
 |---|---|
 | pm2 (`tools/robot/pm2.config.js`) | `voice` 음성, `items` 물체 인식 (손목 카메라 + 책상 카메라) |

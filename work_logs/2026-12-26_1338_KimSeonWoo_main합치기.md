@@ -1,0 +1,52 @@
+# origin/main 16커밋을 leash-arm의 커밋 안 된 변경과 합치기
+- 작업자: Kim Seon Woo (AI와 함께)
+- 브랜치 / 시작 커밋: merge/main-20261226 / ce82b85 (따로 만든 worktree. `~/leash_arm`은 건드리지 않음)
+- 환경: 로봇 PC. AI는 로봇을 움직이지 않음. 시험은 도메인 60과 떼어 놓음
+- 목표: 커밋 안 된 변경을 커밋하고 `origin/main`(ac98573)을 합치기 (사용자 요청)
+
+## 기록
+
+### 13:38 [결정] `~/leash_arm`에서 바로 합치지 않고 worktree에서 합침
+- 이유: 그 폴더에서 다른 세션이 시험을 돌리고 파일을 고치는 중이고, 그 코드로 `fetch_server.py --real`과 robot 노드(`arm:=fetch_real`)가 켜져 있음. 도중에 합치면 실물이 쓰는 코드가 섞임
+- 고르지 않은 것: `~/leash_arm`에서 바로 커밋하고 병합하기
+
+### 13:38 [변경] 13:38:15의 커밋 안 된 변경 28개 파일을 옮겨 커밋 3개로 나눔
+- `screen_input` 버그 수정 / `common.yaml` 승인된 값 / 책상 카메라와 켜는 스크립트, 로그
+- 책상 카메라는 `~/leash_arm`의 것을 씀 (13:32~13:36에 고친 것이 들어 있음. `~/leash_arm_desk`와는 설명 글의 경로만 다름)
+
+### 13:39 [변경] `origin/main` 병합, 충돌 3개
+- `test_fsm.py`: 두 쪽이 같은 자리에 시험을 더함 → 둘 다 남김
+- `tools/screen_input.py`, `tools/tests/test_screen_input.py`: main에서 지움(607ee57, backend로 합침) → 지움. 고친 버그(`KeyError: 'items'`)는 main의 backend가 저장소에서 목록을 읽어 해당 없음
+- `fsm.py`는 자동으로 합쳐짐. 정지 확인이 책상 카메라 판단보다 먼저인 것을 눈으로 확인
+- 책상 카메라 설명의 `cam_stream.py` 경로를 `backend/`로 고침
+
+### 13:47 [성공] 병합본 시험 1차 (따로 빌드, 도메인 분리, 89묶음 동시에 나눠 돌림)
+- 빌드 9개 성공. 86묶음 통과, 모의 데모 7/7
+- [실패] `test_desk_to_robot.py` 2개, `test_fixed_camera.py` 1개: `module 'cv2.aruco' has no attribute 'generateImageMarker'`. 병합 전 코드(ce82b85)에서도 똑같이 실패함. 이 PC의 OpenCV가 옛 판이라서 (확인됨). 고치지 않음
+- [실패] `test_real_backend.py`: 11개 통과 뒤 400초 제한에 걸림 → 2차에서 시험 하나씩 나눠 돌림
+
+### 13:48 [실패] 병합을 취소하지 않은 채 커밋해 잘못된 병합 커밋이 생김 → 다시 함
+- 오류: `error: Entry 'docs/SETUP.md' not uptodate. Cannot merge.` (`git merge --abort`)
+- 원인: 확인됨. 병합 중에 파일을 덮어써서 취소가 안 됐는데 이어서 커밋함
+- 조치: 임시 브랜치만 382956e로 되돌리고 다시 병합. 푸시 전이었고 `~/leash_arm`은 그대로
+
+### 13:49 [변경] 다른 세션의 휴지 집기 변경(`--go`, `tissue.sh`, 13:46까지)도 커밋하고, `docs/SETUP.md`에 두 PC 도식을 넣음 (사용자 요청)
+
+### 13:49 [발견] 다른 PC의 환자 화면이 실제 도메인 60에 `utterance`, `emergency`를 보내고 있음 (읽기만)
+- `/api/state`가 `mock: false, input: true`. git의 `--input`은 모의 전용(도메인 77 고정)이므로 그 PC에서 고친, 커밋되지 않은 코드로 추정
+- 영향: 화면을 누르면 실제 로봇에 요청이 간다. manager의 확인과 robot의 검사는 거친다. 고치지 않음
+- 13:58 바로잡음: 13:52에 main에 들어온 9635211("실제 로봇 화면에서 누르기를 연다")이 이 기능임. 올리기 전에 켜 둔 것으로 보임
+
+### 13:57 [성공] 최종 병합본 시험 2차 (13:48 스냅샷 + ac98573, 도메인 20~29, 121묶음)
+- 처음 117 통과, 4 실패. 혼자 다시 돌려 2개 통과(`test_stop_without_manager`, `test_look_then_fetch_goes_home_through_the_real_driver_code`). 처음 실패는 PC가 바빠서로 추정
+- 남은 실패 2파일(시험 3개)은 위의 `generateImageMarker`. 이전 코드 시험과 모의 데모 7/7 통과
+
+### 13:59 [결정] 13:48까지의 변경만 올림
+- 그 뒤 `~/leash_arm`에서 다른 세션이 바꾼 것(`watch_people`, `direct`, `forbidden_boxes`, `--open` 등)은 아직 시험 중이라 넣지 않음
+- main도 그사이 7커밋 앞서감(62387bf, 간호사 화면 삭제 등). 넣지 않음
+
+## 마무리
+- 된 것: 커밋 안 된 변경 커밋, `origin/main`(ac98573) 병합, 두 PC 도식, `origin/leash-arm`에 올림
+- 안 된 것: `~/leash_arm`에 적용, main의 새 커밋 7개, 병합본을 실물에서 확인 (압축 카메라 토픽으로 받는 `tools/act/cam.py` 포함)
+- 다시 시도하지 말 것과 이유: 병합 중에 파일을 덮어쓴 뒤 `git merge --abort` (취소되지 않고 다음 커밋이 병합 커밋이 됨)
+- 다음 사람이 할 일: 로봇 프로그램과 다른 세션이 끝나면 `~/leash_arm`에서 `git reset 44f4607`(파일은 안 바뀜) → 남은 변경 커밋 → `git pull` → `colcon build`
