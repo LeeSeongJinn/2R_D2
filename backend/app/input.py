@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+
 FIXED = {"yes": "응", "no": "아니", "cancel": "취소", "nurse": "간호사 불러"}
 SAFE = ("cancel", "no", "nurse", "stop")          # 팔을 출발시키지 못하는 것
 # 누른 것이 통하는 화면. 여기 없는 것(물건)은 ITEM_SCREENS. 멈춤과 간호사는 어느 화면에서나

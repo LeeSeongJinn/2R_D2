@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.duration import Duration
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -22,6 +23,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from bedside_core.config import config_path, load_config
 from bedside_interfaces.msg import DetectedObject, DetectedObjects
 
+from .desk_node import DeskNode, load_token
 from .locate import NotGraspable, cloud, on_table, table_height
 from .measure import EDGE_PX, measure, touches_edge
 from .tracker import Tracker
@@ -222,11 +224,19 @@ def main() -> None:
     detector = Detector(root / cfg["node"]["model_dir"], cfg["node"]["conf"])
     node = PerceptionNode(cfg, detector, pose)
     node.get_logger().info(f"모델 {cfg['node']['model_dir']} sha256 {detector.sha256}")
+    exe, desk = SingleThreadedExecutor(), None          # 한 스레드: 두 노드가 모델을 같이 쓴다
+    exe.add_node(node)
+    if cfg["desk"]["url"]:
+        load_token(root / ".env")
+        desk = DeskNode(cfg["desk"], cfg["node"]["labels"], detector)
+        exe.add_node(desk)
     try:
-        rclpy.spin(node)
+        exe.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        if desk:
+            desk.destroy_node()
         node.destroy_node()
         rclpy.try_shutdown()
 

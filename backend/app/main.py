@@ -42,7 +42,7 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
 
     @app.get("/api/state")
     def get_state():
-        return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "gaze_url": "/events/gaze" if tracker else "",
+        return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "",
                 "relock_s": (cfg.get("gaze") or {}).get("relock_s", 20)}
 
     async def read_json(request: Request):
@@ -116,6 +116,19 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         now = state.view()
         return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
                                             screen=now["screen"], level=level, item=now["item"], on=data.get("item")))
+
+    @app.post("/release")
+    async def release(request: Request):
+        """정지 해제. 번호를 받지 않는다 (2026-12-26 사용자 결정): 화면에 닿는 누구나 풀 수 있다. 팔은 움직이지 않고, 원인이 남아 있으면 robot이 거부한다."""
+        if sender is None:
+            return Response(status_code=404)
+        _, refused = await read_json(request)
+        if refused:
+            return refused
+        if state.view()["screen"] != "stopped":
+            return Response(status_code=409)
+        ok, why = await run_in_threadpool(sender.release)
+        return JSONResponse({"ok": ok, "reason": why})
 
     @app.get("/api/camera")
     def get_camera():

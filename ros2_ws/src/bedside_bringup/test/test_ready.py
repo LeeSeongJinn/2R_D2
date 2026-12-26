@@ -37,9 +37,24 @@ def names(actions):
 
 def test_real_launch_starts_everything_the_robot_waits_for(monkeypatch):
     monkeypatch.chdir(ROOT)
-    assert names(plan(camera="2")) == ["bedside_gaze", "bedside_gaze.human_node", "bedside_manager", "bedside_perception.perception_node",
-                                       "bedside_robot", "bedside_voice.voice_node"]
+    assert names(plan(camera="2", voice="true", perception="true")) == ["bedside_gaze", "bedside_gaze.human_node", "bedside_manager",
+                                                                        "bedside_perception.perception_node", "bedside_robot", "bedside_voice.voice_node"]
     assert names(plan(human="false", voice="false", perception="false")) == ["bedside_gaze", "bedside_manager", "bedside_robot"]
+
+
+def test_voice_and_perception_are_left_to_pm2(monkeypatch):
+    """2026-12-26: pm2와 launch가 같은 노드를 두 개씩 켰다."""
+    monkeypatch.chdir(ROOT)
+    assert not {"bedside_voice.voice_node", "bedside_perception.perception_node"} & set(names(plan(camera="2")))
+
+
+def test_wrist_camera_and_vla_come_with_the_same_command_only_when_asked(monkeypatch):
+    monkeypatch.chdir(ROOT)
+    off = dict(human="false")
+    cmd = lambda a: " ".join(launch.utilities.perform_substitutions(launch.LaunchContext(), c) for c in a.cmd)  # noqa: E731
+    more = [cmd(a) for a in plan(**off, wrist="true", vla="m")[3:]]
+    assert len(plan(**off)) == 3 and len(more) == 2
+    assert any("camera_topic.sh" in c for c in more) and any("policy_server.py --port 8790 --model m" in c for c in more)
 
 
 @pytest.mark.parametrize("args", [{}, {"camera": "2", "arm": "mock"}, {"camera": "2", "arm": "fetch"}])
@@ -61,6 +76,10 @@ def missing(rows):
 
 
 def test_nothing_is_measured_yet(root):
+    p = config_path(root, "common.yaml")          # 실제 설정값이 채워져도 시험이 바뀌지 않게 비워 놓고 본다
+    d = yaml.safe_load(p.read_text())
+    d["workspace"]["min"] = None
+    p.write_text(yaml.safe_dump(d, allow_unicode=True))
     bad = missing(ready.check(root, lambda url: None))
     assert "common.yaml workspace.min" in bad and "고정 카메라 자리" in bad and "환자 카드" in bad and "로봇 서버" in bad
 

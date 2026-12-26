@@ -101,7 +101,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 - 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다
 - 간호사 호출("간호사 불러", "아파")은 `nurse_call` 토픽으로 나가지만 **받아서 알려 주는 화면이 없다**
-- 정지 해제: `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
+- 정지 해제: 환자 화면의 멈춤 화면에서 "정지 해제" (화면에 닿는 누구나 누를 수 있다). 또는 `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
 
 ## 시선 ("저거 줘")
 mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 붙이려면 다른 터미널에서:
@@ -136,6 +136,63 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 
 이불이나 팔에 가린 손은 못 본다. 위험한 자리는 `common.yaml`의 `forbidden_boxes`에도 적는다.
 
+## 무엇을 어디서 켜나
+ROS는 프로그램끼리 말을 주고받는 방법이고, pm2는 프로그램을 뒤에서 켜 두는 방법이다. 음성과 물체 인식은 ROS 노드이면서 pm2로 켠다.
+**로봇을 움직이거나 정지를 기억하는 것은 pm2에 넣지 않는다.** 저절로 다시 켜지면 걸려 있던 정지가 풀린 채로 시작한다.
+
+```mermaid
+flowchart LR
+  subgraph HW["장비 (유선 192.168.1.x)"]
+    ARM["M0609 제어기 .100"]
+    GRIP["그리퍼 Compute Box .1"]
+  end
+  subgraph ROBOT["로봇 PC 192.168.1.2"]
+    MIC(["마이크"]) --> VOICE["voice 음성<br/>pm2"]
+    WCAM(["손목 카메라"]) --> ITEMS["items 물체 인식<br/>pm2"]
+    VOICE -- utterance --> MAN["manager"]
+    ITEMS -- "detected_objects, desk_objects" --> MAN
+    MAN -- Deliver --> ROB["robot 노드"]
+    VOICE -- "emergency (정지)" --> ROB
+    ROB -- ":8765" --> FETCH["로봇 서버<br/>fetch_server.py --real"]
+    FETCH -- ":8790" --> VLA["VLA 모델 서버<br/>(휴지)"]
+    FETCH --> DRV["로봇·그리퍼 드라이버"]
+  end
+  subgraph OTHER["다른 PC 192.168.1.5"]
+    SCREEN["환자 화면 :8000<br/>backend + frontend"]
+    DCAM(["책상 카메라"]) --> CAM["cam_stream.py :8770"]
+    DB[("Neo4j :7687<br/>PostgreSQL :5434")]
+  end
+  DRV --> ARM
+  DRV --> GRIP
+  CAM -- "desk.jpg (토큰)" --> ITEMS
+  MAN -- "task_status, patient_prompt" --> SCREEN
+  ROB -- robot_status --> SCREEN
+  SCREEN -- "누르기: utterance, emergency" --> MAN
+  WCAM -- "압축 영상" --> SCREEN
+  MAN -. "store:=neo4j일 때만" .-> DB
+```
+
+두 PC의 ROS는 모두 도메인 60이다. 저장소는 하나이고, PC마다 켜는 프로그램이 다르다 (2026-12-26에 켜져 있던 구성). 화면에서는 기본(`--touch safe`)으로 취소·아니오·멈춤·간호사만 누를 수 있다.
+
+| | 로봇 PC (192.168.1.2) | 다른 PC (192.168.1.5) |
+|---|---|---|
+| 쓰는 폴더 | `ros2_ws/`, `tools/act`, `tools/robot`, `vision/` | `backend/`, `frontend/`, `docker/` |
+| git에 없어서 PC마다 따로 두는 것 | `.env`, `venvs/`, `vision/models/`, SmolVLA 체크포인트, `data/patient/` | `.env`, `venvs/`, DB 데이터 |
+
+로봇 PC에서 켜는 방법:
+
+| 켜는 방법 | 프로그램 |
+|---|---|
+| pm2 (`tools/robot/pm2.config.js`) | `voice` 음성, `items` 물체 인식 (손목 카메라 + 책상 카메라) |
+| 터미널 1 | 로봇 드라이버 |
+| 터미널 2: `tools/robot/start.sh` | 손목 카메라, VLA 모델 서버(휴지), robot, manager, 시선. 사람 감시는 뒤에 `human:=true camera:=번호` |
+| 터미널 3: `tools/robot/arm_run.sh tools/act/fetch_server.py --real --smolvla` | 로봇 서버. 비상정지 확인을 묻기 때문에 따로 켠다 |
+| 카메라가 꽂힌 다른 PC | 책상 카메라 보내기 (`backend/run_cam_stream.sh`), 환자 화면 |
+
+`start.sh`는 이미 켜진 것이 있으면 켜지 않고 알려 준다 (`--check`는 보기만). manager가 두 개면 질문도 전달 명령도 두 번 나간다.
+`real.launch.py`는 음성과 물체 인식을 켜지 않는다 (2026-12-26, 전에는 켜서 pm2와 두 개씩 떴다). pm2가 없는 PC에서는 `voice:=true perception:=true`를 붙인다.
+책상 카메라의 토큰은 저장소 최상위 `.env`의 `GAZE_CAM_TOKEN`, 주소는 `perception.yaml`의 `desk.url`이다. 고친 뒤에는 `pm2 restart items`.
+
 ## 실제 로봇
 **사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저이고, 처음이면 [FIRST_RUN.md](FIRST_RUN.md)를 위에서부터 따라간다.
 
@@ -144,6 +201,7 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 ❌가 있으면 로봇이 전달을 거부한다. 모두 채운 뒤, 로봇 드라이버와 손목 카메라를 켜고 (도메인 60):
 
     python tools/act/fetch_server.py --real                              # 터미널 1. 비상정지 확인을 묻는다
+    pm2 start tools/robot/pm2.config.js                                  # 음성, 물체 인식 (이미 켜져 있으면 그대로)
     ros2 launch bedside_bringup real.launch.py camera:=2                 # 터미널 2
 
 켜는 것만으로 팔은 움직이지 않는다. "로봇아, 물통 줘" → "응"이면 움직인다.

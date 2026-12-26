@@ -42,7 +42,10 @@ class Detector:
         cv2.fillPoly(self.keep, [np.asarray(data["keep_px"], np.int32)], 1)
         self.model = model or _yolo(weights)
 
-    def detect(self, bgr: np.ndarray) -> list:
+    def detect(self, bgr: np.ndarray, whole: bool = False) -> list:
+        """whole: 다른 카메라의 영상. 크기를 따지지 않고 가리지 않는다."""
+        if whole:
+            return [(self.classes[c], float(s), m) for c, s, m in self.model(bgr, self.imgsz, self.conf)]
         if bgr.shape[:2] != SIZE[::-1]:
             raise ValueError(f"영상 크기가 {bgr.shape[1]}x{bgr.shape[0]}입니다. {SIZE[0]}x{SIZE[1]}이어야 합니다")
         image = bgr.copy()

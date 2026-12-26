@@ -34,7 +34,7 @@ class ManagerNode(Node):
         self.dialog = fsm.Dialog(llm, store, cfg["timeouts"]["confirm_answer_s"], time.monotonic,
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
                                  cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"],
-                                 cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"])
+                                 cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"], cfg["desk_camera"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         # 간호사 화면(backend)이 잠깐 꺼져 있어도 다시 켜지면 받도록 최근 호출을 들고 있는다
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -48,6 +48,7 @@ class ManagerNode(Node):
         self.create_subscription(GazeTarget, "gaze_target", lambda m: self.dialog.on_gaze(m.label), 10)
         self.create_subscription(GazeRay, "gaze_ray", self._on_ray, 10)
         self.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10)
+        self.create_subscription(DetectedObjects, "desk_objects", lambda m: self.dialog.on_desk({o.label: o.confidence for o in m.objects}), 10)
         self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)
         self.create_timer(0.2, lambda: self._run(self.dialog.tick()))
         self.request_id = ""

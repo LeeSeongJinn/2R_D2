@@ -47,3 +47,11 @@ def test_other_image_size_is_refused(tmp_path):
 def test_other_kind_of_model_is_refused(tmp_path):
     with pytest.raises(ValueError, match="yolo"):
         Detector(model_dir(tmp_path, "rfdetr"), 0.5, model=FakeModel())
+
+
+def test_whole_picture_of_another_camera_is_used_as_it_is(tmp_path):
+    """책상 카메라: 손목 카메라의 크기와 가릴 곳을 쓰지 않는다."""
+    model = FakeModel()
+    detector = Detector(model_dir(tmp_path), 0.5, model=model)
+    detector.detect(np.zeros((480, 640, 3), np.uint8), whole=True)
+    assert model.seen[0][0].shape == (480, 640, 3) and not model.seen[0][0].any()
