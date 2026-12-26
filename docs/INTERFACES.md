@@ -37,6 +37,8 @@
 - VLA PC 연결 규격 (담당자와 정한다)
 
 ## 환자 화면 (2026-12-24)
+
+`screen_boxes`(`ScreenBoxes`, perception → backend, 2026-12-26)는 `detected_objects`에 실은 물건이 손목 카메라 영상에서 차지한 곳이다 (영상 크기 비율). 환자 화면의 "저거" 고르기만 쓴다. robot은 받지 않는다.
 | 이름 | 종류 | 방향 | 내용 |
 |---|---|---|---|
 | `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다 |

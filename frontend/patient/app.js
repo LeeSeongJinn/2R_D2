@@ -40,6 +40,8 @@ function body(v) {
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
     return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile()) + nurse(v.called);
+  // 로봇 카메라 영상 위에 물건마다 고를 곳을 올린다. 상자는 placeBoxes가 따로 놓는다 (여기 넣으면 영상이 계속 다시 그려진다)
+  if (v.screen === "choose") return `<div class="live pickview"><div class="frame"><img alt="로봇 카메라 화면" hidden></div></div>` + cancelTile() + nurse(v.called);
   return nurse(v.called);                        // 거부, 실패
 }
 
@@ -57,6 +59,28 @@ async function release() {
     $("releaseMsg").textContent = `풀지 못했어요: ${d.reason}`;
   } catch {
     $("releaseMsg").textContent = "전달되지 않았어요";
+  }
+}
+
+const BOX_MIN = { w: 0.13, h: 0.2 };            // 눈으로 고를 수 있게 작은 물건도 이만큼은 (영상에 대한 비율, 임시값)
+function placeBoxes(boxes) {
+  const frame = document.querySelector(".pickview .frame");
+  if (!frame) return;
+  const keep = new Set(boxes.map(b => b.id));
+  frame.querySelectorAll(".pickbox").forEach(el => keep.has(el.dataset.box) || el.remove());
+  for (const b of boxes) {
+    let el = frame.querySelector(`[data-box="${CSS.escape(b.id)}"]`);
+    if (!el) {
+      el = document.createElement(picks.includes(b.id) ? "button" : "div");
+      el.className = "tile pickbox";
+      el.dataset.box = b.id;
+      if (picks.includes(b.id)) { el.type = "button"; el.dataset.pick = b.id; }
+      el.innerHTML = `<b>${esc(b.name)}</b>`;
+      frame.append(el);
+    }
+    const w = Math.max(b.w, BOX_MIN.w), h = Math.max(b.h, BOX_MIN.h);
+    const at = (c, size) => Math.min(Math.max(c - size / 2, 0), 1 - size) * 100 + "%";
+    Object.assign(el.style, { left: at(b.x + b.w / 2, w), top: at(b.y + b.h / 2, h), width: w * 100 + "%", height: h * 100 + "%", zIndex: 1000 - Math.round(w * h * 900) });   // 작은 것이 위
   }
 }
 
@@ -88,6 +112,7 @@ function render(v) {
   if (v.screen !== "stopped") closeRelease();
   const html = body(v) + (v.screen === "stopped" && v.release ? releaseTile() : "");
   if (html !== drawn) $("main").innerHTML = drawn = html;      // 같으면 다시 그리지 않는다 (움직임·초점 유지)
+  if (v.screen === "choose") placeBoxes(v.boxes || []);
   $("steps").style.display = v.show_steps && !lost ? "" : "none";
   $("steps").innerHTML = v.steps.map((t, j) => {
     const cls = j < v.done ? "done" : j === v.done ? v.mark : "";

@@ -290,3 +290,11 @@ def test_no_release_when_view_only_or_not_stopped(serve):
     sender = Releaser()
     assert release(serve(None, state=Stopped(CFG, ITEMS)), b"{}") == (404, None)
     assert release(serve(sender), b"{}") == (409, None) and sender.released == 0
+
+
+def test_items_and_cancel_can_be_picked_on_the_choose_screen():
+    said = []
+    for pick in ("water", "cancel"):
+        assert deliver(pick, ITEMS, said.append, lambda: None, screen="choose") == 200
+    assert said == ["물 줘", "취소"]
+    assert deliver("water", ITEMS, said.append, lambda: None, screen="choose", level="safe") == 403

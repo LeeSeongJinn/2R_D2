@@ -24,6 +24,7 @@ CHOOSING = "CHOOSING"            # "물통, 주스 중에 어느 것을 드릴�
 ORIGIN = "origin"                # Deliver.destination: 되돌리기 (common.yaml fetch_link.origin)
 CLOSER = "closer"                # Deliver.destination: 건네지 않고 환자 쪽으로 옮기기 (common.yaml fetch_link.closer)
 ASK_NAME = "어느 것인지 이름을 말씀해 주세요"
+POINT = "화면에서 보고 고르거나 이름을 말씀해 주세요"
 MAX_NO = 2                       # "아니"를 이만큼 들으면 다음 후보를 대지 않고 이름을 묻는다
 STAYED = "그 자리에 섬"             # 취소했는데 돌려놓지 못하는 팔(로봇 서버)의 전달 결과
 # 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
@@ -166,6 +167,7 @@ class Dialog:
         if self.latched and self.state != DELIVERING:      # 전달 중이면 결과를 기다린다
             if self.state == CONFIRMING:
                 self._mark("confirm", "cancelled")
+            self._close_choice()
             self.state, self.candidates = IDLE, []
             return [Say("해제를 기다리고 있어요")]
         if self.state in (LOOKING, DELIVERING):
@@ -281,7 +283,7 @@ class Dialog:
         if intent.kind == "that":
             seen = [n for n in (self.gaze.rank(self.clock()) if self.gaze else []) if n in items]
             ray = self.rays.pick(self.clock()) if self.rays and not seen else None
-            return self._seek(request_id, text, seen, ray) if seen or ray else [Say(ASK_NAME)]
+            return self._seek(request_id, text, seen, ray) if seen or ray else self._point(request_id, text)
         if intent.kind == "choose":
             self.state, self.options, self.deadline = CHOOSING, intent.options, self.clock() + self.confirm_answer_s
             return [Say(self._which(items))]
@@ -290,6 +292,23 @@ class Dialog:
         if intent.kind == "cancel":
             return []
         return [Say("다시 말씀해 주세요")]
+
+    def _point(self, request_id: str, text: str) -> list:
+        """바라본 기록이 없는 "저거": 로봇 카메라에 보이는 것 중에서 화면으로 고르게 한다. 고른 것은 "○○ 줘"로 돌아온다."""
+        fresh = self.objects_at is not None and self.clock() - self.objects_at <= self.stale_s
+        items = self.store.items()
+        options = tuple(dict.fromkeys(o.label for o in self.objects if o.label in items)) if fresh else ()
+        if not options:
+            return [Say(ASK_NAME)]
+        self.request_id, self.said, self.label = request_id, text, ""
+        self.state, self.options, self.deadline = CHOOSING, options, self.clock() + self.confirm_answer_s
+        self._mark("choose")
+        return [Say(POINT)]
+
+    def _close_choice(self) -> None:
+        """화면에서 고르기를 띄웠으면 내린다 (안 내리면 화면이 고르기에 남는다)."""
+        if (self.status.step, self.status.result) == ("choose", "running"):
+            self._mark("choose", "cancelled")
 
     def _ask_undo(self, request_id: str, text: str) -> list:
         if not self.undoable[0]:
@@ -334,12 +353,14 @@ class Dialog:
         named = [o for o in self.options if o in items and any(compact(n) in t for n in items[o].names)]
         if len(named) == 1 and not any(w in t for w in NO):
             return self._seek(request_id, text, named)
-        if any(w in t for w in NO):
+        if "취소" in t or any(w in t for w in NO):
             self.state = IDLE
+            self._close_choice()
             return [Say("취소할게요")]
         if is_yes(text) or len(named) > 1 or not self.options:
             return [Say(self._which(items))]
         self.state = IDLE                                       # 다른 말이면 새 요청으로 본다
+        self._close_choice()
         return self._request(request_id, text)
 
     def _fresh(self) -> list:

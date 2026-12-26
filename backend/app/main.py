@@ -184,7 +184,7 @@ def main() -> None:
         sender = Sender(node)
     # 시선은 입력을 켤 때만 (보기 전용 backend가 gaze_ui가 쓸 웹캠을 잡지 않게)
     tracker, gaze = None, cfg.get("gaze") or {}
-    if a.input and gaze.get("enabled"):
+    if (a.input or a.touch == "all") and gaze.get("enabled"):      # 눈으로는 물건을 고르므로 all일 때만
         from backend.app.gaze_proc import GazeProcess
         env = {"GAZE_FACE_CAM": str(gaze["camera"])} if str(gaze.get("camera", "")) else {}
         tracker = GazeProcess([str(ROOT / gaze["python"]), str(ROOT / "backend/app/gaze_child.py")], env, gaze["restart_s"])

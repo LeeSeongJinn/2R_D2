@@ -13,7 +13,7 @@ import time
 STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건네기"]
 AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
 HAND_PHASES = ("이동", "놓기")
-NAMES = {"water": "물통", "tissue": "휴지", "charger": "충전기"}
+NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
 
@@ -41,6 +41,7 @@ class State:
         self.robot_at = self.voice_at = self.call_at = None
         self.prompt = ""
         self.image, self.image_at = None, None      # 최신 카메라 화면 한 장. 메모리에만 둔다
+        self.boxes: dict = {}                       # label → (x, y, w, h, 받은 시각). 화면에서 고를 곳
 
     def on_task(self, **task) -> None:
         with self.lock:
@@ -72,6 +73,22 @@ class State:
         with self.lock:
             self.image, self.image_at = jpeg, self.clock()
 
+    def on_boxes(self, boxes: list) -> None:
+        """boxes: (label, x, y, w, h). 같은 물건이 둘이면 큰 것 하나만 (이름으로 고르므로 둘을 가릴 수 없다).
+        한 번 놓친 것은 fresh_s 동안 남긴다."""
+        with self.lock:
+            now, got = self.clock(), {}
+            for label, *box in boxes:
+                if label in self.items and (label not in got or box[2] * box[3] > got[label][2] * got[label][3]):
+                    got[label] = box
+            self.boxes.update({k: (*v, now) for k, v in got.items()})
+
+    def _boxes(self, fresh) -> list:
+        if not fresh(self.image_at):
+            return []
+        return [{"id": k, "name": NAMES.get(k, self.items[k][0]), "x": round(x, 3), "y": round(y, 3), "w": round(w, 3), "h": round(h, 3)}
+                for k, (x, y, w, h, at) in sorted(self.boxes.items()) if fresh(at)]
+
     def frame(self):
         """fresh_s 안에 받은 화면. 없으면 None."""
         with self.lock:
@@ -99,6 +116,8 @@ class State:
                     sub = f"{why} · {sub}"
                 if t["step"] in AT and t["step"] != "done":
                     done, mark = AT[t["step"]], "fail"
+            elif result == "running" and t["step"] == "choose":
+                screen, title, sub, done, mark = "choose", "어느 것을 드릴까요?", "바라보거나 이름을 말씀하세요", 1, "now"
             elif result == "running" and t["step"] == "find":
                 screen, title, sub, done, mark = "busy", josa(name, "을", "를") + " 찾고 있어요", "잠시만 기다려 주세요", 1, "now"
             elif result == "running" and t["step"] == "confirm":
@@ -120,4 +139,5 @@ class State:
                 title, sub = "대답이 없어서 취소했어요", "필요하면 다시 고르세요"
             return {"screen": screen, "title": title, "sub": sub, "steps": STEPS, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
-                    "robot": robot, "called": called, "prompt": self.prompt if voice else ""}
+                    "robot": robot, "called": called, "prompt": self.prompt if voice else "",
+                    "boxes": self._boxes(fresh) if screen == "choose" else []}

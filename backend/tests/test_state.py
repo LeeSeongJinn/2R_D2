@@ -105,3 +105,18 @@ def test_stopped_screen_says_why():
 
 def test_unknown_stop_reason_is_not_shown():
     assert _stopped_sub("RuntimeError: x") == WAITS and _stopped_sub("") == WAITS
+
+
+def test_choose_screen_shows_boxes_over_a_fresh_picture():
+    s, t, task = make()
+    task("choose", "running")
+    s.on_boxes([("water", 0.1, 0.2, 0.3, 0.4), ("water", 0.5, 0.2, 0.1, 0.1), ("spoon", 0, 0, 1, 1)])
+    assert s.view()["screen"] == "choose" and s.view()["boxes"] == []          # 사진이 없으면 상자도 없다
+    s.on_frame(b"jpeg")
+    assert s.view()["boxes"] == [{"id": "water", "name": "물통", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}]
+    s.on_boxes([])                                                              # 한 번 놓친 것은 잠깐 남긴다
+    assert len(s.view()["boxes"]) == 1
+    t[0] += 2
+    task("choose", "running")
+    s.on_frame(b"jpeg")
+    assert s.view()["boxes"] == []

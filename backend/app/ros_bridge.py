@@ -5,7 +5,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
 
-from bedside_interfaces.msg import Emergency, Heartbeat, NurseCall, PatientPrompt, RobotStatus, TaskStatus
+from bedside_interfaces.msg import Emergency, Heartbeat, NurseCall, PatientPrompt, RobotStatus, ScreenBoxes, TaskStatus
 
 
 class Bridge(Node):
@@ -40,6 +40,7 @@ class Bridge(Node):
         if camera_topic:
             self.create_subscription(CompressedImage, camera_topic, lambda m: state.on_frame(bytes(m.data)),
                                      qos_profile_sensor_data)
+        sub(ScreenBoxes, "screen_boxes", lambda m: state.on_boxes([(b.label, b.x, b.y, b.w, b.h) for b in m.boxes]))
         sub(NurseCall, "nurse_call", lambda m: state.on_call())
         # 긴급은 voice에서 직접 받는다 (manager가 죽어도 보이게)
         sub(Emergency, "emergency", lambda m: state.on_call() if m.kind == Emergency.EMERGENCY else None)

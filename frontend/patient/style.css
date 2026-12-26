@@ -106,3 +106,10 @@
   #release button { cursor: pointer; }
   #release .row { display: flex; gap: 2vw; }
   #calibDot { position: absolute; width: 4vh; height: 4vh; margin: -2vh 0 0 -2vh; border-radius: 50%; background: #ff5a4d; border: .6vh solid #fff; pointer-events: none; }
+  /* 화면에서 고르기: 영상 크기(848x480)와 같은 비율의 틀 위에 상자를 비율로 놓는다 */
+  .live.pickview { container-type: size; }
+  .pickview .frame { position: relative; width: min(100cqw, 100cqh * 848 / 480); aspect-ratio: 848 / 480; }
+  .tile.pickbox { position: absolute; display: block; overflow: visible; padding: 0; background: transparent; border: .7vh solid #fff; border-radius: 2vh; box-shadow: 0 0 0 .3vh #0c2f47; opacity: 1; }
+  .tile.pickbox b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -50%); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .2vh 1vw; font-size: min(3.6vh, 2.4vw); line-height: 1.4; }
+  .tile.pickbox.looking { background: #0369a133; transform: none; border-color: #38bdf8; }
+  .pickview img[hidden] ~ .pickbox { display: none; }                  /* 영상이 끊기면 상자도 내린다 */

@@ -22,7 +22,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from bedside_core.config import config_path, load_config
-from bedside_interfaces.msg import DetectedObject, DetectedObjects
+from bedside_interfaces.msg import DetectedObject, DetectedObjects, ScreenBox, ScreenBoxes
 
 from .desk_node import DeskNode, load_token
 from .locate import NotGraspable, cloud, on_table, table_height
@@ -85,6 +85,7 @@ class PerceptionNode(Node):
         self.colors, self.depths = deque(maxlen=KEEP_FRAMES), deque(maxlen=KEEP_FRAMES)
         self.K, self.done, self.logged = None, 0, {}
         self.pub = self.create_publisher(DetectedObjects, "detected_objects", 10)
+        self.pub_boxes = self.create_publisher(ScreenBoxes, "screen_boxes", 10)     # 환자 화면에서 고를 곳
         self.create_subscription(CompressedImage, self.n["color_topic"], lambda m: self.colors.append(m), qos_profile_sensor_data)
         self.create_subscription(CompressedImage, self.n["depth_topic"], lambda m: self.depths.append(m), qos_profile_sensor_data)
         self.create_subscription(CameraInfo, self.n["info_topic"], self._on_info, qos_profile_sensor_data)
@@ -177,6 +178,7 @@ class PerceptionNode(Node):
         out = DetectedObjects(objects=objects)
         out.header.stamp, out.header.frame_id = color.header.stamp, self.cfg["frames"]["base"]
         self.pub.publish(out)
+        self.pub_boxes.publish(ScreenBoxes(header=out.header, boxes=self.boxes))
 
     def _objects(self, now: float, color, depth, T: np.ndarray) -> list:
         bgr, mm = decode_color(color), decode_depth(depth)
@@ -185,7 +187,7 @@ class PerceptionNode(Node):
         table_z = table_height(on_table(cloud(d, self.K, T, step=4), cup), cup)
         # 검출기가 회색으로 가리는 곳도 모델에게는 화면 끝이다. 거기 걸린 물건은 중심이 틀린다
         inner = cv2.erode(self.detector.keep, np.ones((2 * EDGE_PX + 1,) * 2, np.uint8)) > 0
-        found = []
+        found, self.boxes = [], []
         for name, score, mask in self.detector.detect(bgr):
             label = self.n["labels"].get(name)
             if label is None:
@@ -200,6 +202,10 @@ class PerceptionNode(Node):
                 self._warn(f"drop:{label}", f"{label}을(를) 뺍니다: {why}")
                 continue
             found.append((label, score, m))
+            ys, xs = np.nonzero(mask)
+            h, w = mask.shape
+            self.boxes.append(ScreenBox(label=label, x=float(xs.min() / w), y=float(ys.min() / h),
+                                        w=float((xs.max() - xs.min() + 1) / w), h=float((ys.max() - ys.min() + 1) / h)))
         ids = self.tracker.assign([(label, m.x, m.y) for label, _, m in found], now)
         out = []
         for i, (label, score, m) in zip(ids, found):

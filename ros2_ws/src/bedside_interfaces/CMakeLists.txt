@@ -13,6 +13,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/GazeTarget.msg"
   "msg/DetectedObject.msg"
   "msg/DetectedObjects.msg"
+  "msg/ScreenBox.msg"
+  "msg/ScreenBoxes.msg"
   "msg/RobotStatus.msg"
   "msg/NurseCall.msg"
   "msg/PatientPrompt.msg"
