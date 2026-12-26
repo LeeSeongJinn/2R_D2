@@ -3,7 +3,7 @@
   venvs/grasp/bin/python tools/grasp/cup_side.py --dry-run     움직이지 않는다: 길 전체를 검사만
   venvs/grasp/bin/python tools/grasp/cup_side.py               단계마다 물으며 실행
 
-서 있는 컵을 옆에서 수평으로 잡았다가 제자리에 다시 넣는다. 자리는 고정: 격자 (0, 2), 2cm 받침 (config/cup_side.yaml).
+서 있는 컵을 옆에서 수평으로 잡았다가 제자리에 다시 놓는다. 자리는 고정 (config/cup_side.yaml). pick.py는 카메라로 잰 자리를 쓴다.
 카메라를 보지 않는다. 컵이 그 자리에 있는지, 주변이 비었는지는 사람이 확인한다.
 순서: 홈 → 컵 8cm 위 → 똑바로 내려가기 → 닫기 → 들기 → 다시 넣기 → 열기 → 위로 → 홈. 든 채로 홈에 가지 않는다 (컵이 눕는다).
 """
@@ -21,12 +21,36 @@ ROOT = pick.ROOT
 STEP = 0.0175                  # 길을 나눠 보는 관절 간격 [rad]
 
 
-def plan(xy=None) -> tuple:
+def turned(abc, deg: float) -> list:
+    """posx 자세를 수직축으로만 돌린 것 (컵은 선 채다). ZYZ라서 첫 각도에 더하면 된다: 다른 각도는 그대로라 MoveLine이 곧게 돈다."""
+    return [abc[0] + deg, abc[1], abc[2]]
+
+
+def give_path(top, c: dict, links, steps: int = 40):
+    """든 자리 → 건네는 곳(직선, 손은 수직축으로만) → 곧게 빠지기. 관절 점 두 묶음. 닿지 않으면 None."""
+    g = c["give"]
+    start, rot = joint_path.frame(top, links)
+    goal, turn = np.array(g["xyz"]) / 1000.0, math.radians(g["turn"])
+    q, carry = np.asarray(top, float), []
+    for t in np.linspace(0, 1, steps + 1)[1:]:
+        a = turn * t
+        rz = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+        q = joint_path.reach(q, start + (goal - start) * t, rz @ rot, links)
+        if q is None:
+            return None
+        carry.append(q)
+    end = joint_path.frame(q, links)[1]
+    back = joint_path.line(q, goal - g["back"] / 1000.0 * end[:, 2], links)
+    return (carry, back) if back else None
+
+
+def plan(xy=None, give: bool = False) -> tuple:
     """xy: 카메라로 잰 컵 가운데 [mm]. 없으면 설정의 고정 자리. 높이와 손목 자세는 늘 설정의 값이다.
     돌려주는 것: (길, 컵 설정, 팔 모형). 길은 구간 이름 → 관절 점들 [rad]. 첫 구간은 홈에서 출발한다."""
     c = load_config(config_path(ROOT, "cup_side.yaml"))
     side = load_config(config_path(ROOT, "side.yaml"))
     limits = {**load_config(config_path(ROOT, "act.yaml"))["limits"], **side["limits"]}
+    limits["arm_radius"] = c["arm_radius"]
     limits["joint_min"] = [math.radians(v) for v in c["joint_min"]]
     limits["joint_max"] = [math.radians(v) for v in c["joint_max"]]
     tilt = math.radians(c["tilt"])
@@ -43,7 +67,12 @@ def plan(xy=None) -> tuple:
     above = up[-1]
     down = joint_path.line(above, grasp, m["links"])
     home = np.radians(pick.HOME_J)
-    return {"to_above": [above], "down": down, "lift": up, "set_down": down, "leave": up, "home": [home]}, c, m
+    if not give:
+        return {"to_above": [above], "down": down, "lift": up, "set_down": down, "leave": up, "home": [home]}, c, m
+    path = give_path(up[-1], c, m["links"])
+    if not path:
+        sys.exit("건네는 곳에 닿는 길이 없어요")
+    return {"to_above": [above], "down": down, "lift": up, "carry": path[0], "back": path[1], "home": [home]}, c, m
 
 
 def why_not(legs: dict, c: dict, m: dict) -> str:
@@ -65,7 +94,7 @@ def why_not(legs: dict, c: dict, m: dict) -> str:
                 if w[:, 2].min() * 1000.0 < c["floor"]:
                     return f"{name}: 책상에 너무 가까워요 ({part}, z {w[:, 2].min() * 1000:.0f}mm)"
                 near = body.distance(w, holder).min()
-                if name not in ("lift", "set_down"):                  # 컵은 둥글다
+                if name not in ("lift", "set_down", "carry"):                  # 컵은 둥글다
                     round_ = np.hypot(w[:, 0] - grasp[0], w[:, 1] - grasp[1]) - c["cup"]["radius"] / 1000.0
                     above = w[:, 2] - top
                     cup = np.hypot(np.maximum(round_, 0), np.maximum(above, 0)) + np.minimum(np.maximum(round_, above), 0)
@@ -80,6 +109,7 @@ def run(bot, legs: dict, c: dict, m: dict, ask) -> None:
     grasp, abc = list(c["pose"][:3]), list(c["pose"][3:])
     above = [grasp[0], grasp[1], grasp[2] + c["above"]]
     lo, hi = (v / 1000.0 for v in c["hold"])
+    bot.hand.g = {**getattr(bot.hand, "g", {}), "force_n": c["force_n"]}
 
     def give_up(why: str) -> None:
         """빈손으로 위에 있을 때: 검사한 길로 홈에 돌아가고 끝낸다."""
@@ -87,7 +117,7 @@ def run(bot, legs: dict, c: dict, m: dict, ask) -> None:
         bot.home(pick.HOME_J)
         sys.exit(why)
 
-    ask(f"비상정지 옆에 사람이 있고, x {grasp[0]:.0f} y {grasp[1]:.0f} 받침에 컵이 서 있고, 그 주변이 비었나요?")
+    ask(f"비상정지 옆에 사람이 있고, x {grasp[0]:.0f} y {grasp[1]:.0f}에 컵이 서 있고, 그 주변이 비었나요?")
     bot.hand.open()
     ask("1) 컵 위로 이동 (손목이 크게 돌아갑니다)")
     bot.home(np.degrees(legs["to_above"][-1]))
@@ -111,7 +141,19 @@ def run(bot, legs: dict, c: dict, m: dict, ask) -> None:
     print(f"   들어 올린 뒤 폭 {w * 1000:.0f}mm")
     if not lo <= w <= hi:
         sys.exit("컵을 놓친 것 같아 멈춰요. 컵을 확인하세요. pick.py로 되돌리지 말고 펜던트로 홈에 옮기세요")
-    ask("5) 받침에 다시 넣습니다")
+    if "carry" in legs:
+        g = c["give"]
+        xyz, out = [float(v) for v in g["xyz"]], turned(abc, g["turn"])
+        ask("5) 가는 길에 사람 손과 몸이 없나요? 건네는 곳으로 갑니다", always=True)
+        bot.line(xyz, out, pick.DOWN_VEL)
+        ask("6) 받는 사람이 컵을 아래에서 받쳐 잡았나요? 그리퍼를 엽니다", always=True, hand=True)
+        bot.hand.open()
+        bot.line((np.array(xyz) - g["back"] * pick.zyz(out)[:, 2]).tolist(), out, pick.DOWN_VEL)
+        ask("7) 홈으로 돌아갑니다")
+        bot.home(pick.HOME_J)
+        print("끝")
+        return
+    ask("5) 제자리에 다시 놓습니다")
     bot.line(grasp, abc, pick.DOWN_VEL)
     bot.hand.open()
     ask("6) 위로 빠집니다")
@@ -121,7 +163,7 @@ def run(bot, legs: dict, c: dict, m: dict, ask) -> None:
     print("끝")
 
 
-def ask(msg: str) -> None:
+def ask(msg: str, **_) -> None:
     if input(f"{msg} [y/N] ").strip().lower() != "y":
         sys.exit("그만둡니다. 컵을 든 채라면 pick.py를 실행하지 마세요 (80mm 위에서 그리퍼를 열어 컵이 떨어질 수 있음)")
 

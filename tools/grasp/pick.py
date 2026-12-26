@@ -2,6 +2,8 @@
 
   venvs/grasp/bin/python tools/grasp/pick.py --dry-run        움직이지 않는다: 무엇을 어디서 잡을지만 보여 준다
   venvs/grasp/bin/python tools/grasp/pick.py --target cup     YOLO(objects-yolo v1, approve 전)가 컵으로 본 것을 잡는다
+      --give                        잡은 뒤 건네는 위치(act.yaml give.xyz, 공중)로 가져가 선다. 받는 사람이 받친 뒤 Enter를 누르면 연다
+      --go                          묻지 않고 바로 끝까지 간다. 건네며 그리퍼를 열기 전에만 5초 기다린다 (사용자 2026-12-26)
   venvs/grasp/bin/python tools/grasp/pick.py --object 1       --dry-run에 나온 번호의 물건을 잡는다
       --auto                        처음 자세로 돌아갈 때와 시작할 때만 묻고 끝까지 간다 (단계별 실행이 된 뒤에)
       --dry-run --flange x y z a b c   드라이버 없이 계산만 (플랜지 posx를 직접 넣는다)
@@ -14,6 +16,7 @@
 멈추기: 비상정지(가장 확실) 또는 Ctrl+C. 사람 감시가 없으므로 테이블 근처에 아무도 없을 때만 쓴다.
 """
 import argparse
+import fcntl
 import json
 import math
 import os
@@ -30,12 +33,15 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "ros2_ws/src/bedside_perception"), str(ROOT / "ros2_ws/src/bedside_core")]
 from bedside_perception import objects  # noqa: E402
 from bedside_perception.locate import cloud, on_table  # noqa: E402
+from bedside_core.safety import joint_path  # noqa: E402
+from bedside_core.config import config_path, load_config  # noqa: E402
 
 HAND_EYE = ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy"   # 플랜지 → 컬러 카메라 (mm)
 SRV = "/dsr01/dsr_controller2/"
 HOME_J = [18.846, -48.111, 66.782, -21.549, 124.077, 91.205]   # 처음 자세 [도]. act.yaml start_joints와 같은 홈
 START_Z = 350.0            # 시작과 홈 이동의 손끝 최저 높이
 PERCEPTION = ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml"
+ACT = ROOT / "ros2_ws/src/bedside_robot/config/act.yaml"              # give.xyz, limits
 GRIPPER_CONFIG = ROOT / "ros2_ws/src/bedside_robot/config/real.yaml"    # gripper: 주소, 여는 폭, 힘
 
 # 길이 mm, 속도 mm/s. 처음 시험이라 느리게 둔다
@@ -44,13 +50,15 @@ WORK_X, WORK_Y = (300.0, 700.0), (-300.0, 300.0)   # 잡을 수 있는 범위
 MAX_SIZE = 95.0          # 물건 가로. RG2 최대 110
 HEIGHT = (50.0, 300.0)   # 테이블에서 물건 높이
 GRIP_DOWN = 35.0         # 꼭대기에서 이만큼 내려가 잡는다
+CUP_LYING_DOWN = 25.0    # 누운 컵은 10mm 높게 잡는다 (사용자 2026-12-26). 12-24에 손끝 z 25로 잡은 뒤 그리퍼 안전 오류가 났다
 MIN_OVER_TABLE = 30.0    # 손끝은 테이블에서 이보다 낮게 가지 않는다
 HOVER = 150.0            # 물건 위 대기 높이
 CLEAR = 90.0             # 다른 물건과 최소 거리
 CUP_STANDING_MM = 75.0   # 저장 사진의 세운 컵은 80mm 이상, 눕힌 컵 2장은 64~68mm (2026-12-25). 사진이 적어 임시값
-CUP_ON_HOLDER_MM = 95.0  # 받침에 꽂힌 컵은 책상에서 이보다 높다 (94mm 컵 + 2cm). 책상에 바로 선 컵은 저장 사진에서 80~89. 임시값
 CUP_MOUTH = 78.0         # 컵 입구 지름 (바깥). 정해진 컵이라 재지 않는다 (R_D2 cup_shape: 높이 95, 밑 55, 위 78)
+CUP_HEIGHT = 94.0        # 정해진 컵의 높이 (사용자가 잼, side.yaml)
 CUP_AXIS_RATIO = 1.15    # 누운 컵: 위에서 본 긴 쪽 퍼짐이 짧은 쪽의 이 배수가 안 되면 방향을 모른다 (임시값)
+GIVE_ABOVE = 365.0       # --give: 건네는 위치 위 이 높이(높은 구간)까지 관절로 가고, 곧게 내려가고 올라온다. 380은 팔이 거의 펴져 3번 관절이 범위를 벗어난다
 RECHECK_MAX = 30.0       # 위에서 다시 잰 자리가 처음 자리와 이보다 멀면 내려가지 않는다 (임시값)
 HELD_MIN = 0.015         # 닫은 폭이 이보다 크면 잡은 것 [m]
 LYING_RATIO = 1.5        # 위에서 본 긴 쪽이 좁은 쪽의 이 배수를 넘고 높이보다 길면 누운 물건으로 본다
@@ -217,6 +225,13 @@ def lying_bottle(item: dict, view: dict, mask: np.ndarray) -> dict:
             "across": np.array([-math.sin(f.yaw), math.cos(f.yaw), 0.0])}
 
 
+
+
+def cup_force() -> float:
+    """컵을 쥐는 힘 [N] (cup_side.yaml force_n)."""
+    return load_config(config_path(ROOT, "cup_side.yaml"))["force_n"]
+
+
 def cup_posture(height: float, view: dict, mask: np.ndarray):
     """컵이 섰는지("standing") 누웠는지("lying"). 모르겠으면 None. height [mm].
     선 컵은 윗면이 둥글게 재진다 (objects.measure가 통과). 누운 컵은 통과하지 못하고 낮다."""
@@ -256,18 +271,16 @@ def lying_cup(item: dict, view: dict, mask: np.ndarray) -> dict:
     found = lying_axis(p[:, :2]) if len(p) >= 200 else None
     if found is None:
         sys.exit("누운 컵의 방향을 모르겠어요. 움직이지 않아요")
-    return {**item, "xy": found[0], "across": found[1], "size": CUP_MOUTH, "measured": True}
+    return {**item, "xy": found[0], "across": found[1], "size": CUP_MOUTH, "measured": True, "down": CUP_LYING_DOWN}
 
 
 def standing_cup(items: list, pick: int, view: dict, mask: np.ndarray) -> np.ndarray:
     """서 있는 컵의 가운데 [mm] (둥근 윗면에서 잰다). 옆에서 잡을 수 없으면 이유를 말하고 끝낸다."""
     it = items[pick]
-    if it["height"] < CUP_ON_HOLDER_MM:
-        sys.exit(f"컵이 책상에 바로 있어요 (높이 {it['height']:.0f}mm). 옆에서는 받침에 꽂힌 컵만 잡아요. 책상에 바로 두면 손목이 책상에 닿아요")
     if any(np.linalg.norm(o["points"][:, :2] - it["xy"], axis=1).min() < CLEAR for j, o in enumerate(items) if j != pick):
         sys.exit("컵 옆에 다른 물건이 있어 움직이지 않아요")
     cfg = yaml.safe_load(PERCEPTION.read_text(encoding="utf-8"))["objects"]
-    cfg = {**cfg, "sizes": {**cfg["sizes"], "cup": {**cfg["sizes"]["cup"], "height": [0.068, 0.125]}}}   # 받침 위라 높다
+    cfg = {**cfg, "sizes": {**cfg["sizes"], "cup": {**cfg["sizes"]["cup"], "height": [0.068, 0.125]}}}
     T = view["T"].copy()
     T[:3, 3] /= 1000.0
     depth = view["depth"] / 1000.0
@@ -279,19 +292,49 @@ def standing_cup(items: list, pick: int, view: dict, mask: np.ndarray) -> np.nda
     return np.array([f.x, f.y]) * 1000.0
 
 
-def side_cup(a, bot, xy: np.ndarray) -> None:
+def rim_center(view: dict, mask: np.ndarray, table: float) -> np.ndarray:
+    """서 있는 컵 입구의 가운데 [mm]. 색 사진 윤곽의 먼 쪽 호는 테두리다: 그 시선을 컵 높이 평면에 내려 지름을 아는 원을 맞춘다.
+    깊이 점으로 맞추면 테두리가 듬성듬성해 흔들린다 (2026-12-26 실물: 3번 중 2번 실패). 맞지 않으면 끝낸다."""
+    import cv2
+    edge = max(cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len)[:, 0]
+    eye = view["T"][:3, 3]
+    rays = np.c_[edge, np.ones(len(edge))] @ np.linalg.inv(view["K"]).T @ view["T"][:3, :3].T
+    pts = (eye + rays * ((table + CUP_HEIGHT - eye[2]) / rays[:, 2])[:, None])[:, :2]
+    away = pts.mean(0) - eye[:2]
+    away /= np.linalg.norm(away)
+    r = CUP_MOUTH / 2
+    c = pts[np.argmax(pts @ away)] - away * r
+    for _ in range(30):
+        rel = pts - c
+        dist = np.linalg.norm(rel, axis=1)
+        far = rel @ away > 0.2 * r                                  # 먼 쪽 호만. 가까운 쪽은 몸통 옆면이다
+        use = far & (np.abs(dist - r) < 12.0)
+        if use.sum() < 10:
+            break
+        step = np.linalg.lstsq(-rel[use] / dist[use, None], r - dist[use], rcond=None)[0]
+        c = c + step
+    off = np.median(np.abs(np.linalg.norm(pts[use] - c, axis=1) - r)) if use.sum() >= 10 else math.inf
+    if off > 3.0 or use.sum() < 0.5 * far.sum():
+        sys.exit("컵 테두리를 원으로 못 쟀어요. 손가락이 테두리를 누를 수 있어 움직이지 않아요")
+    print(f"컵 테두리: 가운데 ({c[0]:.0f}, {c[1]:.0f}), 벗어남 {off:.1f}mm")
+    return c
+
+
+def side_cup(a, bot, xy: np.ndarray, ask) -> None:
     """잰 자리에 정해진 수평 자세로 잡는다 (cup_side). 길 검사를 통과해야 움직인다."""
     import cup_side
-    legs, c, m = cup_side.plan(xy)
+    legs, c, m = cup_side.plan(xy, give=a.give)
     why = cup_side.why_not(legs, c, m)
     if why:
-        sys.exit(f"움직이지 않아요. {why}")
+        sys.exit(f"움직이지 않아요. {why}\n옆에서 잡으려면 컵이 x 600mm 이상, y -77~100 안에 있어야 해요 (지금 x {xy[0]:.0f}, y {xy[1]:.0f})")
     print(f"길 검사 통과: 잡는 곳 ({c['pose'][0]:.0f}, {c['pose'][1]:.0f}, {c['pose'][2]:.0f}) 수평")
+    if a.give:
+        print(f"건네는 곳 {c['give']['xyz']}, 손 {c['give']['turn']:.0f}도 돌림")
     if a.dry_run:
         print("--dry-run: 움직이지 않고 끝냅니다")
         return
     try:
-        cup_side.run(bot, legs, c, m, cup_side.ask)
+        cup_side.run(bot, legs, c, m, ask)
     except (KeyboardInterrupt, RuntimeError) as e:
         stop_and_exit(bot, e)
 
@@ -406,8 +449,21 @@ def nearest(solutions: list, now: list) -> int:
     return min(range(len(solutions)), key=lambda i: max(abs(a - b) for a, b in zip(solutions[i][0], now)))
 
 
+def only_one(path=Path(tempfile.gettempdir()) / "grasp_pick.lock"):
+    """드라이버를 조회하는 pick.py는 하나만. 둘이 함께 조회하면 둘 다 응답이 끊긴다 (2026-12-26 실측: 40초 중 35초).
+    돌려주는 파일을 닫으면 잠금이 풀린다."""
+    f = open(path, "a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        sys.exit("다른 pick.py가 로봇을 쓰고 있어요. 끝난 뒤에 실행하세요 (--dry-run도 안 돼요)")
+    return f
+
+
 class Robot:
     def __init__(self):
+        self.lock = only_one()
         import rclpy
         from dsr_msgs2 import srv as S
         from rclpy.signals import SignalHandlerOptions
@@ -527,10 +583,12 @@ def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--auto", action="store_true")
+    ap.add_argument("--go", action="store_true", help="묻지 않고 끝까지 간다")
     ap.add_argument("--object", type=int, help="잡을 물건 번호 (--dry-run에 나오는 번호)")
     ap.add_argument("--target", choices=["cup", "bottle", "tissue_box", "charger"],
                     help="YOLO가 이 종류로 본 물건만 잡는다 (--object 대신)")
     ap.add_argument("--flange", type=float, nargs=6)
+    ap.add_argument("--give", action="store_true", help="건네는 위치로 가져간다 (act.yaml give.xyz)")
     ap.add_argument("--shot", help="저장한 사진 폴더로 계산만 (--dry-run에서만. 로봇도 카메라도 없이)")
     a = ap.parse_args()
     if a.flange and not a.dry_run:
@@ -554,6 +612,10 @@ def start_pose(a, ask) -> tuple:
     if bot.state() != 1:
         sys.exit("로봇이 대기 상태가 아니에요")
     if not a.dry_run:
+        if a.go:
+            bot.connect_gripper()
+            if HELD_MIN < bot.hand.width() < 0.095:
+                sys.exit("그리퍼가 물건을 잡고 있어요. --go 없이 실행해 확인하며 정리하세요")
         try:
             go_home(bot, ask)
         except (KeyboardInterrupt, RuntimeError) as e:
@@ -597,7 +659,7 @@ def plan_grasp(it: dict, tcp: list) -> dict:
     """위에서 수직으로 잡는 자세: 손끝(tip), 손목(abc), 물건 위(hover: 다가가기 전 대기이자 들어 올리는 곳)."""
     x, y = map(float, it["xy"])
     top = it["table"] + it["height"]
-    tip = np.array([x, y, max(top - GRIP_DOWN, it["table"] + MIN_OVER_TABLE)])
+    tip = np.array([x, y, max(top - it.get("down", GRIP_DOWN), it["table"] + MIN_OVER_TABLE)])
     finger = zyz([tcp[3], 180.0, tcp[5]])[:, 0]
     if it["across"] is not None:
         finger = it["across"]
@@ -661,9 +723,50 @@ def plan_joint_move(bot, plan: dict, start: list, items: list) -> None:
         sys.exit("이동 중 손끝이 너무 낮아져 움직이지 않아요")
 
 
+def give_xyz() -> list:
+    """팀이 정한 건네는 손끝 위치 [mm]."""
+    cfg = yaml.safe_load(ACT.read_text(encoding="utf-8"))
+    return [round(v * 1000.0, 1) for v in cfg["give"]["xyz"]]
+
+
+def plan_give(bot, plan: dict, start: list, items: list) -> None:
+    """건네는 위치를 plan["give"]에 넣는다. 그 위까지 관절로 간 뒤 똑바로 내려간다 (낮은 곳에서 그리퍼가 기울지 않게).
+    두 구간 모두 팔 전체(관절 범위, 손끝 범위, 기울기, 팔꿈치, 금지 구역)를 검사한다."""
+    xyz = give_xyz()
+    above = [xyz[0], xyz[1], GIVE_ABOVE]
+    found = [j for sol in range(8) if (j := bot.ik([*above, *plan["abc"]], sol))]
+    if not found:
+        sys.exit("건네는 위치에 닿을 수 없어요")
+    goal = found[nearest([(j, None) for j in found], start)]
+    low = bot.path_low(start, goal)
+    need = max(i["table"] + i["height"] for i in items) + PATH_CLEAR
+    if low < need:
+        sys.exit(f"건네러 가는 길에 손끝이 낮아져요 (z {low:.0f}mm, 필요 {need:.0f}mm)")
+    limits = yaml.safe_load(ACT.read_text(encoding="utf-8"))["limits"]
+    now = np.radians(start)
+    top = np.radians(goal)
+    why = joint_path.check(now, joint_path.split(now, [top], 0.0175)[1:], limits)
+    if not why:
+        down = joint_path.line(top, np.array(xyz) / 1000.0, limits["links"])
+        why = joint_path.check(top, down, limits) if down else "건네는 위치까지 똑바로 내려갈 수 없어요"
+    if why:
+        sys.exit(f"건네러 가는 길이 안전 검사에 걸려요: {why}")
+    # 컵 위에서 처음 자세를 거치지 않고 바로 갈 수 있으면 바로 간다 (사용자 2026-12-26). 검사에 걸리면 처음 자세를 거친다
+    here = np.radians(plan["goal"])
+    direct = joint_path.check(here, joint_path.split(here, [top], 0.0175)[1:], limits)
+    if not direct and bot.path_low(plan["goal"], goal) < need:
+        direct = "손끝이 낮아져요"
+    print("컵 위에서 건네는 곳으로 바로 가요" if not direct else f"바로 가는 길은 안 돼 처음 자세를 거쳐요: {direct}")
+    plan["give"] = {"xyz": xyz, "above": above, "goal": goal, "direct": not direct}
+    turn = max(abs(a - b) for a, b in zip(goal, start))
+    print(f"건네는 곳 ({xyz[0]:.0f}, {xyz[1]:.0f}, {xyz[2]:.0f}), 처음 자세에서 가장 크게 도는 관절 {turn:.0f}도")
+
+
 def execute(bot, plan: dict, start: list, ask, again=None) -> None:
     tip, abc, hover, goal = (plan[k] for k in ("tip", "abc", "hover", "goal"))
     bot.connect_gripper()
+    if plan.get("force"):
+        bot.hand.g = {**bot.hand.g, "force_n": plan["force"]}
     ask("비상정지 옆에 사람이 있고 테이블 근처가 비었나요?", always=True)
     bot.hand.open()
     ask("1) 물건 위로 이동")
@@ -686,8 +789,23 @@ def execute(bot, plan: dict, start: list, ask, again=None) -> None:
     bot.line(hover, abc, DOWN_VEL)
     w = bot.hand.width()
     print(f"   들어 올린 뒤 폭 {w * 1000:.0f}mm → {'들고 있음' if w > HELD_MIN else '놓침'}")
-    ask("5) 잡은 채 처음 자세로 가져갑니다")
-    bot.home(start)                                  # 올 때 확인한 관절 경로를 거꾸로 간다
+    if w <= HELD_MIN:
+        sys.exit("놓쳤어요. 물건 위에서 멈춥니다. 물건을 확인하세요")
+    give = plan.get("give")
+    if not (give and give.get("direct")):
+        ask("5) 잡은 채 처음 자세로 가져갑니다")
+        bot.home(start)                              # 올 때 확인한 관절 경로를 거꾸로 간다
+    if give:
+        ask("6) 가는 길에 사람 손과 몸이 없나요? 건네는 위치로 갑니다", always=True)
+        bot.home(give["goal"])
+        bot.line(give["xyz"], abc, DOWN_VEL)
+        ask("7) 팔이 선 뒤, 받는 사람이 컵을 아래에서 받쳐 잡았나요? 그리퍼를 엽니다", always=True, hand=True)
+        bot.hand.open()
+        bot.line(give["above"], abc, DOWN_VEL)                # 컵에서 위로 빠진 다음 돌아간다
+        ask("8) 처음 자세로 돌아갑니다")
+        bot.home(start)
+        print("끝")
+        return
     ask("6) 원래 있던 곳에 다시 내려놓습니다")
     bot.home(goal)
     bot.line(hover, abc, DOWN_VEL)
@@ -699,6 +817,18 @@ def execute(bot, plan: dict, start: list, ask, again=None) -> None:
     print("끝")
 
 
+def make_ask(a, wait_s: float):
+    """단계 확인. --go면 아무것도 묻지 않고 바로 간다. 그리퍼를 열기 전(hand)에만 받을 시간 wait_s초를 준다."""
+    def ask(msg: str, always: bool = False, hand: bool = False) -> None:
+        if a.go:
+            if hand:
+                print(f"{wait_s:.0f}초 뒤 그리퍼를 열어요. 컵을 받치세요")
+                time.sleep(wait_s)
+        elif (always or not a.auto) and input(f"{msg}  [Enter=진행, q=그만] ").strip().lower() == "q":
+            sys.exit("그만둡니다")
+    return ask
+
+
 def main() -> None:
     a = parse_args()
     if not a.dry_run:
@@ -706,10 +836,7 @@ def main() -> None:
         from bedside_robot.signals import close_like_ctrl_c
         close_like_ctrl_c()                           # 터미널 창을 닫거나 kill해도 정지를 보낸다
 
-    def ask(msg: str, always: bool = False) -> None:
-        if (always or not a.auto) and input(f"{msg}  [Enter=진행, q=그만] ").strip().lower() == "q":
-            sys.exit("그만둡니다")
-
+    ask = make_ask(a, float(yaml.safe_load(ACT.read_text(encoding="utf-8"))["go_wait_s"]))
     shot = None
     if a.shot:
         shot, a.flange = load_shot(a.shot)
@@ -727,7 +854,8 @@ def main() -> None:
         if posture == "lying":
             items[pick] = lying_cup(items[pick], view, mask)
     if way == "side" and a.target == "cup":
-        side_cup(a, bot, standing_cup(items, pick, view, mask))
+        standing_cup(items, pick, view, mask)                 # 옆 물건과 컵 모양 확인
+        side_cup(a, bot, rim_center(view, mask, items[pick]["table"]), ask)   # 손가락 여유는 한쪽 1cm 안팎이다
         return
     if way == "side":
         print(f"서 있는 물통(높이 {items[pick]['height']:.0f}mm): 옆에서 잡아야 해요 → tools/act/record_pick.py (먼저 --check)")
@@ -739,9 +867,13 @@ def main() -> None:
     if a.target == "cup" and choose(items, pick + 1)[0] is None:
         sys.exit(f"조건에 맞지 않아 움직이지 않아요: {choose(items, pick + 1)[1].get(pick, '')}")
     plan = plan_grasp(items[pick], tcp)
+    if a.target == "cup":
+        plan["force"] = cup_force()
     show(view, plan, mask)
     if bot:
         plan_joint_move(bot, plan, start, items)
+    if a.give and bot:
+        plan_give(bot, plan, start, items)
     if a.dry_run:
         print("--dry-run: 움직이지 않고 끝냅니다")
         return

@@ -81,14 +81,81 @@ def test_the_bottle_limits_are_untouched():
 def test_the_same_pose_is_used_at_a_measured_position():
     legs, c, m = cup_side.plan([735.0, -40.0])
     tip = joint_path.pose(legs["down"][-1], m["links"])[0] * 1000
-    assert np.linalg.norm(tip - [735, -40, 71.7]) < 5.0
+    assert np.linalg.norm(tip - [735, -40, 65.0]) < 5.0
     assert cup_side.why_not(legs, c, m) == ""
 
 
-def test_a_cup_standing_on_the_bare_table_is_not_taken_from_the_side():
-    with pytest.raises(SystemExit, match="받침"):
-        cup_side.pick.standing_cup([{"height": 85.0, "xy": np.array([600.0, 0.0])}], 0, {}, None)
-
-
 def test_a_cup_too_close_to_the_robot_is_refused_by_the_third_joint():
-    assert "3번" in cup_side.why_not(*cup_side.plan([650.0, 0.0]))
+    assert "3번" in cup_side.why_not(*cup_side.plan([550.0, 0.0]))
+
+
+@pytest.mark.parametrize("xy", [[600.0, -77.0], [600.0, 100.0], [650.0, 0.0]])
+def test_the_side_grasp_reaches_down_to_600mm(xy):
+    """3번 140도, 5번 -90도 (사용자 결정 2026-12-26). 잡아서 건네는 곳까지 길 전체."""
+    assert cup_side.why_not(*cup_side.plan(xy, give=True)) == ""
+
+
+@pytest.mark.parametrize("xy", [None, [720.0, 0.0], [740.0, 0.0], [720.0, 77.0]])
+def test_a_standing_cup_can_be_carried_upright_to_the_person(xy):
+    legs, c, m = cup_side.plan(xy, give=True)
+    assert cup_side.why_not(legs, c, m) == ""
+    for q in legs["carry"]:                                     # 가는 내내 손가락은 수평, 컵은 선 채
+        r = joint_path.frame(q, m["links"])[1]
+        assert abs(r[2, 2] - joint_path.frame(legs["lift"][-1], m["links"])[1][2, 2]) < 0.02     # 숙인 각이 그대로
+    assert np.linalg.norm(joint_path.pose(legs["carry"][-1], m["links"])[0] * 1000 - c["give"]["xyz"]) < 5.0
+
+
+def test_the_standing_cup_is_held_out_and_opened_after_the_person_has_it():
+    legs, c, m = cup_side.plan(give=True)
+    log, asked = [], []
+
+    class Bot:
+        def __init__(self):
+            self.hand = Hand(0.072)
+            self.hand.open = lambda: log.append("open")
+            self.at = None
+
+        def home(self, j):
+            log.append("home")
+
+        def line(self, xyz, abc, vel):
+            self.at = xyz
+            log.append(("line", round(xyz[1]), round(xyz[2])))
+
+        def tcp(self):
+            return [c["pose"][0], c["pose"][1], c["pose"][2] + c["above"]]
+
+    cup_side.run(Bot(), legs, c, m, lambda msg, always=False, hand=False: asked.append((always, hand, len(log))))
+    at = log.index(("line", -250, 250))
+    assert log[at + 1] == "open" and log[-1] == "home"
+    assert [a for a in asked if a[1]] == [(True, True, at + 1)]
+
+
+def test_turning_the_wrist_is_a_turn_about_the_vertical_only():
+    abc, t = [178.03, -90.83, -89.53], math.radians(-40)
+    rz = np.array([[math.cos(t), -math.sin(t), 0], [math.sin(t), math.cos(t), 0], [0, 0, 1]])
+    out = cup_side.turned(abc, -40)
+    assert np.allclose(cup_side.pick.zyz(out), rz @ cup_side.pick.zyz(abc)) and out[1:] == abc[1:]
+
+
+def test_the_cup_is_gripped_with_10_newton():
+    legs, c, m = cup_side.plan()
+    hand = Hand(0.0)
+    hand.g = {"force_n": 20}
+
+    class Bot:
+        def __init__(self):
+            self.hand = hand
+
+        def home(self, j):
+            pass
+
+        def line(self, xyz, abc, vel):
+            pass
+
+        def tcp(self):
+            return [c["pose"][0], c["pose"][1], c["pose"][2] + c["above"]]
+
+    with pytest.raises(SystemExit):
+        cup_side.run(Bot(), legs, c, m, lambda msg, **_: None)
+    assert hand.g["force_n"] == 10
