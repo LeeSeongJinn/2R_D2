@@ -37,9 +37,9 @@ def names(actions):
 
 def test_real_launch_starts_everything_the_robot_waits_for(monkeypatch):
     monkeypatch.chdir(ROOT)
-    assert names(plan(camera="2", voice="true", perception="true")) == ["backend.app.nurse_main", "bedside_gaze", "bedside_gaze.human_node", "bedside_manager",
+    assert names(plan(camera="2", voice="true", perception="true")) == ["bedside_gaze", "bedside_gaze.human_node", "bedside_manager",
                                                                         "bedside_perception.perception_node", "bedside_robot", "bedside_voice.voice_node"]
-    assert names(plan(human="false", voice="false", perception="false", backend="false")) == ["bedside_gaze", "bedside_manager", "bedside_robot"]
+    assert names(plan(human="false", voice="false", perception="false")) == ["bedside_gaze", "bedside_manager", "bedside_robot"]
 
 
 def test_voice_and_perception_are_left_to_pm2(monkeypatch):
@@ -50,7 +50,7 @@ def test_voice_and_perception_are_left_to_pm2(monkeypatch):
 
 def test_wrist_camera_and_vla_come_with_the_same_command_only_when_asked(monkeypatch):
     monkeypatch.chdir(ROOT)
-    off = dict(human="false", backend="false")
+    off = dict(human="false")
     cmd = lambda a: " ".join(launch.utilities.perform_substitutions(launch.LaunchContext(), c) for c in a.cmd)  # noqa: E731
     more = [cmd(a) for a in plan(**off, wrist="true", vla="m")[3:]]
     assert len(plan(**off)) == 3 and len(more) == 2
@@ -68,7 +68,6 @@ def test_real_launch_refuses(monkeypatch, args):
 def root(tmp_path, monkeypatch):
     for n in ("common.yaml", "real.yaml"):
         shutil.copytree(config_path(ROOT, n).parent, config_path(tmp_path, n).parent)
-    monkeypatch.delenv("NURSE_PASSWORD", raising=False)
     return tmp_path
 
 
@@ -91,7 +90,6 @@ def test_all_filled_in(root, monkeypatch):
     d["workspace"], d["forbidden_boxes"], d["motion"]["vel"] = {"min": [0, -.5, 0], "max": [.9, .5, .6]}, [], 0.2
     d["safety"].update(head_radius=0.12, body_radius=0.2)
     p.write_text(yaml.safe_dump(d, allow_unicode=True))
-    monkeypatch.setenv("NURSE_PASSWORD", "x")
     (root / d["human"]["file"]).parent.mkdir(parents=True)
     (root / d["human"]["file"]).write_text("{}")
     card = root / d["files"]["card"]

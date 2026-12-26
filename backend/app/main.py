@@ -21,15 +21,16 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
-from backend.app.input import deliver, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import allowed, deliver, pin_mock_env, same_page  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
 BODY_MAX = 200
 NO_CACHE = {"Cache-Control": "no-cache"}
 
 
-def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
+def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all"):
     """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다.
+    level: 누를 수 있는 범위 safe | all (input.py).
     tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다."""
     from fastapi import FastAPI
     from fastapi.concurrency import run_in_threadpool
@@ -41,7 +42,7 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
 
     @app.get("/api/state")
     def get_state():
-        return {**state.view(), "mock": mock, "input": sender is not None, "gaze_url": "/events/gaze" if tracker else "",
+        return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "gaze_url": "/events/gaze" if tracker else "",
                 "relock_s": (cfg.get("gaze") or {}).get("relock_s", 20)}
 
     async def read_json(request: Request):
@@ -112,7 +113,9 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None):
         data, refused = await read_json(request)
         if refused:
             return refused
-        return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop))
+        now = state.view()
+        return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
+                                            screen=now["screen"], level=level, item=now["item"], on=data.get("item")))
 
     @app.get("/api/camera")
     def get_camera():
@@ -148,17 +151,22 @@ def main() -> None:
     ap.add_argument("--store", default="file")
     ap.add_argument("--patient", default="")
     ap.add_argument("--input", action="store_true", help="화면에서 누른 것을 보낸다 (모의 전용, 도메인 77 고정)")
+    ap.add_argument("--host", default="", help="여는 주소. 비우면 backend.yaml의 host (이 PC 안에서만)")
+    ap.add_argument("--touch", choices=["safe", "all"], default="", help="실제 로봇에서 누르기. safe: 취소·아니오·멈춤·간호사, all: 물건과 예까지 (input.py)")
     a, _ = ap.parse_known_args()
+    if a.input and a.touch:
+        ap.error("--input(모의)과 --touch(실제)는 같이 못 쓴다")
     if a.input:
         pin_mock_env(os.environ)          # rclpy.init 전에 해야 한다
     cfg = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
+    cfg["host"] = a.host or cfg["host"]
     core = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
     store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록만 읽는다
     state = State(cfg, {k: v.names for k, v in store.items().items()})
     rclpy.init()
     node = Bridge(state, cfg.get("camera_topic", ""))
     sender = None
-    if a.input:
+    if a.input or a.touch:
         from backend.app.ros_send import Sender
         sender = Sender(node)
     # 시선은 입력을 켤 때만 (보기 전용 backend가 gaze_ui가 쓸 웹캠을 잡지 않게)
@@ -172,7 +180,7 @@ def main() -> None:
     mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)
     try:
-        uvicorn.run(make_app(state, cfg, mock, sender, tracker), host=cfg["host"], port=cfg["port"], log_level="warning",
+        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all"), host=cfg["host"], port=cfg["port"], log_level="warning",
                     timeout_graceful_shutdown=1)     # 열려 있는 시선 연결 때문에 안 꺼지지 않게
     finally:
         if tracker:

@@ -87,12 +87,11 @@ llm:
   openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
 card_recheck_s: 0.5         # 가져다주는 동안 환자 카드를 다시 보는 간격. 그 사이 금식 등으로 바뀌면 정지
 files:                      # store:=file일 때. data/는 git에 올리지 않는다. 환자는 가명만 적는다
-  card: data/patient/card.yaml          # 간호사 화면이 만든다. 없으면 전달을 모두 거부
+  card: data/patient/card.yaml          # tools/patient_card.py로 적는다. 없으면 전달을 모두 거부
   items: ros2_ws/src/bedside_bringup/config/items.yaml
   intakes: data/patient/intakes.jsonl
   history: data/patient/card_history.jsonl    # 누가 언제 무엇을 바꿨는지
-  calls: data/patient/calls.jsonl             # 간호사 호출과 확인 시각 (환자가 한 말은 적지 않는다)
-backend:                    # 간호사 화면(frontend/nurse.py)과 표정 프로그램이 부른다. 비밀번호는 .env의 NURSE_PASSWORD
+backend:                    # 거부를 알릴 곳 (tools/act/card_gate.py). 받던 간호사 화면은 지웠다 (2026-12-26). 받는 것이 없으면 조용히 넘어간다
   host: 127.0.0.1           # 다른 PC에서 보려면 0.0.0.0
   port: 8775
   stale_s: 2.0              # 로봇·마이크·감시 신호가 이보다 오래되면 화면에 "끊김"

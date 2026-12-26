@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 from vision.capture.shoot import take_shot
+from vision.dataset.scene_io import shot_dirs
 
 FILL = 114   # 가린 곳의 회색. YOLO가 빈 곳을 채우는 값과 같다
 
@@ -29,7 +30,17 @@ class MaskedSource:
         self._m, self.color = None, None
 
     def read(self):
-        color, depth = self.src.read()
+        return self._cover(*self.src.read())
+
+    def burst(self, discard: int, n: int) -> list:
+        """저장할 프레임 n장. 컬러와 깊이를 같이 못 받는 카메라(NetSource)는 스스로 나눠 받는다."""
+        if hasattr(self.src, "burst"):
+            return [self._cover(c, d) for c, d in self.src.burst(discard, n)]
+        for _ in range(discard):
+            self.read()
+        return [self.read() for _ in range(n)]
+
+    def _cover(self, color, depth):
         if self._m is None or self._m.shape != color.shape[:2]:
             self._m = poly_mask(color.shape, self.keep)
         color = color.copy()
@@ -49,7 +60,8 @@ class Trigger:
 
     def __init__(self, cfg: dict):
         self.c = cfg
-        self._m = self._anchor = self._saved = None
+        self._m = self._anchor = None
+        self._saved, self._forced = [], False   # 저장한 장면. same_as_any가 아니면 마지막 것만
         self._since = 0.0
         self.diff = 0.0          # 화면 표시용: 저장한 장면과 다른 비율
 
@@ -68,7 +80,7 @@ class Trigger:
 
     def update(self, color, t: float) -> str:
         s = self._small(color)
-        self.diff = 1.0 if self._saved is None else self._changed(s, self._saved)
+        self.diff = 1.0 if self._forced or not self._saved else min(self._changed(s, o) for o in self._saved)
         # 바로 앞 프레임이 아니라 멈추기 시작한 장면과 비교한다 (천천히 움직이는 손도 잡힘)
         if self._anchor is None or self._changed(s, self._anchor) > self.c["move_ratio"]:
             self._anchor, self._since = s, t
@@ -82,11 +94,13 @@ class Trigger:
         return self._anchor is not None and self._changed(self._small(color), self._anchor) <= self.c["move_ratio"]
 
     def saved(self, color):
-        self._saved = self._small(color)
+        s = self._small(color)
+        self._saved = [*self._saved, s] if self.c.get("same_as_any") else [s]
+        self._forced = False
 
     def force(self):
         """같은 배치라도 멈춰 있으면 한 장 더 찍게 한다 (빈 책상, 조명만 바꿀 때)."""
-        self._saved = None
+        self._forced = True
         self.reset()
 
     def reset(self):
@@ -101,7 +115,10 @@ class AutoSession:
         a = cap["auto"]
         self.src, self.spec, self.root, self.session, self.shot = src, spec, root, session, shot
         self.cap = {**cap, "frames": a["frames"], "discard": a["discard"]}
-        self.trigger = Trigger(a)
+        self.trigger = Trigger({**a, **spec.get("trigger", {})})
+        if self.trigger.c.get("same_as_any"):      # 이어서 찍을 때 앞에서 찍은 장면도 다시 찍지 않는다
+            for d in shot_dirs(root, session, spec["id"]):
+                self.trigger.saved(cv2.imread(str(d / "color.png")))
         self.paused = True
         self.taken = []          # 이번 실행에서 저장한 폴더. undo는 이것만 지운다
 

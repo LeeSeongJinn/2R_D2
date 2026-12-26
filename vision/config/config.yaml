@@ -44,6 +44,21 @@ capture:
     depth_scale_m: 0.001        # realsense2_camera가 내보내는 16UC1의 한 칸
     sync_s: 0.05                # 컬러·깊이 시각 차가 이보다 크면 짝짓지 않음. 확인함: 2026-12-23 팀 로그 (정확히 같은 시각 0/107)
     wait_s: 4.0
+  net:                          # 다른 PC가 유선망으로 보내는 카메라 (tools/robot/camera_topic.sh). 압축 토픽만 받는다
+    domain: 60
+    color: /wrist_camera/color/image_raw/compressed                             # JPEG. 원본과 조금 다르다
+    depth: /wrist_camera/aligned_depth_to_color/image_raw/compressedDepth       # PNG. 값이 그대로다
+    info: /wrist_camera/color/camera_info
+    depth_scale_m: 0.001
+    sync_s: 0.03                # 초당 15장(67ms)이라 이보다 크면 다른 프레임이다
+    wait_s: 40.0                # 처음 연결을 기다리는 시간. 확인함: 2026-12-24 첫 영상까지 1초 안~9초 넘게 (들쭉날쭉함)
+  view:                         # --pose view: 관절 값 토픽을 읽어 촬영 자세일 때만 저장한다. 두산 서비스는 부르지 않는다
+    topic: /dsr01/joint_states
+    view_j: [18.846, -48.111, 66.782, -21.549, 124.077, 91.205]                 # 팀 config wrist.view_j와 같은 값. 학습 사진의 자세
+    flange_posx: [-104.38, -66.984, 663.369, 169.929, -140.947, -99.77]         # 그 자세의 플랜지 (펜던트 값, 20261224_train과 같음)
+    tol_deg: 0.2                # still_deg와 같음. 확인함: 2026-12-24 촬영 자세에서 읽은 값과 최대 0.02도 차이
+    fresh_s: 0.5                # 이보다 오래된 값이면 안 믿는다 (토픽은 초당 100번)
+    wait_s: 4.0
   realsense:                    # 직접 열 때. 팀 wrist 설정과 같은 해상도
     width: 848
     height: 480
@@ -95,6 +110,12 @@ capture:
       - {id: train_cup, shots: 20, val_shots: 5, objects: [cup], desc: 컵}
       - {id: train_tissue, shots: 20, val_shots: 5, objects: [tissue_box], desc: 곽티슈}
       - {id: train_mix, shots: 70, val_shots: 15, objects: [cup, bottle, tissue_box, charger], desc: 네 물체 함께}
+      # 2026-12-26 모델 v2용. v1이 틀린 장면 (사람 팔을 물통으로 봄, 눕힌 컵을 놓침). 장 수는 시작값
+      - {id: train_hands, shots: 25, val_shots: 10, objects: [cup, bottle, tissue_box, charger], desc: "손과 팔 (손만, 물건 옆, 물건을 잡거나 가림. 소매를 걷은 팔과 내린 팔)",
+         trigger: {still_s: 0.4, move_ratio: 0.02, new_ratio: 0.02, same_as_any: true}}
+         # 손은 조금씩 떨린다. 2026-12-26 기본값(1초, 0.001)으로는 손을 뺀 빈 책상만 찍혔다.
+         # new_ratio: 0.003에서는 떨린 손을 새 장면으로 봐서 두 번씩 찍힘 (겹친 사진끼리 0.002~0.014, 다른 장면은 0.043부터)
+      - {id: train_cup_lying, shots: 20, val_shots: 10, objects: [cup], desc: "눕힌 컵 (방향과 자리)"}
 
 # 초벌 라벨 (tools/prelabel.py). 로봇·카메라 불필요
 label:
@@ -104,11 +125,75 @@ label:
   desk_px: [[165, 68], [500, 80], [530, 130], [612, 480], [8, 480], [130, 130]]   # 책상 윗면
   empty_scene: train_empty      # 배경을 만드는 빈 책상 장면
   background_shots: 15          # 이 번호까지가 빈 책상 (2026-12-24 촬영: 16번부터는 다른 물건을 올림)
+  backgrounds:                  # 빈 책상 장면이 없는 세션. 물건 자리가 매번 다른 장면은 가운데 값이 빈 책상이 된다. 2026-12-26 사진은 24일 배경과 밝기가 16~21 다름
+    20261226_train: {scene: train_cup_lying, shots: 20}
+    20261226_val: {scene: train_cup_lying, shots: 10}
   skip:                         # 라벨하지 않는 사진 (이유는 작업 로그)
     20261224_train: [train_charger/22, train_charger/33, train_empty/02, train_empty/03, train_empty/04, train_empty/05,
                      train_empty/06, train_empty/07, train_empty/09, train_empty/10, train_empty/11, train_empty/12,
                      train_empty/13, train_empty/14, train_empty/15]
     20261224_val: [train_cup/04, train_empty/02, train_empty/03]
+    20261226_train: [train_hands/03, train_hands/05, train_hands/07, train_hands/14, train_hands/20, train_hands/21,
+                     train_hands/22, train_hands/23, train_hands/11, train_hands/13, train_hands/16]      # 빈 책상이 겹침, 11·13·16은 바로 앞과 같은 손
+    20261226_val: [train_hands/15]      # 14와 같은 손 (1초 간격)
+  objects:                      # 사진마다 실제로 놓인 물건 (눈으로 봄, 2026-12-26). 없는 사진은 촬영 장면의 목록을 쓴다. 손을 물건으로 라벨하지 않게
+    20261226_train:
+      train_cup_lying/16: [cup, bottle, tissue_box]
+      train_cup_lying/17: [cup, bottle, tissue_box]
+      train_cup_lying/18: [cup, bottle]
+      train_cup_lying/19: [cup, tissue_box]
+      train_cup_lying/20: [cup, tissue_box]
+      train_hands/01: []
+      train_hands/02: []
+      train_hands/04: []
+      train_hands/06: []
+      train_hands/08: []
+      train_hands/09: []
+      train_hands/10: []
+      train_hands/12: [cup]
+      train_hands/15: []
+      train_hands/17: []
+      train_hands/18: [cup]
+      train_hands/19: []
+      train_hands/24: [bottle]
+      train_hands/25: []
+      train_hands/26: [bottle]
+      train_hands/27: [bottle]
+      train_hands/28: [bottle]
+      train_hands/29: [cup]
+      train_hands/30: [tissue_box]
+      train_hands/31: [tissue_box]
+      train_hands/32: [tissue_box]
+      train_hands/33: [tissue_box]
+      train_hands/34: [tissue_box]
+      train_hands/35: [charger]
+      train_hands/36: [charger]
+      train_hands/37: []
+      train_hands/38: [tissue_box, charger]
+      train_hands/39: [tissue_box, charger]
+      train_hands/40: [bottle, tissue_box, charger]
+      train_hands/41: [bottle, tissue_box]
+    20261226_val:
+      train_cup_lying/08: [cup, bottle, charger]
+      train_cup_lying/09: [cup, bottle, tissue_box, charger]
+      train_cup_lying/10: [cup, bottle, tissue_box, charger]
+      train_hands/01: []
+      train_hands/02: []
+      train_hands/03: []
+      train_hands/04: []
+      train_hands/05: []
+      train_hands/06: []
+      train_hands/07: []
+      train_hands/08: []
+      train_hands/09: []
+      train_hands/10: [tissue_box]
+      train_hands/11: [bottle]
+      train_hands/12: [bottle]
+      train_hands/13: [cup]
+      train_hands/14: [tissue_box]
+      train_hands/16: [tissue_box]
+      train_hands/17: [charger]
+      train_hands/18: [cup, tissue_box]
 
 # 학습 데이터 내보내기(tools/export_dataset.py)와 학습(tools/train_detect.py)
 train:

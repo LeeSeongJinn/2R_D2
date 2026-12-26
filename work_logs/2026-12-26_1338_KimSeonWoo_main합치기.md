@@ -50,3 +50,16 @@
 - 안 된 것: `~/leash_arm`에 적용, main의 새 커밋 7개, 병합본을 실물에서 확인 (압축 카메라 토픽으로 받는 `tools/act/cam.py` 포함)
 - 다시 시도하지 말 것과 이유: 병합 중에 파일을 덮어쓴 뒤 `git merge --abort` (취소되지 않고 다음 커밋이 병합 커밋이 됨)
 - 다음 사람이 할 일: 로봇 프로그램과 다른 세션이 끝나면 `~/leash_arm`에서 `git reset 44f4607`(파일은 안 바뀜) → 남은 변경 커밋 → `git pull` → `colcon build`
+
+## 이어서: main에 올림 (사용자 요청)
+
+### 14:01 [변경] main의 새 커밋 7개(62387bf)를 합침, 충돌 2개
+- `real.launch.py`, `test_ready.py`: main이 간호사 화면(`backend`)을 지움 → 지우고, 이쪽의 `wrist`, `vla`와 "음성·물체 인식은 pm2" 기본값은 남김
+- `start.sh`의 `backend:=false`도 뺌 (없어진 옵션)
+
+### 14:01 [실패] `test_ready.py.orig`가 `origin/leash-arm`에 올라가 있었음 → 지움
+- 원인: 확인됨. 커밋을 나눌 때 `patch`가 만든 파일을 `git add -A`가 담음. 동작에는 영향 없음
+
+### 14:01 [결정] 13:48 이후의 변경은 main에도 넣지 않음
+- 다른 세션이 `~/leash_arm`에서 아직 시험 중이고 실물 확인 전 (사람 감시 끄기 포함)
+- 주의: main에 들어가는 `common.yaml`의 `workspace`, `motion.vel`, 머리·몸 크기는 실물에서 잰 값이 아님. `forbidden_boxes`는 아직 비어 있어 전달은 거부됨

@@ -8,7 +8,7 @@
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
-| `Emergency` | voice, backend `--input`(화면 멈춤, STOP만, 모의) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
+| `Emergency` | voice, backend `--input`(모의)·`--touch`(실제)의 화면 멈춤(STOP만) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
 | `Heartbeat` | voice, gaze → robot | source |
 | `GazeRay` | gaze → manager | origin, direction, confidence (책상 위치를 쟀을 때만 온다) |
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
@@ -43,6 +43,7 @@
 
 - backend(`backend/app`)는 기본으로 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
 - `--input`(모의 전용, 도메인 77 + 이 PC 안으로 고정)일 때만 `POST /pick`을 받아 `utterance`("물 줘", "응", "아니", "간호사 불러")로 보낸다. 말과 같은 확인·안전 판단을 거친다. "멈춤"은 `Emergency(STOP, source="screen")`로 robot에 바로 보낸다. 같은 화면의 Origin과 JSON만 받는다.
+- `--touch safe|all`(실제 로봇, 2026-12-26)도 `POST /pick`을 받는다. `safe`는 취소·아니오·멈춤·간호사만(팔을 출발시키지 못한다), `all`은 물건과 "예"까지. 로그인이 없어 주소에 닿는 누구나 누를 수 있다. 지금 화면에 맞지 않으면 409, 켜지 않은 것은 403. `yes`는 보였던 물건 id를 `item`에 함께 보낸다. `/api/state`의 `picks`가 누를 수 있는 것의 목록이다.
 - 눈으로 고르기(`--input`일 때): `GET /events/gaze`(화면 비율 좌표, SSE), `GET /api/calib`, `POST /api/calib/{start,collect,finish,reset}`. 계산은 backend가 띄우는 자식 `app/gaze_child.py`(`venvs/gaze`)가 한다. 이 시선은 `Heartbeat`를 내지 않는다 (사람 감시와 다른 것).
 
 - 환자 화면(`backend/app`)이 `/wrist_camera/color/image_raw/compressed`(sensor_msgs/CompressedImage)를 구독해 `GET /api/camera`로 보여 준다 (2026-12-25).
@@ -53,9 +54,6 @@
 200 내보냄 / 400 형식이 틀림 / 404 다른 주소 / 503 물건 정보를 읽지 못함.
 
 `nurse_call`은 TRANSIENT_LOCAL(최근 10개)이라 늦게 켜진 backend도 받는다.
-
-## 간호사 화면 서버 (HTTP)
-`backend/app/nurse_main.py`가 `127.0.0.1:8775`에서 받는다. `GET /state`, `PUT /card`, `POST /calls/{id}/ack`, `POST /release`는 머리글 `X-Nurse-Password`가 있어야 한다. `POST /alerts {"kind", "reason"}`은 표정 프로그램(`gaze_ui/gaze/expression.py`)과 로봇 서버가 부른다 (다른 PC면 `X-Alert-Token`).
 
 ## 로봇 서버 (HTTP)
 `tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
