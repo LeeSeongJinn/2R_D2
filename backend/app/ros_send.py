@@ -1,9 +1,11 @@
 """화면 입력을 ROS로 보낸다. `--input`(모의)이나 `--touch`(실제)일 때만 만든다. 받는 쪽은 ros_bridge.py."""
 from __future__ import annotations
 
+import threading
 import uuid
 
 from bedside_interfaces.msg import Emergency, Utterance
+from bedside_interfaces.srv import ReleaseStop
 
 
 class Sender:
@@ -11,6 +13,20 @@ class Sender:
         self.node = node
         self.pub = node.create_publisher(Utterance, "utterance", 10)
         self.pub_stop = node.create_publisher(Emergency, "emergency", 10)
+        self.release_client = node.create_client(ReleaseStop, "release_stop")
+
+    def release(self, wait_s: float = 3.0) -> tuple:
+        """정지 해제를 청한다. (풀렸나, 이유). 웹 요청의 스레드에서 부르고, 답은 node를 돌리는 스레드가 받는다."""
+        if not self.release_client.service_is_ready():
+            return False, "로봇 프로그램이 꺼져 있어요"
+        self.node.get_logger().warn("화면에서: 정지 해제 요청")
+        done = threading.Event()
+        future = self.release_client.call_async(ReleaseStop.Request(released_by="screen"))
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(wait_s):
+            return False, "로봇이 답하지 않아요"
+        r = future.result()
+        return r.success, r.reason
 
     def send(self, text: str) -> None:
         self.node.get_logger().info(f"화면에서: {text}")

@@ -100,4 +100,9 @@
   #calibCam { height: 58vh; max-width: 90vw; object-fit: contain; border-radius: 3vh; border: .5vh solid var(--line); background: #000; }
   #calib button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
   #calib .row { display: flex; gap: 2vw; }
+  #release { position: fixed; inset: 0; z-index: 30; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
+  #release p { font-size: min(5vh, 3.4vw); font-weight: 800; text-align: center; padding: 0 6vw; min-height: 1.4em; }
+  #release button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); }
+  #release button { cursor: pointer; }
+  #release .row { display: flex; gap: 2vw; }
   #calibDot { position: absolute; width: 4vh; height: 4vh; margin: -2vh 0 0 -2vh; border-radius: 50%; background: #ff5a4d; border: .6vh solid #fff; pointer-events: none; }
