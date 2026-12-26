@@ -742,3 +742,19 @@ def test_choice_times_out_and_stop_and_latch_close_it():
     d.on_robot_latched(True)
     d.on_utterance("r2", "휴지 줘")
     assert d.state == "IDLE" and d.status.result == "cancelled"
+
+
+@pytest.mark.parametrize("text,yes", [("갖다 달라고", True), ("갖다 줘", True), ("컵 갖다 달라고", True), ("컵을 갖다줘", True), ("컵 좀 줘", True), ("응 컵", False),
+                                      ("컵", False), ("갖다", False), ("컵 말고 물 줘", False), ("컵 주지 마", False), ("안 갖다줘도 돼", False), ("물 갖다줘", False)])
+def test_asking_again_for_the_same_thing_is_a_yes(text, yes):
+    """2026-12-26 실물: "컵 드릴까요?"에 "갖다 달라고"라고 해도 "드릴지 말지 말씀해 주세요"만 되풀이했다."""
+    from bedside_core.dialog.fsm import agrees
+    assert agrees(text, ("컵", "종이컵")) is yes
+
+
+def test_side_talk_after_the_question_is_not_answered_forever():
+    d = desk_dialog({"water": 1.0})
+    d.on_utterance("r1", "물 줘")
+    said = [d.on_utterance(f"t{k}", "먼저 값을 잡고 그 다음에 넣어 줄게요") for k in range(5)]
+    assert [len(a) for a in said] == [1, 1, 0, 0, 0] and d.state == "CONFIRMING"
+    assert any(isinstance(a, Deliver) for a in d.on_utterance("r9", "응"))          # 그래도 대답은 받는다

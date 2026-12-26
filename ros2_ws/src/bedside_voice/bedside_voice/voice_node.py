@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from collections import deque
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -52,6 +53,23 @@ def is_question(text: str) -> bool:
     return text.rstrip().endswith(("?", "주세요"))
 
 
+def own_part(said: str, prompt: str) -> int:
+    """로봇의 안내(prompt)와 이어서 녹음된 말(said)에서 앞의 안내가 몇 글자인지. 둘 다 compact한 글. 조금 다르게 적혔거나 앞이 잘려도 찾는다. 없으면 0."""
+    if prompt and said.startswith(prompt):
+        return len(prompt)
+    if len(prompt) < 4:
+        return 0
+    if len(said) >= 4 and said in prompt:        # 안내의 한 토막뿐이다
+        return len(said)
+    for cut in range(1, len(prompt) // 2 + 1):   # 말소리 감지가 늦어 안내의 앞이 잘렸다
+        if said.startswith(prompt[cut:]):
+            return len(prompt) - cut
+    for found in re.finditer(re.escape(prompt[-3:]), said):      # 안내의 끝 세 글자가 비슷한 자리에 있고, 거기까지가 안내와 비슷하다
+        if abs(found.end() - len(prompt)) <= 3 and SequenceMatcher(None, said[:found.end()], prompt, autojunk=False).ratio() >= 0.8:
+            return found.end()
+    return 0
+
+
 class VoiceNode(Node):
     def __init__(self, cfg: dict, prob, transcribe, speak, detect=None):
         """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다)."""
@@ -74,6 +92,7 @@ class VoiceNode(Node):
         self.overlap = False                    # 지금 말 구간이 안내 음성과 겹쳤는가
         self.laptop = False                     # 지금 말 구간이 노트북에서 나는 다른 소리(영상 등)와 겹쳤는가
         self.played = self.spoke = float("-inf")      # 그 소리가 마지막으로 난 시각, 안내가 끝난 시각
+        self.clean_at = float("-inf")           # 로봇 목소리를 지운 소리가 마지막으로 온 시각
         self.failed = False                     # 글자 변환이 죽으면 "멈춰"를 못 듣는다 → 생존 신호를 끊는다
         self.jobs: queue.Queue = queue.Queue()
         self.since = None                       # 지금 글자로 바꾸는 소리를 다 들은 시각
@@ -89,9 +108,21 @@ class VoiceNode(Node):
         for t in self.threads:
             t.start()
 
-    def on_chunk(self, chunk) -> None:
-        """마이크 조각 하나. 글자 변환은 다른 스레드에서 해서 듣기가 멈추지 않는다."""
-        self.health.feed(chunk, time.monotonic())
+    def on_chunk(self, chunk, clean: bool = False) -> None:
+        """마이크 조각 하나. clean: 로봇 목소리를 지운 것 (echo.py). 그것이 오는 동안 원래 마이크는 고장·음소거를 볼 때만 쓴다."""
+        now = time.monotonic()
+        if clean:
+            self.clean_at = now
+        else:
+            self.health.feed(chunk, now)
+        if clean or not self._cleaned():
+            self._hear(chunk)
+
+    def _cleaned(self) -> bool:
+        return time.monotonic() - self.clean_at <= self.cfg["echo"]["lost_s"]
+
+    def _hear(self, chunk) -> None:
+        """들을 조각 하나. 글자 변환은 다른 스레드에서 해서 듣기가 멈추지 않는다."""
         if self.detect:
             try:
                 if self.detect(chunk):
@@ -154,15 +185,17 @@ class VoiceNode(Node):
             self.show(f"{heard} → {'긴급' if kind == EMERGENCY else '정지'} 보냄")
             return
         # 묻는 중에 한 긍정 대답은 받는다. 로봇이 묻는 말에는 긍정어를 넣지 않는다 (fsm)
-        # 질문과 대답이 한 덩어리로 녹음되면 앞의 질문을 떼고 남은 말로 본다
-        reply, question = compact(text), compact(self.asked)
-        if question and reply.startswith(question):
-            reply = reply[len(question):]
-            if not reply:                       # 로봇이 한 말 그대로다
-                return
-        else:
-            reply = text
-        answer = speaking and not laptop and self.asking and is_yes(reply)
+        # 안내와 환자의 말이 한 덩어리로 녹음되면 앞의 안내를 떼고 남은 말로 본다
+        own = own_part(compact(text), compact(self.asked)) if speaking or compact(text) == compact(self.asked) else 0
+        reply = compact(text)[own:] if own else text
+        if not reply:                           # 로봇이 한 말뿐이다
+            return
+        replied = False
+        if (own or speaking and self._cleaned()) and not laptop:      # 로봇 목소리를 지웠으면 안내 중에 들린 것도 사람 말이다. 남은 말은 로봇의 목소리가 아니다. 조용할 때 들은 말과 똑같이 다룬다
+            text, speaking, replied = reply, False, self.asking
+            if replied:                         # 물은 뒤에는 호출어가 필요 없다. 붙여 말했으면 뗀다
+                text = reply = after_wake(reply, self.cfg["wake"]["names"]) or reply
+        answer = replied or speaking and not laptop and self.asking and is_yes(reply)
         wake = self.cfg["wake"]
         # 안내나 노트북 소리 중에도 호출어를 붙인 말과 간호사 호출은 받는다. 로봇은 "귀요미"·"간호사 불러"를 말하지 않는다
         over = (speaking or laptop) and not answer and (after_wake(reply, wake["names"]) is not None or calls_nurse(reply))
@@ -248,7 +281,7 @@ def main() -> None:
     import sounddevice as sd
     import torch
 
-    from . import speaker, tts
+    from . import echo, speaker, tts
     from .stt import WhisperSTT
     from .vad import SileroVAD
     from .wake import make_detector
@@ -265,14 +298,16 @@ def main() -> None:
 
     def listen() -> None:
         while True:
-            node.on_chunk(chunks.get())
+            node.on_chunk(*chunks.get())
 
     threading.Thread(target=listen, daemon=True).start()
+    if cfg["echo"]["use"]:
+        threading.Thread(target=echo.listen, args=(Path(path).with_name("echo.conf"), lambda c: chunks.put((c, True)), node.show), daemon=True).start()
     threading.Thread(target=speaker.listen, args=(node.on_speaker, node.show), daemon=True).start()
     try:
         node.show(f"마이크를 듣고 있어요 (글자 변환: {stt.device})")
         with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=CHUNK,
-                            callback=lambda d, *_: chunks.put(d[:, 0].copy())):
+                            callback=lambda d, *_: chunks.put((d[:, 0].copy(), False))):
             rclpy.spin(node)
     except KeyboardInterrupt:
         pass

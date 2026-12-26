@@ -77,6 +77,11 @@ def for_thing(cfg: dict, thing: dict) -> dict:
     return c
 
 
+def grip_z(table: float, top: float, thing: dict) -> float:
+    """옆에서 잡을 손끝 높이: 물건에 정해 둔 높이(grip, 테이블에서). 없으면 가운데."""
+    return table + thing["grip"] if "grip" in thing else (table + top) / 2
+
+
 def facing(az: float, tilt: float) -> np.ndarray:
     """손끝 방향 (3x3): az 쪽으로, 수평에서 tilt만큼 아래로 본다. 카메라가 위, 손가락은 좌우로 벌어진다."""
     z = np.array([math.cos(az) * math.cos(tilt), math.sin(az) * math.cos(tilt), -math.sin(tilt)])
@@ -161,7 +166,8 @@ def _paths(spot: Spot, turn: float, tilt: float, cfg: dict, far=None):
     s, links, home = cfg["side"], cfg["limits"]["links"], np.array(cfg["start_joints"] if far is None else far[-1], float)
     r1, mid = facing(math.atan2(spot.y, spot.x) + turn, tilt), np.array([spot.x, spot.y, spot.z])
     grasp = mid - r1[:, 2] * s["back"]
-    come = swing(home, grasp - r1[:, 2] * s["stand"], r1, mid, links)
+    start = grasp + [0, 0, s["above"]] if s.get("above") else grasp - r1[:, 2] * s["stand"]      # 컵은 바로 위에서 똑바로 내려온다 (tools/grasp/cup_side.py와 같게)
+    come = swing(home, start, r1, mid, links)
     near = come and joint_path.line(come[-1], grasp, links)
     up = near and joint_path.line(near[-1], grasp + [0, 0, s["lift"]], links)
     down = near and joint_path.reach(near[-1], grasp + [0, 0, s["drop"]], r1, links)

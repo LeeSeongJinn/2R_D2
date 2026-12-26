@@ -124,6 +124,23 @@ def ok(rig):
     return rig
 
 
+def test_every_stop_leaves_its_reason_in_the_log_once(ok, monkeypatch):
+    """왜 멈췄는지 로그에 없어서 나중에 찾을 수 없었다 (실물 2026-12-26)."""
+    lines, log = [], ok.node.get_logger()
+
+    class Log:
+        def __getattr__(self, name):
+            return lambda text, *a, **k: (lines.append(text), getattr(log, name)(text, *a, **k))[1]
+    monkeypatch.setattr(ok.node, "get_logger", Log)
+    for _ in range(3):
+        ok.stop()
+    assert ok.wait(lambda: ok.state().state == RobotStatus.STOPPED)
+    time.sleep(0.3)
+    assert [t for t in lines if "정지" in t] == ["정지: 음성 정지"]
+    ok.stop(Emergency.EMERGENCY)                         # 긴급은 앞의 원인을 덮어쓴다
+    assert ok.wait(lambda: "정지: 긴급 호출" in lines), lines
+
+
 def test_rejects_before_signals(rig):
     rig.sources, rig.human_valid = [], None
     time.sleep(1.5)

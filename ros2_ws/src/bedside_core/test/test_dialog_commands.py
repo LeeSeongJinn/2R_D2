@@ -171,6 +171,37 @@ def test_plain_request_works_when_the_llm_is_down():
     assert says(d.on_utterance("r1", "목이 마르네", Intent("unknown"))) == ["다시 말씀해 주세요"]
 
 
+def test_asks_to_repeat_only_twice_in_a_row():
+    """"다시 말씀해 주세요"는 호출어 없이 듣는 시간을 연다. 옆 대화가 들어와 끝없이 되묻던 것 (2026-12-26)."""
+    d, heard = dialog(), []
+    for i in range(6):
+        heard += says(d.on_utterance(f"r{i}", "날씨 좋다"))
+        d.t[0] += 12                                      # 대답을 받는 시간(10초)에 말하기·글자 변환이 더 걸려도 이어진 것으로 센다
+    assert heard == ["다시 말씀해 주세요"] * 2
+
+
+def test_asks_to_repeat_again_after_a_while_or_after_understanding():
+    d = dialog()
+    for i in range(3):
+        out = says(d.on_utterance(f"r{i}", "날씨 좋다"))
+    assert out == []
+    d.t[0] += 21
+    assert says(d.on_utterance("r4", "날씨 좋다")) == ["다시 말씀해 주세요"]
+    d.on_utterance("r5", "날씨 좋다")
+    d.on_objects(OBJS)
+    assert says(d.on_utterance("r6", "물 줘")) == ["물 드릴까요?"]      # 되묻기를 그친 뒤에도 요청은 받는다
+    d.on_utterance("r7", "취소")
+    assert says(d.on_utterance("r8", "날씨 좋다")) == ["다시 말씀해 주세요"]
+
+
+def test_not_found_still_says_why_after_asking_twice():
+    d, heard = dialog(objs=[]), []
+    for i in range(3):
+        d.on_utterance(f"r{i}", "물 줘")
+        heard += says(d.on_look_done(False))
+    assert heard == ["찾는 물건이 안 보여요. 다시 말씀해 주세요"] * 2 + ["찾는 물건이 안 보여요"]
+
+
 def test_undo_without_anything_done():
     assert says(dialog().on_utterance("r1", "되돌려줘")) == ["되돌릴 것이 없어요"]
 

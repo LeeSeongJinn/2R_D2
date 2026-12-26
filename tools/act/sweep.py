@@ -34,7 +34,7 @@ def sweep(label: str, rows: int = 3, cols: int = 4, yaws=(0.0, 0.7)) -> tuple:
             for yaw in yaws:
                 seen += 1
                 x, high = math.sqrt(r * r - y * y), fe.fs.TABLE + fe.MAKE[label](0, 0, 0).height
-                spot = ft.side_pick.Spot(x, y, ft.top_pick.grasp_z(fe.fs.TABLE, high, thing) if top else (fe.fs.TABLE + high) / 2, yaw, high)
+                spot = ft.side_pick.Spot(x, y, ft.top_pick.grasp_z(fe.fs.TABLE, high, thing) if top else ft.side_pick.grip_z(fe.fs.TABLE, high, thing), yaw, high)
                 try:
                     p = kind.plan(spot, thing, cfg)
                 except ft.side_pick.NoWay:

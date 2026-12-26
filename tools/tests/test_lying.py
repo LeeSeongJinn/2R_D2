@@ -2,7 +2,6 @@
 import copy
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,7 +9,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/act"))
 import fake_episodes as fe  # noqa: E402
-import fake_scene as scene  # noqa: E402
 import fetch_server as fs  # noqa: E402
 import fetch_thing as ft  # noqa: E402
 
@@ -142,6 +140,35 @@ def test_a_standing_cup_is_still_picked_from_the_side():
     res, msg = b.run("cup", lambda: "", lambda t: None, lambda s: None, Hold(), lambda spot, scene: spots.append(spot))
     assert res == "handed", msg
     assert spots[0].top - spots[0].table > 0.085 and ft.as_it_was("cup", spots[0], KINDS) == "cup"
+    assert spots[0].z - spots[0].table == pytest.approx(KINDS["cup"]["grip"])
+
+
+def test_the_standing_cup_is_held_the_way_the_team_tried_on_the_real_arm():
+    """cup_side.yaml(팀이 실물로 맞춘 값)과 음성으로 가져올 때의 값이 서로 달라지지 않게."""
+    team, c = fs.load_config(fs.config_path(fs.ROOT, "cup_side.yaml")), fs.thing_config("cup", moves=False)
+    th, side = c["things"]["cup"], c["side"]
+    assert th["grip"] == pytest.approx((team["pose"][2] - team["table"]) / 1000)
+    assert th["force_n"] == team["force_n"] and th["hold"] == [v / 1000 for v in team["hold"]]
+    assert side["above"] == team["above"] / 1000 and side["floor"] == team["floor"] / 1000
+    x, y, z = (v / 1000 for v in team["give"]["xyz"])                 # 건네는 쪽만 반대다: 왼쪽 (2026-12-26 사용자 결정)
+    assert side["give"]["xyz"] == [x, -y, z] and side["give"]["xyz"][1] > 0 and c["limits"]["arm_radius"] == team["arm_radius"]
+    assert np.degrees(side["tilt"][0]) == pytest.approx(abs(team["pose"][4]) - 90, abs=0.05)
+
+
+@pytest.mark.parametrize("x,y", [(0.50, 0.0), (0.60, 0.20), (0.70, -0.20)])
+def test_the_hand_comes_straight_down_over_the_standing_cup_and_straight_up(x, y):
+    c = ft.slow_cfg(fs.thing_config("cup", moves=False))
+    th, links = c["things"]["cup"], c["limits"]["links"]
+    p = ft.side_pick.plan(ft.side_pick.Spot(x, y, -0.005 + th["grip"], 0.0, 0.089, -0.005), th, c)
+    for leg in ("near", "up"):
+        tips = np.array([ft.side_pick.joint_path.frame(q, links)[0] for q in p.legs[leg]])
+        assert np.ptp(tips[:, :2], axis=0).max() < 0.003 and np.ptp(tips[:, 2]) == pytest.approx(0.080, abs=0.003)
+
+
+def test_the_bottle_is_still_held_in_the_middle_from_the_front():
+    c = fs.thing_config("bottle", moves=False)
+    assert "above" not in c["side"] and "arm_radius" not in fs.load_config(fs.config_path(fs.ROOT, "side.yaml"))["limits"]
+    assert ft.side_pick.grip_z(-0.005, 0.190, c["things"]["bottle"]) == pytest.approx(0.0925)
 
 
 def test_the_real_arm_refuses_a_cup_until_a_person_approves_it():
@@ -156,55 +183,3 @@ def test_the_fingertips_stay_above_the_height_that_jammed_the_gripper():
     """누운 컵: 손끝이 테이블 위 3.0cm일 때 그리퍼 안전 오류가 났다 (실물 2026-12-24). 3.9cm는 잡혔다 (2026-12-26)."""
     th = KINDS["cup_lying"]
     assert ft.top_pick.grasp_z(0.0, th["mid"], th) == pytest.approx(0.0385, abs=0.002)
-
-
-# ── 로봇 서버의 컵 (cup_fetch.py). 실제 팔에서 선 컵은 이 길로 간다 ──
-class _Still:
-    """움직이면 안 되는 팔. 홈에 서 있고 그리퍼는 열려 있다."""
-
-    def __init__(self, cfg):
-        self.q = np.array(cfg["start_joints"], float)
-
-    def joints(self):
-        return self.q
-
-    def width(self):
-        return 0.110
-
-
-def cup_job(lay: str, at):
-    import cup_fetch
-    import spot
-    from bedside_core.config import config_path, load_config
-    cfg = copy.deepcopy(load_config(config_path(fs.ROOT, "act.yaml")))
-    vis = fs.ROOT / "vision/config"
-    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
-    tcp = load_config(config_path(fs.ROOT, "real.yaml"))["arm"]["tcp_length"]
-    arm = _Still(cfg)
-    pose = spot.camera_pose(arm.joints(), cfg["limits"]["links"], hand, tcp)
-    img, depth, masks = scene.render(pose, [getattr(scene, lay)(*at)])
-
-    class Cam:
-        def read(self):
-            return img, depth * 1000.0, 0.0
-
-        def depth(self):
-            return depth, scene.K
-
-    class Eyes:
-        def find(self, _):
-            return [SimpleNamespace(label="cup", conf=0.9, mask=masks[0])]
-    return cup_fetch.CupFetch(arm, Cam(), Eyes(), cfg, hand, tcp, True)
-
-
-@pytest.mark.parametrize("yaw", [0.3, 1.9, 3.4, 5.1])
-def test_the_side_grasp_never_goes_for_a_lying_cup(yaw):
-    """누운 컵도 재어지게 된 뒤로, 재기만 되면 선 컵으로 알고 옆에서 잡으러 갈 수 있었다 (2026-12-26 병합에서 찾음)."""
-    with pytest.raises(ft.sp.Turned) as e:
-        cup_job("cup_lying", (0.62, 0.0, yaw)).measure(lambda t: None)
-    assert e.value.other == "cup_lying"
-
-
-def test_the_side_grasp_still_measures_a_standing_cup():
-    xy = cup_job("cup", (0.62, 0.0, 0.0)).measure(lambda t: None)
-    assert np.hypot(xy[0] - 620, xy[1]) < 6

@@ -14,7 +14,7 @@ import numpy as np
 from bedside_core.safety import body, joint_path
 from bedside_core.korean import josa
 from bedside_perception import objects
-from bedside_robot.side_pick import Spot
+from bedside_robot.side_pick import Spot, grip_z
 from bedside_robot.top_pick import from_top, grasp_z
 
 
@@ -63,7 +63,7 @@ def square(xy, side: float, c0, step: float = 2.0) -> tuple:
 
 def sized(thing: dict, s: Spot) -> dict:
     """잰 자리의 높이를 넣은 물건 설정. z는 가운데, top은 꼭대기다. thing은 고치지 않는다."""
-    return {**thing, "height": 2 * (s.top - s.z)}
+    return {**thing, "height": s.top - s.table}
 
 
 def inside(shape, keep_px, e: int) -> np.ndarray:
@@ -113,7 +113,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
         top = table + thing["mid"] if "mid" in thing else f.top_z      # 누운 컵은 입구 쪽이 더 높다. 잡는 곳의 높이를 쓴다
         return Spot(f.x, f.y, grasp_z(table, top, thing), f.yaw, top, table)
     if thing.get("round"):
-        return Spot(f.x, f.y, table + height / 2, 0.0, table + height, table)
+        return Spot(f.x, f.y, grip_z(table, table + height, thing), 0.0, table + height, table)
     p = _points(depth_m, cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
     part = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
     seen, miss = square(part[:, :2], 2 * thing["half"], (f.x, f.y)) if len(part) >= c["body_points"] else (None, 0.0)

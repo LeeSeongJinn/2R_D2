@@ -45,28 +45,29 @@ class Rg2:
             raise RobotError(f"그리퍼 레지스터 {reg} 읽기 실패")
         return int(r.registers[0])
 
-    def _move(self, width_m: float) -> None:
+    def _move(self, width_m: float, wait_s: float) -> None:
         self._write(REG_FORCE, round(self.g["force_n"] * 10))        # 레지스터 = 0.1N, 0.1mm
         self._write(REG_WIDTH, round(width_m * 10000))
         self._write(REG_CTRL, CTRL_GRIP_W_OFFSET)
         time.sleep(self.g["settle_s"])
-        end = time.monotonic() + self.g["cmd_timeout_s"]
+        end = time.monotonic() + wait_s
         while self._read(REG_STATUS) & 0x1:
+            w = self.width()
             if time.monotonic() > end:
-                raise RobotError("그리퍼 동작 시간 초과")
+                raise RobotError(f"그리퍼 동작 시간 초과 ({wait_s:g}초, 폭 {w * 1000:.1f}mm)")
             if self.on_width:
-                self.on_width(self.width())
+                self.on_width(w)
             time.sleep(self.g["poll_s"])
         status = self._read(REG_STATUS)
         if status & SAFETY_BITS:
             raise RobotError(f"그리퍼 안전 오류(상태 {status}): 눌린 것을 치우고 그리퍼 전원을 다시 넣으세요")
 
     def open(self) -> None:
-        self._move(self.g["width_open"])
+        self._move(self.g["width_open"], self.g["cmd_timeout_s"])
 
     def close(self) -> bool:
         """닫고 '물체를 잡았는지' 반환."""
-        self._move(self.g["width_close"])
+        self._move(self.g["width_close"], self.g["close_timeout_s"])
         return self.width() > self.g["holding_min"]
 
     def width(self) -> float:

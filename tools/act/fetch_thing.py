@@ -22,8 +22,9 @@ CALL = "직원을 불러 주세요"
 
 
 def near_people(cfg: dict, act: dict) -> dict:
-    """사람에게 건네는 일에 쓰는 설정. side.yaml의 낮은 곳 힘 한계 40N은 '근처에 사람이 없을 때만'이라는 결정이므로 act.yaml 값(8N)으로 되돌린다."""
-    cfg["force"]["down"] = min(cfg["force"]["down"], act["force"]["down"])
+    """사람에게 건네는 일에 쓰는 설정. side.yaml의 낮은 곳 힘 한계 40N은 '근처에 사람이 없을 때만'이라는 결정이므로 act.yaml 값(8N)으로 되돌린다.
+    물건에 force.near가 있으면 그 값까지 (컵과 병, 2026-12-26 사용자 결정)."""
+    cfg["force"]["down"] = min(cfg["force"]["down"], cfg["force"].get("near", act["force"]["down"]))
     return cfg
 
 

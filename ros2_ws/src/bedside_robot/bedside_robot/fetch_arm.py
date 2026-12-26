@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 
 from .real_arm import RobotError
 
@@ -27,15 +28,16 @@ class FetchArm:
         self.last, self.at = {}, 0.0                 # 마지막으로 받은 상태와 받은 시각
         self.near = False                            # robot 노드가 정한 '손이 가까이 있음'. 서버가 물러나지 않고 기다린다
         self.stops = 0                               # 아직 전하지 못한 정지
+        self.stop_why = ""                           # 마지막 정지의 이유
         self.why = ""                                # 전달이 안 된 이유
         self.gone = False                            # 마지막 일에서 물건이 환자에게 갔는지 (그 뒤에 멈췄더라도)
         threading.Thread(target=self._watch, daemon=True).start()
         threading.Thread(target=self._stopper, daemon=True).start()
 
     # ── 서버와 주고받기 ──
-    def _call(self, path: str, body=None, timeout: float | None = None) -> tuple:
+    def _call(self, path: str, body=None, timeout: float | None = None, headers: dict | None = None) -> tuple:
         """(HTTP 코드, JSON). 연결이 안 되면 (0, {})."""
-        h = {"Content-Type": "application/json", **({"X-Robot-Token": self.token} if self.token else {})}
+        h = {"Content-Type": "application/json", **({"X-Robot-Token": self.token} if self.token else {}), **(headers or {})}
         req = urllib.request.Request(self.c["url"] + path, None if body is None else json.dumps(body, ensure_ascii=False).encode(), h)
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.c["timeout_s"]) as r:
@@ -67,7 +69,8 @@ class FetchArm:
             self.wake.wait(0.5)
             self.wake.clear()
             n = self.stops
-            if n and self._call("/stop", {})[0] == 200:
+            # 이유는 헤더로 보낸다. 주소는 그대로라 이유를 모르는 예전 서버도 멈춘다
+            if n and self._call("/stop", {}, None, {"X-Stop-Reason": quote(self.stop_why, errors="replace")})[0] == 200:
                 with self.lock:
                     self.stops -= n
             elif n:
@@ -130,9 +133,10 @@ class FetchArm:
     def look_at(self, point, halt: threading.Event) -> bool:
         return self._job("/look", {"point": [float(v) for v in point], "who": "robot"}, halt, lambda phase, holding: None)
 
-    def stop(self) -> None:
-        """정지 요청만 남긴다 (기다리지 않는다)."""
+    def stop(self, why: str = "") -> None:
+        """정지 요청만 남긴다 (기다리지 않는다). why: 서버가 화면과 터미널에 말할 이유."""
         with self.lock:
+            self.stop_why = why[:60]                 # 오류 문구는 아주 길 수 있다
             self.stops += 1
         self.wake.set()
 
@@ -166,11 +170,11 @@ class FetchArm:
         if code != 202:
             self.why = d.get("error") or "로봇 서버에 연결이 안 돼요"
             if not code:
-                self.stop()                          # 답만 잃어버렸을 수 있다. 서버가 일을 시작했더라도 멈추게 한다
+                self.stop("로봇 서버의 답을 받지 못했어요")      # 답만 잃어버렸을 수 있다. 서버가 일을 시작했더라도 멈추게 한다
                 raise RobotError(self.why)
             return False
         if halt.is_set():
-            self.stop()                              # 요청보다 먼저 닿은 정지는 서버가 새 일을 시작하며 지웠다. 다시 보낸다
+            self.stop(self.stop_why)                 # 요청보다 먼저 닿은 정지는 서버가 새 일을 시작하며 지웠다. 다시 보낸다
         job, told, halted_at, asked = d["job"], None, 0.0, time.monotonic()
         while True:
             d = self.state()

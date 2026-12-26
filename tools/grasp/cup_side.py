@@ -16,7 +16,7 @@ import numpy as np
 import pick
 sys.path.insert(0, str(pick.ROOT / "ros2_ws/src/bedside_robot"))
 from bedside_robot import cup  # noqa: E402
-from bedside_robot.cup import give_path, turned, why_not  # noqa: E402,F401
+from bedside_robot.cup import turned, why_not  # noqa: E402,F401
 
 from bedside_core.config import config_path, load_config  # noqa: E402,F401
 

@@ -101,8 +101,18 @@ class RobotNode(Node):
     # ── 입력 ──
     def _trip(self, cause: int, reason: str) -> None:
         with self.lock:
+            before = self.latch.reason
             self.latch.trip(cause, reason)
             self.halt.set()
+            self._stop_arm(self.latch.reason)
+            if self.latch.reason != before:       # 정지를 보낸 뒤에 적는다. 환자가 한 말은 넣지 않는다
+                self.get_logger().warn(f"정지: {self.latch.reason}")
+
+    def _stop_arm(self, why: str) -> None:
+        """why: 로봇 서버가 화면과 터미널에 말할 이유. 서버에 맡기지 않는 팔은 쓰지 않는다."""
+        if getattr(self.arm, "fetches", False):
+            self.arm.stop(why)
+        else:
             self.arm.stop()
 
     def _on_emergency(self, m) -> None:
@@ -326,7 +336,7 @@ class RobotNode(Node):
                 return CancelResponse.REJECT
             self.cancelled = True
             self.halt.set()
-            self.arm.stop()
+            self._stop_arm("취소 요청")
         return CancelResponse.ACCEPT
 
     # ── 동작 ──

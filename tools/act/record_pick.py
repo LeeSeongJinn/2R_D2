@@ -310,7 +310,7 @@ class Station:
     def runner(self, spot, plan, **kw):
         """이 물건을 이 길로 잡을 SideRun(옆) 또는 TopRun(위). policy가 있으면 가까이까지는 모델이 간다."""
         self.spot, eyes = spot, self.mode != "mock"                    # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
-        kw.update(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
+        kw.update(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick and not self.cfg["side"].get("above") else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
         kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
         if self.policy:
             return kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
