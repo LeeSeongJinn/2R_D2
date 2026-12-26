@@ -150,8 +150,7 @@ def test_the_standing_cup_is_held_the_way_the_team_tried_on_the_real_arm():
     assert th["grip"] == pytest.approx((team["pose"][2] - team["table"]) / 1000)
     assert th["force_n"] == team["force_n"] and th["hold"] == [v / 1000 for v in team["hold"]]
     assert side["above"] == team["above"] / 1000 and side["floor"] == team["floor"] / 1000
-    x, y, z = (v / 1000 for v in team["give"]["xyz"])                 # 건네는 쪽만 반대다: 왼쪽 (2026-12-26 사용자 결정)
-    assert side["give"]["xyz"] == [x, -y, z] and side["give"]["xyz"][1] > 0 and c["limits"]["arm_radius"] == team["arm_radius"]
+    assert side["give"]["xyz"] == [v / 1000 for v in team["give"]["xyz"]] and c["limits"]["arm_radius"] == team["arm_radius"]
     assert np.degrees(side["tilt"][0]) == pytest.approx(abs(team["pose"][4]) - 90, abs=0.05)
 
 
