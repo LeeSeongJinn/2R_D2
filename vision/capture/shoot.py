@@ -31,9 +31,12 @@ def take_shot(source, cap: dict, spec: dict, root: Path, session: str, *, pose=N
     """(저장 폴더, 경고 목록). 찍는 동안 플랜지가 움직였으면 저장하지 않고 ShotError."""
     warnings = []
     p0 = pose.read() if pose is not None else None
-    for _ in range(int(cap["discard"])):
-        source.read()
-    shots = [source.read() for _ in range(int(cap["frames"]))]
+    if hasattr(source, "burst"):
+        shots = source.burst(int(cap["discard"]), int(cap["frames"]))
+    else:
+        for _ in range(int(cap["discard"])):
+            source.read()
+        shots = [source.read() for _ in range(int(cap["frames"]))]
     p1 = pose.read() if pose is not None else None
     if p0 is not None:
         mm, deg = pose_moved(p0["flange_posx"], p1["flange_posx"])
@@ -52,7 +55,7 @@ def take_shot(source, cap: dict, spec: dict, root: Path, session: str, *, pose=N
         warnings.append("로봇 자세 없음: 베이스 좌표를 만들 수 없음")
 
     if p1 is not None:
-        pose_meta = {**p1, "source": "dsr", "moved_mm": round(mm, 3), "moved_deg": round(deg, 3)}
+        pose_meta = {"source": "dsr", **p1, "moved_mm": round(mm, 3), "moved_deg": round(deg, 3)}
     elif manual_posx is not None:
         pose_meta = {"flange_posx": list(manual_posx), "tcp_posx": None, "source": "manual", "unit": "mm, deg (ZYZ)"}
     else:
