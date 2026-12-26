@@ -1,2 +1,0 @@
-# 간호사 화면 (frontend/nurse.py). ROS가 필요 없다. 설치할 때 PYTHONPATH를 비운다: ROS를 소싱한 셸이면 pip이 ROS 쪽 패키지를 보고 일부를 빼먹는다
-streamlit==1.69.0

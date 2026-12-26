@@ -18,7 +18,7 @@ from launch_ros.actions import Node
 ARGS = {"arm": ("fetch_real", "fetch_real: 집어서 건네기 (로봇 서버). real: 바라보기만"),
         "camera": ("", "사람 감시용 고정 카메라: 번호, 이름 일부, 주소"),
         "llm": ("claude", "claude, gpt, fake"), "store": ("file", "file 또는 neo4j"), "patient_id": ("", "neo4j의 환자"),
-        "voice": ("true", "마이크"), "human": ("true", "사람 감시"), "perception": ("true", "물체 인식"), "backend": ("true", "간호사 화면 서버")}
+        "voice": ("true", "마이크"), "human": ("true", "사람 감시"), "perception": ("true", "물체 인식")}
 
 
 def generate_launch_description():
@@ -38,8 +38,7 @@ def generate_launch_description():
                Node(package="bedside_gaze", executable="gaze", output="screen", prefix=neo, parameters=[db])]
         side = {"voice": [py("bedside"), "-m", "bedside_voice.voice_node"],
                 "human": [py("human"), "-m", "bedside_gaze.human_node", "--ros-args", "-p", f"root:={root}", "-p", f"camera:={v['camera']}"],
-                "perception": [py("detect"), "-m", "bedside_perception.perception_node", "--ros-args", "-p", f"root:={root}"],
-                "backend": [py("bedside"), "-m", "backend.app.nurse_main", "--mode", "real", "--root", root]}
+                "perception": [py("detect"), "-m", "bedside_perception.perception_node", "--ros-args", "-p", f"root:={root}"]}
         # 죽으면 robot이 신호 끊김으로 멈춘다. 다시 켜져도 정지는 사람이 풀어야 한다
         return out + [ExecuteProcess(cmd=cmd, cwd=root, output="screen", respawn=True, respawn_delay=2.0) for k, cmd in side.items() if v[k] == "true"]
 

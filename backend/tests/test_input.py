@@ -70,9 +70,9 @@ def serve():
     import uvicorn
     servers = []
 
-    def start(sender, tracker=None):
+    def start(sender, tracker=None, level="all"):
         state = State(CFG, ITEMS)
-        app = make_app(state, CFG, True, sender=sender, tracker=tracker)
+        app = make_app(state, CFG, True, sender=sender, tracker=tracker, level=level)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -203,3 +203,54 @@ def test_face_preview_is_passed_through_and_not_cached(serve):
         with pytest.raises(urllib.error.HTTPError) as e:
             urllib.request.urlopen(f"{u}/api/face", timeout=2)
         assert e.value.code == 404
+
+
+# ── 실제 로봇 화면의 누르기 (--touch safe|all) ──
+def press(pick, screen, level="safe", item="", on=""):
+    said, stops = [], []
+    code = deliver(pick, ITEMS, said.append, lambda: stops.append(1), screen=screen, level=level, item=item, on=on)
+    return code, said, stops
+
+
+@pytest.mark.parametrize("pick,screen", [("water", "idle"), ("yes", "confirm")])
+def test_safe_screen_cannot_start_the_arm(pick, screen):
+    assert press(pick, screen, item="water", on="water") == (403, [], [])
+
+
+@pytest.mark.parametrize("pick,screen,said", [("cancel", "confirm", "취소"), ("cancel", "busy", "취소"), ("no", "confirm", "아니"),
+                                              ("nurse", "moving", "간호사 불러")])
+def test_safe_screen_can_back_out_and_call(pick, screen, said):
+    assert press(pick, screen) == (200, [said], [])
+
+
+@pytest.mark.parametrize("pick,screen", [("cancel", "moving"), ("cancel", "idle"), ("no", "idle"), ("water", "confirm"), ("yes", "idle")])
+def test_a_press_that_does_not_fit_the_screen_is_refused(pick, screen):
+    assert press(pick, screen, level="all", item="water", on="water") == (409, [], [])
+
+
+def test_stop_works_on_every_screen_at_every_level():
+    for level in ("safe", "all"):
+        for screen in ("idle", "busy", "moving", "stopped", "offline", "confirm"):
+            assert press("stop", screen, level) == (200, [], [1])
+
+
+def test_yes_is_only_for_the_thing_that_was_shown():
+    assert press("yes", "confirm", "all", item="water", on="water") == (200, ["응"], [])
+    for seen in ("tissue", "", None):
+        assert press("yes", "confirm", "all", item="water", on=seen) == (409, [], [])
+
+
+def test_route_checks_the_screen_and_tells_what_can_be_pressed(serve):
+    sender = Recorder()
+    url = serve(sender, level="safe")
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        d = json.load(r)
+    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "no", "nurse", "stop"]
+    assert post(url, b'{"pick":"water"}') == 403                    # 버튼을 숨겨도 서버가 막는다
+    assert post(url, b'{"pick":"cancel"}') == 409                   # 소식이 없는 화면(offline)에는 취소할 것이 없다
+    assert post(url, b'{"pick":"stop"}') == 200 and (sender.said, sender.stops) == ([], 1)
+
+
+def test_view_only_screen_offers_nothing(serve):
+    with urllib.request.urlopen(f"{serve(None)}/api/state", timeout=2) as r:
+        assert json.load(r)["picks"] == []

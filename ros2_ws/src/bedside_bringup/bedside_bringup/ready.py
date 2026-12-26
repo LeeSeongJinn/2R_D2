@@ -44,8 +44,7 @@ def check(root: Path, ask=server) -> list:
     out.append((True if (root / "logs/gaze/desk_to_robot.json").is_file() else None, "책상 자리 (\"저거\")", "python tools/probe/desk_to_robot.py"))
     card = make_store(cfg, root, "file").card()
     old = card is not None and (datetime.now() - card.updated_at).total_seconds() > cfg["card_max_age_h"] * 3600
-    out.append((card is not None and not old, "환자 카드", "오래됐어요. 간호사 화면에서 다시 확인하고 [저장]" if old else "간호사 화면에서 적기"))
-    out.append((bool(os.environ.get("NURSE_PASSWORD")), "NURSE_PASSWORD", ".env에 적기"))
+    out.append((card is not None and not old, "환자 카드", "오래됐어요. 간호사 화면에서 다시 확인하고 [저장]" if old else "python tools/patient_card.py"))
     out.append((True if os.environ.get("ANTHROPIC_API_KEY") else None, "ANTHROPIC_API_KEY", "없으면 짧은 말만 알아듣는다"))
     for f in ("side.yaml", "top.yaml"):
         for label, t in load_config(config_path(root, f))["things"].items():

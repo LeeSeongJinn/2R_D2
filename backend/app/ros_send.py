@@ -1,4 +1,4 @@
-"""화면 입력을 ROS로 보낸다. `--input`(모의)일 때만 만든다. 받는 쪽은 ros_bridge.py."""
+"""화면 입력을 ROS로 보낸다. `--input`(모의)이나 `--touch`(실제)일 때만 만든다. 받는 쪽은 ros_bridge.py."""
 from __future__ import annotations
 
 import uuid
