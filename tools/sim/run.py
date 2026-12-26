@@ -28,7 +28,7 @@ import fetch_thing as ft  # noqa: E402
 import world as w  # noqa: E402
 from bedside_core.config import load_config  # noqa: E402
 
-THINGS = ("bottle", "cup", "charger", "airpods", "tissue_box", "bottle_lying")                  # tissue_box는 잡지 않고 민다
+THINGS = ("bottle", "cup", "charger", "airpods", "tissue_box", "bottle_lying", "cup_lying")                  # tissue_box는 잡지 않고 민다
 KINDS = ("plain", "moved", "wall", "near", "halt", "undo", "bump")
 
 

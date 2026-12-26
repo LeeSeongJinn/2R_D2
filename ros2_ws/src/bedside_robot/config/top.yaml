@@ -53,6 +53,22 @@ things:
     hold: [0.045, 0.080]       # side.yaml bottle과 같다
     only:
       side: {aside: 0.080}     # 다시 잴 때 카메라 반대쪽으로 비켜선다. 바로 위에서는 길이 19.5cm가 화면 끝에 걸렸다 (계산과 물리 시뮬 2026-12-26)
+  cup_lying:                   # 누운 컵. 몸통 가운데를 가로질러 위에서 잡는다. 서 있으면 side.yaml의 cup으로 한다 (2026-12-26 사용자 요청)
+    approved: false            # ★확인: 사람이 아래 높이와 힘을 보고 true로 바꾸기 전에는 실제 팔에서 거부한다 (--check, --mock은 된다)
+    name: 컵
+    label: cup                 # 카메라가 부르는 이름
+    posture: lying
+    other: cup                 # 서 있으면 이 방법으로
+    task: pick up the cup
+    from: top
+    mid: 0.0665                # 잡는 곳(길이의 가운데)의 꼭대기 높이. perception.yaml sizes.cup.shape에서: (5.5 + 7.8) / 2
+    bite: 0.028                # 손끝이 테이블 위 3.9cm. 실물 2026-12-26 (tools/grasp/pick.py, 책상 위 약 3.9cm): 잡아서 건네는 곳까지 들고 감. 3.0cm에서는 그리퍼 안전 오류 (2026-12-24)
+    over: 0.030
+    half: 0.0475
+    half2: 0.035               # 잡는 곳의 반지름 3.3cm에 손가락 두께만큼 옆으로 굵어지는 것
+    height: 0.0665             # mid와 같게. 되돌릴 때 서 있던 것(9.4cm)인지 누워 있던 것인지 가리는 데 쓴다
+    force_n: 10                # 사용자 결정 2026-12-26 (cup_side.yaml): 20N에서는 폭이 41mm까지 눌렸다
+    hold: [0.045, 0.080]       # 실물 2026-12-26: 들고 있을 때 폭 60mm
   airpods:                     # 케이스째. 검출기가 아직 이 물건을 배우지 않았다 (objects-yolo·rfdetr v1은 네 가지만 안다)
     approved: false            # ★확인
     name: 에어팟

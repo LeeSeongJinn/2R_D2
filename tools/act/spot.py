@@ -93,7 +93,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     measuring = c["size_from_depth"] and "standing" in size
     if measuring:
         size["standing"].pop("true_height", None)
-    elif "height" in thing:                           # 자로 잰 높이 (위에서 잡는 물건은 잰 값 그대로)
+    elif "height" in thing and thing.get("posture", "standing") == "standing":      # 자로 잰 높이. 눕혀 잡는 설정의 높이를 선 것에 쓰면 섰는지 못 알아본다
         size.get("standing", size)["true_height"] = thing["height"]
     fx, fy, cx, cy = k
     try:
@@ -110,7 +110,8 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     if not c["table_z"][0] <= table <= c["table_z"][1]:
         raise NotYet(f"테이블 높이가 이상하게 재졌어요 ({table * 1000:.0f}mm)")
     if from_top(thing):
-        return Spot(f.x, f.y, grasp_z(table, f.top_z, thing), f.yaw, f.top_z, table)
+        top = table + thing["mid"] if "mid" in thing else f.top_z      # 누운 컵은 입구 쪽이 더 높다. 잡는 곳의 높이를 쓴다
+        return Spot(f.x, f.y, grasp_z(table, top, thing), f.yaw, top, table)
     if thing.get("round"):
         return Spot(f.x, f.y, table + height / 2, 0.0, table + height, table)
     p = _points(depth_m, cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)

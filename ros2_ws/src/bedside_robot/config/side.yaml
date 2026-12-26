@@ -89,6 +89,7 @@ things:
   cup:                         # 실물 미검증. 아래 only는 AI의 제안값이다 (병보다 낮게 내려간다)
     approved: false            # ★확인: 사람이 only와 force_n을 보고 true로 바꾸기 전에는 실제 팔에서 거부한다 (--check, --mock은 된다)
     name: 컵
+    other: cup_lying           # 누워 있으면 이 방법(top.yaml, 위에서)으로 한다
     task: pick up the cup
     round: true                # 둥글어서 어느 쪽으로 들어가도 같다
     half: 0.034                # 잡는 높이(가운데)의 반지름. 아래 6.0cm, 위 7.5cm에서 계산: 폭 6.75cm

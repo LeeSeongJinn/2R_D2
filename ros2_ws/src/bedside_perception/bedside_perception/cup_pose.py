@@ -66,8 +66,9 @@ def apart(pose: str, at, mask: np.ndarray, depth: np.ndarray, K, T, plane, size:
     if len(v) < 100:
         return most
     ray = np.c_[(u - K[0, 2]) / K[0, 0], (v - K[1, 2]) / K[1, 1], np.ones(len(u))] @ T[:3, :3].T
-    e = np.abs(reach(pose, at, plane, size, T[:3, 3], ray) - depth[v, u])
-    return float(np.minimum(np.nan_to_num(e, nan=most), most).mean())
+    e = np.clip(np.nan_to_num(reach(pose, at, plane, size, T[:3, 3], ray) - depth[v, u], nan=most), -most, most)
+    row = (v - v.min()) // 6                                 # 줄마다 가운데 값. 입구 가까이는 깊이가 안쪽과 섞여 크게 튄다 (실물 2026-12-26)
+    return float(np.mean([abs(np.median(e[row == i])) for i in np.unique(row)]))
 
 
 class Shadow:
@@ -116,3 +117,17 @@ def compare(mask: np.ndarray, depth: np.ndarray, K, T, plane, size: dict, xy) ->
         share, *at = s.best(pose, *xy, starts)
         out[pose] = (share, apart(pose, at, mask, depth, K, T, plane, size), *map(float, at))
     return out
+
+
+def decide(mask: np.ndarray, depth: np.ndarray, K, T, plane, size: dict, xy, c: dict) -> tuple:
+    """(자세 "standing"/"lying", x, y, yaw). 모르겠으면 ("", 이유). 점수는 겹침 비율 - 거리 어긋남 / per_share_m.
+    c: share(겹쳐야 하는 비율), sure(두 자세의 점수가 이만큼은 달라야 한다), per_share_m."""
+    got = compare(mask, depth, K, T, plane, size, xy)
+    score = {p: g[0] - g[1] / c["per_share_m"] for p, g in got.items()}
+    pose = max(score, key=score.get)
+    told = ", ".join(f"{'세움' if p == 'standing' else '누움'} {g[0]:.0%} {g[1] * 1000:.0f}mm" for p, g in got.items())
+    if got[pose][0] < c["share"]:
+        return "", f"컵 모양과 겹치지 않아요 ({told}). 가려졌거나 다른 물건일 수 있어요"
+    if abs(score["standing"] - score["lying"]) < c["sure"]:
+        return "", f"컵이 섰는지 누웠는지 모르겠어요 ({told})"
+    return pose, *got[pose][2:]

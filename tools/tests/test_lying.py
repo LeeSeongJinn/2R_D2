@@ -1,4 +1,4 @@
-"""누운 병: 알아서 위에서 잡고, 선 병은 옆에서 잡는다. 가짜 팔과 만들어 낸 카메라만 쓴다 (로봇을 움직이지 않는다)."""
+"""누운 병과 컵: 알아서 위에서 잡고, 선 것은 옆에서 잡는다. 가짜 팔과 만들어 낸 카메라만 쓴다 (로봇을 움직이지 않는다)."""
 import copy
 import sys
 from pathlib import Path
@@ -111,3 +111,46 @@ def test_the_whole_bottle_is_in_the_picture_for_the_second_look(yaw):
     assert px.min(0).min() > 15 and px[:, 0].max() < 848 - 15 and px[:, 1].max() < 480 - 15
     tip = ft.rp.joint_path.frame(p.legs["near"][-1], cfg["limits"]["links"])[0]
     assert np.hypot(tip[0] - s.x, tip[1] - s.y) < 0.002           # 내려갈 때는 바로 위에서
+
+
+# ── 컵 ──
+def cups(lay: str, at):
+    c = copy.deepcopy(fs.load_config(fs.config_path(fs.ROOT, "act.yaml")))
+    c["fetch"]["mock"].update(fast=60.0, lift_s=0.05, lay={"cup": lay})
+    c["fetch"]["mock"]["things"]["cup"] = list(at)
+    c["fetch"]["mock"]["put"]["cup"] = [0.48, 0.10, 1.9]
+    c["give"].update(after_open_s=0.01)
+    return fs.MockBackend(c)
+
+
+@pytest.mark.parametrize("yaw", [0.3, 1.9, 3.4, 5.1])
+def test_a_lying_cup_is_picked_from_above_and_handed_over(yaw):
+    b, spots = cups("cup_lying", (0.50, 0.0, yaw)), []
+    res, msg = b.run("cup", lambda: "", lambda t: None, lambda s: None, Hold(), lambda spot, scene: spots.append((spot, scene)))
+    assert res == "handed", msg
+    assert b.world.grips == ["close", "open"]
+    (spot, scene), = spots
+    assert spot.top - spot.table == pytest.approx(KINDS["cup_lying"]["mid"], abs=0.004) and scene[0]["posture"] == "lying"
+    assert np.hypot(spot.x - 0.50, spot.y) < 0.008 and abs((spot.yaw - yaw + np.pi / 2) % np.pi - np.pi / 2) < 0.15
+    assert ft.as_it_was("cup", spot, KINDS) == "cup_lying"
+
+
+def test_a_standing_cup_is_still_picked_from_the_side():
+    b, spots = cups("cup", (0.60, 0.05, 0.0)), []
+    res, msg = b.run("cup", lambda: "", lambda t: None, lambda s: None, Hold(), lambda spot, scene: spots.append(spot))
+    assert res == "handed", msg
+    assert spots[0].top - spots[0].table > 0.085 and ft.as_it_was("cup", spots[0], KINDS) == "cup"
+
+
+def test_the_real_arm_refuses_a_cup_until_a_person_approves_it():
+    """사람이 true로 바꾸면 이 시험은 그 물건을 건너뛴다."""
+    for name in ("cup", "cup_lying"):
+        if not KINDS[name].get("approved", True):
+            with pytest.raises(ft.top_pick.NotApproved):
+                fs.thing_config(name, moves=True)
+
+
+def test_the_fingertips_stay_above_the_height_that_jammed_the_gripper():
+    """누운 컵: 손끝이 테이블 위 3.0cm일 때 그리퍼 안전 오류가 났다 (실물 2026-12-24). 3.9cm는 잡혔다 (2026-12-26)."""
+    th = KINDS["cup_lying"]
+    assert ft.top_pick.grasp_z(0.0, th["mid"], th) == pytest.approx(0.0385, abs=0.002)

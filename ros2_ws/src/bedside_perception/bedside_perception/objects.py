@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from bedside_perception import cup_pose
 from bedside_perception.locate import (
     NotGraspable,
     cloud,
@@ -33,7 +34,7 @@ class Found:
     height: float
     yaw: float
     conf: float
-    posture: str = "standing"      # standing | lying (물통만 구분한다)
+    posture: str = "standing"      # standing | lying (물통과 컵만 구분한다)
 
     @property
     def top_z(self) -> float:
@@ -42,7 +43,7 @@ class Found:
 
 def outline(f: Found, K, T, n: int = 32) -> tuple:
     """잰 물건을 화면에 다시 그릴 점 (윗면, 아랫면) 픽셀. 마스크와 겹치는지 눈으로 확인하는 데 쓴다."""
-    if f.label == "cup" or (f.label == "bottle" and f.posture == "standing"):
+    if f.label in ("cup", "bottle") and f.posture == "standing":
         t = np.linspace(0, 2 * np.pi, n, endpoint=False)
         xy = np.c_[np.cos(t), np.sin(t)] * f.length / 2
     else:
@@ -169,6 +170,8 @@ def measure(label: str, conf: float, mask: np.ndarray, depth: np.ndarray, K, T, 
     pts, h = pts[h > cfg["above_table_m"]], h[h > cfg["above_table_m"]]
     if len(pts) < cfg["min_px"] / 2:
         raise NotGraspable("테이블 위로 솟은 점이 부족해요")
+    if label == "cup" and "lying" in cfg["sizes"]["cup"]:
+        return _any_cup(label, conf, pts, h, plane, cfg, (mask, K, T), depth)
     return _SHAPES[label](label, conf, pts, h, plane, cfg, (mask, K, T))
 
 
@@ -192,6 +195,17 @@ def _round_top(label: str, h, plane, cfg, limits, view) -> tuple:
 def _cup(label, conf, pts, h, plane, cfg, view) -> Found:
     c, d, top = _round_top(label, h, plane, cfg, cfg["sizes"][label], view)
     return _done(label, conf, c, (d, d), 0.0, top, plane, cfg["sizes"][label])
+
+
+def _any_cup(label, conf, pts, h, plane, cfg, view, depth) -> Found:
+    """섰는지 누웠는지 가려서 잰다. 누운 컵의 자리는 길이의 가운데, yaw는 누운 방향, 높이는 가장 높은 입구 테두리다."""
+    s = cfg["sizes"][label]
+    pose, *at = cup_pose.decide(view[0], depth, *view[1:], plane, s["shape"], np.median(pts[:, :2], axis=0), s["posture"])
+    if pose != "lying":                  # 가까이에서는 컵이 화면 끝에 걸려 윤곽으로 모를 수 있다. 윗면이 둥글어야만 선 것으로 본다
+        return _cup(label, conf, pts, h, plane, cfg, view)
+    _check(label, "누운 높이가", float(np.percentile(h, 90)), s["lying"]["height"])      # 다른 물건 위에 있거나, 자세를 잘못 안 것
+    x, y, yaw = at
+    return Found(label, x, y, float(table_at(plane, x, y)) + s["shape"]["mouth"] / 2, s["shape"]["tall"], s["shape"]["mouth"], s["shape"]["mouth"], yaw % np.pi, conf, "lying")
 
 
 def _bottle(label, conf, pts, h, plane, cfg, view) -> Found:

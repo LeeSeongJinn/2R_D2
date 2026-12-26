@@ -26,6 +26,7 @@ things:                        # 무게와 마찰의 범위, 모서리 둥글기
   bottle: {mass: [1.2, 2.0], friction: [0.4, 0.7]}       # 자갈이 든 병. 사용자는 약 3kg, 부피로 계산하면 1.9kg 이하
   bottle_lying: {mass: [1.2, 2.0], friction: [0.4, 0.7]}                 # 같은 병을 눕힌 것
   cup: {mass: [0.015, 0.25], friction: [0.4, 0.7]}       # 빈 컵부터 물이 든 컵까지
+  cup_lying: {mass: [0.015, 0.05], friction: [0.4, 0.7]}               # 누운 컵은 비어 있다
   charger: {mass: [0.04, 0.12], friction: [0.3, 0.6]}
   airpods: {mass: [0.045, 0.055], friction: [0.25, 0.5], round: 0.009}     # 매끈하고 모서리가 둥글다
   tissue_box: {mass: [0.10, 0.35], friction: [0.3, 0.6]}

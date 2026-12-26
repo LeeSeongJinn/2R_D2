@@ -48,12 +48,13 @@ def bottle_lying(x: float, y: float, yaw: float = 0.0) -> Body:
 
 
 def cup(x: float, y: float, yaw: float = 0.0) -> Body:
-    return Body("cup", x, y, yaw, [("round", r, r, a, b, (40, 40, 210)) for r, a, b in ((0.0315, 0.0, 0.031), (0.034, 0.031, 0.063), (0.0375, 0.063, 0.094))])
+    """바닥 5.5cm, 입구 7.8cm, 높이 9.5cm. 폭은 잡는 높이(가운데)의 것."""
+    return Body("cup", x, y, yaw, [("cup", 0.034, 0.034, 0.0, 0.095, (40, 40, 210))])
 
 
 def cup_lying(x: float, y: float, yaw: float = 0.0) -> Body:
-    """눕힌 컵 (아래 6cm, 입구 7.5cm, 길이 9.4cm). yaw는 입구 쪽의 방향. 옆면이 테이블에 닿아 있다."""
-    return Body("cup", x, y, yaw, [("cone", 0.047, 0.03375, 0.0, 0.075, (40, 40, 210))])
+    """눕힌 컵 (바닥 5.5cm, 입구 7.8cm, 길이 9.5cm). yaw는 입구 쪽의 방향. 옆면이 테이블에 닿아 있다."""
+    return Body("cup", x, y, yaw, [("cone", 0.0475, 0.03325, 0.0, 0.078, (40, 40, 210))])
 
 
 def tissue_box(x: float, y: float, yaw: float = 0.0) -> Body:
@@ -106,7 +107,24 @@ def _round(o, d, part) -> np.ndarray:
     return np.minimum(np.nan_to_num(side, nan=np.inf), np.nan_to_num(top, nan=np.inf))
 
 
-def _cone(o, d, part, r0: float = 0.030, r1: float = 0.0375) -> np.ndarray:
+def _open_cup(o, d, part, r0: float = 0.0275, r1: float = 0.039) -> np.ndarray:
+    """세운 컵: 얇은 옆면과 바닥. 입구는 뚫려 있어 안쪽이 보인다. 옆면은 x² + y² = (r0 + k z)²."""
+    n = part[4]
+    k = (r1 - r0) / n
+    a = d[:, 0] ** 2 + d[:, 1] ** 2 - k * k * d[:, 2] ** 2
+    b = o[0] * d[:, 0] + o[1] * d[:, 1] - k * (r0 + k * o[2]) * d[:, 2]
+    c = o[0] ** 2 + o[1] ** 2 - (r0 + k * o[2]) ** 2
+    out = np.full(len(d), np.inf)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        root = np.sqrt(b * b - a * c)
+        for t in ((-b - root) / a, (-b + root) / a):
+            out = np.where((t > 0) & (np.abs(o[2] + t * d[:, 2] - n / 2) <= n / 2), np.minimum(out, np.nan_to_num(t, nan=np.inf)), out)
+        t = -o[2] / d[:, 2]
+        out = np.where((t > 0) & (((o[:2] + t[:, None] * d[:, :2]) ** 2).sum(1) <= r0 * r0), np.minimum(out, t), out)
+    return out
+
+
+def _cone(o, d, part, r0: float = 0.0275, r1: float = 0.039) -> np.ndarray:
     """눕힌 컵: 얇은 옆면과 바닥. 입구는 뚫려 있어 안쪽이 보인다. 옆면은 y² + z² = 2 z r(x)."""
     n, k = part[1], (r1 - r0) / (2 * part[1])
     m = r0 + k * n                                        # r(x) = m + k x
@@ -144,7 +162,7 @@ def render(t: np.ndarray, bodies: list, size=(848, 480), k=K, light: float = 1.0
         r = np.array([[c, sn, 0], [-sn, c, 0], [0, 0, 1.0]])
         oo, dd = r @ (o - [b.x, b.y, TABLE + b.up]), d @ r.T
         for part in b.parts:
-            hit = {"box": _box, "cone": _cone}.get(part[0], _round)(oo, dd, part)
+            hit = {"box": _box, "cone": _cone, "cup": _open_cup}.get(part[0], _round)(oo, dd, part)
             m = (hit < far) & (hit < 1e3)
             far, who = np.where(m, hit, far), np.where(m, i, who)
             q = oo + hit[m, None] * dd[m]

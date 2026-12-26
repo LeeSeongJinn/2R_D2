@@ -241,8 +241,7 @@ def cup_posture(height: float, view: dict, mask: np.ndarray):
     depth = view["depth"] / 1000.0
     try:
         plane = objects.table_plane(on_table(cloud(depth, view["K"], T, step=4), cfg), cfg)
-        objects.measure("cup", 1.0, mask, depth, view["K"], T, plane, cfg)
-        return "standing"
+        return objects.measure("cup", 1.0, mask, depth, view["K"], T, plane, cfg).posture      # 누운 컵도 잰다 (2026-12-26, cup_pose.py)
     except objects.NotGraspable:
         return "lying" if height < CUP_STANDING_MM else None
 
