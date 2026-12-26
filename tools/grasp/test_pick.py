@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import math
 
 import numpy as np
@@ -232,3 +233,145 @@ def test_a_lying_cup_is_grasped_across_its_long_axis(deg):
 def test_a_lying_cup_with_no_clear_axis_is_refused():
     g = np.mgrid[-40:41:3, -40:41:3].reshape(2, -1).T.astype(float)
     assert pick.lying_axis(g) is None
+
+
+def test_a_lying_cup_is_taken_higher_than_other_things():
+    item = {"xy": np.array([500.0, 0.0]), "height": 75.0, "size": 78.0, "across": np.array([0.0, 1.0, 0.0]),
+            "table": -5.0, "measured": True, "points": None}
+    tcp = [500.0, 0.0, 400.0, 0.0, 180.0, 0.0]
+    assert pick.plan_grasp(item, tcp)["tip"][2] == 35.0
+    assert pick.plan_grasp({**item, "down": pick.CUP_LYING_DOWN}, tcp)["tip"][2] == 45.0
+
+
+class PlaceBot:
+    """놓을 자리 검사와 실행 순서만 보는 가짜 팔."""
+
+    def __init__(self, low=400.0):
+        self.low, self.log = low, []
+        self.hand = self
+
+    def ik(self, pos, sol):
+        return [pos[0], pos[1], pos[2], 0, 0, 0] if sol == 0 else None
+
+    def path_low(self, start, goal):
+        return self.low
+
+    def connect_gripper(self):
+        pass
+
+    def open(self):
+        self.log.append("open")
+
+    def close(self):
+        self.log.append("close")
+
+    def width(self):
+        return 0.07
+
+    def home(self, j):
+        self.log.append(("home", tuple(j[:2])))
+
+    def line(self, xyz, abc, vel):
+        self.log.append(("line", tuple(float(round(v)) for v in xyz)))
+
+
+def place_plan():
+    return {"tip": np.array([500.0, 0.0, 34.0]), "abc": [0.0, 180.0, 0.0], "hover": np.array([500.0, 0.0, 209.0]),
+            "goal": [500, 0, 209, 0, 0, 0], "table": -5.0, "height": 64.0}
+
+
+def test_the_give_spot_is_the_team_value():
+    assert pick.give_xyz() == [450.0, -250.0, 250.0]
+
+
+def test_the_cup_is_held_out_and_opened_only_after_the_person_has_it():
+    bot, plan, asked = PlaceBot(), place_plan(), []
+    plan["give"] = {"xyz": [450.0, -250.0, 250.0], "above": [450.0, -250.0, 380.0], "goal": [450, -250, 380, 0, 0, 0]}
+
+    def ask(msg, always=False, hand=False):
+        asked.append((msg, always, len(bot.log)))
+
+    pick.execute(bot, plan, [1, 1, 0, 0, 0, 0], ask)
+    after = bot.log[bot.log.index("close") + 1:]
+    assert after == [("line", (500, 0, 209)), ("home", (1, 1)), ("home", (450, -250)),
+                     ("line", (450, -250, 250)), "open", ("line", (450, -250, 380)), ("home", (1, 1))]
+    before_open = [a for a in asked if "받쳐" in a[0]]
+    assert before_open and before_open[0][1] and bot.log[before_open[0][2]] == "open"
+
+
+def test_go_never_asks_and_waits_only_before_opening_the_hand(monkeypatch):
+    waited = []
+    monkeypatch.setattr("builtins.input", lambda *a: pytest.fail("--go인데 물었어요"))
+    monkeypatch.setattr(pick.time, "sleep", waited.append)
+    ask = pick.make_ask(SimpleNamespace(go=True, auto=False), wait_s=5)
+    ask("1) 물건 위로 이동")
+    ask("비상정지 옆에 사람이 있나요?", always=True)
+    assert waited == []
+    ask("7) 받쳐 잡았나요?", always=True, hand=True)
+    assert waited == [5]
+
+
+def test_go_stops_if_the_cup_slips_out_while_lifting():
+    class Slips(PlaceBot):
+        def width(self):
+            return 0.07 if sum(1 for x in self.log if x[0] == "line") < 2 else 0.0
+
+    bot, plan = Slips(), place_plan()
+    with pytest.raises(SystemExit, match="놓쳤"):
+        pick.execute(bot, plan, [1, 1, 0, 0, 0, 0], lambda *a, **k: None)
+    assert bot.log[-1] == ("line", (500, 0, 209))
+
+
+def test_a_held_cup_goes_straight_to_the_person_without_stopping_at_home():
+    bot, plan = PlaceBot(), place_plan()
+    plan["give"] = {"xyz": [450.0, -250.0, 250.0], "above": [450.0, -250.0, 365.0], "goal": [450, -250, 365, 0, 0, 0], "direct": True}
+    pick.execute(bot, plan, [1, 1, 0, 0, 0, 0], lambda *a, **k: None)
+    after = bot.log[bot.log.index("close") + 1:]
+    assert after == [("line", (500, 0, 209)), ("home", (450, -250)), ("line", (450, -250, 250)), "open",
+                     ("line", (450, -250, 365)), ("home", (1, 1))]
+
+
+def test_only_one_pick_program_talks_to_the_driver(tmp_path):
+    first = pick.only_one(tmp_path / "lock")
+    with pytest.raises(SystemExit, match="다른 pick.py"):
+        pick.only_one(tmp_path / "lock")
+    first.close()
+    pick.only_one(tmp_path / "lock").close()
+
+
+def cup_picture(cx, cy, table=-5.0):
+    """위에서 비스듬히 본 선 컵의 윤곽 (윗지름 78, 밑지름 55, 높이 94)."""
+    import cv2
+    eye, look = np.array([300.0, 0.0, 600.0]), np.array([520.0, 0.0, 0.0])
+    z = (look - eye) / np.linalg.norm(look - eye)
+    x = np.cross(z, [0.0, 0.0, 1.0]); x /= np.linalg.norm(x)
+    T = np.eye(4); T[:3, :3] = np.column_stack([x, np.cross(z, x), z]); T[:3, 3] = eye
+    K = np.array([[600.0, 0, 424], [0, 600.0, 240], [0, 0, 1]])
+    t = np.linspace(0, 2 * np.pi, 200)
+    ring = lambda r, h: np.stack([cx + r * np.cos(t), cy + r * np.sin(t), np.full(len(t), table + h)], 1)
+    c = (np.vstack([ring(39, 94), ring(27.5, 0)]) - eye) @ T[:3, :3]
+    px = (c @ K.T)[:, :2] / c[:, 2:]
+    mask = np.zeros((480, 848), np.uint8)
+    cv2.fillConvexPoly(mask, cv2.convexHull(px.astype(np.float32)).astype(np.int32), 1)
+    return {"T": T, "K": K}, mask > 0
+
+
+@pytest.mark.parametrize("cx,cy", [(640.0, 100.0), (500.0, -20.0), (700.0, -77.0)])
+def test_the_cup_centre_is_found_from_the_far_rim_in_the_picture(cx, cy):
+    view, mask = cup_picture(cx, cy)
+    assert np.linalg.norm(pick.rim_center(view, mask, -5.0) - [cx, cy]) < 3.0
+
+
+def test_an_outline_that_is_not_a_cup_mouth_is_refused():
+    view, _ = cup_picture(640.0, 100.0)
+    mask = np.zeros((480, 848), bool)
+    mask[150:170, 200:600] = True
+    with pytest.raises(SystemExit, match="테두리"):
+        pick.rim_center(view, mask, -5.0)
+
+
+def test_a_lying_cup_is_also_gripped_with_10_newton():
+    bot = PlaceBot()
+    bot.g = {"force_n": 20}
+    pick.execute(bot, {**place_plan(), "force": pick.cup_force()}, [1, 1, 0, 0, 0, 0], lambda *a, **k: None)
+    assert bot.g["force_n"] == 10

@@ -1,6 +1,6 @@
 # DB — Neo4j + PostgreSQL
 
-2026-12-23 결정. manager와 robot은 `store:=neo4j`일 때 읽는다 (`bedside_core/store/neo4j_store.py`, 기본은 파일). 간호사 화면(`frontend/nurse.py`)은 파일 카드만 고치고 Neo4j의 카드는 아직 못 고친다. `requests`와 `nurse_calls`는 테이블만 있고 아직 쓰지 않는다.
+2026-12-23 결정. manager와 robot은 `store:=neo4j`일 때 읽는다 (`bedside_core/store/neo4j_store.py`, 기본은 파일). `tools/patient_card.py`은 파일 카드만 고치고 Neo4j의 카드는 아직 못 고친다. `requests`와 `nurse_calls`는 테이블만 있고 아직 쓰지 않는다.
 
 | 저장소 | 담는 것 | 두는 곳 |
 |---|---|---|
@@ -11,7 +11,7 @@ DB PC는 로봇 PC와 다른 컴퓨터다. 로봇 PC는 유선망으로 접속�
 
 ## Neo4j — 환자 상태
 
-간호사 화면(backend)이 쓰고, manager와 robot은 정해 둔 조회로 읽기만 한다.
+`tools/patient_card.py`가 쓰고, manager와 robot은 정해 둔 조회로 읽기만 한다.
 
 ```
 (:Patient {id, npo, swallow, head_up, fluid_limit_ml, allergy_checked, updated_at, updated_by})

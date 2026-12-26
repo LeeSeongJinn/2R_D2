@@ -4,7 +4,7 @@
 const HOLD = { yes: 2000, no: 2000, stop: 1000 }, HOLD_ITEM = 3000, STALE_MS = 700;
 const Gaze = (() => {
   const dwell = new Dwell(), mouse = location.hash.includes("gaze=mouse");
-  let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "";
+  let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "", paused = false, hadStop = false;
   const median = a => [...a].sort((p, q) => p - q)[a.length >> 1];
 
   function receive(g) {
@@ -26,11 +26,13 @@ const Gaze = (() => {
     source = new EventSource(url);
     source.onmessage = e => receive(JSON.parse(e.data));
   }
+  const full = () => mouse || !!document.fullscreenElement || matchMedia("(display-mode: fullscreen)").matches;
   // "" 이면 시선을 쓸 수 있다
   function problem() {
     if (performance.now() - at > STALE_MS) return "끊김";
     if (!msg.face) return "얼굴 안 보임";
     if (msg.x === null && !msg.blink && !hist.length) return "보정 필요";
+    if (!full()) return "전체 화면 아님";              // 보정 좌표가 안 맞는다
     return "";
   }
   function point() {
@@ -38,12 +40,16 @@ const Gaze = (() => {
     return [median(hist.map(v => v[0])) * innerWidth, median(hist.map(v => v[1])) * innerHeight];
   }
   function frame() {
-    const now = performance.now(), p = point(), blink = !!msg?.blink;
-    const el = p && document.elementFromPoint(p[0], p[1])?.closest("[data-pick]");
-    const target = el ? el.dataset.pick : null, hold = HOLD[target] ?? HOLD_ITEM;
+    const now = performance.now(), p = paused ? null : point(), blink = !!msg?.blink;
+    const hit = p && document.elementFromPoint(p[0], p[1]);
+    const target = hit?.closest("[data-pick]")?.dataset.pick ?? null, hold = HOLD[target] ?? HOLD_ITEM;
+    const hasStop = !!document.querySelector('[data-pick="stop"]');
+    if (hasStop && !hadStop) dwell.stopShown();
+    hadStop = hasStop;
     let picked = null;
-    if (p) picked = dwell.update(target, HOLD[dwell.cand] ?? HOLD_ITEM, blink, now);
-    else dwell.reset();                                   // 시선을 잃으면 처음부터
+    if (paused) dwell.reset();
+    else if (p) picked = dwell.update(target, HOLD[dwell.cand] ?? HOLD_ITEM, blink, now, !!hit?.closest(".title"));
+    else dwell.lost(now);
     document.querySelectorAll("[data-pick]").forEach(t => {
       const on = t.dataset.pick === dwell.cand;
       t.classList.toggle("looking", on);
@@ -52,12 +58,12 @@ const Gaze = (() => {
     const dot = document.getElementById("gazedot");
     dot.hidden = !p;
     if (p) dot.style.transform = `translate(${p[0]}px, ${p[1]}px)`;
-    document.getElementById("gazehint").hidden = !(p && target && !dwell.armed);
+    document.getElementById("gazehint").hidden = !(p && target && target !== "stop" && dwell.open === null);
     if (picked) pick(picked);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  return { connect, problem, screen(name) {
+  return { connect, problem, pause(on) { paused = on; dwell.reset(); }, relock(s) { if (s) dwell.relockMs = s * 1000; }, screen(name) {
     if (name === screen) return;
     screen = name;
     // 멈춤을 보는 중에 화면이 바뀌어도 (찾는 중 → 가져오는 중) 세던 것을 잇는다

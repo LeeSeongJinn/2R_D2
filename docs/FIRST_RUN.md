@@ -32,8 +32,8 @@ venvs/bedside/bin/python -m bedside_voice.voice_node                      # 4
 | 마이크를 음소거 | 3초 안에 로봇이 "정지" | `mic.floor`를 올린다 |
 | 부르지 않고 10분 동안 대화 | 로봇이 출발하지 않음 | `stt.command_rms`, `wake.answer_s` |
 
-### 2. 간호사 화면
-`.env`에 `NURSE_PASSWORD`를 넣고 [SETUP.md](SETUP.md)의 "간호사 화면"대로 켠다. 금식으로 저장 → "물통 줘"가 거부되고 화면에 알림이 뜨는지, 가져오는 동안 금식으로 바꾸면 서는지 본다.
+### 2. 환자 카드
+`tools/patient_card.py`로 `--npo yes`를 적는다 → "물통 줘"가 거부되는지, 가져오는 동안 `--npo yes`로 바꾸면 서는지 본다 ([SETUP.md](SETUP.md) "환자 카드").
 
 ### 3. 시선
 "저거 줘"를 물건마다 5번씩. 되묻는 물건이 맞는지, "아니"에 다음 물건을 묻는지 본다. 책상 자리(`desk_to_robot.py`)는 카메라 토픽이 있어야 잰다.
@@ -94,11 +94,12 @@ venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --test --near
 ### 9. ⚠ 전체를 이어서, 사람은 말만
 ```bash
 venvs/bedside/bin/python tools/act/fetch_server.py --real                  # 1
+pm2 start tools/robot/pm2.config.js                                        # 음성, 물체 인식
 ros2 launch bedside_bringup real.launch.py camera:=2                       # 2
 ```
 사람은 고정 카메라에 보이면서 팔이 닿지 않는 곳에서 말한다 (아무도 안 보이면 감시 실패로 보고 출발하지 않는다). 건네는 자리에서 30초(`give.wait_s`) 동안 아무도 받지 않으면 들고 선다. 이때 차례로 본다:
 1. "로봇아, 물통 줘", "응" → 들고 와서 선다
-2. 다음 번에는 가는 중에 "멈춰" → 서고, 간호사 화면에서 풀기 전에는 움직이지 않는다
+2. 다음 번에는 가는 중에 "멈춰" → 서고, `release_stop`으로 풀기 전에는 움직이지 않는다
 3. 마이크 선, 고정 카메라 선, 손목 카메라 선을 한 번씩 뽑는다 → 매번 선다
 4. **10번 이어서 하는 동안 이유 없이 "끊김"으로 서지 않는다.** 서면 `test_watch_gaps.py`를 이 PC에서 돌린다
 

@@ -33,6 +33,7 @@ loop:
   start_wait_s: 0.5
   start_tol: 0.0175            # 홈에서 1도 안에서만 시작
 start_joints: [0.32892, -0.83970, 1.16557, -0.37610, 2.16555, 1.59183]   # 홈 (legacy view_j [18.846,-48.111,66.782,-21.549,124.077,91.205]도)
+go_wait_s: 5                   # --go: 묻는 대신 이만큼 기다렸다가 움직인다. 그사이 물러나거나 Ctrl+C (2026-12-26 사용자 요청)
 gripper:
   open_min: 0.09               # 시작할 때 이보다 열려 있어야 한다
   held_width: 0.00085          # 닫은 폭이 이보다 크면 티슈를 잡은 것. legacy에서 확인함: 2026-12-23 성공 1.0~1.7mm, 빈손 0.7mm
@@ -162,9 +163,9 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
     max_age_s: 3600            # 이보다 오래된 일은 되돌리지 않는다 (그 사이 테이블을 사람이 정리했을 수 있다)
     most: 10                   # 이만큼까지 거슬러 올라간다
   detector:                    # 출발 전 손목 카메라로 갑 확인 (gate.label을 gate.frames장 이어서). 실제 팔에서만
-    kind: rfdetr               # 학습한 RF-DETR-Seg (objects-rfdetr v1, 리얼센스 사진으로 학습, 승인 전). yoloe면 real_trial.py와 같은 YOLOE (gate.conf 0.1)
-    run: ""                    # 검출기 폴더. 비우면 vision/models/objects-rfdetr_v1 (MLflow에서 받은 것) → vision/runs/detect/의 가장 새 *_rfdetr_*
-    conf: 0.7                  # vision 담당 제안 (WooSeung00 2026-12-24 검증 사진: 0.5는 엉뚱 4, 0.7은 0, 갑 놓침 없음). YOLOE의 0.1보다 엄격하게만. 실물 미확인
+    kind: rfdetr               # 학습한 RF-DETR-Seg (objects-rfdetr v2, 리얼센스 사진으로 학습, 승인 전). yoloe면 real_trial.py와 같은 YOLOE (gate.conf 0.1)
+    run: vision/models/objects-rfdetr_v2   # 검출기 폴더 (MLflow에서 받은 것). 저장소 기준 경로. 없으면 MLflow에서 받고, 못 받으면 켜지지 않는다
+    conf: 0.75                 # 시험 사진 80장: 착각 최고 0.67, 맞음 최소 0.77 (WooSeung00 2026-12-26). YOLOE의 0.1보다 엄격하게만. 실물 미확인
   mock:                        # 모의 실행 (가짜 팔). 장비를 안 움직인다
     fast: 4.0                  # 가짜 팔이 실제 시간보다 이만큼 빨리 움직인다
     box: [0.40, 0.00, 0.36]    # 티슈를 뽑아 든 손끝 위치 (녹화의 done_z 근처)

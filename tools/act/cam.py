@@ -19,11 +19,28 @@ class NoTopic(RuntimeError):
     """카메라 토픽이 없다."""
 
 
-def to_bgr(data, height: int, width: int, step: int, encoding: str) -> np.ndarray:
-    a = np.frombuffer(data, np.uint8).reshape(height, step)[:, :width * 3].reshape(height, width, 3)
-    if encoding not in ("rgb8", "bgr8"):
-        raise ValueError(f"모르는 사진 형식: {encoding}")
-    return a[:, :, ::-1].copy() if encoding == "rgb8" else a.copy()
+# 압축 토픽만 받는다: 원본(848x480 30장, 약 480Mbps)은 100Mbps 유선망을 건너오지 못한다 (확인함: 2026-12-26, 원본 0.1장/초, 압축 30장/초)
+COLOR = f"{TOPIC}/color/image_raw/compressed"
+DEPTH = f"{TOPIC}/aligned_depth_to_color/image_raw/compressedDepth"
+
+
+def decode_color(data) -> np.ndarray:
+    import cv2
+    bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None:
+        raise ValueError("컬러 영상을 풀지 못했습니다")
+    return bgr
+
+
+def decode_depth(data, fmt: str) -> np.ndarray:
+    """compressedDepth: 앞 12바이트는 설정, 뒤는 16비트 PNG (mm, 값 손실 없음)."""
+    import cv2
+    if not fmt.startswith("16UC1") or "rvl" in fmt:
+        raise ValueError(f"깊이 영상 형식이 다릅니다: {fmt}")
+    mm = cv2.imdecode(np.frombuffer(data, np.uint8)[12:], cv2.IMREAD_UNCHANGED)
+    if mm is None or mm.dtype != np.uint16:
+        raise ValueError(f"깊이 영상을 풀지 못했습니다: {fmt}")
+    return mm
 
 
 class TopicCamera:
@@ -33,20 +50,20 @@ class TopicCamera:
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.qos import qos_profile_sensor_data as qos
-        from sensor_msgs.msg import CameraInfo, Image
+        from sensor_msgs.msg import CameraInfo, CompressedImage
         self.lock, self.last, self.d, self.k, self.run = threading.Lock(), (None, 0.0), (None, 0.0), None, True
         self.new, self.parts, self.both, self.given = threading.Condition(self.lock), {}, None, 0.0
         self.ctx = rclpy.Context()
         rclpy.init(context=self.ctx, domain_id=DOMAIN, signal_handler_options=rclpy.signals.SignalHandlerOptions.NO)
         self.node = rclpy.create_node("wrist_cam_reader", context=self.ctx)
         end = time.monotonic() + find_s
-        while not self.node.count_publishers(f"{TOPIC}/color/image_raw"):
+        while not self.node.count_publishers(COLOR):
             if time.monotonic() > end:
                 self._shut()
                 raise NoTopic("카메라 토픽이 없습니다")
             time.sleep(0.05)
-        self.node.create_subscription(Image, f"{TOPIC}/color/image_raw", self._color, qos)
-        self.node.create_subscription(Image, f"{TOPIC}/aligned_depth_to_color/image_raw", self._depth, qos)
+        self.node.create_subscription(CompressedImage, COLOR, self._color, qos)
+        self.node.create_subscription(CompressedImage, DEPTH, self._depth, qos)
         self.node.create_subscription(CameraInfo, f"{TOPIC}/color/camera_info", self._info, qos)
         self.ex = SingleThreadedExecutor(context=self.ctx)
         self.ex.add_node(self.node)
@@ -71,13 +88,13 @@ class TopicCamera:
         self.k = (m.k[0], m.k[4], m.k[2], m.k[5])
 
     def _color(self, m) -> None:
-        got = to_bgr(m.data, m.height, m.width, m.step, m.encoding), self._taken(m)
+        got = decode_color(m.data), self._taken(m)
         with self.lock:
             self.last = got
             self._match(m, 0, *got)
 
     def _depth(self, m) -> None:
-        mm, t = np.frombuffer(m.data, np.uint16).reshape(m.height, m.step // 2)[:, :m.width], self._taken(m)      # 16UC1 = mm
+        mm, t = decode_depth(m.data, m.format), self._taken(m)
         got = mm * 0.001, t
         with self.lock:
             self.d = got

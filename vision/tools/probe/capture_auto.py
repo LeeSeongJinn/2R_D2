@@ -6,6 +6,10 @@
   python vision/tools/probe/capture_auto.py --scene train_bottle_lying
   python vision/tools/probe/capture_auto.py --scene train_bottle_lying --val   # 검증용. 다른 시간에 찍는다
 
+카메라가 다른 PC에 꽂혀 있을 때 (유선망, 압축 영상):
+  source tools/robot/camera_env.sh
+  vision/.venv/bin/python vision/tools/probe/capture_auto.py --scene train_mix --source net
+
 키: Space 시작/일시정지, F 같은 배치라도 한 장 더 (빈 책상), U 마지막 한 장 지우기, Q/Esc 종료
 """
 import argparse
@@ -37,11 +41,16 @@ def main() -> int:
     ap.add_argument("--list", action="store_true", help="진행 상황")
     ap.add_argument("--session", help="기본: 오늘 날짜_train 또는 _val")
     ap.add_argument("--count", type=int, help="이 장면의 목표 장 수 (기본은 config)")
-    ap.add_argument("--source", default=cap["source"], choices=["auto", "ros", "realsense"])
-    ap.add_argument("--pose", default="dsr", choices=["dsr", "none"])
+    ap.add_argument("--source", default=cap["source"], choices=["auto", "ros", "net", "realsense"],
+                    help="net: 다른 PC가 유선망으로 보내는 카메라")
+    ap.add_argument("--pose", choices=["dsr", "view", "none"],
+                    help="view: 관절 값 토픽으로 촬영 자세인지 확인. 기본은 dsr, --source net이면 view")
     ap.add_argument("--posx", help='--pose none일 때 펜던트의 플랜지 자세 "x,y,z,a,b,c"')
     ap.add_argument("--note", default="", help="메모 (조명 등)")
     a = ap.parse_args()
+    a.pose = a.pose or ("view" if a.source == "net" else "dsr")
+    if a.source == "net" and a.pose == "dsr":
+        ap.error("카메라만 받는 PC에서는 두산 서비스를 부르지 않는다 (--pose view 또는 none)")
     root = ROOT / cap["root"]
     specs = auto_specs(cap, a.val)
     session = a.session or f"{date.today():%Y%m%d}_{'val' if a.val else 'train'}"
@@ -57,14 +66,16 @@ def main() -> int:
     import cv2
     from vision.capture.auto import AutoSession, MaskedSource
     from vision.capture.shoot import ShotError, hand_eye
-    from vision.capture.sources import DsrPose, SourceError, open_source, parse_posx
+    from vision.capture.sources import DsrPose, SourceError, ViewPose, open_source, parse_posx
 
-    if a.posx and a.pose == "dsr":
+    if a.posx and a.pose != "none":
         ap.error("--posx는 --pose none과 같이 쓴다")
     manual = parse_posx(a.posx)
     spec = specs[a.scene]
     want = a.count or int(spec["shots"])
     he = hand_eye((ROOT / cap["hand_eye_file"]).resolve())
+    if a.source == "net":
+        print(f"네트워크 카메라를 기다리는 중 (최대 {cap['net']['wait_s']:.0f}초)", flush=True)
     try:
         src, notes = open_source(cap, a.source)
     except SourceError as e:
@@ -77,6 +88,9 @@ def main() -> int:
         if a.pose == "dsr":
             pose = DsrPose()
             print(f"로봇 플랜지 자세: {pose.read()['flange_posx']}")
+        elif a.pose == "view":
+            pose = ViewPose(cap["view"], int(cap["net"]["domain"]))
+            print(f"촬영 자세 확인: 관절 {pose.read()['joints_deg']}")
         s = AutoSession(MaskedSource(src, cap["auto"]["keep_px"]), cap, spec, root, session,
                         pose=pose, manual_posx=manual, he=he, note=a.note)
         have = len(shot_dirs(root, session, spec["id"]))

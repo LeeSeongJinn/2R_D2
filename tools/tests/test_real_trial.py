@@ -79,6 +79,46 @@ def test_far_low_pose_is_lifted_before_pulled_in(arm, monkeypatch):
     assert all(np.linalg.norm(p[:2] - p0[:2]) < 1e-3 for p in lift) and lift[-1][2] > p0[2] + 0.09
 
 
+def _go(arm, monkeypatch, tmp_path, seen, ok=True):
+    """--go로 한 번. 무엇이든 물으면 실패한다. 돌아온 값, 기다린 초, 뽑기를 시작한 자세들."""
+    from types import SimpleNamespace
+    waits, began, real_run, real_sleep = [], [], rt.ActRun, rt.time.sleep
+    cfg = copy.deepcopy(CFG)
+
+    class Run:
+        def __init__(self, cfg, arm, cam, policy, watch, *more):
+            self.arm, self.before = arm, more[1]
+
+        def run(self):
+            assert self.before("내려가기") == ""
+            began.append(self.arm.joints())
+            return SimpleNamespace(ok=ok, reason="" if ok else "갑 전체가 안 보여요", widths=[], segments=1, peak_n=1.0, closed_at=[], aim=None, trace=[])
+    monkeypatch.setattr("builtins.input", lambda text: pytest.fail("물었다: " + text))
+    monkeypatch.setattr(rt.time, "sleep", lambda s: waits.append(s) if s == cfg["go_wait_s"] else real_sleep(s))
+    monkeypatch.setattr(rt, "see_box", lambda *_: seen)
+    monkeypatch.setattr(rt, "box_finder", lambda *_: None)
+    monkeypatch.setattr(rt, "aimer", lambda *_: None)
+    monkeypatch.setattr(rt, "LOG", tmp_path / "logs/act_trials.jsonl")
+    monkeypatch.setattr(rt, "ActRun", lambda cfg, arm, cam, *more: (Run if cam else real_run)(cfg, arm, cam, *more))   # 홈으로 가는 길은 진짜 코드
+    return rt.trial(arm, cfg, "카메라", None, None, Watch(), False, go_on=True), waits, began
+
+
+def test_go_asks_nothing_but_warns_and_waits_before_the_first_move(arm, monkeypatch, tmp_path, capsys):
+    code, waits, began = _go(arm, monkeypatch, tmp_path, [0.9])
+    out = capsys.readouterr().out
+    assert code == 0 and waits == [CFG["go_wait_s"]] and "비상정지" in out and out.index("비상정지") < out.index("홈에 왔습니다")
+    assert len(began) == 1 and np.allclose(began[0], CFG["start_joints"], atol=0.02) and rt.at_home(arm, CFG)
+    assert '"person": ""' in (tmp_path / "logs/act_trials.jsonl").read_text(encoding="utf-8")
+
+
+def test_go_still_stops_without_a_box_or_after_a_failure(arm, monkeypatch, tmp_path):
+    code, _, began = _go(arm, monkeypatch, tmp_path, [])
+    assert code == 1 and began == []
+    code, _, began = _go(arm, monkeypatch, tmp_path, [0.9], ok=False)
+    n = len(arm.log)
+    assert code == 1 and len(began) == 1 and len(arm.log) == n
+
+
 def test_enter_in_the_window_is_ignored_but_other_keys_stop():
     w = rt.Watch(None)
     for k in (-1, 13, 10, 141, 225, 0x100000 | 13):
@@ -127,10 +167,10 @@ def test_smolvla_changes_only_the_model_not_the_checks():
     assert all(m[k] == CFG["model"][k] for k in ("answer", "host", "timeout_s", "chunk")) and rt.pick_model(CFG, False) == CFG["model"]
 
 
-def test_topic_picture_becomes_the_same_bgr_as_the_camera():
-    from cam import to_bgr
-    rgb = np.random.default_rng(0).integers(0, 255, (4, 6, 3), np.uint8)
-    padded = np.concatenate([rgb.reshape(4, 18), np.zeros((4, 2), np.uint8)], 1).tobytes()        # 줄 끝에 빈칸이 있어도
-    assert (to_bgr(padded, 4, 6, 20, "rgb8") == rgb[:, :, ::-1]).all() and (to_bgr(padded, 4, 6, 20, "bgr8") == rgb).all()
+def test_broken_or_unknown_compressed_picture_is_refused():
+    from cam import decode_color, decode_depth
     with pytest.raises(ValueError):
-        to_bgr(padded, 4, 6, 20, "mono8")
+        decode_color(b"not a picture")
+    for data, fmt in ((bytes(20), "16UC1; compressedDepth png"), (bytes(20), "16UC1; compressedDepth rvl"), (bytes(20), "32FC1; compressedDepth png")):
+        with pytest.raises(ValueError):
+            decode_depth(data, fmt)

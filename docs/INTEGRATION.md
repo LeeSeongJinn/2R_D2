@@ -24,7 +24,8 @@
 | 물체 인식 | `perception.py`, `vision/` | `bedside_perception` | WooSeung00 | 손목 카메라의 컵 위치 계산만 옮김(`locate.py`, choongman.choi). 노드·검출 모델은 안 옮김 |
 | 보정값 | `config/flange_to_cam.npy`, `geom.py` | `bedside_perception/config` | - | 보정값 파일 옮김 (2026-12-24). `geom.py`는 handover 안에서만 씀. `vision/`은 `leash_arm`을 더 안 씀 |
 | 시선 | `gaze_ui/gaze` | `bedside_gaze` | LeeSeongJinn | 입구 노드만 있음 (시선 계산은 `gaze_ui`에 있고 HTTP로 보낸다) |
-| 환자 화면 | `gaze_ui/web` | `backend`, `frontend` | LeeSeongJinn, Kim Seon Woo | 환자가 보는 화면은 안 옮김. 간호사 화면은 새로 만듦 (`frontend/nurse.py`) |
+| 카메라 보내기 | `gaze_ui/cam_stream.py` | `backend/cam_stream.py` | choongman.choi | 옮김 (2026-12-26). 카메라 고르기는 아직 `gaze_ui/gaze/common.py`를 가져다 써서 `eyetrax`가 있는 가상환경(`venvs/gaze`)이 필요 |
+| 환자 화면 | `gaze_ui/web` | `backend`, `frontend` | LeeSeongJinn, Kim Seon Woo | 환자가 보는 화면은 안 옮김. 간호사 화면은 만들었다가 지움 (2026-12-26) |
 | VLA(ACT) 녹화 | `hw/record.py`, `hw/stream.py`, `tools/vla_data.py`, `tools/probe/record_check.py` | `bedside_vla` | Kim Seon Woo | 안 옮김. 지금도 개발 중 |
 | VLA(ACT) 변환·학습·채점 | `tools/act/`, `config/act.yaml` | `tools/act/`, `tools/config/act.yaml` | Kim Seon Woo | 옮김 (2026-12-24). 녹화와 학습 결과 파일은 `ros2_ws/src/bedside_robot/handover/data`에 둔다. 녹화 점검 기준은 녹화 도구를 옮길 때까지 두 곳에 있다 |
 | 장비 점검 도구 | `tools/check_*.py`, `tools/probe/`, `calibrate.py` | `tools/` | - | 안 옮김 |

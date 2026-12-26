@@ -13,7 +13,7 @@
 - 처리 6단계, 거부 이유, 정지, 연결 끊김 표시
 
 아닌 것
-- 간호사 화면, 환자 상태 입력, 시선 보정 화면(직원용, 기존 `gaze_ui` 대시보드를 씀)
+- 간호사 화면, 환자 상태 입력 (시선 보정 화면은 2026-12-25에 환자 화면에 넣음)
 - 물리 비상정지를 대신하는 것
 - 마이크 끄기. 마이크 버튼은 "듣고 있음" 표시다
 
@@ -36,11 +36,11 @@
 - "멈춰"는 정지만 하고 호출하지 않는다.
 
 ### 멈춤 타일 (2026-12-25 사용자 결정. "화면에 정지 버튼을 두지 않는다"를 바꿈)
-- 찾는 중, 가져오는 중, 연결 끊김에 보인다. 대기 화면에는 두지 않는다 (실수로 본 것만으로 잠기지 않게).
+- 찾는 중, 가져오는 중, 연결 끊김에 보인다 (2026-12-25: 화면이 backend에 못 닿을 때는 두지 않는다. manager·robot 소식만 끊긴 때는 둔다). 대기 화면에는 두지 않는다 (실수로 본 것만으로 잠기지 않게).
 - 눌러서 또는 1초 바라보기(임시값). 타일 밖을 0.5초 본 다음에 고르는 규칙은 그대로다.
-- `screen_input.py`가 `Emergency(STOP, source="screen")`를 robot에 바로 보낸다. manager 판단과 backend를 거치지 않는다. 간호사는 부르지 않는다.
+- backend(`--input`)가 `Emergency(STOP, source="screen")`를 robot에 바로 보낸다. manager 판단을 거치지 않는다. 간호사는 부르지 않는다.
 - 다른 타일의 입력 잠금과 backend 끊김에도 보낼 수 있다. 전송에 실패하면 "“멈춰”라고 말해 주세요"를 보인다.
-- 모의 전용이다. 실제 로봇에서는 화면으로 멈출 수 없다.
+- 2026-12-26 사용자 요청으로 바뀜: 실제 로봇에서도 `--touch safe|all`로 누를 수 있다 (`backend/app/input.py`). `safe`는 팔을 출발시키지 못하는 것만. 화면의 멈춤은 비상정지를 대신하지 않는다.
 
 ## 4. 단계와 이유를 어떻게 받나
 지금 토픽에는 manager의 상태와 "거부됨"이 없다. `PatientPrompt`(말)와 `NurseCall`(호출), `RobotStatus.phase`(잡기 단계)뿐이다.
@@ -61,7 +61,7 @@ A: `TaskStatus` (`task_status`, manager → backend). 값: `request_id`, `step`(
    └─ 고른 결과 받기 → Utterance("물통 줘" / "응" / "아니" / "간호사 불러") → manager
 ```
 - 새 명령 경로를 만들지 않는다. manager 입장에서는 말과 같다. 확인, 환자 카드 판단, 간호사 호출이 그대로 걸린다.
-- backend는 구독만 한다. 보내는 쪽은 시선 프로세스다.
+- 2026-12-25: 입력과 시선을 backend에 합쳤다. 잠금 규칙과 보정 화면은 `2026-12-25-screen-gaze-design.md`.
 - `Utterance`에는 출처 칸이 없어 기록에서 말과 구별되지 않는다. 필요해지면 칸을 더한다.
 - "아파"(긴급 정지)는 눈으로 보내지 않는다. 정지만 하는 멈춤 타일은 있다 (3장).
 - 화면이 바뀌거나 하나를 고른 뒤에는 타일 밖을 0.5초 이상 본 다음에만 다시 고른다. 확인 화면의 "예"가 방금 보던 자리에 생기기 때문이다 (2026-12-24 추가, `frontend/patient/dwell.js`).
@@ -70,7 +70,7 @@ A: `TaskStatus` (`task_status`, manager → backend). 값: `request_id`, `step`(
 두 방식은 시선 보정이 다르다 (화면 / 책상). 한 번에 한 가지만 켠다.
 
 ## 6. 구성
-- `backend/`: 추적 화면 설계의 `ros_bridge.py`를 같이 쓴다. `utterance, emergency, patient_prompt, nurse_call, robot_status, heartbeat, task_status`를 구독해 화면에 보낸다. publisher, 액션·서비스 클라이언트 없음.
+- `backend/`: 추적 화면 설계의 `ros_bridge.py`를 같이 쓴다. `utterance, emergency, patient_prompt, nurse_call, robot_status, heartbeat, task_status`를 구독해 화면에 보낸다. 액션·서비스 클라이언트 없음. publisher는 `--input`(모의)일 때의 `utterance`, `emergency`뿐이다 (2026-12-25).
 - `frontend/patient/`: 빌드 도구 없는 HTML·JS·CSS. 외부 글꼴·CDN 없음. 시안을 옮긴다.
 - 로봇 카메라: 카메라 토픽의 최신 한 장을 JPEG로 내준다. 저장하지 않는다. 얼굴 영상은 화면에 띄우지 않는다.
 - 물건 그림은 처음에는 그림, 실제 사진은 나중에.
@@ -78,7 +78,7 @@ A: `TaskStatus` (`task_status`, manager → backend). 값: `request_id`, `step`(
 ## 7. 만드는 순서
 | 단계 | 할 일 | 끝난 조건 |
 |---|---|---|
-| 1 (구현함) | `TaskStatus`, backend, 환자 화면, 눌러서 고르기(`tools/screen_input.py`, 모의 전용) | mock + `fake_inputs`에서 "물 줘" → "응", 금식 거부, "멈춰"가 화면에 맞게 보임 |
+| 1 (구현함) | `TaskStatus`, backend, 환자 화면, 눌러서 고르기(모의 전용, 지금은 backend `--input`) | mock + `fake_inputs`에서 "물 줘" → "응", 금식 거부, "멈춰"가 화면에 맞게 보임 |
 | 2 (코드 구현, 실제 시선 미확인) | 눈으로 고르기 | 실제 얼굴 카메라 + 가짜 팔로 고르기·예·아니오. 타일 오선택을 10번 중 몇 번인지 잰다 |
 | 3 | 로봇 카메라 보이기 | 실제 카메라로 확인 |
 
@@ -95,4 +95,10 @@ A: `TaskStatus` (`task_status`, manager → backend). 값: `request_id`, `step`(
 - DB 구조(`docs/DB.md`)는 바꾸지 않는다.
 
 ## 로봇 카메라 화면 (2026-12-25 추가)
-손목 RealSense의 압축 컬러 영상(`backend.yaml`의 `camera_topic`)을 backend가 받아 최신 한 장만 메모리에 두고 `GET /api/camera`로 준다. 화면은 오른쪽 위에 작게 보여 주고, 1.5초 넘게 끊기면 숨긴다. 저장하지 않는다. backend는 여전히 구독만 한다.
+손목 RealSense의 압축 컬러 영상(`backend.yaml`의 `camera_topic`)을 backend가 받아 최신 한 장만 메모리에 두고 `GET /api/camera`로 준다. 화면은 오른쪽 위에 작게 보여 주고, 1.5초 넘게 끊기면 숨긴다. 저장하지 않는다. 
+
+## "저거" 화면에서 고르기 (2026-12-26 사용자 요청. 모의만 확인)
+- "저거 갖다줘"라고 했고 실제 책상을 바라본 시선 기록이 없으면, manager가 `choose` 단계를 알리고 화면은 **손목 카메라** 영상 위에 물건마다 고를 곳을 올린다.
+- 고르면 "○○ 줘"가 되어 말로 한 것과 같은 확인("○○ 드릴까요?")과 안전 판단을 거친다. 이름을 말해도 된다.
+- 고를 수 있는 것은 홈 자세의 손목 카메라에서 가리지 않는 곳(keep_px) 안에 온전히 보이는 물건뿐이다. 같은 종류가 둘이면 하나만 보인다.
+- 책상 카메라를 쓰지 않은 이유: 검출기를 손목 카메라로 학습했고, 물건 자리를 재는 것도 그 카메라다.

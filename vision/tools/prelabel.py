@@ -48,9 +48,19 @@ def sam_masks(**prompt):
     return [] if r.masks is None else [m > 0.5 for m in r.masks.data.cpu().numpy()]
 
 
+def wanted(cfg, session, key, meta) -> list:
+    """사진에 놓인 물건 이름. label.objects에 적혀 있으면 그것을, 없으면 촬영 장면의 목록을 쓴다."""
+    seen = (cfg.get("objects") or {}).get(session, {}).get(key)
+    if seen is None:
+        return [o["name"] for o in meta["objects"]]
+    if set(seen) - set(P.CLASSES):
+        raise ValueError(f"label.objects {session} {key}: 모르는 이름 {sorted(set(seen) - set(P.CLASSES))}")
+    return list(seen)
+
+
 def label(path):
     c = load_capture(path)
-    want = [o["name"] for o in c.meta["objects"]]
+    want = wanted(W["cfg"], path.parent.parent.name, f"{path.parent.name}/{path.name}", c.meta)
     if not want:
         return path, c.color, {}, []
     d = c.depth_mm
@@ -154,7 +164,8 @@ def main() -> int:
     print(f"{a.session}: 만들 사진 {len(todo)}장, 제외 {len(skip)}장")
     if not todo:
         return 0
-    bg, bgd = background(root, a.background or a.session, cfg["empty_scene"], cfg["background_shots"])
+    own = {} if a.background else (cfg.get("backgrounds") or {}).get(a.session, {})
+    bg, bgd = background(root, a.background or a.session, own.get("scene", cfg["empty_scene"]), own.get("shots", cfg["background_shots"]))
     out.mkdir(parents=True, exist_ok=True)
     checks = {}
     f = out / "check.txt"

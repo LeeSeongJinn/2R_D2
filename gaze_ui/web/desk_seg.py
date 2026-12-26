@@ -3,7 +3,7 @@
 채점이나 재학습은 하지 않는다. 이미 만든 결과를 불러와 쓰기만 한다 (채점은 vision 담당).
 고르는 방법 (fetch_app.py --seg 또는 GAZE_SEG):
   rfdetr           학습한 RF-DETR-Seg (objects-rfdetr, 리얼센스 사진 210장). 기본 (2026-12-24 사용자 결정)
-                   폴더는 GAZE_SEG_RUN → vision/models/objects-rfdetr_v1 (MLflow에서 받은 것) → vision/runs/detect/의 가장 새 *_rfdetr_*
+                   폴더는 GAZE_SEG_RUN → pick.yaml의 eyes.rfdetr 폴더 (없으면 MLflow에서 받는다) → vision/runs/detect/의 가장 새 *_rfdetr_*
   trained:<폴더>   vision/tools/train_detect.py가 만든 runs/detect/<폴더> (model/info.json + 가중치). objects-yolo / objects-rfdetr
   yoloe            학습 없이 글자로 찾기 (vision/detection/open_vocab.py, 팀에서 고른 YOLOE-11m-seg + 설명형 프롬프트)
   manual           웹 화면(run_web.sh → 물건 등록)에서 손으로 그린 상자 (gaze/models/web_items.json)
@@ -22,7 +22,6 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
-CONF = 0.7    # 학습 검출기 확신 기준. vision 담당 제안 (WooSeung00 2026-12-24 1604 로그: 검증 사진에서 0.5는 엉뚱 4, 0.7은 0). 실물에서 다시 확인
 LABELS = {"tissue_box": "휴지", "tissue box": "휴지", "cup": "컵", "bottle": "물통", "charger": "충전기"}   # 모델 이름 → 화면·로봇에 쓰는 이름
 
 
@@ -87,7 +86,7 @@ class Trained:
     """학습한 검출기 (train_detect.py가 만든 폴더를 그대로 읽는다). 가중치 파일이 info.json과 같은지만 본다."""
     kind = "trained"
 
-    def __init__(self, run_dir, conf: float = 0.7, device: str | None = None):
+    def __init__(self, run_dir, conf: float, device: str | None = None):
         run = Path(run_dir).expanduser()
         model = model_dir(run)
         if model is None:
@@ -123,7 +122,7 @@ class Bridged:
     """Trained와 같은 일. rfdetr이 없는 환경(~/gaze_gpu_env)에서 venvs/detect로 따로 돌린다 (tools/act/eyes.py)."""
     kind = "trained"
 
-    def __init__(self, run_dir, conf: float = 0.7):
+    def __init__(self, run_dir, conf: float):
         sys.path.append(str(REPO / "tools" / "act"))
         import eyes
         model = model_dir(Path(run_dir))
@@ -186,18 +185,28 @@ def model_dir(p: Path) -> Path | None:
     return None
 
 
+def settings() -> dict:
+    """팀 모델의 폴더와 기준값 (tools/config/pick.yaml의 eyes)."""
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "tools" / "act"))
+    import eyes
+    return eyes.settings()["eyes"]
+
+
 def find_model(kind: str) -> Path:
-    """GAZE_SEG_RUN → vision/models/objects-<kind>_v1 (MLflow에서 받은 것, vision 담당이 채점한 판) → vision/runs/detect/의 가장 새 *_<kind>_*."""
+    """GAZE_SEG_RUN → pick.yaml의 팀 모델 폴더 (MLflow에서 받은 것, vision 담당이 채점한 판) → vision/runs/detect/의 가장 새 *_<kind>_*."""
     env = os.environ.get("GAZE_SEG_RUN", "").strip()
     if env:
         return Path(env).expanduser()
-    got = REPO / "vision" / "models" / f"objects-{kind}_v1"
+    got = REPO / settings()["rfdetr" if kind == "rfdetr" else "team"]
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "tools"))
+    import model_fetch
+    model_fetch.ensure(got, REPO)                                            # 없으면 MLflow에서 그 버전을 받는다
     if model_dir(got):
         return got
     runs = sorted((p for p in (REPO / "vision" / "runs" / "detect").glob(f"*_{kind}_*")
                    if not p.name.endswith("_smoke") and model_dir(p)), key=lambda p: p.name.rsplit("_", 2)[-2:])
     if not runs:
-        raise SystemExit(f"{kind} 검출기가 없어요 (vision/models/objects-{kind}_v1 또는 vision/runs/detect/*_{kind}_*). "
+        raise SystemExit(f"{kind} 검출기가 없어요 ({got} 또는 vision/runs/detect/*_{kind}_*). "
                          "MLflow에서 받거나 학습한 PC에서 복사하거나 GAZE_SEG_RUN=<폴더>")
     return runs[-1]
 
@@ -207,11 +216,11 @@ def make(spec: str, items_file, conf: float | None = None):
     spec = (spec or os.environ.get("GAZE_SEG") or "rfdetr").strip()
     if spec in ("rfdetr", "yolo"):
         here = spec == "yolo" or importlib.util.find_spec("rfdetr")
-        return (Trained if here else Bridged)(find_model(spec), CONF if conf is None else conf)
+        return (Trained if here else Bridged)(find_model(spec), settings()["rfdetr_conf"] if conf is None else conf)
     if spec == "manual":
         return Manual(items_file)
     if spec == "yoloe":
         return OpenVocab(0.1 if conf is None else conf)
     if spec.startswith("trained:"):
-        return Trained(spec.split(":", 1)[1], CONF if conf is None else conf)
+        return Trained(spec.split(":", 1)[1], settings()["rfdetr_conf"] if conf is None else conf)
     raise SystemExit(f"모르는 세그멘테이션: {spec} (rfdetr / yolo / manual / yoloe / trained:<폴더>)")

@@ -154,6 +154,22 @@ def test_rfdetr_from_another_venv_keeps_the_strict_threshold(monkeypatch, tmp_pa
     assert [d.conf for d in det.predict(None, det.conf)[0]] == [0.72]
 
 
+def test_detector_folder_is_found_from_the_repo_not_the_current_folder(monkeypatch, tmp_path):
+    """act.yaml의 run은 상대 경로다. 어디서 켜도 같은 폴더여야 하고, 없으면 다른 판을 쓰지 않고 멈춘다."""
+    got = []
+    (tmp_path / "vision/models/objects-rfdetr_v2").mkdir(parents=True)
+    monkeypatch.setattr(fs, "ROOT", tmp_path)                 # tmp에는 venvs/mlflow가 없어 서버를 부르지 않는다
+    monkeypatch.chdir("/")
+    monkeypatch.setattr(fs.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(fs, "BridgedGate", lambda run, conf: got.append(run) or type("D", (), {"title": "가짜"})())
+    cfg = {"fetch": {"detector": {"kind": "rfdetr", "run": "vision/models/objects-rfdetr_v2", "conf": 0.75}}}
+    fs.open_gate_detector(cfg)
+    assert got == [tmp_path / "vision/models/objects-rfdetr_v2"]
+    cfg["fetch"]["detector"]["run"] = "vision/models/objects-rfdetr_v9"
+    with pytest.raises(SystemExit, match="objects-rfdetr_v9"):
+        fs.open_gate_detector(cfg)
+
+
 @pytest.mark.parametrize("item", ["물통", "컵", "충전기", "에어팟"])
 def test_other_things_are_measured_picked_and_handed_over(item):
     svc, b = service()

@@ -563,3 +563,146 @@ def test_put_back_is_said_even_though_the_arm_ends_in_the_return_phase():
     d.on_robot_phase("되돌리기", True)
     d.on_robot_phase("복귀", False)
     assert of(d.on_deliver_done(False, "취소"), Say)[0].text == "취소하고 제자리로 돌아왔어요"
+
+
+# ── 책상 카메라 (위에서 보는 카메라): 있는지 없는지만 안다 ──
+def desk_dialog(seen, objs=(), search=("water",), absent=("water",)):
+    """손목 카메라는 objs만 보고, 책상 카메라는 seen(이름 → 본 비율)을 본다."""
+    d = dialog(objs)
+    d.search, d.desk_cfg = search, {"present": 0.6, "absent": absent}
+    if seen is not None:
+        d.on_desk(seen)
+    return d
+
+
+def test_seen_only_by_the_desk_camera_is_offered_and_left_to_the_robot_to_find():
+    d = desk_dialog({"water": 1.0})
+    out = d.on_utterance("r1", "물 줘")
+    assert out == [Say("물 드릴까요?")] and d.state == "CONFIRMING"
+    goal = of(d.on_utterance("r2", "응"), Deliver)[0]
+    assert (goal.object_id, goal.label) == ("", "water")           # 자리는 로봇이 손목 카메라로 찾는다
+
+
+def test_seen_by_neither_camera_is_said_and_nothing_moves():
+    d = desk_dialog({})
+    out = d.on_utterance("r1", "물 줘")
+    assert out == [Say("물이 책상에 안 보여요")]                       # 카메라를 돌리지도, 둘러볼지 묻지도 않는다
+    assert d.state == "IDLE" and d.status.result == "not_found"
+
+
+def test_wrist_camera_wins_when_the_desk_camera_misses_it():
+    d = desk_dialog({}, objs=(WATER1,))
+    assert d.on_utterance("r1", "물 줘") == [Say("물 드릴까요?", "1")]
+
+
+@pytest.mark.parametrize("seen, absent, after", [
+    (None, ("water",), 0.0),          # 영상이 온 적 없다
+    ({}, ("water",), 2.5),            # 끊긴 지 오래다
+    ({}, (), 0.0),                    # 이 카메라로 찾을 수 있는지 확인하지 않은 물건
+    ({"water": 0.3}, ("water",), 0.0),  # 보였다 안 보였다 한다
+])
+def test_without_a_sure_answer_from_the_desk_it_works_as_before(seen, absent, after):
+    d = desk_dialog(seen, absent=absent)
+    d.now["t"] = after
+    d.on_objects([])
+    assert of(d.on_utterance("r1", "물 줘"), Look)
+    assert "둘러보고" in d.on_look_done(False)[0].text
+
+
+def test_on_the_desk_but_the_robot_cannot_look_around_for_it():
+    d = desk_dialog({"tissue": 1.0}, search=())
+    assert of(d.on_utterance("r1", "휴지 줘"), Look)
+    out = d.on_look_done(False)
+    assert out == [Say("휴지가 책상에는 있는데 로봇 카메라에는 안 보여요")] and d.state == "IDLE"
+
+
+def test_desk_camera_alone_is_not_enough_when_the_wrist_camera_is_silent():
+    d = desk_dialog({"water": 1.0})
+    d.now["t"] = 2.5
+    d.on_desk({"water": 1.0})                                      # 책상 영상만 새것이다. robot도 이때는 거부한다
+    assert of(d.on_utterance("r1", "물 줘"), Look)
+
+
+# ── robot이 정지해 있으면 묻지 않고 알린다 ──
+WAIT = "해제를 기다리고 있어요"
+
+
+def test_latched_robot_does_not_ask():
+    d = dialog()
+    d.on_robot_latched(True)
+    out = ask(d)
+    assert [s.text for s in of(out, Say)] == [WAIT] and d.state == "IDLE" and not of(out, Look)
+
+
+def test_latched_while_confirming_drops_the_question():
+    d = dialog()
+    ask(d)
+    d.on_robot_latched(True)
+    out = d.on_utterance("r2", "응")
+    assert not of(out, Deliver) and of(out, Say)[0].text == WAIT and d.state == "IDLE"
+
+
+def test_nurse_call_still_works_while_latched():
+    d = dialog()
+    d.on_robot_latched(True)
+    assert of(d.on_utterance("r1", "간호사 불러"), CallNurse)
+
+
+def test_release_allows_requests_again():
+    d = dialog()
+    d.on_robot_latched(True)
+    d.on_robot_latched(False)
+    assert of(ask(d), Say)[0].text.endswith("드릴까요?")
+
+
+def test_latch_during_delivery_keeps_the_result():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.on_robot_latched(True)
+    assert d.state == "DELIVERING"
+    d.on_deliver_done(False, "사람 감시 끊김")
+    assert d.status.result == "failed"
+
+
+# ── "저거": 바라본 기록이 없으면 화면에서 고른다 ──
+CUPLESS = (WATER1, Obj("t", "tissue", 0.9))
+
+
+def test_that_without_gaze_asks_to_pick_on_the_screen_and_delivers():
+    d = dialog(CUPLESS)
+    assert of(ask(d, "저거 갖다줘"), Say)[0].text == fsm.POINT and d.state == "CHOOSING"
+    assert (d.status.step, d.status.result, d.status.item) == ("choose", "running", "")
+    assert of(d.on_utterance("r2", "휴지 줘"), Say)[0].object_id == "t" and d.state == "CONFIRMING"      # 화면에서 누르면 이 말이 온다
+    assert of(d.on_utterance("r3", "응"), Deliver)[0].label == "tissue"
+
+
+def test_that_with_nothing_seen_asks_the_name():
+    d = dialog(())
+    assert of(ask(d, "저거 갖다줘"), Say)[0].text == fsm.ASK_NAME and d.state == "IDLE"
+
+
+@pytest.mark.parametrize("said", ["취소", "아니", "오늘 며칠이야"])
+def test_leaving_the_choice_clears_the_screen(said):
+    d = dialog(CUPLESS)
+    ask(d, "저거 갖다줘")
+    d.on_utterance("r2", said)
+    assert d.state == "IDLE" and (d.status.step, d.status.result) == ("choose", "cancelled")
+
+
+def test_choice_times_out_and_stop_and_latch_close_it():
+    d = dialog(CUPLESS)
+    ask(d, "저거 갖다줘")
+    d.now["t"] = 11
+    d.tick()
+    assert d.state == "IDLE" and d.status.result == "no_answer"
+    d.on_objects(list(CUPLESS))
+    ask(d, "저거 갖다줘")
+    d.on_emergency("STOP", "e1", "멈춰")
+    assert d.state == "STOPPED" and d.status.result == "stopped"
+    d.on_released()
+    d.on_objects(list(CUPLESS))
+    ask(d, "저거 갖다줘")
+    d.on_robot_latched(True)
+    d.on_utterance("r2", "휴지 줘")
+    assert d.state == "IDLE" and d.status.result == "cancelled"

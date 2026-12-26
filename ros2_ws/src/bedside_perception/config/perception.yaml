@@ -44,7 +44,7 @@ objects:
 # perception 노드 (손목 D435 → detected_objects). conf는 검증 사진 기준, 나머지는 임시값
 node:
   rate_hz: 2.0
-  conf: 0.75            # 0.5 → 0.75 (2026-12-25). 검증 사진 53장: 0.5는 엉뚱 3, 0.75는 0, 찾은 수는 같음 (93/95). 착각 최고 0.70, 맞음 최소 0.85(안 쓰는 자세 제외). ★확인: 실물
+  conf: 0.75            # objects-rfdetr v2, 시험 사진 80장(24일 53, 26일 27): 착각 최고 0.67, 맞음 최소 0.77 (2026-12-26). ★확인: 실물
   match_m: 0.03          # 같은 label이 이 안이면 같은 id
   forget_s: 5.0
   min_points: 100
@@ -56,7 +56,14 @@ node:
   top_band_m: 0.02
   max_frame_age_s: 1.0
   labels: {cup: cup, bottle: water, tissue_box: tissue, charger: charger}   # 모델 이름 → 물건 label
-  model_dir: vision/runs/detect/desk4_v1_yolo_1224_151823/model   # git에 없음. 다른 PC는 MLflow objects-yolo v1을 받는다
+  model_dir: vision/models/objects-rfdetr_v2   # git에 없음. 없으면 MLflow에서 objects-rfdetr v2를 받는다 (approve 전, 실물 미확인)
   color_topic: /wrist_camera/color/image_raw/compressed      # 압축 토픽 (유선망 부담, 2026-12-25). 확인함: 2026-12-24, tools/robot/camera_topic.sh의 이름
   depth_topic: /wrist_camera/aligned_depth_to_color/image_raw/compressedDepth   # PNG, 값 손실 없음
   info_topic: /wrist_camera/color/camera_info
+
+# 책상 카메라 (위에서 보는 C270, 다른 PC의 backend/cam_stream.py). 물건이 있는지만 본다 → desk_objects. 판단 기준은 common.yaml desk_camera
+desk:
+  url: http://192.168.1.5:8770/desk.jpg   # 비우면("") 쓰지 않는다. 토큰은 .env의 GAZE_CAM_TOKEN
+  every_s: 0.2          # 임시값. 한 장 찾기 약 58ms (objects-rfdetr v2, GPU, 2026-12-26. YOLO v1은 13ms)
+  window_s: 1.0         # 임시값. 이 동안의 장에서 본 비율을 보낸다
+  min_frames: 3         # 임시값. 이보다 적게 왔으면 모르는 것으로 보고 보내지 않는다

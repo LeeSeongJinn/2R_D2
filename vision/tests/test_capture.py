@@ -202,3 +202,118 @@ def test_table_height_ignores_floor_and_neighbour_desk():
 def test_table_height_is_none_without_points_in_the_area():
     from vision.dataset.scene_io import table_z
     assert table_z(np.zeros((1000, 3)), [150, -250, 750, 350]) is None
+
+
+def test_compressed_images_from_the_wire():
+    import cv2
+
+    from vision.capture.sources import decode_color, decode_depth
+    depth = np.random.default_rng(0).integers(0, 65536, (H, W), dtype=np.uint16)
+    png = b"\0" * 12 + cv2.imencode(".png", depth)[1].tobytes()
+    assert np.array_equal(decode_depth(png, "16UC1; compressedDepth png"), depth)     # 깊이는 값이 그대로여야 한다
+    for bad in ("16UC1; compressedDepth rvl", "32FC1; compressedDepth png", "rgb8; jpeg compressed bgr8"):
+        with pytest.raises(ValueError):
+            decode_depth(png, bad)
+    with pytest.raises(ValueError):
+        decode_depth(png[:40], "16UC1; compressedDepth png")
+    blue = np.zeros((H, W, 3), np.uint8)
+    blue[..., 0] = 200
+    got = decode_color(cv2.imencode(".jpg", blue)[1].tobytes())
+    assert got.shape == blue.shape and abs(got.astype(int) - blue).max() <= 5         # BGR 순서 그대로
+    with pytest.raises(ValueError):
+        decode_color(b"broken")
+
+
+def test_view_pose_check():
+    from vision.capture.sources import SourceError, check_view
+    from vision.settings import load_config
+    v = load_config()["capture"]["view"]
+    names = [f"joint_{i}" for i in (1, 2, 4, 5, 3, 6)]                 # 두산이 보내는 순서는 번호순이 아닐 수 있다
+    rad = [np.radians(v["view_j"][int(n[-1]) - 1]) for n in names]
+    assert check_view(names, rad, v["view_j"], 0.2) == pytest.approx(v["view_j"], abs=0.001)
+    for off in (np.radians(0.5), np.nan):
+        with pytest.raises(SourceError, match="촬영 자세가 아님"):
+            check_view(names, [rad[0] + off, *rad[1:]], v["view_j"], 0.2)
+    with pytest.raises(SourceError, match="joint_6"):
+        check_view(names[:-1], rad[:-1], v["view_j"], 0.2)
+
+
+def test_net_source_never_subscribes_raw():
+    from vision.capture.sources import NetSource, SourceError
+    from vision.settings import load_config
+    net = load_config()["capture"]["net"]
+    assert net["color"].endswith("/compressed") and net["depth"].endswith("/compressedDepth")
+    src = NetSource.__new__(NetSource)
+    pytest.importorskip("rclpy")
+    with pytest.raises(SourceError, match="압축"):
+        src._subscribe({**net, "color": "/wrist_camera/color/image_raw"})
+
+
+def test_pairs_whichever_arrives_first():
+    import threading
+
+    from vision.capture.sources import RosSource
+    src = RosSource.__new__(RosSource)
+    src.c = {"sync_s": 0.03, "domain": 0}
+    src._cv = threading.Condition()
+    src._colors, src._pair, src._info, src._wait = {}, None, {"K": np.eye(3)}, None
+
+    def msg(ms):
+        return SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=ms * 1_000_000)))
+    for i, order in enumerate(("depth", "color") * 2):
+        ms = 67 * i                                     # 초당 15장
+        color, depth = np.full((H, W, 3), i, np.uint8), np.full((H, W), i, np.uint16)
+        put = [lambda: src._add_depth(msg(ms), depth), lambda: src._add_color(msg(ms), color)]
+        for f in put if order == "depth" else put[::-1]:
+            f()
+        c, d = src.read(timeout=0.1)
+        assert (c == i).all() and (d == i).all()        # 앞 프레임의 컬러와 섞이지 않는다
+
+
+def test_net_source_never_takes_colour_and_depth_together():
+    """가짜 카메라 노드로 시험한다 (로봇·카메라 없음)."""
+    rclpy = pytest.importorskip("rclpy")
+    import os
+    import threading
+    import time
+
+    import cv2
+    from sensor_msgs.msg import CameraInfo, CompressedImage
+
+    from vision.capture.sources import NetSource
+    dom = 100 + os.getpid() % 100
+    ctx = rclpy.Context()
+    rclpy.init(context=ctx, domain_id=dom)
+    node = rclpy.create_node("fake_camera", context=ctx)
+    cfg = {"domain": dom, "color": "/t/compressed", "depth": "/t/compressedDepth", "info": "/t/info", "sync_s": 0.03,
+           "wait_s": 10.0, "depth_scale_m": 0.001}
+    pubs = {k: node.create_publisher(t, cfg[k], 5) for k, t in
+            (("color", CompressedImage), ("depth", CompressedImage), ("info", CameraInfo))}
+    jpg = cv2.imencode(".jpg", np.full((H, W, 3), 90, np.uint8))[1].tobytes()
+    png = b"\0" * 12 + cv2.imencode(".png", np.full((H, W), 700, np.uint16))[1].tobytes()
+    run, both = [True], []
+
+    def camera():
+        while run:
+            pubs["info"].publish(CameraInfo(k=[600.0, 0, W / 2, 0, 600.0, H / 2, 0, 0, 1]))
+            pubs["color"].publish(CompressedImage(format="rgb8; jpeg compressed bgr8", data=jpg))
+            pubs["depth"].publish(CompressedImage(format="16UC1; compressedDepth png", data=png))
+            both.append(pubs["color"].get_subscription_count() + pubs["depth"].get_subscription_count())
+            time.sleep(0.03)
+    th = threading.Thread(target=camera)
+    th.start()
+    try:
+        src = NetSource(cfg)
+        try:
+            for _ in range(2):
+                assert abs(int(src.read()[0].mean()) - 90) <= 2
+                shots = src.burst(1, 5)
+                assert len(shots) == 5 and all((d == 700).all() and c.shape == (H, W, 3) for c, d in shots)
+        finally:
+            src.close()
+    finally:
+        run.clear()
+        th.join()
+        node.destroy_node()
+        ctx.try_shutdown()
+    assert max(both) == 1

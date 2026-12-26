@@ -3,10 +3,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
 
 from backend.app.state import State, josa  # noqa: E402
-from screen_input import phrase  # noqa: E402
+from backend.app.input import phrase  # noqa: E402
 
 CFG = {"tiles": ["water", "tissue", "milk"], "fresh_s": 1.5, "result_show_s": 8.0, "call_show_s": 15.0}
 ITEMS = {"water": ("물", "물통"), "tissue": ("곽티슈",)}
@@ -83,3 +82,41 @@ def test_camera_frame_is_given_only_while_fresh():
     assert s.frame() == b"jpg-bytes"
     t[0] += CFG["fresh_s"] + 0.1
     assert s.frame() is None                    # 끊긴 뒤의 옛 화면을 지금 화면처럼 보이지 않는다
+
+
+WAITS = "직원이 확인할 때까지 움직이지 않아요"
+
+
+def _stopped_sub(reason):
+    s, _, task = make()
+    task()
+    s.on_robot(True, True, "", reason)
+    return s.view()["sub"]
+
+
+def test_stopped_screen_says_why():
+    for reason, why in (("voice 생존 신호 끊김", "마이크 신호가 끊겼어요"),
+                        ("voice 생존 신호 끊김, 사람 감시 끊김", "마이크 신호가 끊겼어요"),
+                        ("사람 감시 끊김", "사람 감시가 끊겼어요"), ("gaze 생존 신호 끊김", "사람 감시가 끊겼어요"),
+                        ("가까이에 사람이 있어요", "가까이에 사람이 있어요"), ("음성 정지", "멈춰 달라고 하셔서 섰어요"),
+                        ("화면 정지", "화면에서 멈춤을 눌렀어요"), ("긴급 호출", "긴급 호출로 멈췄어요")):
+        assert _stopped_sub(reason) == f"{why} · {WAITS}", reason
+
+
+def test_unknown_stop_reason_is_not_shown():
+    assert _stopped_sub("RuntimeError: x") == WAITS and _stopped_sub("") == WAITS
+
+
+def test_choose_screen_shows_boxes_over_a_fresh_picture():
+    s, t, task = make()
+    task("choose", "running")
+    s.on_boxes([("water", 0.1, 0.2, 0.3, 0.4), ("water", 0.5, 0.2, 0.1, 0.1), ("spoon", 0, 0, 1, 1)])
+    assert s.view()["screen"] == "choose" and s.view()["boxes"] == []          # 사진이 없으면 상자도 없다
+    s.on_frame(b"jpeg")
+    assert s.view()["boxes"] == [{"id": "water", "name": "물통", "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}]
+    s.on_boxes([])                                                              # 한 번 놓친 것은 잠깐 남긴다
+    assert len(s.view()["boxes"]) == 1
+    t[0] += 2
+    task("choose", "running")
+    s.on_frame(b"jpeg")
+    assert s.view()["boxes"] == []

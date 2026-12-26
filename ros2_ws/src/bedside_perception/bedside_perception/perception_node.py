@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections import deque
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.duration import Duration
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -20,8 +22,9 @@ from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from bedside_core.config import config_path, load_config
-from bedside_interfaces.msg import DetectedObject, DetectedObjects
+from bedside_interfaces.msg import DetectedObject, DetectedObjects, ScreenBox, ScreenBoxes
 
+from .desk_node import DeskNode, load_token
 from .locate import NotGraspable, cloud, on_table, table_height
 from .measure import EDGE_PX, measure, touches_edge
 from .tracker import Tracker
@@ -82,6 +85,7 @@ class PerceptionNode(Node):
         self.colors, self.depths = deque(maxlen=KEEP_FRAMES), deque(maxlen=KEEP_FRAMES)
         self.K, self.done, self.logged = None, 0, {}
         self.pub = self.create_publisher(DetectedObjects, "detected_objects", 10)
+        self.pub_boxes = self.create_publisher(ScreenBoxes, "screen_boxes", 10)     # 환자 화면에서 고를 곳
         self.create_subscription(CompressedImage, self.n["color_topic"], lambda m: self.colors.append(m), qos_profile_sensor_data)
         self.create_subscription(CompressedImage, self.n["depth_topic"], lambda m: self.depths.append(m), qos_profile_sensor_data)
         self.create_subscription(CameraInfo, self.n["info_topic"], self._on_info, qos_profile_sensor_data)
@@ -174,6 +178,7 @@ class PerceptionNode(Node):
         out = DetectedObjects(objects=objects)
         out.header.stamp, out.header.frame_id = color.header.stamp, self.cfg["frames"]["base"]
         self.pub.publish(out)
+        self.pub_boxes.publish(ScreenBoxes(header=out.header, boxes=self.boxes))
 
     def _objects(self, now: float, color, depth, T: np.ndarray) -> list:
         bgr, mm = decode_color(color), decode_depth(depth)
@@ -182,7 +187,7 @@ class PerceptionNode(Node):
         table_z = table_height(on_table(cloud(d, self.K, T, step=4), cup), cup)
         # 검출기가 회색으로 가리는 곳도 모델에게는 화면 끝이다. 거기 걸린 물건은 중심이 틀린다
         inner = cv2.erode(self.detector.keep, np.ones((2 * EDGE_PX + 1,) * 2, np.uint8)) > 0
-        found = []
+        found, self.boxes = [], []
         for name, score, mask in self.detector.detect(bgr):
             label = self.n["labels"].get(name)
             if label is None:
@@ -197,6 +202,10 @@ class PerceptionNode(Node):
                 self._warn(f"drop:{label}", f"{label}을(를) 뺍니다: {why}")
                 continue
             found.append((label, score, m))
+            ys, xs = np.nonzero(mask)
+            h, w = mask.shape
+            self.boxes.append(ScreenBox(label=label, x=float(xs.min() / w), y=float(ys.min() / h),
+                                        w=float((xs.max() - xs.min() + 1) / w), h=float((ys.max() - ys.min() + 1) / h)))
         ids = self.tracker.assign([(label, m.x, m.y) for label, _, m in found], now)
         out = []
         for i, (label, score, m) in zip(ids, found):
@@ -210,7 +219,7 @@ class PerceptionNode(Node):
 def main() -> None:
     rclpy.init()
     boot = rclpy.create_node("perception_params")
-    root = Path(boot.declare_parameter("root", ".").value)
+    root = Path(boot.declare_parameter("root", ".").value).resolve()
     from rcl_interfaces.msg import ParameterDescriptor
     values = boot.declare_parameter("fixed_pose", [0.0], ParameterDescriptor(dynamic_typing=True)).value
     boot.destroy_node()
@@ -219,14 +228,26 @@ def main() -> None:
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, "perception.yaml"))
     cfg["flange_to_cam"] = config_path(root, "perception.yaml").parent / "flange_to_cam.npy"
     from .detector import Detector
-    detector = Detector(root / cfg["node"]["model_dir"], cfg["node"]["conf"])
+    sys.path.append(str(root / "tools"))
+    import model_fetch
+    model_dir = root / cfg["node"]["model_dir"]
+    model_fetch.ensure(model_dir, root)                 # 없으면 MLflow에서 그 버전을 받는다
+    detector = Detector(model_dir, cfg["node"]["conf"])
     node = PerceptionNode(cfg, detector, pose)
     node.get_logger().info(f"모델 {cfg['node']['model_dir']} sha256 {detector.sha256}")
+    exe, desk = SingleThreadedExecutor(), None          # 한 스레드: 두 노드가 모델을 같이 쓴다
+    exe.add_node(node)
+    if cfg["desk"]["url"]:
+        load_token(root / ".env")
+        desk = DeskNode(cfg["desk"], cfg["node"]["labels"], detector)
+        exe.add_node(desk)
     try:
-        rclpy.spin(node)
+        exe.spin()
     except KeyboardInterrupt:
         pass
     finally:
+        if desk:
+            desk.destroy_node()
         node.destroy_node()
         rclpy.try_shutdown()
 

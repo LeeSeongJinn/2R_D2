@@ -102,8 +102,13 @@ def test_that_confirms_then_delivers():
 
 
 def test_no_gaze_asks_the_name():
-    for d in (dialog(looks=()), fsm.Dialog(FakeLLM(), Store(), 10, lambda: 0.0)):
-        assert d.on_utterance("r1", "저거 줘") == [fsm.Say(fsm.ASK_NAME)] and d.state == fsm.IDLE
+    d = fsm.Dialog(FakeLLM(), Store(), 10, lambda: 0.0)          # 카메라에 보이는 것도 없다
+    assert d.on_utterance("r1", "저거 줘") == [fsm.Say(fsm.ASK_NAME)] and d.state == fsm.IDLE
+
+
+def test_no_gaze_with_things_on_the_table_shows_them_to_pick():
+    d = dialog(looks=())
+    assert d.on_utterance("r1", "저거 줘") == [fsm.Say(fsm.POINT)] and d.state == fsm.CHOOSING
 
 
 def test_dead_gaze_is_not_used_later():

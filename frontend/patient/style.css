@@ -78,6 +78,7 @@
 
   /* 실제 화면에서 더한 것 */
   button.tile { font: inherit; color: inherit; cursor: pointer; }
+  div.tile { opacity: .42; box-shadow: none; }                       /* 누를 수 없는 것 (backend의 picks에 없다) */
   .tile:focus-visible { outline: .8vh solid var(--ink); }
   .tile:active { transform: scale(.98); }
   .badge { margin-left: auto; font-size: 2.6vh; background: #475569; color: #fff; border-radius: 1vh; padding: .3vh .8vw; }
@@ -92,3 +93,23 @@
   #gazedot { position: fixed; left: -18px; top: -18px; width: 36px; height: 36px; border-radius: 50%; background: #0369a155; border: 3px solid var(--primary); pointer-events: none; z-index: 10; }
   #gazehint { position: fixed; left: 50%; top: 2vh; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 99px; padding: 1vh 2vw; font-size: 3vh; font-weight: 700; pointer-events: none; z-index: 9; }
   [hidden] { display: none !important; }
+  /* ④ 시선 맞추기 */
+  button.chip { font: inherit; color: inherit; cursor: pointer; }
+  #calib { position: fixed; inset: 0; z-index: 20; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
+  #calib p { font-size: min(5vh, 3.4vw); font-weight: 800; text-align: center; padding: 0 6vw; }
+  #calibCam { height: 58vh; max-width: 90vw; object-fit: contain; border-radius: 3vh; border: .5vh solid var(--line); background: #000; }
+  #calib button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+  #calib .row { display: flex; gap: 2vw; }
+  #release { position: fixed; inset: 0; z-index: 30; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
+  #release p { font-size: min(5vh, 3.4vw); font-weight: 800; text-align: center; padding: 0 6vw; min-height: 1.4em; }
+  #release button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); }
+  #release button { cursor: pointer; }
+  #release .row { display: flex; gap: 2vw; }
+  #calibDot { position: absolute; width: 4vh; height: 4vh; margin: -2vh 0 0 -2vh; border-radius: 50%; background: #ff5a4d; border: .6vh solid #fff; pointer-events: none; }
+  /* 화면에서 고르기: 영상 크기(848x480)와 같은 비율의 틀 위에 상자를 비율로 놓는다 */
+  .live.pickview { container-type: size; }
+  .pickview .frame { position: relative; width: min(100cqw, 100cqh * 848 / 480); aspect-ratio: 848 / 480; }
+  .tile.pickbox { position: absolute; display: block; overflow: visible; padding: 0; background: transparent; border: .7vh solid #fff; border-radius: 2vh; box-shadow: 0 0 0 .3vh #0c2f47; opacity: 1; }
+  .tile.pickbox b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -50%); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .2vh 1vw; font-size: min(3.6vh, 2.4vw); line-height: 1.4; }
+  .tile.pickbox.looking { background: #0369a133; transform: none; border-color: #38bdf8; }
+  .pickview img[hidden] ~ .pickbox { display: none; }                  /* 영상이 끊기면 상자도 내린다 */

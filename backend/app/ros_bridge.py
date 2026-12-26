@@ -1,11 +1,11 @@
-"""ROS를 아는 파일. 구독만 한다: publisher, 액션·서비스 클라이언트를 만들지 않는다."""
+"""받는 쪽. 구독만 한다 (보내는 것은 `--input`일 때의 ros_send.py): publisher, 액션·서비스 클라이언트를 만들지 않는다."""
 from __future__ import annotations
 
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage
 
-from bedside_interfaces.msg import Emergency, Heartbeat, NurseCall, PatientPrompt, RobotStatus, TaskStatus
+from bedside_interfaces.msg import Emergency, Heartbeat, NurseCall, PatientPrompt, RobotStatus, ScreenBoxes, TaskStatus
 
 
 class Bridge(Node):
@@ -27,7 +27,7 @@ class Bridge(Node):
         def on_robot(m) -> None:
             stopped = m.state == RobotStatus.STOPPED
             changed("로봇", ("정지" if stopped else "동작 가능", m.reason, m.phase))
-            state.on_robot(stopped, m.needs_release, m.phase)
+            state.on_robot(stopped, m.needs_release, m.phase, m.reason)
 
         sub(TaskStatus, "task_status", on_task)
         sub(RobotStatus, "robot_status", on_robot)
@@ -40,6 +40,7 @@ class Bridge(Node):
         if camera_topic:
             self.create_subscription(CompressedImage, camera_topic, lambda m: state.on_frame(bytes(m.data)),
                                      qos_profile_sensor_data)
+        sub(ScreenBoxes, "screen_boxes", lambda m: state.on_boxes([(b.label, b.x, b.y, b.w, b.h) for b in m.boxes]))
         sub(NurseCall, "nurse_call", lambda m: state.on_call())
         # 긴급은 voice에서 직접 받는다 (manager가 죽어도 보이게)
         sub(Emergency, "emergency", lambda m: state.on_call() if m.kind == Emergency.EMERGENCY else None)

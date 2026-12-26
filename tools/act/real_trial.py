@@ -4,6 +4,8 @@
   python tools/act/real_trial.py --stop-test   홈에서 옆으로 돌다가 멈추기. 속도를 바꾸면 모델을 쓰기 전에 먼저 한다
   python tools/act/real_trial.py               모델로 티슈 한 번 뽑기. 구간마다 Enter를 눌러야 움직인다
   python tools/act/real_trial.py --auto        구간마다 묻지 않고 이어서 간다 (위의 것이 된 뒤에)
+  python tools/act/real_trial.py --go          한 번도 묻지 않는다: 알리고 몇 초 뒤 홈 → 뽑기 → 홈. 이 명령을 치는 것이
+                                               "비상정지 옆에 있고, 근처에 아무도 없고, 티슈 갑만 있다"는 확인이다. 검사와 한계는 그대로
 
   python tools/act/real_trial.py --model-only  마지막 맞추기도 모델에 맡긴다 (비교용. 옆을 집을 수 있다)
   --smolvla 를 붙이면 ACT 대신 SmolVLA로 한다 (모델 서버도 SmolVLA로 켜 둔다)
@@ -265,13 +267,13 @@ def go_home(arm, cfg: dict, watch) -> str:
     return "" if at_home(arm, cfg) else "홈에 도착하지 못했어요"
 
 
-def start_at_home(arm, cfg: dict, watch) -> bool:
-    """홈이 아니면 사람에게 묻고 홈으로 간다."""
+def start_at_home(arm, cfg: dict, watch, sure: bool = False) -> bool:
+    """홈이 아니면 사람에게 묻고 홈으로 간다. sure: 이미 확인을 받았다 (--go)."""
     if at_home(arm, cfg):
         return True
     p = joint_path.pose(arm.joints(), cfg["limits"]["links"])[0] * 1000
     print(f"홈 자세가 아닙니다 (손끝 {p[0]:.0f}, {p[1]:.0f}, {p[2]:.0f}mm)")
-    if not ask("비상정지 옆에 있고 테이블 근처에 아무도 없습니까? 홈으로 갑니다"):
+    if not sure and not ask("비상정지 옆에 있고 테이블 근처에 아무도 없습니까? 홈으로 갑니다"):
         return False
     why = go_home(arm, cfg, watch)
     print("홈에 왔습니다" if not why else f"홈으로 가지 못함: {why}. 로봇은 그 자리에 있습니다. 더 움직이지 말고 알려 주세요")
@@ -315,14 +317,18 @@ def stop_test(arm, cfg: dict, watch) -> int:
     return 0 if ok else 1
 
 
-def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool = False) -> int:
-    if not start_at_home(arm, cfg, watch):
+def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool = False, go_on: bool = False) -> int:
+    auto = auto or go_on
+    if go_on:
+        print(f"⚠ 묻지 않고 이어서 움직입니다. 비상정지 옆에 사람이 있고, 팔 근처에 아무도 없고, 책상에 티슈 갑만 있어야 합니다. {cfg['go_wait_s']}초 뒤 출발 (그만두기: Ctrl+C)", flush=True)
+        time.sleep(cfg["go_wait_s"])
+    if not start_at_home(arm, cfg, watch, go_on):
         return 1
     if arm.width() < cfg["gripper"]["open_min"]:
-        if not ask("그리퍼가 닫혀 있습니다. 벌어질 자리에 손이 없습니까? 열까요?"):
+        if not go_on and not ask("그리퍼가 닫혀 있습니다. 벌어질 자리에 손이 없습니까? 열까요?"):
             return 0
         arm.open_gripper()
-    if not ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 테이블에 티슈 갑만 있습니까?"):
+    if not go_on and not ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 테이블에 티슈 갑만 있습니까?"):
         return 0
     seen = see_box(cam, det, cfg["gate"])
     if not seen:
@@ -337,13 +343,17 @@ def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool 
     print(("끝까지 감 (티슈가 실제로 뽑혔는지는 눈으로 보세요): 닫은 폭 " + " → ".join(f"{w * 1000:.1f}" for w in r.widths) + "mm" if r.ok else "멈춤: " + r.reason) + f"\n  (참고: {r.segments}구간, 힘은 최대 {r.peak_n:.1f}N으로 한계 {cfg['force']['total']:.0f}N)"
           + (f", 닫은 자리 ({', '.join(f'{v * 1000:.0f}' for v in r.closed_at)})mm" if r.closed_at else ""))
     LOG.parent.mkdir(exist_ok=True)
-    said = input("눈으로 본 결과를 적어 주세요 (예: 성공 / 옆으로 3cm 빗나감 / 갑이 딸려 옴): ").strip()
+    said = "" if go_on else input("눈으로 본 결과를 적어 주세요 (예: 성공 / 옆으로 3cm 빗나감 / 갑이 딸려 옴): ").strip()
     with LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"time": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "model": f"{cfg['model']['name']} v{cfg['model']['version']}", "ok": r.ok,
                             "reason": r.reason, "closed_at": r.closed_at, "segments": r.segments, "peak_n": r.peak_n, "auto": auto, "person": said, "widths": r.widths, "aim": r.aim, "model_only": model_only, "trace": r.trace}, ensure_ascii=False) + "\n")
     if not r.ok:
         print("로봇은 그 자리에 서 있습니다. 상태를 알려 주세요. 원인을 보기 전에는 다시 움직이지 마세요")
         return 1
+    if go_on:                                  # 티슈를 쥔 채 홈으로. 다음에 켤 때 홈에서 그리퍼를 연다
+        why = go_home(arm, cfg, watch)
+        print(f"홈으로 가지 못함: {why}. 로봇은 그 자리에 있습니다" if why else "홈에 왔습니다. 그리퍼는 닫은 채입니다")
+        return 1 if why else 0
     if ask("그리퍼를 열어 티슈를 놓을까요?"):
         arm.open_gripper()
     if ask("홈으로 갈까요?"):
@@ -379,7 +389,7 @@ def warn_zones() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--stop-test", "--auto", "--model-only", "--smolvla", "--slow"):
+    for k in ("--check", "--stop-test", "--auto", "--go", "--model-only", "--smolvla", "--slow"):
         ap.add_argument(k, action="store_true")
     a = ap.parse_args()
     from fetch_server import zones
@@ -398,7 +408,7 @@ def main() -> int:
             return stop_test(arm, cfg, Watch(cam))
         det = open_detector()
         if not a.check:
-            return trial(arm, cfg, cam, det, policy, Watch(cam), a.auto, a.model_only)
+            return trial(arm, cfg, cam, det, policy, Watch(cam), a.auto, a.model_only, a.go)
         seen = see_box(cam, det, cfg["gate"])
         print("티슈 갑:", ", ".join(f"{c:.2f}" for c in seen) if seen else "못 찾음 → 출발하지 않음")
         img, t = cam()

@@ -16,7 +16,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage                  # noqa:
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster     # noqa: E402
 
 from bedside_core.config import config_path, load_config                 # noqa: E402
-from bedside_interfaces.msg import DetectedObjects                       # noqa: E402
+from bedside_interfaces.msg import DetectedObjects, ScreenBoxes                       # noqa: E402
 from bedside_perception.perception_node import PerceptionNode, parse_fixed_pose   # noqa: E402
 from test_measure import CENTER, K, SIZE, T, TABLE, box, render          # noqa: E402
 
@@ -60,6 +60,8 @@ class Rig:
         p = self.probe = rclpy.create_node("probe")
         self.got = []
         p.create_subscription(DetectedObjects, "detected_objects", self.got.append, 50)
+        self.boxes = []
+        p.create_subscription(ScreenBoxes, "screen_boxes", self.boxes.append, 50)
         self.color = p.create_publisher(CompressedImage, CFG["node"]["color_topic"], 10)
         self.depth = p.create_publisher(CompressedImage, CFG["node"]["depth_topic"], 10)
         self.info = p.create_publisher(CameraInfo, CFG["node"]["info_topic"], 10)
@@ -142,6 +144,14 @@ def test_one_thing_is_published_in_the_base_frame(rig):
     o = m.objects[0]
     assert np.hypot(o.position.x - CENTER[0], o.position.y - CENTER[1]) < 0.01
     assert abs(o.position.z - (TABLE + SIZE[2] / 2)) < 0.01 and o.id == "1" and o.confidence == pytest.approx(0.9)
+
+
+def test_screen_boxes_go_with_the_published_things(rig):
+    still(rig)
+    assert rig.wait(lambda: rig.got and rig.boxes and rig.got[-1].objects)
+    b = rig.boxes[-1].boxes
+    assert [x.label for x in b] == [o.label for o in rig.got[-1].objects]
+    assert all(0 <= x.x < 1 and 0 <= x.y < 1 and 0 < x.w <= 1 - x.x + 1e-6 and 0 < x.h <= 1 - x.y + 1e-6 for x in b)
 
 
 def test_nothing_detected_is_an_empty_list(rig):
