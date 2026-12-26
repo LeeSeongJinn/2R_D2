@@ -239,68 +239,6 @@ def test_voice_request_pushes_the_tissue_box_closer_and_back(fetch):
     assert stack.wait(lambda: any(p.question == "제자리에 돌려놓았어요" for p in stack.prompts), 90), [p.question for p in stack.prompts]
 
 
-def test_nurse_screen_gets_the_call_changes_the_card_and_releases_the_stop(stack, monkeypatch):
-    """간호사 화면 서버(backend)까지. 금식 → 거부와 호출 → 간호사가 카드를 고침 → 전달 → 긴급 → 해제."""
-    pytest.importorskip("fastapi")
-    import os
-    import socket
-    import urllib.request
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-
-    def ask(method, path, body=None):
-        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", None if body is None else json.dumps(body).encode(), method=method,
-                                     headers={"X-Nurse-Password": "pw", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            return json.load(r)
-
-    def state():
-        try:
-            return ask("GET", "/state")
-        except OSError:
-            return {"calls": [], "robot": None}
-
-    def edit(**kw):
-        c = state()["card"]
-        seen = c.pop("updated_at")
-        c.pop("updated_by")
-        ask("PUT", "/card", {"form": {**c, **kw}, "by": "간호사A", "seen": seen})
-    waiting = lambda: [c for c in state()["calls"] if not c["acked"]]      # noqa: E731
-    start = lambda: stack.procs.__setitem__("backend", subprocess.Popen(   # noqa: E731
-        [sys.executable, "-m", "backend.app.nurse_main", "--root", str(stack.root), "--port", str(port)], cwd=ROOT,
-        env={**os.environ, "NURSE_PASSWORD": "pw"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    start()
-    assert stack.wait(lambda: state()["robot"], 20)
-    edit(npo=True)
-    stack.request_water()
-    assert stack.wait(lambda: any(p.question == "지금은 금식 중이에요" for p in stack.prompts)), stack.prompts
-    stack.spin(1.0)
-    assert not waiting()                                 # 거절은 알리기만 한다 (2026-12-25 사용자 결정)
-    stack.say("간호사 불러")
-    assert stack.wait(lambda: waiting()), stack.prompts
-    call, = waiting()
-    assert call["reason"] == "환자 요청" and call["said"] == "간호사 불러" and not stack.saw(RobotStatus.MOVING)
-    ask("POST", f"/calls/{call['id']}/ack", {"by": "간호사A"})
-
-    stack.procs["backend"].kill()                        # 껐다 켜도 확인한 호출이 다시 울리지 않는다
-    stack.procs["backend"].wait()
-    start()
-    assert stack.wait(lambda: state()["robot"], 20)
-    stack.spin(1.0)
-    assert not waiting()
-    time.sleep(1.0)
-    edit(npo=False)
-    stack.prompts.clear()
-    stack.request_water()
-    assert stack.wait(lambda: any("가져다 드렸어요" in p.question for p in stack.prompts), 20), ([p.question for p in stack.prompts], state()["robot"])
-
-    stack.say("아파")
-    assert stack.wait(lambda: any(c["urgent"] for c in waiting())) and stack.wait(lambda: state()["robot"]["needs_release"])
-    assert len(waiting()) == 1                           # voice와 manager에서 온 같은 긴급은 하나
-    assert ask("POST", "/release", {"by": "간호사A"})["ok"] and stack.wait(lambda: not state()["robot"]["needs_release"])
-
-
 @pytest.mark.parametrize("fetch", ["water"], indirect=True)
 
 

@@ -78,6 +78,7 @@
 
   /* 실제 화면에서 더한 것 */
   button.tile { font: inherit; color: inherit; cursor: pointer; }
+  div.tile { opacity: .42; box-shadow: none; }                       /* 누를 수 없는 것 (backend의 picks에 없다) */
   .tile:focus-visible { outline: .8vh solid var(--ink); }
   .tile:active { transform: scale(.98); }
   .badge { margin-left: auto; font-size: 2.6vh; background: #475569; color: #fff; border-radius: 1vh; padding: .3vh .8vw; }
