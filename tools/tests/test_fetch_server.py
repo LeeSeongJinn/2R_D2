@@ -158,7 +158,7 @@ def test_detector_folder_is_found_from_the_repo_not_the_current_folder(monkeypat
     """act.yaml의 run은 상대 경로다. 어디서 켜도 같은 폴더여야 하고, 없으면 다른 판을 쓰지 않고 멈춘다."""
     got = []
     (tmp_path / "vision/models/objects-rfdetr_v2").mkdir(parents=True)
-    monkeypatch.setattr(fs, "ROOT", tmp_path)
+    monkeypatch.setattr(fs, "ROOT", tmp_path)                 # tmp에는 venvs/mlflow가 없어 서버를 부르지 않는다
     monkeypatch.chdir("/")
     monkeypatch.setattr(fs.importlib.util, "find_spec", lambda name: None)
     monkeypatch.setattr(fs, "BridgedGate", lambda run, conf: got.append(run) or type("D", (), {"title": "가짜"})())

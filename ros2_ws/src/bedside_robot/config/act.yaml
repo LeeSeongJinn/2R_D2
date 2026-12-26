@@ -164,7 +164,7 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
     most: 10                   # 이만큼까지 거슬러 올라간다
   detector:                    # 출발 전 손목 카메라로 갑 확인 (gate.label을 gate.frames장 이어서). 실제 팔에서만
     kind: rfdetr               # 학습한 RF-DETR-Seg (objects-rfdetr v2, 리얼센스 사진으로 학습, 승인 전). yoloe면 real_trial.py와 같은 YOLOE (gate.conf 0.1)
-    run: vision/models/objects-rfdetr_v2   # 검출기 폴더 (MLflow에서 받은 것). 저장소 기준 경로. 없으면 켜지지 않는다
+    run: vision/models/objects-rfdetr_v2   # 검출기 폴더 (MLflow에서 받은 것). 저장소 기준 경로. 없으면 MLflow에서 받고, 못 받으면 켜지지 않는다
     conf: 0.75                 # 시험 사진 80장: 착각 최고 0.67, 맞음 최소 0.77 (WooSeung00 2026-12-26). YOLOE의 0.1보다 엄격하게만. 실물 미확인
   mock:                        # 모의 실행 (가짜 팔). 장비를 안 움직인다
     fast: 4.0                  # 가짜 팔이 실제 시간보다 이만큼 빨리 움직인다

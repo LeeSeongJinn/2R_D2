@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from contextlib import chdir
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,8 +37,17 @@ def cover(img: np.ndarray, keep_px, gray: int) -> np.ndarray:
     return np.where(m[..., None] > 0, img, gray).astype(np.uint8)
 
 
+def fetch_models(c: dict, root: Path, kind: str = "") -> None:
+    """설정에 적힌 팀 모델 폴더가 없으면 MLflow에서 받는다. 못 받으면 있는 것을 쓴다."""
+    sys.path.append(str(ROOT / "tools"))
+    import model_fetch
+    if kind in ("", "rfdetr") and not model_fetch.ensure(root / c["rfdetr"], root) and not kind:
+        model_fetch.ensure(root / c["team"], root)
+
+
 def open_eyes(c: dict, kind: str = "", root: Path = ROOT):
     """kind: rfdetr | team | spare. 비우면 있는 것 중 가장 믿을 만한 것."""
+    fetch_models(c, root, kind)
     if kind == "rfdetr" or (not kind and (root / c["rfdetr"] / "info.json").exists() and (root / c["rfdetr_python"]).exists()):
         return Detr(c, root)
     return Eyes(c, root, use_team=kind != "spare")

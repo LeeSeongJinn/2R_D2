@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections import deque
 from pathlib import Path
 
@@ -221,6 +222,9 @@ def main() -> None:
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, "perception.yaml"))
     cfg["flange_to_cam"] = config_path(root, "perception.yaml").parent / "flange_to_cam.npy"
     from .detector import Detector
+    sys.path.append(str(root.resolve() / "tools"))
+    import model_fetch
+    model_fetch.ensure(root.resolve() / cfg["node"]["model_dir"], root.resolve())   # 없으면 MLflow에서 그 버전을 받는다
     detector = Detector(root / cfg["node"]["model_dir"], cfg["node"]["conf"])
     node = PerceptionNode(cfg, detector, pose)
     node.get_logger().info(f"모델 {cfg['node']['model_dir']} sha256 {detector.sha256}")

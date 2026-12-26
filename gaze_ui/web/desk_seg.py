@@ -3,7 +3,7 @@
 채점이나 재학습은 하지 않는다. 이미 만든 결과를 불러와 쓰기만 한다 (채점은 vision 담당).
 고르는 방법 (fetch_app.py --seg 또는 GAZE_SEG):
   rfdetr           학습한 RF-DETR-Seg (objects-rfdetr, 리얼센스 사진 210장). 기본 (2026-12-24 사용자 결정)
-                   폴더는 GAZE_SEG_RUN → vision/models/objects-rfdetr_v2 (MLflow에서 받은 것) → vision/runs/detect/의 가장 새 *_rfdetr_*
+                   폴더는 GAZE_SEG_RUN → vision/models/objects-rfdetr_v2 (없으면 MLflow에서 받는다) → vision/runs/detect/의 가장 새 *_rfdetr_*
   trained:<폴더>   vision/tools/train_detect.py가 만든 runs/detect/<폴더> (model/info.json + 가중치). objects-yolo / objects-rfdetr
   yoloe            학습 없이 글자로 찾기 (vision/detection/open_vocab.py, 팀에서 고른 YOLOE-11m-seg + 설명형 프롬프트)
   manual           웹 화면(run_web.sh → 물건 등록)에서 손으로 그린 상자 (gaze/models/web_items.json)
@@ -193,6 +193,9 @@ def find_model(kind: str) -> Path:
     if env:
         return Path(env).expanduser()
     got = REPO / "vision" / "models" / f"objects-{kind}_v{PINNED[kind]}"
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "tools"))
+    import model_fetch
+    model_fetch.ensure(got, REPO)                                            # 없으면 MLflow에서 그 버전을 받는다
     if model_dir(got):
         return got
     runs = sorted((p for p in (REPO / "vision" / "runs" / "detect").glob(f"*_{kind}_*")

@@ -56,7 +56,7 @@ node:
   top_band_m: 0.02
   max_frame_age_s: 1.0
   labels: {cup: cup, bottle: water, tissue_box: tissue, charger: charger}   # 모델 이름 → 물건 label
-  model_dir: vision/models/objects-rfdetr_v2   # git에 없음. MLflow objects-rfdetr v2를 받는다 (approve 전, 실물 미확인)
+  model_dir: vision/models/objects-rfdetr_v2   # git에 없음. 없으면 MLflow에서 objects-rfdetr v2를 받는다 (approve 전, 실물 미확인)
   color_topic: /wrist_camera/color/image_raw/compressed      # 압축 토픽 (유선망 부담, 2026-12-25). 확인함: 2026-12-24, tools/robot/camera_topic.sh의 이름
   depth_topic: /wrist_camera/aligned_depth_to_color/image_raw/compressedDepth   # PNG, 값 손실 없음
   info_topic: /wrist_camera/color/camera_info

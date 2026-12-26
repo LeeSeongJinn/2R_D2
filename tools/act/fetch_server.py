@@ -433,6 +433,10 @@ def open_gate_detector(cfg: dict):
         det.conf = cfg["gate"]["conf"]
         return det
     run = ROOT / Path(d["run"]).expanduser() if d["run"] else None           # 상대 경로는 저장소 기준 (절대 경로는 그대로)
+    if run is not None:
+        sys.path.append(str(HERE.parent))
+        import model_fetch
+        model_fetch.ensure(run, ROOT)                                       # 없으면 MLflow에서 그 버전을 받는다
     if run is not None and not run.is_dir():
         raise SystemExit(f"검출기 폴더가 없어요: {run} (MLflow에서 받거나 act.yaml fetch.detector.run을 고쳐 주세요)")
     if run is None and (ROOT / f"vision/models/objects-{d['kind']}_v1/info.json").is_file():
