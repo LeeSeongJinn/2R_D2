@@ -621,3 +621,45 @@ def test_desk_camera_alone_is_not_enough_when_the_wrist_camera_is_silent():
     d.now["t"] = 2.5
     d.on_desk({"water": 1.0})                                      # 책상 영상만 새것이다. robot도 이때는 거부한다
     assert of(d.on_utterance("r1", "물 줘"), Look)
+
+
+# ── robot이 정지해 있으면 묻지 않고 알린다 ──
+WAIT = "해제를 기다리고 있어요"
+
+
+def test_latched_robot_does_not_ask():
+    d = dialog()
+    d.on_robot_latched(True)
+    out = ask(d)
+    assert [s.text for s in of(out, Say)] == [WAIT] and d.state == "IDLE" and not of(out, Look)
+
+
+def test_latched_while_confirming_drops_the_question():
+    d = dialog()
+    ask(d)
+    d.on_robot_latched(True)
+    out = d.on_utterance("r2", "응")
+    assert not of(out, Deliver) and of(out, Say)[0].text == WAIT and d.state == "IDLE"
+
+
+def test_nurse_call_still_works_while_latched():
+    d = dialog()
+    d.on_robot_latched(True)
+    assert of(d.on_utterance("r1", "간호사 불러"), CallNurse)
+
+
+def test_release_allows_requests_again():
+    d = dialog()
+    d.on_robot_latched(True)
+    d.on_robot_latched(False)
+    assert of(ask(d), Say)[0].text.endswith("드릴까요?")
+
+
+def test_latch_during_delivery_keeps_the_result():
+    d = dialog()
+    ask(d)
+    d.on_utterance("r2", "응")
+    d.on_robot_latched(True)
+    assert d.state == "DELIVERING"
+    d.on_deliver_done(False, "사람 감시 끊김")
+    assert d.status.result == "failed"

@@ -167,10 +167,10 @@ def test_smolvla_changes_only_the_model_not_the_checks():
     assert all(m[k] == CFG["model"][k] for k in ("answer", "host", "timeout_s", "chunk")) and rt.pick_model(CFG, False) == CFG["model"]
 
 
-def test_topic_picture_becomes_the_same_bgr_as_the_camera():
-    from cam import to_bgr
-    rgb = np.random.default_rng(0).integers(0, 255, (4, 6, 3), np.uint8)
-    padded = np.concatenate([rgb.reshape(4, 18), np.zeros((4, 2), np.uint8)], 1).tobytes()        # 줄 끝에 빈칸이 있어도
-    assert (to_bgr(padded, 4, 6, 20, "rgb8") == rgb[:, :, ::-1]).all() and (to_bgr(padded, 4, 6, 20, "bgr8") == rgb).all()
+def test_broken_or_unknown_compressed_picture_is_refused():
+    from cam import decode_color, decode_depth
     with pytest.raises(ValueError):
-        to_bgr(padded, 4, 6, 20, "mono8")
+        decode_color(b"not a picture")
+    for data, fmt in ((bytes(20), "16UC1; compressedDepth png"), (bytes(20), "16UC1; compressedDepth rvl"), (bytes(20), "32FC1; compressedDepth png")):
+        with pytest.raises(ValueError):
+            decode_depth(data, fmt)

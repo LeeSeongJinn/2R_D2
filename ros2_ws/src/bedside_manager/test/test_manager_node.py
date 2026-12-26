@@ -224,3 +224,11 @@ def test_the_nurse_is_told_why_the_robot_refused(rig):
     assert rig.wait(lambda: rig.calls)
     assert rig.calls[0].reason == "전달 실패: 마이크 생존 신호 끊김" and not rig.goals
     assert rig.node.dialog.state == fsm.IDLE
+
+
+def test_latched_robot_is_told_before_asking(rig):
+    rig.pub[RobotStatus].publish(RobotStatus(needs_release=True))
+    time.sleep(0.3)
+    rig.say("물 줘")
+    assert rig.wait(lambda: any(p.question == "해제를 기다리고 있어요" for p in rig.prompts))
+    assert not any(p.object_id for p in rig.prompts)

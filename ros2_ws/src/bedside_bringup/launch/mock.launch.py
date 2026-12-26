@@ -23,9 +23,8 @@ def generate_launch_description():
         venv = f"{root}/venvs/bedside/bin/python"
         db = {"root": root, "store": store, "patient_id": patient_id}
         screen = LaunchConfiguration("screen").perform(context) == "true"
-        extra = [ExecuteProcess(cmd=[venv, f"{root}/backend/app/main.py", "--store", store, "--patient", patient_id],
-                                output="screen"),
-                 ExecuteProcess(cmd=[venv, f"{root}/tools/screen_input.py"], output="screen")] if screen else []
+        extra = [ExecuteProcess(cmd=[venv, f"{root}/backend/app/main.py", "--input", "--store", store, "--patient", patient_id],
+                                output="screen")] if screen else []
         return extra + [Node(package="bedside_robot", executable="robot", output="screen",
                      prefix=venv if store == "neo4j" else None, parameters=[{**db, "arm": arm}]),
                 Node(package="bedside_manager", executable="manager", output="screen",

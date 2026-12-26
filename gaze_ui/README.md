@@ -98,11 +98,13 @@ GPU 모델(`kkrausse`·`unigaze`·`gazetorch_vit`·`gaze3d`)을 시험할 때. *
                                          얼굴 카메라(내장) + 화면 + 시선 계산(GPU)
 ```
 
+`cam_stream.py`는 저장소의 `backend/`에 있습니다.
+
 처음 한 번 (GPU 노트북): 저장소 받기 → `./setup_gpu.sh`
 
 1. 이 PC: 책상 영상 보내기. 토큰은 아무 값이나 정해서 양쪽에 같게 (같은 망의 다른 사람이 못 보게)
    ```bash
-   cd ~/2_R_D2/gaze_ui && CAM_TOKEN=<정한값> ./run_cam_stream.sh --host 0.0.0.0
+   cd ~/2_R_D2 && CAM_TOKEN=<정한값> backend/run_cam_stream.sh --host 0.0.0.0
    ```
    이 PC 주소: `hostname -I`
 2. GPU 노트북: 받아서 실행
@@ -137,7 +139,6 @@ GPU 모델(`kkrausse`·`unigaze`·`gazetorch_vit`·`gaze3d`)을 시험할 때. *
 ├── safety/                # 고정 웹캠: 손 감지 (다음 단계)
 ├── run_web.sh             # 웹 화면 실행 (노트북)
 ├── setup_gpu.sh / run_gpu.sh  # 4080 PC 설치 / 실행
-├── cam_stream.py / run_cam_stream.sh  # 이 PC 책상 카메라 → GPU 노트북으로 영상 보내기
 ├── run_calib_test.sh      # 보정 + 정확도 20회
 ├── run_select.sh          # 4칸에서 고르기
 ├── run_desk.sh            # 책상 화면에서 고르기

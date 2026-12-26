@@ -94,6 +94,7 @@ class ManagerNode(Node):
 
     def _on_status(self, m) -> None:
         self.dialog.on_robot_phase(m.phase, bool(m.holding_object_id))
+        self.dialog.on_robot_latched(m.needs_release)
         if self.was_latched and not m.needs_release:
             self._run(self.dialog.on_released())
         self.dialog.on_undoable(m.undo_id, m.undo_name)

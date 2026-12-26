@@ -111,6 +111,7 @@ class Dialog:
         self.cancelling = False              # 전달 중 취소를 보냈고 결과가 아직 없다
         self.returning = False               # 취소를 받은 팔이 경로 단계(가짜 팔)였다. 로봇 서버의 팔은 되돌리지 못한다
         self.phase, self.holding = "", False     # robot이 알려 준 지금 단계
+        self.latched = False                     # robot이 정지해 해제를 기다린다 (감시 끊김 등, 긴급 신호 없이도)
         self.status = Status()
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
         self.undoable = ("", "")             # 로봇이 되돌릴 수 있는 마지막 일의 (id, 물건 이름)
@@ -150,6 +151,10 @@ class Dialog:
         self.undoable = (i, name)
         return []
 
+    def on_robot_latched(self, latched: bool) -> list:
+        self.latched = latched
+        return []
+
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
         help_wanted = wants_help(text)
@@ -157,6 +162,11 @@ class Dialog:
             reason = "도움 요청" if help_wanted else "환자 요청"
             return [CallNurse(uuid.uuid4().hex, False, reason, text), Say("간호사를 부를게요")]
         if self.state == STOPPED:
+            return [Say("해제를 기다리고 있어요")]
+        if self.latched and self.state != DELIVERING:      # 전달 중이면 결과를 기다린다
+            if self.state == CONFIRMING:
+                self._mark("confirm", "cancelled")
+            self.state, self.candidates = IDLE, []
             return [Say("해제를 기다리고 있어요")]
         if self.state in (LOOKING, DELIVERING):
             if self.llm.interpret(text, self.store.items()).kind == "cancel":

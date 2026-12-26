@@ -58,11 +58,13 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 "멈춰" 뒤에는 정지가 유지된다. 다시 하려면 launch를 다시 켠다.
 
-눈으로 고르기 (모의):
+눈으로 고르기 (모의, `screen:=true`면 같이 켜진다. `venvs/gaze`와 얼굴 웹캠이 있어야 한다):
 
-    python3 -m venv ~/gaze_env && ~/gaze_env/bin/pip install -r gaze_ui/requirements.txt   # 처음 한 번
-    gaze_ui/run_web.sh          # http://127.0.0.1:5000 에서 '시선 보정'. 환자 화면과 같은 모니터에서 한다
-    # 그다음 http://127.0.0.1:8000 을 열고 F11(전체 화면). run_web.sh는 켜 둔다 (대시보드 탭은 그대로 두어도 된다)
+1. http://127.0.0.1:8000 을 열고 F11(전체 화면).
+2. 위쪽 [시선] 칩을 눌러 "맞추기 시작" (약 45초).
+3. 위쪽 큰 글씨를 0.5초 본 다음 타일을 3초(예·아니오 2초) 본다. [멈춤]은 1초.
+
+설정은 `backend/config/backend.yaml`의 `gaze:`. `gaze_ui` 웹 화면과는 웹캠을 같이 못 쓴다.
 
 카메라 없이 고르기 규칙만 볼 때는 `http://127.0.0.1:8000/#gaze=mouse` (마우스 위치를 시선으로 본다).
 
@@ -145,7 +147,7 @@ ROS는 프로그램끼리 말을 주고받는 방법이고, pm2는 프로그램�
 | 터미널 1 | 로봇 드라이버 |
 | 터미널 2: `tools/robot/start.sh` | 손목 카메라, VLA 모델 서버(휴지), robot, manager, 시선. 사람 감시는 뒤에 `human:=true camera:=번호` |
 | 터미널 3: `tools/robot/arm_run.sh tools/act/fetch_server.py --real --smolvla` | 로봇 서버. 비상정지 확인을 묻기 때문에 따로 켠다 |
-| 카메라가 꽂힌 다른 PC | 책상 카메라 보내기 (`gaze_ui/run_cam_stream.sh`. 최신 main에서는 `backend/`), 환자 화면 |
+| 카메라가 꽂힌 다른 PC | 책상 카메라 보내기 (`backend/run_cam_stream.sh`), 환자 화면 |
 
 `start.sh`는 이미 켜진 것이 있으면 켜지 않고 알려 준다 (`--check`는 보기만). manager가 두 개면 질문도 전달 명령도 두 번 나간다.
 `real.launch.py`는 음성과 물체 인식을 켜지 않는다 (2026-12-26, 전에는 켜서 pm2와 두 개씩 떴다). pm2가 없는 PC에서는 `voice:=true perception:=true`를 붙인다.
