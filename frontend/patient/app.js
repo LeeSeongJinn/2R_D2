@@ -1,14 +1,14 @@
 // backend의 /api/state를 그린다. 고른 것은 pick() 한 곳에서만 보낸다 (눈으로 고르기도 여기를 쓴다).
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let inputUrl = "", drawn = "", sending = false, stopFailedAt = -1e9;
+let canCalibrate = false, canInput = false, drawn = "", sending = false, stopFailedAt = -1e9;
 
 async function pick(target) {
   const stop = target === "stop";                 // 멈춤은 다른 타일의 입력 잠금을 기다리지 않는다
-  if ((sending && !stop) || !inputUrl) return;
+  if ((sending && !stop) || !canInput) return;
   sending = true;
   try {
-    const r = await fetch(`${inputUrl}/pick`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pick: target }) });
+    const r = await fetch("/pick", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pick: target }) });
     if (!r.ok) throw new Error(r.status);
     if (stop) stopFailedAt = -1e9;
   } catch {
@@ -28,8 +28,8 @@ const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 20
 const THING_KEY = { water: "물통", tissue: "휴지", charger: "충전기" };
 
 function body(v) {
-  // 연결이 끊기면 로봇이 움직이는지 알 수 없으므로, 입력 주소를 아는 한 멈춤을 남긴다
-  if (v.screen === "offline") return inputUrl ? stopTile() : "";
+  // manager·robot 소식이 끊기면 로봇이 움직이는지 알 수 없으므로 멈춤을 남긴다. backend에 못 닿으면 보낼 곳이 없어 두지 않는다
+  if (v.screen === "offline") return v.input ? stopTile() : "";
   if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + nurse(v.called);
   if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => tile(t.id, "", `${figure(t.id)}<b>${esc(t.name)}</b>`)).join("") + nurse(v.called);
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
@@ -39,9 +39,13 @@ function body(v) {
 }
 
 function render(v) {
-  if (v.input_url) inputUrl = v.input_url;        // 끊긴 뒤에도 멈춤을 보낼 수 있게 남긴다
+  canInput = v.input;
   Gaze.connect(v.gaze_url);
+  Gaze.relock(v.relock_s);
   Gaze.screen(v.screen);
+  canCalibrate = !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
+  if (v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
+  if (canCalibrate && !location.hash.includes("gaze=mouse")) Calib.offer();
   const eye = Gaze.problem();
   document.body.dataset.s = v.screen;
   const lost = v.screen === "offline";
@@ -72,6 +76,7 @@ $("main").addEventListener("click", e => {
   const b = e.target.closest("[data-pick]");
   if (b) pick(b.dataset.pick);
 });
+$("cEye").addEventListener("click", () => canCalibrate && Calib.open());
 const tick = () => ($("clock").textContent = new Date().toTimeString().slice(0, 5));
 tick();
 setInterval(tick, 5000);
@@ -82,7 +87,7 @@ async function poll() {
     if (!r.ok) throw new Error(r.status);
     render(await r.json());
   } catch {
-    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "병상의 호출 버튼으로 간호사를 불러 주세요", steps: [], tiles: [], input_url: "", mock: false, voice: false, robot: false });
+    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "“멈춰”라고 말하거나 병상의 호출 버튼을 누르세요", steps: [], tiles: [], input: false, mock: false, voice: false, robot: false });
   }
   setTimeout(poll, 250);
 }

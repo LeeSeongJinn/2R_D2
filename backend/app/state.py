@@ -26,6 +26,7 @@ class State:
     def __init__(self, cfg: dict, items: dict, clock=time.monotonic):
         """items: label → 이름들. cfg: backend.yaml."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
+        self.items = items
         self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
         self.task = {"request_id": "", "step": "", "result": "idle", "item": "", "reason": ""}
         self.task_at = self.changed_at = None
