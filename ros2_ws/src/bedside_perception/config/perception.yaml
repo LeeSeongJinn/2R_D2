@@ -60,3 +60,10 @@ node:
   color_topic: /wrist_camera/color/image_raw/compressed      # 압축 토픽 (유선망 부담, 2026-12-25). 확인함: 2026-12-24, tools/robot/camera_topic.sh의 이름
   depth_topic: /wrist_camera/aligned_depth_to_color/image_raw/compressedDepth   # PNG, 값 손실 없음
   info_topic: /wrist_camera/color/camera_info
+
+# 책상 카메라 (위에서 보는 C270, 다른 PC의 cam_stream.py). 물건이 있는지만 본다 → desk_objects. 판단 기준은 common.yaml desk_camera
+desk:
+  url: http://192.168.1.5:8770/desk.jpg   # 비우면("") 쓰지 않는다. 토큰은 .env의 GAZE_CAM_TOKEN
+  every_s: 0.2          # 임시값. 한 장 찾기 약 11ms (GPU, 2026-12-26)
+  window_s: 1.0         # 임시값. 이 동안의 장에서 본 비율을 보낸다
+  min_frames: 3         # 임시값. 이보다 적게 왔으면 모르는 것으로 보고 보내지 않는다

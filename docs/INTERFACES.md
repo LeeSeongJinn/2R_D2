@@ -22,6 +22,8 @@
 
 `DetectedObjects`는 `perception` 노드(손목 D435)가 낸다. `position`과 `size`의 뜻은 위와 같고, `size`는 (긴 쪽, 짧은 쪽, 테이블에서 높이). 팔이 움직이거나 TF·테이블이 없으면 보내지 않고, 본 것이 없으면 빈 목록을 보낸다. mock에서는 `fake_inputs`가 대신 낸다.
 
+`desk_objects`(`DetectedObjects`, perception → manager)는 책상 카메라가 본 물건이다 (2026-12-26). **자리는 비어 있고** `header.frame_id`는 `desk_camera`다. `label`과 `confidence`만 쓴다. 이때 `confidence`는 점수가 아니라 최근 1초의 장 중 본 비율이다. 본 것이 없으면 빈 목록, 영상이 끊기면 보내지 않는다. robot은 받지 않는다. 기준은 `common.yaml`의 `desk_camera`.
+
 좌표: `GazeRay`, `HumanState`, `DetectedObjects`의 `header.frame_id`는 로봇 베이스(`ros2_ws/src/bedside_bringup/config/common.yaml`의 `frames.base`)다. 보내는 쪽이 변환한다. 설계서 3장 '좌표 기준' 참고.
 
 ## 액션, 서비스

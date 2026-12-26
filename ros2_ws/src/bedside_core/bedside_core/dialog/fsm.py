@@ -89,7 +89,7 @@ class Status:
 class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0, gaze: dict | None = None,
-                 ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=()):
+                 ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=(), desk: dict | None = None):
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -105,6 +105,7 @@ class Dialog:
         self.look_wait_s, self.look_until = look_wait_s, None    # 카메라를 돌린 뒤 새로 본 것이 올 때까지 기다린다
         self.movable, self.where = tuple(movable), "delivery"      # movable: 가까이 옮길 수 있는 물건
         self.search = tuple(search)          # 홈의 화면에 없어도 로봇이 좌우를 돌아보고 찾을 수 있는 물건
+        self.desk_cfg, self.desk, self.desk_at = desk, {}, None      # desk: {present, absent} (common.yaml desk_camera). 없으면 쓰지 않는다
         self.deadline = 0.0
         self.record_failed = False
         self.cancelling = False              # 전달 중 취소를 보냈고 결과가 아직 없다
@@ -123,6 +124,11 @@ class Dialog:
     def on_objects(self, objs: list) -> list:
         self.objects, self.objects_at = list(objs), self.clock()
         return self._find(looked=False) if self.state == LOOKING and self.look_until is not None and self._fresh() else []
+
+    def on_desk(self, ratios: dict) -> list:
+        """책상 카메라. label → 최근 장 중 본 비율."""
+        self.desk, self.desk_at = dict(ratios), self.clock()
+        return []
 
     def on_robot_phase(self, phase: str, holding: bool) -> list:
         self.phase, self.holding = phase, holding
@@ -335,9 +341,29 @@ class Dialog:
             return [near[i] for i in ids]
         return sorted((o for o in self.objects if o.label in self.wanted), key=lambda o: (self.wanted.index(o.label), -o.confidence))
 
+    def _on_desk(self):
+        """이름을 말한 물건이 책상에 있는지. True, False, 모르면 None."""
+        if not self.desk_cfg or self.desk_at is None or self.clock() - self.desk_at > self.stale_s:
+            return None
+        if self.ray or len(self.wanted) != 1 or self.where != "delivery":
+            return None
+        ratio = self.desk.get(self.wanted[0], 0.0)
+        if ratio >= self.desk_cfg["present"]:
+            return True
+        return False if ratio == 0 and self.wanted[0] in self.desk_cfg["absent"] else None
+
     def _find(self, looked: bool) -> list:
         self.candidates, self.look_until = self._fresh(), None
         if self.candidates:
+            return self._confirm()
+        item, there = self.store.items().get(self.wanted[0]) if self.wanted else None, self._on_desk()
+        if item and there is False:
+            self.state = IDLE
+            self._mark("find", "not_found")
+            return [Say(f"{josa(item.names[0], '이가')} 책상에 안 보여요")]
+        wrist = self.objects_at is not None and self.clock() - self.objects_at <= self.stale_s
+        if item and there and wrist and item.label in self.search:       # 자리는 로봇이 손목 카메라로 찾는다 (object_id를 비워 맡긴다)
+            self.candidates = [Obj("", item.label, 0.0)]
             return self._confirm()
         if not looked:
             self.state = LOOKING
@@ -347,6 +373,8 @@ class Dialog:
         self._mark("find", "not_found")
         if self.ray:
             return [Say(ASK_NAME)]
+        if item and there:
+            return [Say(f"{josa(item.names[0], '이가')} 책상에는 있는데 로봇 카메라에는 안 보여요")]
         return self._offer_search() or [Say("찾는 물건이 안 보여요. 다시 말씀해 주세요")]
 
     def _offer_search(self) -> list:

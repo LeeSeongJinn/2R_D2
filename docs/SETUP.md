@@ -135,6 +135,22 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 
 이불이나 팔에 가린 손은 못 본다. 위험한 자리는 `common.yaml`의 `forbidden_boxes`에도 적는다.
 
+## 무엇을 어디서 켜나
+ROS는 프로그램끼리 말을 주고받는 방법이고, pm2는 프로그램을 뒤에서 켜 두는 방법이다. 음성과 물체 인식은 ROS 노드이면서 pm2로 켠다.
+**로봇을 움직이거나 정지를 기억하는 것은 pm2에 넣지 않는다.** 저절로 다시 켜지면 걸려 있던 정지가 풀린 채로 시작한다.
+
+| 켜는 방법 | 프로그램 |
+|---|---|
+| pm2 (`tools/robot/pm2.config.js`) | `voice` 음성, `items` 물체 인식 (손목 카메라 + 책상 카메라) |
+| 터미널 1 | 로봇 드라이버 |
+| 터미널 2: `tools/robot/start.sh` | 손목 카메라, VLA 모델 서버(휴지), robot, manager, 시선. 사람 감시는 뒤에 `human:=true camera:=번호` |
+| 터미널 3: `tools/robot/arm_run.sh tools/act/fetch_server.py --real --smolvla` | 로봇 서버. 비상정지 확인을 묻기 때문에 따로 켠다 |
+| 카메라가 꽂힌 다른 PC | 책상 카메라 보내기 (`gaze_ui/run_cam_stream.sh`. 최신 main에서는 `backend/`), 환자 화면 |
+
+`start.sh`는 이미 켜진 것이 있으면 켜지 않고 알려 준다 (`--check`는 보기만). manager가 두 개면 질문도 전달 명령도 두 번 나간다.
+`real.launch.py`는 음성과 물체 인식을 켜지 않는다 (2026-12-26, 전에는 켜서 pm2와 두 개씩 떴다). pm2가 없는 PC에서는 `voice:=true perception:=true`를 붙인다.
+책상 카메라의 토큰은 저장소 최상위 `.env`의 `GAZE_CAM_TOKEN`, 주소는 `perception.yaml`의 `desk.url`이다. 고친 뒤에는 `pm2 restart items`.
+
 ## 실제 로봇
 **사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저이고, 처음이면 [FIRST_RUN.md](FIRST_RUN.md)를 위에서부터 따라간다.
 
@@ -143,6 +159,7 @@ mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 �
 ❌가 있으면 로봇이 전달을 거부한다. 모두 채운 뒤, 로봇 드라이버와 손목 카메라를 켜고 (도메인 60):
 
     python tools/act/fetch_server.py --real                              # 터미널 1. 비상정지 확인을 묻는다
+    pm2 start tools/robot/pm2.config.js                                  # 음성, 물체 인식 (이미 켜져 있으면 그대로)
     ros2 launch bedside_bringup real.launch.py camera:=2                 # 터미널 2
     ./frontend/run_nurse.sh                                              # 터미널 3
 
