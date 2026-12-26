@@ -232,6 +232,7 @@ python gaze/gaze_select.py
   - 8도 넘게 어긋나면 고치지 않고 멈춘다. 웹캠이나 책상이 움직였으면 9점 보정(1번)을 다시 한다
   - 가운데 점이 아니라 8도 안의 다른 곳을 가만히 보면 잘못 맞춰질 수 있다. 그래서 예/아니오 확인은 그대로 둔다
   - 8도·3초·2초는 임시값이고 실제 얼굴로는 확인하지 않았다. 끄기: `./run_fetch.sh --no-align`
+  - 2초 동안 시선이 8장 이상 필요하다 (초당 약 5장 이상). GPU에서는 충분하고, CPU에서 gazetorch_vit(초당 3~4장)는 못 맞춘다
 - 물건 찾기 `--seg`: `rfdetr`(기본, 학습한 RF-DETR `objects-rfdetr`) / `manual`(웹에서 손으로 그린 상자) / `yoloe`(학습 안 함) / `trained:<폴더>`.
   폴더는 `GAZE_SEG_RUN` → `vision/models/objects-rfdetr_v2`(MLflow에서 받은 것) → `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 기준값 0.75 (vision 담당 검증 사진 제안). 필요한 패키지 `rfdetr==1.14.0`
   RF-DETR은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점하지 않았다. 채점·재학습은 vision 담당

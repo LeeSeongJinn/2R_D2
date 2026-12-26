@@ -352,3 +352,21 @@ def test_each_start_forgets_the_last_person():
     f.stop()
     f.start()
     assert f.state == fl.ALIGN and not f.shift.any()
+
+
+def test_align_desk_camera_loss_sends_nothing():
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, CENTER, fl.LOST_S + 0.3, desk_ok=False)
+    assert f.state == fl.FAIL and "책상 카메라" in f.message and robot.calls == [] and not f.shift.any()
+
+
+def test_align_works_at_10_frames_per_second_but_not_at_3():
+    """맞추려면 1.8초 안에 시선 8장 이상이 필요하다. GPU(30장/초)·초당 10장은 되고, CPU의 큰 모델(초당 3~4장)은 못 맞춘다."""
+    for fps, ok in ((10, True), (3, False)):
+        f, robot, clock = aligned()
+        f.start()
+        for _ in range(int((fl.ALIGN_WAIT + fl.ALIGN_HOLD + 1.0) * fps)):
+            clock.t += 1 / fps
+            f.tick({"state": "ok", "angle": off(CENTER, [4.0, 1.0])}, True, True)
+        assert (f.state == fl.SELECT) is ok and robot.calls == []
