@@ -1,9 +1,10 @@
 """초벌 라벨 규칙 확인. 로봇·카메라·SAM 불필요."""
 import cv2
 import numpy as np
+import pytest
 
 from vision.dataset import prelabel as P
-from vision.tools.prelabel import labelme
+from vision.tools.prelabel import labelme, wanted
 
 H, W = 480, 848
 DESK = (150, 170, 190)      # BGR, 나무색
@@ -71,3 +72,14 @@ def test_labelme_json_keeps_shape_and_class_order():
     back = np.zeros((H, W), np.uint8)
     cv2.fillPoly(back, [np.int32(s["points"])], 1)
     assert P.iou(back > 0, m) > 0.98
+
+
+def test_objects_seen_in_the_photo_replace_the_scene_list():
+    meta = {"objects": [{"name": n, "posture": None} for n in P.CLASSES]}
+    cfg = {"objects": {"s": {"train_hands/01": [], "train_hands/02": ["cup"], "train_hands/03": ["hand"]}}}
+    assert wanted(cfg, "s", "train_hands/01", meta) == []            # 손만 있는 사진: 아무것도 찾지 않는다
+    assert wanted(cfg, "s", "train_hands/02", meta) == ["cup"]
+    assert wanted(cfg, "s", "train_hands/09", meta) == list(P.CLASSES)
+    assert wanted({}, "s", "train_hands/01", meta) == list(P.CLASSES)
+    with pytest.raises(ValueError):
+        wanted(cfg, "s", "train_hands/03", meta)

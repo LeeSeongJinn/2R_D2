@@ -138,6 +138,17 @@ python vision/tools/probe/capture_auto.py --scene train_bottle_lying          # 
 python vision/tools/probe/capture_auto.py --scene train_bottle_lying --val    # 검증용. 다른 시간에 따로 찍는다
 ```
 
+카메라가 다른 PC에 꽂혀 있으면 유선망으로 받는다. 보내는 PC에서 `tools/robot/camera_topic.sh`가 켜져 있어야 한다.
+
+```bash
+source tools/robot/camera_env.sh                                              # 받는 PC, 저장소 루트에서
+vision/.venv/bin/python vision/tools/probe/capture_auto.py --scene train_mix --source net
+```
+
+- 압축 토픽만 받는다. 컬러와 깊이를 같이 받으면 100Mbps 유선에서 끊겨서, 평소에는 컬러만 받고 찍을 때만 깊이로 바꾼다. 원본은 약 245Mbps라 100Mbps 유선에서 거의 안 오고 로봇 제어기도 같은 망을 쓴다. 깊이는 값이 그대로고 컬러는 JPEG다
+- 관절 값 토픽(`/dsr01/joint_states`)으로 촬영 자세일 때만 저장한다(`capture.view`). 자세가 다르거나 값이 끊기면 저장하지 않고 끝낸다. 두산 서비스는 부르지 않는다
+- **이 확인은 로봇을 멈추지 못한다.** 책상에 손을 넣기 전에 로봇을 쓰는 사람이 없는지 직접 확인한다
+
 - 키: Space 시작/일시정지, F 같은 배치라도 한 장 더(빈 책상), U 마지막 한 장 지우기, Q 종료
 - 책상 밖 컬러는 회색으로 가려 저장한다(`capture.auto.keep_px`, 옆 사람). 이 사진으로 학습한 모델은 추론할 때도 같은 영역을 가려야 한다. 깊이는 가리지 않는다
 - 저장 형식은 위의 장면 수집과 같다. 세션은 `<날짜>_train`, `<날짜>_val`
@@ -159,7 +170,7 @@ env -u PYTHONPATH venvs/label/bin/labelme vision/datasets/labels/20261224_train 
 - 라벨 규칙: `cup`은 빨간 컵만. `bottle`은 뚜껑까지. `charger`는 흰 어댑터와 핀만 (선 제외). `tissue_box`는 곽만, 밖으로 나온 휴지는 빼고 안쪽 휴지는 넣는다. 가려진 부분은 그리지 않는다
 - 한 물건이 둘로 나뉘어 보이면 다각형 두 개로 두고 `group_id`를 같게 둔다
 - `--force`는 고친 라벨도 덮어쓴다. `--only 장면/번호`와 같이만 쓸 수 있다
-- 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`
+- 라벨하지 않는 사진과 영역은 `config/config.yaml`의 `label`. 장면 목록과 다르게 놓인 사진(손만 있는 사진 등)은 `label.objects`에 실제로 놓인 물건만 적는다. 빈 책상 장면이 없는 세션은 `label.backgrounds`에 배경을 만들 장면을 적는다
 
 ## 검출기 학습 (GPU PC)
 

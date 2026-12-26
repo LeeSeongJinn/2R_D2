@@ -17,7 +17,7 @@ class Desk:
 
     def __init__(self):
         self.box, self.light, self.r, self.during = (250, 250), 0, np.random.default_rng(0), None
-        self.n = 0
+        self.n, self.size = 0, 40                      # 충전기 크기 정도
 
     def read(self):
         self.n += 1
@@ -26,7 +26,7 @@ class Desk:
         img = np.full((480, 848, 3), 160, np.int16)
         if self.box:
             x, y = self.box
-            img[y:y + 40, x:x + 40] = 225              # 충전기 크기 정도
+            img[y:y + self.size, x:x + self.size] = 225
         img = img + self.light + self.r.normal(0, 4, img.shape)
         return np.clip(img, 0, 255).astype(np.uint8), np.full((480, 848), 500, np.uint16)
 
@@ -110,3 +110,28 @@ def test_outside_of_the_desk_is_hidden_in_the_saved_photo(desk):
     assert (c.color[100:200, :90] == FILL).all() and (c.color[:, 700:] == FILL).all()
     assert (c.color[250:290, 250:290] > 200).all()
     assert c.meta["camera"]["color_keep_px"] == A["keep_px"] and c.meta["quality"]["valid_depth"] == 1
+
+
+def test_hands_scene_shoots_a_trembling_hand_but_not_the_empty_desk_again(tmp_path):
+    spec = io.scene_specs({**CAP, "scenes": A["scenes"]})["train_hands"]
+    d, clock = Desk(), [0.0]
+    d.box, d.size = None, 100                                  # 손 크기 정도
+
+    def session():
+        s = AutoSession(MaskedSource(d, A["keep_px"]), CAP, spec, tmp_path, "t")
+        s.toggle()
+        return s
+
+    def run(s, sec, hand=None):
+        out = []
+        for i in range(int(sec * 30)):
+            clock[0] += 1 / 30
+            d.box = hand and (hand[0] + i % 3, hand[1])        # 손이 2px씩 떨림
+            out.append(s.tick(clock[0])[0])
+        return out.count("saved")
+    s = session()
+    assert run(s, 2) == 1                                      # 빈 책상은 한 번만
+    assert run(s, 2, (250, 250)) == 1 and run(s, 2) == 0
+    assert run(s, 2, (350, 300)) == 1 and run(s, 2) == 0
+    s = session()                                              # 껐다 켜도
+    assert run(s, 2) == 0 and run(s, 2, (200, 350)) == 1
