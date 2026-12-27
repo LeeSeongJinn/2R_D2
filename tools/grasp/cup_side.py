@@ -23,9 +23,9 @@ from bedside_core.config import config_path, load_config  # noqa: E402,F401
 ROOT = pick.ROOT
 
 
-def plan(xy=None, give: bool = False) -> tuple:
+def plan(xy=None, give: bool = False, size: dict | None = None) -> tuple:
     try:
-        return cup.plan(ROOT, xy, give)
+        return cup.plan(ROOT, xy, give, size=size)
     except cup.CupError as e:
         sys.exit(str(e))
 

@@ -159,3 +159,25 @@ def test_the_cup_is_gripped_with_10_newton():
     with pytest.raises(SystemExit):
         cup_side.run(Bot(), legs, c, m, lambda msg, **_: None)
     assert hand.g["force_n"] == 10
+
+
+TUMBLER_SIZE = {"z": 85.0, "above": 146.0, "radius": 37.5, "height": 190.0, "hold": [45.0, 80.0], "force_n": 20}
+
+
+def test_a_measured_size_changes_only_the_grasp_and_the_thing_not_the_safety_limits():
+    _, c, m = cup_side.plan([650.0, 0.0])
+    legs, t, mt = cup_side.plan([650.0, 0.0], give=True, size=TUMBLER_SIZE)
+    assert cup_side.why_not(legs, t, mt) == ""
+    assert t["pose"][2] == 85.0 and t["cup"] == {"radius": 37.5, "height": 190.0}
+    assert {k: t[k] for k in ("floor", "tip_min", "gap", "tilt", "joint_min", "joint_max", "arm_radius")} == \
+           {k: c[k] for k in ("floor", "tip_min", "gap", "tilt", "joint_min", "joint_max", "arm_radius")}
+    assert mt["limits"] == m["limits"]
+
+
+def test_without_a_size_the_cup_is_as_before():
+    _, c, _ = cup_side.plan()
+    assert c["cup"] == {"radius": 39.0, "height": 94.0} and c["pose"][2] == 65.0 and c["force_n"] == 10 and c["above"] == 80.0
+
+
+def test_a_tumbler_as_wide_as_the_fingers_is_refused():
+    assert cup_side.why_not(*cup_side.plan([650.0, 0.0], size=dict(TUMBLER_SIZE, radius=45.0))) != ""
