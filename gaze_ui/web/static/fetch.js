@@ -20,13 +20,32 @@ function el(name, attrs, parent) {
   return e;
 }
 
-function speak(text) {
-  // 환자는 화면을 안 보므로 소리로 안내한다 (브라우저 음성, 한국어)
+// 환자는 화면을 안 보므로 소리로 안내한다. 서버의 자연스러운 음성(edge-tts)을 먼저, 못 받으면 브라우저 음성
+let audio = null;
+function browserSpeak(text) {
   if (!("speechSynthesis" in window)) return;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "ko-KR";
   window.speechSynthesis.speak(u);
+}
+function speak(id, text, natural) {
+  if (audio) { audio.pause(); audio = null; }         // 새 안내가 오면 앞의 것은 끊는다
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  if (!natural) return browserSpeak(text);
+  const a = audio = new Audio(`/api/speech/${id}.mp3`);
+  let done = false;
+  const fallback = () => {
+    if (done || audio !== a) return;
+    done = true;
+    a.pause();
+    audio = null;
+    browserSpeak(text);
+  };
+  const late = setTimeout(fallback, 3000);           // 3초 안에 소리가 시작 안 되면 브라우저 음성
+  a.onplaying = () => { done = true; clearTimeout(late); };
+  a.onerror = () => { clearTimeout(late); fallback(); };
+  a.play().catch(() => { clearTimeout(late); fallback(); });
 }
 
 function draw(d) {
@@ -132,7 +151,7 @@ async function tick() {
   bars(f);
   history(f.history);
   if (d.speech && d.speech[0] !== lastSpeech) {
-    if (lastSpeech) speak(d.speech[1]);
+    if (lastSpeech) speak(d.speech[0], d.speech[1], d.voice !== "browser");
     lastSpeech = d.speech[0];
   }
 }

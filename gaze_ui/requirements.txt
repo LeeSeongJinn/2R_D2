@@ -11,3 +11,5 @@ torch==2.5.1+cpu
 torchvision==0.20.1+cpu
 einops==0.8.1
 pyyaml==6.0.2
+# 휴지 건네기 화면의 자연스러운 안내 음성 (팀 음성 노드 venvs/bedside.requirements.txt와 같은 판)
+edge-tts==7.4.2

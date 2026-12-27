@@ -28,6 +28,7 @@ import flow as fl  # noqa: E402
 from confirm import GazeCards  # noqa: E402
 from mock_robot import MockRobot  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
+from tts import EdgeVoice  # noqa: E402
 
 STATIC = os.path.join(WEB, "static")
 STOP = threading.Event()
@@ -39,6 +40,8 @@ S = {}                                     # 실행 중 쓰는 것들 (main에�
 def say(text):
     print("[안내]", text, flush=True)
     SPEECH.append((SPEECH[-1][0] + 1 if SPEECH else 1, text))
+    if S.get("voice"):
+        S["voice"].prepare(text)                    # 화면이 받으러 오기 전에 미리 만든다 (한 문장 약 1초)
 
 
 class FaceLoop(threading.Thread):
@@ -239,6 +242,16 @@ def desk_jpg():
     return jpeg(S["desk"].jpg, "책상")
 
 
+@app.get("/api/speech/<int:n>.mp3")
+def speech_mp3(n):
+    """안내 n번의 자연스러운 음성 (edge-tts). 못 만들면 503 → 화면이 브라우저 음성으로 읽는다. 안내로 나온 글만 읽는다."""
+    text = next((t for i, t in list(SPEECH) if i == n), None)
+    data = S["voice"].get(text) if text and S.get("voice") else None
+    if not data:
+        return "음성 없음", 503
+    return Response(data, mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/robot/camera.jpg")
 def robot_jpg():
     return jpeg(S["robot"].camera(), "로봇")
@@ -257,7 +270,7 @@ def flow_state():
     info = snap["robot"] if snap["state"] == fl.RUN and snap["robot"] else S.get("robot_info") or {}
     if snap["state"] == fl.RUN:
         info = {**info, "connected": True}
-    return jsonify(flow=snap, gaze={"state": g["state"], "spot": spot}, speech=list(SPEECH)[-1] if SPEECH else None,
+    return jsonify(flow=snap, gaze={"state": g["state"], "spot": spot}, speech=list(SPEECH)[-1] if SPEECH else None, voice=S["voice"].title if S.get("voice") else "browser",
                    cams={"face": face.ok, "desk": desk.ok, "fps": round(face.fps, 1)},
                    cards=[table.px(*c) for c in table.cards], desk_size=[w, h],
                    engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title, mouse=S["mouse"],
@@ -313,6 +326,8 @@ def main():
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
     p.add_argument("--mouse", action="store_true", help="시연: 시선 엔진 없이 책상 화면 위 마우스로 고른다 (보정 필요 없음)")
+    p.add_argument("--voice", choices=["edge", "browser"], default=os.environ.get("GAZE_VOICE", "edge"),
+                   help="안내 음성: edge(기본, 자연스러운 신경망 음성, 인터넷 필요. 안 되면 브라우저 음성) / browser(브라우저 음성만)")
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
     a = p.parse_args()
@@ -341,6 +356,7 @@ def main():
     seg = desk_seg.make(a.seg, os.path.join(MODELS, "web_items.json"), a.seg_conf)
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     confirm = GazeCards(fl.Dwell, [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards], fl.CONFIRM_HOLD, fl.LIMIT)
+    S["voice"] = EdgeVoice() if a.voice == "edge" else None
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, calib_cmd=calib_cmd,
              face=MouseGaze() if a.mouse else FaceLoop(est, 0.5), desk=DeskLoop(), mouse=a.mouse)
     S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold)
