@@ -121,7 +121,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
         yaw = seen
     elif yaw is None:
         raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(part)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
-    return Spot(f.x, f.y, table + height / 2, yaw, table + height, table)
+    return Spot(f.x, f.y, grip_z(table, table + height, thing), yaw, table + height, table)
 
 
 def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: dict, old: Spot) -> Spot:

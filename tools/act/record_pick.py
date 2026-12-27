@@ -129,6 +129,7 @@ class Station:
         if hasattr(arm, "g"):
             arm.g.on_width = lambda m: self.rec.width(m * 1000)
         self.watch, self.spots = rt.Watch(cam), self._old_spots()
+        self.rest = []                                     # 옮겨 놓을 수 있는 다른 자리들 (--auto)
         self.go = False                                    # 묻지 않고 한 번만 (--go). 명령을 친 것이 확인이다
         self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
         self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
@@ -161,7 +162,8 @@ class Station:
     def _look(self) -> sp.Spot:
         """지금 선 자세에서 잰 자리. 앞서 다른 자세로 본 옆 물건들(self.table)에 더한다."""
         pose, since, out, deep = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), [], []
-        while len(out) < self.c["frames"]:
+        s = None
+        while s is None:
             img, mm, t = self.cam.read()
             if t > since:
                 since, deep = t, [*deep[1 - self.c["depth_frames"]:], mm]
@@ -170,7 +172,13 @@ class Station:
                 every, d = self.eyes.find(img), mm * 0.001
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
                 out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
-        s = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
+                if len(out) < self.c["frames"]:
+                    continue
+                try:                                    # 한 장이 튀어도 이어서 잰다: 마지막 frames장이 서로 맞으면 된다
+                    s = sp.steady(out[-self.c["frames"]:], self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
+                except sp.NotYet:
+                    if len(out) >= self.c["most_frames"]:
+                        raise
         if self.c["size_from_depth"] and self.kind is side_pick:       # 잰 높이로 길을 고른다
             self.thing = sp.sized(self.cfg["things"][self.label], s)
         before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
@@ -272,13 +280,19 @@ class Station:
         raise RuntimeError("카메라 사진이 오지 않아요")
 
     def again(self, q) -> sp.Spot:
-        """가까이 와서 멈춰 선 자리에서 새 사진 몇 장으로 다시 잰 자리."""
+        """가까이 와서 멈춰 선 자리에서 새 사진 몇 장으로 다시 잰 자리. 한두 장에서 놓치거나 튀어도 most_frames장까지 이어서 본다."""
         pose, since, out = sp.camera_pose(q, self.links, self.hand, self.tcp), time.monotonic() + self.cfg["loop"]["settle_s"], []
-        while len(out) < self.c["frames"]:
+        for left in reversed(range(self.c["most_frames"])):
             img, d, since = self._new(since)
-            out.append(sp.again(self.eyes.find(img, whole=True), d, self.k, pose, self.label, self.thing, self.pcfg, self.c, self.spot))
-        self.spot = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
-        return self.spot
+            try:
+                out.append(sp.again(self.eyes.find(img, whole=True), d, self.k, pose, self.label, self.thing, self.pcfg, self.c, self.spot))
+                if len(out) >= self.c["frames"]:
+                    self.spot = sp.steady(out[-self.c["frames"]:], self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
+                    return self.spot
+            except sp.NotYet:
+                if not left:
+                    raise
+        raise sp.NotYet(f"{josa(self.thing['name'], '이가')} 잘 안 보여요")
 
     def ahead(self, q) -> str:
         """앞에 선 자리에서, 물건이 벌린 손가락 사이로 들어올 자리에 있는지 깊이로 본다. 아니면 그 이유."""
@@ -373,11 +387,28 @@ class Station:
     def _elsewhere(self, run, goal) -> str:
         """든 채로 goal로 옮기고, 거기서 내려놓도록 run을 바꾼다. 길이 없으면 그대로 둔다(제자리에 놓는다). 옮기다 멈췄으면 이유."""
         now, slow = self.arm.joints(), slow_cfg(self.cfg)
-        try:
-            path, plan = put_back.plan(now, run.p.tilt, goal, self.thing, slow, run.load)
-        except side_pick.NoWay as e:
-            print(f"  옮길 길이 없어 제자리에 놓습니다: {e}", flush=True)
+        # 가까이에서 다시 재면 잡는 방향이 바뀌어, 출발 전에 된다던 자리에 안 닿을 수 있다. 그러면 다른 자리를 찾는다 (실물 병 2026-12-27: 7번 이어서 제자리에 놓음)
+        end, path, bad = time.monotonic() + self.c["auto"]["seek_s"], None, []
+        # 높이는 집은 높이를 쓴다. 홈에서 잰 높이는 4~8mm 낮아서, 그대로 내려놓다가 병으로 책상을 눌러 로봇이 충돌로 멈췄다 (실물 2026-12-27 15:55, 7060)
+        up = {k: getattr(run.spot, k) + self.c["auto"]["drop"] for k in ("z", "top", "table")}
+        for g in (replace(o, **up) for o in (goal, *self.rest)):
+            if any(math.hypot(g.x - b.x, g.y - b.y) < 0.03 for b in bad) or (bad and self.beside(g)):
+                continue
+            try:
+                path, plan = put_back.plan(now, run.p.tilt, g, self.thing, slow, run.load)
+                goal = g
+                break
+            except side_pick.NoWay as e:
+                bad.append(g)
+                why = str(e)
+            if time.monotonic() > end:
+                break
+        if path is None:
+            print(f"  옮길 길이 없어 제자리에 놓습니다 ({len(bad)}곳): {why}", flush=True)
+            self._note("옮기기", why)
             return ""
+        if bad:
+            print(f"  그 자리에는 안 닿아 ({goal.x * 100:.0f}, {goal.y * 100:.0f})cm로 옮깁니다", flush=True)
 
         def carry() -> None:
             run.force0 = np.asarray(self.arm.force(), float)
@@ -401,7 +432,8 @@ class Station:
     def _next(self, rng) -> tuple:
         """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay."""
         spot, slow, why = self.look(), slow_cfg(self.cfg), None
-        for goal in self.goals(spot, rng)[:self.c["auto"]["tries"]]:
+        self.rest = self.goals(spot, rng)
+        for goal in self.rest[:self.c["auto"]["tries"]]:
             def ready(at, plan) -> str:
                 try:
                     put_back.plan(plan.legs["up"][-1], plan.tilt, goal, self.thing, slow, side_pick.held_by(plan, at, self.thing, self.links))
