@@ -343,3 +343,47 @@ def test_patient_hears_whether_the_robot_is_busy_or_needs_staff(state, word):
     arm = FetchArm.__new__(FetchArm)
     arm.stops, arm.mode, arm.state = 0, "mock", lambda: {"mode": "mock", "state": state}
     assert word in arm.fault if word else arm.fault == ""
+
+
+# ── 먹여주기 (과자) ──
+
+def snack_goal(rig):
+    goal = Deliver.Goal(request_id="r1", object_id="", label="snack", destination="delivery")
+    return rig.future(rig.client.send_goal_async(goal, lambda m: rig.phases.append(m.feedback.phase)))
+
+
+def snack_rig(make, ingredients=()):
+    from dataclasses import replace
+    rig = make()
+    rig.back.cfg["loop"]["start_wait_s"] = 0.05
+    items = rig.node.store.items()
+    rig.node.store.items = lambda: {**items, "snack": replace(items["snack"], ingredients=ingredients)}
+    rig.node.arm.c["items"]["snack"] = "과자"
+    return rig
+
+
+def test_cancel_in_front_of_the_mouth_means_finished(make):
+    """입 앞에 선 뒤의 취소("됐어")는 그 자리에 멈추지 않고 물러나 홀더를 제자리에 둔다."""
+    rig = snack_rig(make)
+    handle = snack_goal(rig)
+    assert handle.accepted
+    assert rig.wait(lambda: rig.node.arm.feeding, 30)
+    rig.future(handle.cancel_goal_async())
+    r = result(rig, handle)
+    assert r.success and r.handed, r.reason
+    assert rig.back.arm.grips == ["close", "open"] and rig.back.arm.stops == 0
+    assert rig.wait(lambda: rig.state().state == RobotStatus.IDLE and not rig.state().holding_object_id)
+
+
+def test_stop_word_in_front_of_the_mouth_stops_there(make):
+    rig = snack_rig(make)
+    handle = snack_goal(rig)
+    assert rig.wait(lambda: rig.node.arm.feeding, 30)
+    rig.stop()
+    r = result(rig, handle)
+    assert not r.success and rig.back.arm.grips == ["close"] and rig.state().needs_release
+
+
+def test_snack_needs_checked_ingredients(make):
+    rig = snack_rig(make, None)
+    assert not snack_goal(rig).accepted and rig.back.commands() == 0

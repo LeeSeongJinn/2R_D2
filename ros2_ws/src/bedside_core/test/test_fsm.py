@@ -706,3 +706,81 @@ def test_choice_times_out_and_stop_and_latch_close_it():
     d.on_robot_latched(True)
     d.on_utterance("r2", "휴지 줘")
     assert d.state == "IDLE" and d.status.result == "cancelled"
+
+
+# ── 먹여주기 (과자) ──
+
+def snack_dialog(ingredients=()):
+    """과자는 정해진 자리에 있어 카메라에 안 보여도 묻는다."""
+    from bedside_core.dialog.fsm import WAITING
+    d = dialog(())
+    items = {**d.store.items(), "snack": Item("snack", ("과자",), "food", 0, ingredients)}
+    d.store.items = lambda: items
+    d.fixed = ("snack",)
+    return d, WAITING
+
+
+def feeding():
+    d, waiting = snack_dialog()
+    d.on_utterance("r1", "과자 줘")
+    out = d.on_utterance("r2", "응")
+    return d, waiting, out
+
+
+def says(actions):
+    return [a.text for a in of(actions, Say)]
+
+
+def test_snack_is_asked_without_a_camera_and_fed():
+    d, waiting = snack_dialog()
+    assert says(d.on_utterance("r1", "과자 줘")) == ["과자 드릴까요?"]
+    out = d.on_utterance("r2", "응")
+    goal = [a for a in out if isinstance(a, fsm.Deliver)]
+    assert goal and (goal[0].object_id, goal[0].label) == ("", "snack") and "가만히" in says(out)[0]
+    assert says(d.on_robot_phase(waiting, True)) and not d.on_robot_phase(waiting, True)       # 한 번만 말한다
+    assert says(d.on_deliver_done(True, "")) == ["과자를 제자리에 두었어요"]
+
+
+@pytest.mark.parametrize("text", ["됐어", "응", "다 먹었어", "배불러", "취소"])
+def test_finished_eating(text):
+    d, waiting, _ = feeding()
+    d.on_robot_phase(waiting, True)
+    out = d.on_utterance("r3", text)
+    assert any(isinstance(a, fsm.Cancel) for a in out) and not d.cancelling
+    again = d.on_utterance("r4", text)
+    assert says(again) and not any(isinstance(a, fsm.Cancel) for a in again)
+    assert says(d.on_deliver_done(True, "")) == ["과자를 제자리에 두었어요"]
+
+
+def test_other_words_while_eating_do_not_end_it():
+    d, waiting, _ = feeding()
+    d.on_robot_phase(waiting, True)
+    assert not any(isinstance(a, fsm.Cancel) for a in d.on_utterance("r3", "맛있다"))
+    d.on_robot_phase("돌아오기", False)
+    assert not any(isinstance(a, fsm.Cancel) for a in d.on_utterance("r4", "됐어"))
+
+
+def test_cancel_on_the_way_is_a_normal_cancel():
+    d, _, _ = feeding()
+    d.on_robot_phase("집기", False)
+    assert any(isinstance(a, fsm.Cancel) for a in d.on_utterance("r3", "취소")) and d.cancelling
+
+
+def test_snack_without_checked_ingredients_is_refused():
+    d, _ = snack_dialog(None)
+    d.on_utterance("r1", "과자 줘")
+    out = d.on_utterance("r2", "응")
+    assert not any(isinstance(a, fsm.Deliver) for a in out) and "성분" in says(out)[0]
+
+
+def test_feeding_failure_tells_why():
+    d, _, _ = feeding()
+    out = d.on_deliver_done(False, "얼굴이 안 보여요")
+    assert "얼굴이 안 보여요" in says(out)[0] and any(isinstance(a, fsm.CallNurse) for a in out)
+
+
+def test_feeding_words_do_not_stop_the_robot():
+    """스피커 소리를 마이크가 듣는다. 안내에 정지어가 들어 있으면 로봇이 선다."""
+    d, waiting, out = feeding()
+    said = [*says(out), *says(d.on_robot_phase(waiting, True)), *says(d.on_utterance("r3", "맛있다")), *says(d.on_utterance("r4", "됐어")), *says(d.on_utterance("r5", "됐어"))]
+    assert said and all(classify(t, moving=True) is None and not fsm.is_yes(t) for t in said)

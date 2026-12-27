@@ -20,7 +20,8 @@
 HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
   GET  /state        → {"state": idle|working|handover|returning|stopping|stopped|error, "item", "message", "result", "seq", "items", "mode",
                         "undo": 되돌릴 수 있는 마지막 일 {"id", "name", "n": 몇 번까지} 또는 null,
-                        "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지}
+                        "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지,
+                        "feeding": 입 앞에 선 때부터 그 일이 끝날 때까지 (이때는 취소가 멈춤이 아니라 "다 드셨다")}
   GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
       일을 맡긴 쪽(who)이 link_timeout_s 넘게 안 물으면 멈춘다. 다른 쪽이 묻는 것은 치지 않는다
   POST /fetch {"item": "휴지", "who": ""} → 202 시작 / 403 환자 상태 때문에 안 됨 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
@@ -29,6 +30,7 @@ HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 �
   POST /look {"point": [x, y, z], "who": "robot"} → 시선이 닿은 점으로 손목 카메라를 돌리고 그대로 둔다 (결과 looked, /state의 turned).
       갈 수 없으면 움직이지 않고 refused. robot 노드만 (403). 다음 /fetch·/undo는 온 길로 홈에 돌아온 뒤 시작한다
   POST /home {"who": "robot"} → 돌려 둔 카메라를 온 길로 홈에
+  POST /done         → 먹여주기(과자)에서 입 앞에 서서 기다리는 중에 "다 드셨다". 물러나 제자리에 둔다. 202 / 409 먹여주는 중이 아님
   POST /stop         → 200 (언제나 받는다)
   GET  /camera.jpg   → 손목 카메라 최신 사진 (저장하지 않음. 모의는 503)
 """
@@ -66,7 +68,7 @@ from bedside_robot.give import DOWN, give, reachable  # noqa: E402
 from bedside_robot.side_pick import Spot  # noqa: E402
 from bedside_robot.signals import close_like_ctrl_c  # noqa: E402
 
-TISSUE = "tissue"
+TISSUE, SNACK = "tissue", "snack"
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 BUSY = ("working", "handover", "returning", "stopping")
@@ -115,12 +117,18 @@ class RosHuman(HumanGuard):
         with self.lock:
             return self.crowd.lost(self.clock()) or bool(self._close(True))
 
+    def heads(self) -> list:
+        """지금 보이는 머리의 점들 (로봇 기준). 끊겼거나 좌표 기준이 다르면 빈 목록."""
+        with self.lock:
+            c = self.crowd
+            return [] if c.lost(self.clock()) or c.frame != c.cfg["frames"]["base"] else [p for kind, p in c.people if kind == "head"]
+
 
 class Status:
     def __init__(self, items, mode):
         self.lock = threading.Lock()
         self.d = {"state": "idle", "item": "", "message": "기다리는 중", "result": "", "seq": 0, "items": items, "mode": mode,
-                  "job": 0, "done": {}, "waiting": False, "undo": None, "turned": False}
+                  "job": 0, "done": {}, "waiting": False, "feeding": False, "undo": None, "turned": False}
 
     def set(self, **kw) -> None:
         with self.lock:
@@ -152,15 +160,22 @@ def where(arm, links) -> dict:
 class Hold:
     """들고 기다리기 시작해서 물러나도 될 때까지. 그동안 팔은 서 있다."""
 
-    def __init__(self, status: Status, near):
-        self.status, self.near = status, near
+    def __init__(self, status: Status, near, finished=lambda: False):
+        """finished(): 먹여주기에서 다 드셨다고 했는지."""
+        self.status, self.near, self.finished, self.settle, self.since = status, near, finished, 0.0, None
 
-    def begin(self) -> None:
-        self.status.set(waiting=True)
+    def begin(self, feeding: bool = False, settle: float = 0.0) -> None:
+        """settle: 이만큼 이어서 비켜 있어야 물러난다. 막 비켜나는 순간에 출발하면 바로 다시 가깝다고 멈춘다 (2026-12-27 시뮬)."""
+        self.settle, self.since = settle, None
+        self.status.set(waiting=True, feeding=feeding)
 
     def __call__(self) -> str:
         if self.near():
+            self.since = None
             return "손이 가까이 있어요"
+        self.since = self.since or time.monotonic()
+        if time.monotonic() - self.since < self.settle:
+            return "사람이 비켜나는 중이에요"
         self.status.set(waiting=False)
         return ""
 
@@ -249,6 +264,23 @@ def first_plug(label: str) -> bool:
     """이 물건을 건네기 전에 어댑터를 꽂아야 하는지 (top.yaml things.adapter.plug)."""
     p = load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"]["plug"]
     return p["use"] and label == p["before"]
+
+
+class Eats:
+    """모의: 기다리기 시작한 뒤 seconds가 지나면 다 드신 것으로 치는 Hold."""
+
+    def __init__(self, hold: Hold, seconds: float):
+        self.hold, self.seconds, self.end = hold, seconds, float("inf")
+
+    def begin(self, **kw) -> None:
+        self.hold.begin(**kw)
+        self.end = time.monotonic() + self.seconds
+
+    def finished(self) -> bool:
+        return self.hold.finished() or time.monotonic() > self.end
+
+    def __call__(self) -> str:
+        return self.hold()
 
 
 class MockBackend:
@@ -345,7 +377,26 @@ class MockBackend:
         self.world = None
         return self.turn.home(watch)
 
+    def _snack(self, watch, say, state, hold) -> tuple:
+        """입 자리만 지어내고(feeding.yaml mock) 나머지는 실제 팔과 같은 코드를 돌린다."""
+        from types import SimpleNamespace
+
+        from bedside_robot.feeding import path as feed
+        from bedside_robot.feeding.run import Feeder
+        self.world, c = None, feed.settings(ROOT, self.cfg)
+        for s in (c["speed"], c["speed"]["low"]):
+            s["tip_max"] = 1e9
+        m, face = c["mock"], np.radians(c["mock"]["face_deg"])
+        seen = SimpleNamespace(point=np.array(m["mouth"], float), facing=np.array([np.cos(face), np.sin(face), 0.0]))
+        thin, self.arm.held = self.arm.held, c["holder"]["radius"] * 2
+        try:
+            return Feeder(self.arm, c, lambda: seen, mock=True).run(watch, say, state, Eats(hold, m["finish_s"]))
+        finally:
+            self.arm.held = thin
+
     def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
+        if task == SNACK:
+            return self._snack(watch, say, state, hold)
         if task != TISSUE:
             return self._thing(task, watch, say, state, hold, note)
         c, m = self.cfg, self.cfg["fetch"]["mock"]
@@ -493,6 +544,7 @@ class RealBackend:
         self.turn = Turned(cfg, self.arm)
         self.avoid, self.bumps, self.st = {}, [], None        # 물건마다 못 집은 자세, 모두가 함께 피할 부딪힌 자리, 지금 물건의 Station
         self.cup, self.tcp = None, real["arm"]["tcp_length"]                  # cup: 지금 하는 컵 일 (멈춘 뒤 돌아올 때 쓴다)
+        self.feeder, self.heads, self.mouth = None, None, None                # feeder: 지금 하는 먹여주기. heads: 고정 카메라가 본 머리 (--human일 때만). mouth: 입 재는 함수
         self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
         self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
         self.det = open_gate_detector(cfg)
@@ -518,7 +570,7 @@ class RealBackend:
     def _plain(self) -> None:
         """앞의 일에서 물건마다 바꾼 설정과 지나온 길을 지운다 (멈춘 뒤 돌아올 때 옛 길을 따라가지 않게)."""
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
-        self.cup = None
+        self.cup = self.feeder = None
 
     def look(self, point, watch, say) -> tuple:
         self._plain()
@@ -531,7 +583,9 @@ class RealBackend:
     def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         rt = self.rt
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
-        self.cup = None
+        self.cup = self.feeder = None
+        if task == SNACK:
+            return self._snack(watch, say, state, hold)
         if task == "cup":
             return self._cup(watch, say, state, hold)
         if task != TISSUE:
@@ -563,6 +617,21 @@ class RealBackend:
         if not why and "push" in st.thing:
             return self.ft.slide(st, st.thing["push"]["to"], watch, say, state, note=note)
         return ("refused", why) if why else self.ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
+
+    def _snack(self, watch, say, state, hold) -> tuple:
+        """먹여주기 (bedside_robot/feeding). 되돌리기 기록은 남기지 않는다: 홀더는 끝나면 제자리에 있다."""
+        from bedside_robot.feeding import camera
+        from bedside_robot.feeding import path as feed
+        from bedside_robot.feeding.run import Feeder
+        c = feed.settings(ROOT, self.cfg)
+        if c["approved"] is not True:
+            return "refused", "먹여주기는 아직 승인 전이에요 (feeding.yaml approved)"
+        if not hasattr(self.cam, "read"):
+            return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
+        self.mouth = self.mouth or camera.measurer(ROOT, self.arm, self.cam, c["limits"]["links"])
+        self.now, self.arm.g.g["force_n"], self.arm.speed = c, c["holder"]["force_n"], c["speed"]
+        self.feeder = Feeder(self.arm, c, self.mouth, self.heads)
+        return self.feeder.run(watch, say, state, hold)
 
     def _cup(self, watch, say, state, hold) -> tuple:
         """서 있는 컵은 옆에서 잡는다 (cup_fetch.py). 되돌리기 기록은 남기지 않는다."""
@@ -618,6 +687,8 @@ class RealBackend:
             ok = self.cup.recover(ask, _Watch(stopped))
             self.cup = None if ok else self.cup
             return ok
+        if self.feeder and self.feeder.done:             # 과자도 같다: 홀더를 잡았던 자리에서만 놓는다
+            return self.feeder.recover(ask, _Watch(stopped))
         if self.arm.width() < self.cfg["gripper"]["open_min"] and ask("그리퍼를 열까요? (벌어질 자리에 손이 없을 때만)"):
             self.arm.open_gripper()
         if not self.rt.at_home(self.arm, self.cfg):
@@ -686,6 +757,7 @@ class FetchService:
         self.cfg, self.backend, self.human = cfg, backend, human or HumanGuard()
         self.items = cfg["fetch"]["items"]
         self.status = Status(sorted(k for k in self.items if not k.isascii()), backend.mode)
+        self.done_ev = threading.Event()                 # 먹여주기에서 다 드셨다고 함
         self.stop_ev, self.last_poll, self.lock = threading.Event(), time.monotonic(), threading.Lock()
         self.ask = ask or (lambda text: input(text + " (Enter = 예, n = 아니오) ").strip().lower() not in ("n", "no", "아니오"))
         self.log_dir, self.thread = log_dir, None
@@ -782,11 +854,12 @@ class FetchService:
     def _begin(self, asked: float, name: str, who: str, message: str, todo, giving: str = "") -> tuple:
         """lock을 잡고 부른다. asked: 요청을 받은 때. 그 뒤에 온 중지는 지우지 않는다 (지운 다음에 본다. stop()은 반대 순서로 적는다)."""
         self.stop_ev.clear()
+        self.done_ev.clear()
         if self.stopped_at >= asked:
             return 409, {"ok": False, "error": "중지 버튼을 눌렀어요"}
         self.last_poll, self.who, self.near, self.giving = time.monotonic(), who, False, giving
         job = self.status.get()["job"] + 1
-        self.status.set(state="working", item=name, message=message, result="", job=job, waiting=False)
+        self.status.set(state="working", item=name, message=message, result="", job=job, waiting=False, feeding=False)
         self.thread = threading.Thread(target=self._job, args=(name, todo), daemon=True)
         self.thread.start()
         return 202, {"ok": True, "job": job}
@@ -805,7 +878,7 @@ class FetchService:
         why = self.backend.home(self.watch)              # 카메라를 돌려 두었으면 먼저 홈으로
         if why:
             return "halted", why, None
-        res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near or self.human.near()), first)
+        res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near or self.human.near(), self.done_ev.is_set), first)
         if res in ("handed", "gone") and self.giving:
             self.gate.handed(self.giving)
         return res, msg, "patient" if res == "handed" else None
@@ -820,6 +893,13 @@ class FetchService:
         if res == "already":                             # 움직이지 않았지만 이 일은 끝난 것으로 치고 그 앞의 일을 되돌릴 수 있게 한다
             note(self.past.begin(e["item"], e["label"], e["name"], e["from"], [], e["id"]))
         return res, msg, e["from"] if res in ("returned", "already") else None
+
+    def finish(self) -> tuple:
+        """입 앞에 서서 기다리는 중에 다 드셨다고 함. 물러나 제자리에 두고 일을 끝낸다. (HTTP 코드, 몸)."""
+        if not self.status.get()["feeding"]:
+            return 409, {"ok": False, "error": "먹여 드리는 중이 아니에요"}
+        self.done_ev.set()
+        return 202, {"ok": True}
 
     def stop(self) -> dict:
         self.stopped_at = time.monotonic()
@@ -852,7 +932,7 @@ class FetchService:
                 print(f"기록하지 못함: {e}", flush=True)
         self._tell_undo()
         stopped = self.stop_ev.is_set()
-        self.status.set(turned=self.backend.turn.turned, waiting=False, done={"job": self.status.get()["job"], "result": res, "message": msg})
+        self.status.set(turned=self.backend.turn.turned, waiting=False, feeding=False, done={"job": self.status.get()["job"], "result": res, "message": msg})
         if res in ("handed", "returned", "already", "looked"):
             self.status.set(state="idle", result=res, message=msg)
         elif res in ("refused", "missed"):               # 출발 전에 막힘(명령 없음), 또는 못 집고 빈손으로 홈에 돌아옴 (직원 알림)
@@ -949,6 +1029,8 @@ def make_handler(svc: FetchService, token: str):
                 return self._send(*svc.look(b.get("point"), str(b.get("who") or "")))
             if self.path == "/home":
                 return self._send(*svc.home(str(self._body().get("who") or "")))
+            if self.path == "/done":
+                return self._send(*svc.finish())
             if self.path == "/undo":
                 b = self._body()
                 return self._send(*svc.undo(str(b.get("id") or ""), str(b.get("who") or "")))
@@ -1003,6 +1085,7 @@ def main() -> int:
             raise SystemExit("--human은 --real과 함께 씁니다")
         human = RosHuman(load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "real.yaml")), backend.where, cfg["limits"]["arm_radius"])
         human.listen(backend.node)
+        backend.heads = human.heads
     svc = FetchService(cfg, backend, human, log_dir=a.root / "logs", gate=gate)
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(svc, token))
     print(f"{'실제 팔' if a.real else '모의 (장비 안 움직임)'} · http://{a.host}:{a.port} · 물건: {', '.join(svc.status.get()['items'])}", flush=True)

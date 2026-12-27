@@ -26,6 +26,8 @@ CLOSER = "closer"                # Deliver.destination: 건네지 않고 환자 
 ASK_NAME = "어느 것인지 이름을 말씀해 주세요"
 POINT = "화면에서 보고 고르거나 이름을 말씀해 주세요"
 MAX_NO = 2                       # "아니"를 이만큼 들으면 다음 후보를 대지 않고 이름을 묻는다
+WAITING, RETURNING = "받기 기다림", "돌아오기"      # robot이 알리는 단계 (common.yaml fetch_link.phases)
+FULL = ("다먹었", "잘먹었", "배불러", "배부르", "안먹", "치워")      # 먹여 주는 중에 끝내 달라는 말. "그만"은 정지어라 여기 오지 않는다
 STAYED = "그 자리에 섬"             # 취소했는데 돌려놓지 못하는 팔(로봇 서버)의 전달 결과
 # 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
 _YES = "응|네|예|어|그래요|그래|맞아요|맞아|맞어|맞습니다|맞다고|맞다|좋아요|좋아|오케이|그럼요|그럼|달라고|달라|줘"
@@ -90,7 +92,7 @@ class Status:
 class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0, gaze: dict | None = None,
-                 ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=(), desk: dict | None = None):
+                 ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=(), desk: dict | None = None, fixed=()):
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -106,6 +108,8 @@ class Dialog:
         self.look_wait_s, self.look_until = look_wait_s, None    # 카메라를 돌린 뒤 새로 본 것이 올 때까지 기다린다
         self.movable, self.where = tuple(movable), "delivery"      # movable: 가까이 옮길 수 있는 물건
         self.search = tuple(search)          # 홈의 화면에 없어도 로봇이 좌우를 돌아보고 찾을 수 있는 물건
+        self.fixed = tuple(fixed)            # 정해진 자리에 있어 카메라로 찾지 않는 물건 (먹여주기의 과자)
+        self.clearing = False                # 다 드셨다고 해서 로봇이 물러나는 중
         self.desk_cfg, self.desk, self.desk_at = desk, {}, None      # desk: {present, absent} (common.yaml desk_camera). 없으면 쓰지 않는다
         self.deadline = 0.0
         self.record_failed = False
@@ -133,8 +137,11 @@ class Dialog:
         return []
 
     def on_robot_phase(self, phase: str, holding: bool) -> list:
-        self.phase, self.holding = phase, holding
-        return []
+        came, self.phase, self.holding = phase != self.phase and phase == WAITING, phase, holding
+        return [Say("앞으로 와서 드세요. 다 드시면 말씀해 주세요")] if came and self._feeding() else []
+
+    def _feeding(self) -> bool:
+        return self.state == DELIVERING and self.pending is not None and self.pending.intake == "food"
 
     def on_gaze(self, label: str) -> list:
         """지금 보고 있는 물건 (없으면 빈 값)."""
@@ -170,6 +177,13 @@ class Dialog:
             self._close_choice()
             self.state, self.candidates = IDLE, []
             return [Say("해제를 기다리고 있어요")]
+        if self._feeding() and self.phase in (WAITING, RETURNING):
+            if self.clearing or self.phase == RETURNING:
+                return [Say("치우는 중이에요")]
+            if is_yes(text) or any(w in compact(text) for w in (*FULL, *NO)):
+                self.clearing = True                      # robot은 이 취소를 멈춤이 아니라 "다 드셨다"로 받는다
+                return [Cancel(), Say("제자리에 치울게요")]
+            return [Say("다 드시면 말씀해 주세요")]
         if self.state in (LOOKING, DELIVERING):
             if self.llm.interpret(text, self.store.items()).kind == "cancel":
                 if self.state == LOOKING:
@@ -215,6 +229,9 @@ class Dialog:
             return self._undone(ok, reason)
         cancelling, self.cancelling = self.cancelling, False
         self.state = IDLE
+        if ok and item and item.intake == "food":
+            self._mark("done", "done")
+            return [Say(f"{josa(item.names[0], '을를')} 제자리에 두었어요")]
         if ok:
             self._mark("done", "done")
             return [Say("가까이 옮겨 두었어요" if self.where == CLOSER else "가져다 드렸어요")]
@@ -233,6 +250,8 @@ class Dialog:
             self._mark("done", "done")
             return [Say("가져다 드렸어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"건넨 뒤 로봇 문제: {reason}", self.said)]
         self._mark("grasp", "failed", reason)
+        if item and item.intake == "food" and reason and reason != "거부됨" and not classify(reason):       # 자리를 옮기거나 고개를 들면 되는 일이 많아 이유를 말해 준다
+            return [Say(f"{reason}. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"먹여주기 실패: {reason}", self.said)]
         return [Say(("가까이 옮기지" if self.where == CLOSER else "가져다 드리지") + " 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
@@ -385,6 +404,8 @@ class Dialog:
 
     def _find(self, looked: bool) -> list:
         self.candidates, self.look_until = self._fresh(), None
+        if len(self.wanted) == 1 and self.wanted[0] in self.fixed and self.where == "delivery":
+            self.candidates = [Obj("", self.wanted[0], 0.0)]
         if self.candidates:
             return self._confirm()
         item, there = self.store.items().get(self.wanted[0]) if self.wanted else None, self._on_desk()
@@ -478,6 +499,7 @@ class Dialog:
             return self._refuse(reason)
         self.candidates = []
         self.state, self.pending, self.cancelling = DELIVERING, item, False
-        self.phase, self.holding = "", False
+        self.phase, self.holding, self.clearing = "", False, False
         self._mark("grasp")
-        return [Say("가까이 옮길게요" if self.where == CLOSER else "가져다 드릴게요"), Deliver(self.request_id, obj.id, item.label, self.where)]
+        going = f"{josa(item.names[0], '을를')} 드릴게요. 앞을 보고 가만히 계세요" if item.intake == "food" else "가까이 옮길게요" if self.where == CLOSER else "가져다 드릴게요"
+        return [Say(going), Deliver(self.request_id, obj.id, item.label, self.where)]
