@@ -40,6 +40,7 @@ class Obs:
     feat: np.ndarray | None = None
     sample: object = None
     head: np.ndarray | None = None
+    pose: np.ndarray | None = None      # head를 떨림 필터에 넣기 전 값 (고개짓용. 필터가 빠른 끄덕임을 줄인다)
 
 
 # ───────── 공용 도구 ─────────
@@ -250,12 +251,12 @@ class UniGazeEngine:
         hR, ht = head_pose(pts, K, self.fm)
         head = pose_vec(pts, hR, w, h)
         if self.blink(pts):
-            return Obs(True, True, head=head)
+            return Obs(True, True, head=head, pose=head)
         Fc = hR @ self.fm.T + ht.reshape(3, 1)
         center = 0.5 * (Fc[:, :4].mean(axis=1) + Fc[:, 4:6].mean(axis=1))   # 두 눈과 코 사이
         img, R, hRn = eth_normalize(frame, center, hR, K)
         if math.degrees(math.acos(min(1.0, abs(hRn[2, 2])))) > 80:          # 고개를 너무 돌림
-            return Obs(True, False, head=head)
+            return Obs(True, False, head=head, pose=head)
         x = (img[:, :, ::-1] / 255.0 - self.MEAN) / self.STD
         x = self.torch.from_numpy(x.transpose(2, 0, 1)[None].astype(np.float32)).to(self.dev)
         with self.torch.no_grad():
@@ -269,7 +270,7 @@ class UniGazeEngine:
         ix, iy = center[0] + t * g[0], center[1] + t * g[1]
         feat = np.array([ix / 100, iy / 100, g[0], g[1], g[2],
                          center[0] / 1000, center[1] / 1000, center[2] / 1000, head[0], head[1]])
-        return Obs(True, False, feat, feat, head)
+        return Obs(True, False, feat, feat, head, head)
 
     def weights(self, d):
         return np.ones(d)
@@ -539,19 +540,20 @@ class DirEngine:
         h, w = frame.shape[:2]
         K = camera_matrix(w, h, self.focal)
         hR, ht = head_pose(pts, K, self.fm)
-        head = self.head_f(pose_vec(pts, hR, w, h), time.time())
+        pose = pose_vec(pts, hR, w, h)
+        head = self.head_f(pose, time.time())
         if self.blink(pts):
-            return Obs(True, True, head=head)
+            return Obs(True, True, head=head, pose=pose)
         Fc = hR @ self.fm.T + ht.reshape(3, 1)
         center = 0.5 * (Fc[:, :4].mean(axis=1) + Fc[:, 4:6].mean(axis=1))   # 두 눈과 코 사이 (mm)
         g = self.direction(frame, pts, hR, K, center)
         if g is None:
-            return Obs(True, False, head=head)
+            return Obs(True, False, head=head, pose=pose)
         g = g / np.linalg.norm(g)
         if g[2] > 0:
             g = -g                                                  # 시선은 화면(카메라 쪽)을 향함
         feat = dir_feat(center, g, head)
-        return Obs(True, False, feat, feat, head)
+        return Obs(True, False, feat, feat, head, pose)
 
     def weights(self, d):
         return np.ones(d)

@@ -303,7 +303,7 @@ class Flow:
     def _pick(self, now, i: int) -> None:
         self.target = i
         self.confirm.begin(self.items[i], now)
-        self._set(CONFIRM, f"{self.items[i]['label']}, 이걸 가져다드릴까요? 예 카드나 아니오 카드를 봐 주세요")
+        self._set(CONFIRM, f"{self.items[i]['label']}, 이걸 가져다드릴까요? {self.confirm.ask}")
         self.say(self.message)
 
     def _send(self, now) -> None:
