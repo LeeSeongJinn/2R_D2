@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
@@ -120,3 +122,16 @@ def test_choose_screen_shows_boxes_over_a_fresh_picture():
     task("choose", "running")
     s.on_frame(b"jpeg")
     assert s.view()["boxes"] == []
+
+
+@pytest.mark.parametrize("result", ["idle", "done"])
+def test_waiting_screen_has_the_camera_and_boxes(result):
+    """시선을 켠 대기 화면은 타일 대신 로봇 카메라에서 고른다 (2026-12-27 사용자 요청)."""
+    s, t, task = make()
+    task(result=result, item="water")
+    s.on_boxes([("water", 0.1, 0.2, 0.3, 0.4)])
+    v = s.view()
+    assert v["screen"] == result and v["camera"] is False and v["boxes"] == []
+    s.on_frame(b"jpg")
+    v = s.view()
+    assert v["camera"] is True and [b["id"] for b in v["boxes"]] == ["water"]

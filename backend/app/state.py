@@ -140,4 +140,5 @@ class State:
             return {"screen": screen, "title": title, "sub": sub, "steps": STEPS, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
                     "robot": robot, "called": called, "prompt": self.prompt if voice else "",
-                    "boxes": self._boxes(fresh) if screen == "choose" else []}
+                    "camera": fresh(self.image_at),
+                    "boxes": self._boxes(fresh) if screen in ("choose", "idle", "done") else []}
