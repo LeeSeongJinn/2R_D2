@@ -17,8 +17,8 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 rclpy = pytest.importorskip("rclpy")
-AT = {"bottle": (0.65, -0.05, 0.4), "cup": (0.65, -0.05), "charger": (0.45, -0.05, 0.4), "airpods": (0.45, 0.05, 2.0), "tissue_box": (0.42, 0.03, 0.2)}
-FORCE = {"bottle": 40, "cup": 10, "charger": 15, "airpods": 6}
+AT = {"bottle": (0.65, -0.05, 0.4), "cup": (0.65, -0.05), "cup_lying": (0.50, 0.0, 1.9), "charger": (0.45, -0.05, 0.4), "airpods": (0.45, 0.05, 2.0), "tissue_box": (0.42, 0.03, 0.2)}
+FORCE = {"bottle": 40, "cup": 10, "cup_lying": 10, "charger": 15, "airpods": 6}
 
 
 class Gate:
@@ -145,7 +145,7 @@ def moving(r, low: bool = False) -> None:
     raise AssertionError(r.svc.status.get())
 
 
-@pytest.mark.parametrize("item,label", [("물통", "bottle"), ("에어팟", "airpods")])
+@pytest.mark.parametrize("item,label", [("물통", "bottle"), ("에어팟", "airpods"), ("컵", "cup"), ("컵", "cup_lying")])
 def test_whole_delivery_through_the_real_driver_code(rig, item, label):
     r = rig(label)
     assert r.svc.fetch(item)[0] == 202

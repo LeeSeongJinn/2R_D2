@@ -63,5 +63,7 @@
 화면에서 온 `POST /fetch`는 서버가 환자 카드를 검사하고 안 되면 403을 준다 (`tools/act/card_gate.py`). `who=robot`이면 robot 노드가 이미 검사했으므로 다시 보지 않는다.
 `POST /undo`는 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. 움직이기 전의 테이블과 한 일은 `logs/<mock|real>/scenes/*.json`, `episodes.jsonl`에 남는다 (사진과 환자 정보는 넣지 않는다).
 일을 맡긴 쪽(`who`)이 2초 넘게 `/state`를 묻지 않으면 서버가 스스로 멈춘다. 다른 쪽이 묻는 것은 치지 않는다.
+`POST /done`은 먹여주기(과자)에서 입 앞에 선 뒤 "다 드셨다"는 뜻이다 (`/state`의 `feeding`이 true일 때만). 사람이 비켜나면 물러나 홀더를 제자리에 둔다. 이때 `Deliver`의 취소도 멈춤이 아니라 이것으로 바뀌고, 액션은 끝까지 가서 success로 끝난다. 과자는 정해진 자리에 있어 object_id를 비워 보낸다 (`fetch_link.fixed`).
+
 `POST /look {"point", "who": "robot"}`은 시선이 닿은 점으로 손목 카메라를 돌려 두고, `POST /home`은 온 길로 되돌린다 (robot 노드만, `/state`의 `turned`). 돌려 둔 채 `/fetch`·`/undo`가 오면 홈에 먼저 돌아온다. 돌린 뒤 팔이 옮겨졌으면 움직이지 않는다.
 `GET /state?who=robot&near=0|1&where=1`: 손끝(`tip`)과 남은 길(`ahead`, 로봇 베이스 기준 m), 팔 뼈대(`arm`: 지금과 앞으로의 자세마다 어깨→손끝 점 6개)와 굵기의 절반(`thick`)을 함께 준다. `near=1`이면 물건을 놓은 뒤에도 물러나지 않고 기다린다.

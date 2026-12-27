@@ -60,3 +60,11 @@ def test_broken_items_file_is_empty_not_crash(tmp_path, content):
     if content is not None:
         path.write_text(content, encoding="utf-8")
     assert FileStore(tmp_path / "card.yaml", path, tmp_path / "i.jsonl").items() == {}
+
+
+def test_unchecked_ingredients_block_only_that_item(tmp_path):
+    """성분을 모르는(null) 물건 하나 때문에 목록 전체가 비면 물도 휴지도 거부된다."""
+    path = tmp_path / "items.yaml"
+    path.write_text("water: {names: [물], intake: drink, ml: 200, ingredients: []}\nsnack: {names: [과자], intake: food, ml: 0, ingredients: null}\n", encoding="utf-8")
+    items = FileStore(tmp_path / "card.yaml", path, tmp_path / "i.jsonl").items()
+    assert items["water"].ingredients == () and items["snack"].ingredients is None

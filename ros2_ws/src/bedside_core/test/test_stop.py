@@ -85,3 +85,11 @@ def test_precheck_refuses_when_any_setting_is_missing():
         assert precheck("1", "water", "delivery", OBJ, "base_link", {**CFG, "motion": {**CFG["motion"], k: None}}) == (False, "설정값이 없어요")
     for k in ("motion", "places"):
         assert precheck("1", "water", "delivery", OBJ, "base_link", {**CFG, k: None}) == (False, "설정값이 없어요")
+
+
+def test_without_people_watch_only_the_voice_signal_counts():
+    """2026-12-26 사용자 결정: 사람 감시 없이 휴지를 뽑는 시험. "멈춰"를 듣는 음성 신호는 그대로 있어야 한다."""
+    w = Watch(1.0, 0.5, people=False)
+    assert w.faults(0.0) == ["음성(마이크) 생존 신호 끊김"]
+    w.beat("voice", 0.0)
+    assert w.faults(0.5) == [] and w.faults(1.5) == ["음성(마이크) 생존 신호 끊김"]

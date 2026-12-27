@@ -59,10 +59,17 @@ def thing_xml(body: fs.Body, rnd: float, mass: float, mu: float) -> tuple:
     extra = f'{WORLD} friction="{mu} 0.003 0.0001" condim="4" group="1"'
     rgb = lambda p: f'rgba="{p[5][2] / 255:.2f} {p[5][1] / 255:.2f} {p[5][0] / 255:.2f} 1"'  # noqa: E731
     p = body.parts[0]
+    if body.label == "cup" and body.height < 0.09:        # 누운 컵: 옆면이 테이블에 닿은 원뿔대. 바닥 쪽이 -x
+        a, t = np.linspace(0, 2 * np.pi, 48, endpoint=False), np.arctan2(0.0115, 0.095)
+        ring = lambda r, k: np.stack([(k - 0.5) * 0.095 * np.cos(t) - r * np.sin(a) * np.sin(t), r * np.cos(a), 0.0275 * np.cos(t) + k * 0.095 * np.sin(t) + r * np.sin(a) * np.cos(t)], -1)  # noqa: E731
+        return f'<geom type="mesh" mesh="cup" mass="{mass}" {rgb(p)} {extra}/>', _hull("cup", np.r_[ring(0.0275, 0), ring(0.039, 1)])
     if body.label == "cup":
         a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
         ring = lambda r, z: np.stack([r * np.cos(a), r * np.sin(a), np.full(48, z)], -1)  # noqa: E731
         return f'<geom type="mesh" mesh="cup" mass="{mass}" {rgb(p)} {extra}/>', _hull("cup", np.r_[ring(0.030, 0.0), ring(0.0375, body.height)])
+    if body.label == "bottle" and body.height < 0.1:      # 누운 병: 네모난 몸통 16cm와 뚜껑 3.5cm. 무게는 몸통에 있어 가운데에서 1.75cm 치우친다
+        return (f'<geom type="box" pos="-0.0175 0 0.030" size="0.080 0.030 0.030" mass="{mass * 0.98}" {rgb(p)} {extra}/>'
+                f'<geom type="cylinder" fromto="0.0625 0 0.030 0.0975 0 0.030" size="0.026" mass="{mass * 0.02}" {rgb(p)} {extra}/>'), ""
     if rnd:
         return f'<geom type="mesh" mesh="round" mass="{mass}" {rgb(p)} {extra}/>', _hull("round", _rounded(p[1], p[2], p[4], rnd))
     out = []
@@ -73,8 +80,8 @@ def thing_xml(body: fs.Body, rnd: float, mass: float, mu: float) -> tuple:
     return "".join(out), ""
 
 
-def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=()) -> str:
-    """parts: side.yaml body (부품마다 손끝 좌표계의 상자들). bodies[0]이 집을 물건."""
+def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=(), on_thing: str = "", around: str = "") -> str:
+    """parts: side.yaml body (부품마다 손끝 좌표계의 상자들). bodies[0]이 집을 물건. on_thing: 그 물건에 더 붙일 도형, around: 둘레에 더 놓을 것 (MuJoCo XML)."""
     links, g, pad = np.asarray(links, float), c["gripper"], dice["pad"]
     pos = lambda v: " ".join(f"{x:.6f}" for x in v)  # noqa: E731
     hand, move, half = [], ["", ""], ["", ""]
@@ -113,7 +120,7 @@ def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=()) -> st
     for k, b in enumerate(bodies):
         geoms, m = thing_xml(b, dice["round"] if k == 0 else 0.0, dice["mass"] if k == 0 else 0.5, dice["mu"] if k == 0 else 0.5)
         mesh += m
-        objs += f'<body name="o{k}" pos="{b.x} {b.y} {fs.TABLE + b.up + 0.0005}" euler="0 0 {b.yaw}"><freejoint/>{geoms}</body>'
+        objs += f'<body name="o{k}" pos="{b.x} {b.y} {fs.TABLE + b.up + 0.0005}" euler="0 0 {b.yaw}"><freejoint/>{geoms}{on_thing if k == 0 else ""}</body>'
     wall = "".join(_box(x["min"], x["max"], f'name="벽{i}" {WORLD} rgba=".55 .7 .85 .45"') for i, x in enumerate(walls))
     x, y = c["table"]["x"], c["table"]["y"]
     desk = _box([x[0], y[0], fs.TABLE - c["table"]["deep"]], [x[1], y[1], fs.TABLE], f'name="테이블" {WORLD} friction="{dice["table"]} 0.003 0.0001" material="wood"')
@@ -122,15 +129,15 @@ def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=()) -> st
       <size memory="50M"/><visual><global offwidth="1280" offheight="720"/><headlight ambient=".45 .45 .45" diffuse=".5 .5 .5"/></visual>
       <asset><texture name="wood" type="2d" builtin="checker" rgb1=".76 .62 .46" rgb2=".72 .58 .42" width="200" height="200"/><material name="wood" texture="wood" texrepeat="12 12"/>{mesh}</asset>
       <worldbody><light pos="0.3 -0.8 2" dir="0 .4 -1" castshadow="true"/>{desk}
-      {chain}{objs}{wall}</worldbody><equality>{eq}</equality><actuator>{act}</actuator></mujoco>'''
+      {chain}{objs}{wall}{around}</worldbody><equality>{eq}</equality><actuator>{act}</actuator></mujoco>'''
 
 
 class SimArm:
     """ActArm과 같은 모양의 팔. 물리는 Clock.sleep에서만 진행된다."""
 
-    def __init__(self, start, links, parts: dict, bodies: list, c: dict, dice: dict, frame=None, every: float = 1 / 30, walls=()):
+    def __init__(self, start, links, parts: dict, bodies: list, c: dict, dice: dict, frame=None, every: float = 1 / 30, walls=(), on_thing: str = "", around: str = ""):
         self.c, self.dice, self.links, self.things = c, dice, links, bodies
-        self.m = mujoco.MjModel.from_xml_string(build(links, parts, bodies, c, dice, walls))
+        self.m = mujoco.MjModel.from_xml_string(build(links, parts, bodies, c, dice, walls, on_thing, around))
         self.d = mujoco.MjData(self.m)
         self.d.qpos[:6] = self.d.ctrl[:6] = start
         mujoco.mj_forward(self.m, self.d)

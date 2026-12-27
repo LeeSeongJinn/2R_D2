@@ -14,7 +14,7 @@ import numpy as np
 from bedside_core.safety import body, joint_path
 from bedside_core.korean import josa
 from bedside_perception import objects
-from bedside_robot.side_pick import Spot
+from bedside_robot.side_pick import Spot, grip_z
 from bedside_robot.top_pick import from_top, grasp_z
 
 
@@ -24,6 +24,14 @@ class NotYet(RuntimeError):
 
 class Unseen(NotYet):
     """안 보이거나 화면 끝에 걸렸다. 카메라를 옆으로 돌리면 보일 수 있다."""
+
+
+class Turned(NotYet):
+    """선 것을 찾는데 누워 있거나 그 반대다. other: 그 자세로 놓인 것을 잡는 설정의 이름 (없으면 "")."""
+
+    def __init__(self, text: str, other: str = ""):
+        super().__init__(text)
+        self.other = other
 
 
 camera_pose = joint_path.camera
@@ -55,7 +63,7 @@ def square(xy, side: float, c0, step: float = 2.0) -> tuple:
 
 def sized(thing: dict, s: Spot) -> dict:
     """잰 자리의 높이를 넣은 물건 설정. z는 가운데, top은 꼭대기다. thing은 고치지 않는다."""
-    return {**thing, "height": 2 * (s.top - s.z)}
+    return {**thing, "height": s.top - s.table}
 
 
 def inside(shape, keep_px, e: int) -> np.ndarray:
@@ -85,7 +93,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     measuring = c["size_from_depth"] and "standing" in size
     if measuring:
         size["standing"].pop("true_height", None)
-    elif "height" in thing:                           # 자로 잰 높이 (위에서 잡는 물건은 잰 값 그대로)
+    elif "height" in thing and thing.get("posture", "standing") == "standing":      # 자로 잰 높이. 눕혀 잡는 설정의 높이를 선 것에 쓰면 섰는지 못 알아본다
         size.get("standing", size)["true_height"] = thing["height"]
     fx, fy, cx, cy = k
     try:
@@ -95,16 +103,17 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     if not got:
         raise NotYet(skipped[0][2] if skipped else f"{name}의 거리를 못 쟀어요")
     f = got[0]
-    if f.posture != "standing":
-        raise NotYet(f"{josa(name, '이가')} 누워 있어요. 세워 주세요")
+    if f.posture != thing.get("posture", "standing"):
+        raise Turned(f"{josa(name, '이가')} " + ("누워 있어요. 세워 주세요" if f.posture == "lying" else "서 있어요. 눕혀 주세요"), thing.get("other", ""))
     table = f.z - f.height / 2
     height = f.height if measuring else thing.get("height", f.height)
     if not c["table_z"][0] <= table <= c["table_z"][1]:
         raise NotYet(f"테이블 높이가 이상하게 재졌어요 ({table * 1000:.0f}mm)")
     if from_top(thing):
-        return Spot(f.x, f.y, grasp_z(table, f.top_z, thing), f.yaw, f.top_z, table)
+        top = table + thing["mid"] if "mid" in thing else f.top_z      # 누운 컵은 입구 쪽이 더 높다. 잡는 곳의 높이를 쓴다
+        return Spot(f.x, f.y, grasp_z(table, top, thing), f.yaw, top, table)
     if thing.get("round"):
-        return Spot(f.x, f.y, table + height / 2, 0.0, table + height, table)
+        return Spot(f.x, f.y, grip_z(table, table + height, thing), 0.0, table + height, table)
     p = _points(depth_m, cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
     part = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
     seen, miss = square(part[:, :2], 2 * thing["half"], (f.x, f.y)) if len(part) >= c["body_points"] else (None, 0.0)
@@ -112,7 +121,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
         yaw = seen
     elif yaw is None:
         raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(part)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
-    return Spot(f.x, f.y, table + height / 2, yaw, table + height, table)
+    return Spot(f.x, f.y, grip_z(table, table + height, thing), yaw, table + height, table)
 
 
 def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: dict, old: Spot) -> Spot:
@@ -172,6 +181,13 @@ def _points(depth_m, use, k, t) -> np.ndarray:
     return np.c_[(u - k[2]) / k[0] * z, (v - k[3]) / k[1] * z, z] @ t[:3, :3].T + t[:3, 3]
 
 
+def middle(deep: list) -> np.ndarray:
+    """이어서 찍은 깊이 그림들의 픽셀마다 가운데 값 (못 잰 0은 뺀다). 한 장의 튀는 깊이로 물건을 잘못 재지 않게."""
+    a = np.sort(np.where(np.stack(deep) > 0, np.stack(deep).astype(float), np.inf), axis=0)
+    n = np.isfinite(a).sum(0)
+    return np.where(n > 0, np.take_along_axis(a, np.maximum(n - 1, 0)[None] // 2, 0)[0], 0.0)
+
+
 def tall(depth_m, k, t, x: float, y: float, r: float):
     """(x, y) 둘레 r 안에서 가장 높은 곳 (튀는 점은 뺀다). 점이 모자라면 None."""
     p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
@@ -185,6 +201,26 @@ def standing_at(mask, depth_m, k, t, posts: list) -> bool:
         return False
     p = _points(depth_m, np.asarray(mask).astype(bool), k, t)
     return len(p) > 0 and any(np.hypot(*(np.median(p[:, :2], axis=0) - [o.x, o.y])) < o.half + 0.03 for o in posts)
+
+
+def paper(found: list, depth_m, k, t, names: dict, pcfg: dict, c: dict) -> np.ndarray:
+    """티슈 갑 위로 나온 휴지인 픽셀 (H, W). 갑에 붙어 솟은 덩어리가 휴지가 닿는 범위(c["paper"]) 안에서 끝날 때만 휴지로 본다.
+    조금이라도 그 밖으로 이어지면 (갑에 얹은 손은 팔이 이어진다) 하나도 빼지 않는다. 갑을 못 쟀을 때도."""
+    none, p = np.zeros(depth_m.shape, bool), c["paper"]
+    try:
+        box = [g for g in table_of([s for s in found if s.label == p["label"]], depth_m, k, t, "", names, pcfg)]
+    except NotYet:
+        return none
+    if len(box) != 1:
+        return none
+    mine, rest = (np.any([none, *[np.asarray(s.mask).astype(bool) for s in found if (s.label == p["label"]) == b]], axis=0) for b in (True, False))
+    at = np.zeros((*depth_m.shape, 3))
+    at[depth_m > 0] = _points(depth_m, ~none, k, t)
+    up = (depth_m > 0) & ~rest & (at[..., 2] > box[0].top_z - p["down"])
+    blobs = cv2.connectedComponents((up | mine).astype(np.uint8))[1]
+    up &= np.isin(blobs, np.unique(blobs[mine]))
+    out = up & ((np.hypot(at[..., 0] - box[0].x, at[..., 1] - box[0].y) > p["reach"]) | (at[..., 2] > box[0].top_z + p["up"]))
+    return none if out.sum() > p["spill"] else up & ~out
 
 
 def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> int:

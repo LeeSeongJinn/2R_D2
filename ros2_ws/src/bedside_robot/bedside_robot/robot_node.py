@@ -36,11 +36,15 @@ NO_CANCEL = ("놓기", "되돌리기", "복귀")     # 건네는 중이거나 �
 
 
 class RobotNode(Node):
-    def __init__(self, cfg: dict, store, arm):
+    def __init__(self, cfg: dict, store, arm, watch_people: bool = True):
+        """watch_people=False: 사람을 보지 않고 움직인다. 팔 근처에 아무도 없고 비상정지 옆에 사람이 있는 시험에서만 (2026-12-26 사용자 결정)."""
         super().__init__("robot")
+        self.watch_people = watch_people
+        if not watch_people:
+            self.get_logger().warn("사람 감시 없이 움직입니다. 팔 근처를 비우고 비상정지 옆에 사람이 있어야 합니다")
         self.cfg, self.store, self.arm = cfg, store, arm
         t = cfg["timeouts"]
-        self.watch = safety.Watch(t["heartbeat_lost_s"], t["monitor_stale_s"])
+        self.watch = safety.Watch(t["heartbeat_lost_s"], t["monitor_stale_s"], watch_people)
         self.latch = safety.StopLatch()
         self.lock = threading.RLock()
         self.halt = threading.Event()         # 지금 동작을 끊는다
@@ -97,8 +101,18 @@ class RobotNode(Node):
     # ── 입력 ──
     def _trip(self, cause: int, reason: str) -> None:
         with self.lock:
+            before = self.latch.reason
             self.latch.trip(cause, reason)
             self.halt.set()
+            self._stop_arm(self.latch.reason)
+            if self.latch.reason != before:       # 정지를 보낸 뒤에 적는다. 환자가 한 말은 넣지 않는다
+                self.get_logger().warn(f"정지: {self.latch.reason}")
+
+    def _stop_arm(self, why: str) -> None:
+        """why: 로봇 서버가 화면과 터미널에 말할 이유. 서버에 맡기지 않는 팔은 쓰지 않는다."""
+        if getattr(self.arm, "fetches", False):
+            self.arm.stop(why)
+        else:
             self.arm.stop()
 
     def _on_emergency(self, m) -> None:
@@ -150,6 +164,8 @@ class RobotNode(Node):
     # ── 감시 ──
     def _people_check(self, points, still: bool = False) -> str:
         """points: 손끝이 지날 점들. None이면 팔 위치를 모름. still: 서 있다 (팔의 지금 자세만 본다)."""
+        if not self.watch_people:
+            return ""
         arms, thick = self.arm.bones() if hasattr(self.arm, "bones") else ((), 0.0)
         return self.crowd.near(points, time.monotonic(), arms[:1] if still else arms, thick)
 
@@ -242,9 +258,13 @@ class RobotNode(Node):
         link = self.cfg["fetch_link"]
         if goal.destination == link["origin"]:
             return self._undo_refusal(goal, where)
-        if self.frame != self.cfg["frames"]["base"]:
+        fixed = not goal.object_id and goal.label in link["fixed"] and goal.destination == link["destination"]      # 정해진 자리에 있다. 카메라로 찾지 않는다
+        if self.frame != self.cfg["frames"]["base"] and not fixed:
             return f"좌표 기준이 달라요: {self.frame}"
-        if not goal.object_id and goal.label in link["search"] and goal.destination == link["destination"]:
+        alone = goal.label in link["direct"] and goal.object_id not in objects      # 서버가 스스로 찾는 물건은 그사이 화면에서 빠져도 된다
+        if fixed:
+            pass
+        elif (alone or not goal.object_id and goal.label in link["search"]) and goal.destination == link["destination"]:
             if time.monotonic() - self.objects_at > self.cfg["objects_stale_s"]:          # 화면에 없는 것과 카메라가 끊긴 것은 다르다
                 return "물체가 보이지 않아요"
         elif goal.object_id not in objects:
@@ -317,9 +337,12 @@ class RobotNode(Node):
         with self.lock:
             if self.phase in NO_CANCEL and not getattr(self.arm, "fetches", False):   # 서버 팔은 취소가 곧 멈춤이라 언제나 받는다
                 return CancelResponse.REJECT
+            if getattr(self.arm, "feeding", False):            # 입 앞에 선 뒤의 취소는 "그만 먹을게요"다. 그 자리에 멈추지 않고 물러나 끝까지 한다
+                self.arm.finish()
+                return CancelResponse.REJECT
             self.cancelled = True
             self.halt.set()
-            self.arm.stop()
+            self._stop_arm("취소 요청")
         return CancelResponse.ACCEPT
 
     # ── 동작 ──
@@ -513,6 +536,7 @@ def main() -> None:
     root = Path(boot.declare_parameter("root", ".").value)
     store_kind = boot.declare_parameter("store", "file").value
     patient_id = boot.declare_parameter("patient_id", "").value
+    people = boot.declare_parameter("watch_people", True).value
     boot.destroy_node()
     if kind not in ("mock", "real", "fetch", "fetch_real"):
         raise SystemExit("arm은 mock, real, fetch, fetch_real 중 하나")
@@ -520,13 +544,13 @@ def main() -> None:
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, f"{mode}.yaml"))
     if kind.startswith("fetch"):
         from .fetch_arm import FetchArm
-        node = RobotNode(cfg, make_store(cfg, root, store_kind, patient_id), FetchArm(cfg["fetch_link"], mode))
+        node = RobotNode(cfg, make_store(cfg, root, store_kind, patient_id), FetchArm(cfg["fetch_link"], mode), people)
     elif kind == "mock":
         node = RobotNode(cfg, make_store(cfg, root, store_kind, patient_id),
-                         MockArm(cfg["mock"]["phase_s"], cfg["mock"]["start"]))
+                         MockArm(cfg["mock"]["phase_s"], cfg["mock"]["start"]), people)
     else:
         store = None if store_kind == "file" else make_store(cfg, root, store_kind, patient_id)
-        node = RobotNode(cfg, store, None)          # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
+        node = RobotNode(cfg, store, None, people)          # 팔은 노드의 정지 클라이언트가 있어야 만들 수 있다
         node.arm = _real_arm(cfg, node, root)
     node.start()
     executor = MultiThreadedExecutor()

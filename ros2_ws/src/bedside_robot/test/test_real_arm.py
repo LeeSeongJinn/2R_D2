@@ -214,11 +214,20 @@ def test_rg2_safety_switch_is_an_error(status, bad):
         assert grip.close()
 
 
+def test_rg2_says_the_safety_switch_even_while_it_reports_busy():
+    """실물 2026-12-27: 쥔 병을 힘으로 빼 S1이 걸렸는데 "시간 초과"라고만 했다."""
+    cli = Modbus()
+    read = cli.read_holding_registers
+    cli.read_holding_registers = lambda reg, count=1, slave=0: Reply(value=73) if reg == 268 else read(reg, count, slave)
+    with pytest.raises(RobotError, match="안전 오류"):
+        Rg2(dict(CFG["gripper"], settle_s=0, cmd_timeout_s=0.02, poll_s=0.005), cli).open()
+
+
 def test_rg2_that_stays_busy_or_cannot_be_read_is_an_error():
     cli, seen = Modbus(), []
     read = cli.read_holding_registers
     cli.read_holding_registers = lambda reg, count=1, slave=0: Reply(value=1) if reg == 268 else read(reg, count, slave)
-    grip = Rg2(dict(CFG["gripper"], settle_s=0, cmd_timeout_s=0.05, poll_s=0.01), cli)
+    grip = Rg2(dict(CFG["gripper"], settle_s=0, close_timeout_s=0.05, poll_s=0.01), cli)
     grip.on_width = seen.append
     with pytest.raises(RobotError, match="시간 초과"):
         grip.close()
@@ -323,3 +332,28 @@ def test_places_need_six_measured_joints():
     real = arm(Dr())
     real.a["look_joints"] = {"table": [0.0] * 6, "half": [0.0] * 3, "none": None}
     assert [real.can_look(p) for p in ("table", "half", "none", "nowhere")] == [True, False, False, False]
+
+
+class SlowGrip(Modbus):
+    """busy_s 동안 닫히다가 '잡음'(상태 2)으로 끝나는 그리퍼."""
+    def __init__(self, busy_s):
+        super().__init__()
+        self.end = time.monotonic() + busy_s
+
+    def read_holding_registers(self, reg, count=1, slave=0):
+        return Reply(value=1 if time.monotonic() < self.end else 2) if reg == 268 else Reply(value=588)
+
+
+def test_closing_waits_longer_than_opening():
+    """컵(10N)은 3초를 조금 넘겨 잡혔는데 3초에 포기해 세 번 모두 멈췄다 (실물 2026-12-26)."""
+    assert CFG["gripper"]["close_timeout_s"] > CFG["gripper"]["cmd_timeout_s"]
+    g = dict(CFG["gripper"], settle_s=0, poll_s=0.01, cmd_timeout_s=0.1, close_timeout_s=1.0)
+    assert Rg2(g, SlowGrip(0.3)).close()
+    with pytest.raises(RobotError, match="시간 초과"):
+        Rg2(g, SlowGrip(0.3)).open()
+
+
+def test_closing_does_not_wait_forever_and_says_the_width():
+    g = dict(CFG["gripper"], settle_s=0, poll_s=0.01, close_timeout_s=0.1)
+    with pytest.raises(RobotError, match="시간 초과.*58.8mm"):
+        Rg2(g, SlowGrip(9)).close()

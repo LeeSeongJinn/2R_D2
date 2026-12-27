@@ -23,15 +23,21 @@ def _known(p) -> bool:
     return p is not None and len(p) == 3 and all(math.isfinite(v) for v in p)
 
 
-def check_tip(points: list, stick: float, mouth, min_gap: float, toward=(1.0, 0.0, 0.0)) -> tuple:
-    """손끝이 points를 차례로 지날 때 과자 끝이 입에서 min_gap보다 가까워지지 않는지."""
-    if not _known(mouth) or not points or not all(_known(p) for p in points):
+def clear(tips: list, mouth, min_gap: float) -> tuple:
+    """과자 끝이 tips를 차례로 지날 때 입에서 min_gap보다 가까워지지 않는지. 과자의 방향이 바뀌는 길에도 쓴다."""
+    if not _known(mouth) or not len(tips) or not all(_known(p) for p in tips):
         return False, "입 위치를 확인할 수 없어요"
-    tips = [_along(p, toward, stick) for p in points]
     segments = list(zip(tips, tips[1:])) or [(tips[0], tips[0])]
     if min(seg_point_dist(mouth, a, b) for a, b in segments) < min_gap:
         return False, "과자 끝이 입에 너무 가까워져요"
     return True, ""
+
+
+def check_tip(points: list, stick: float, mouth, min_gap: float, toward=(1.0, 0.0, 0.0)) -> tuple:
+    """손끝이 points를 차례로 지날 때 과자 끝이 입에서 min_gap보다 가까워지지 않는지."""
+    if not all(_known(p) for p in points):
+        return False, "입 위치를 확인할 수 없어요"
+    return clear([_along(p, toward, stick) for p in points], mouth, min_gap)
 
 
 def mouth_moved(start, now, limit: float) -> bool:
