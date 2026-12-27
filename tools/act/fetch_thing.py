@@ -22,8 +22,9 @@ CALL = "직원을 불러 주세요"
 
 
 def near_people(cfg: dict, act: dict) -> dict:
-    """사람에게 건네는 일에 쓰는 설정. side.yaml의 낮은 곳 힘 한계 40N은 '근처에 사람이 없을 때만'이라는 결정이므로 act.yaml 값(8N)으로 되돌린다."""
-    cfg["force"]["down"] = min(cfg["force"]["down"], act["force"]["down"])
+    """사람에게 건네는 일에 쓰는 설정. side.yaml의 낮은 곳 힘 한계 40N은 '근처에 사람이 없을 때만'이라는 결정이므로 act.yaml 값(8N)으로 되돌린다.
+    물건에 force.near가 있으면 그 값까지 (컵과 병, 2026-12-26 사용자 결정)."""
+    cfg["force"]["down"] = min(cfg["force"]["down"], cfg["force"].get("near", act["force"]["down"]))
     return cfg
 
 
@@ -37,7 +38,7 @@ def _measure(st, watch, looks: int, first, ok) -> tuple:
             return st.measure(first, ok), ""
         except side_pick.NoUse as e:                 # 다시 재도 같다
             return None, str(e)
-        except rp.Stuck:
+        except (rp.Stuck, sp.Turned):
             raise
         except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
             why, last = str(e), e
@@ -45,7 +46,7 @@ def _measure(st, watch, looks: int, first, ok) -> tuple:
     if isinstance(last, sp.Unseen) and st.cfg["side"].get("glance") and not watch():
         try:
             return st.measure(first, ok, st.glance(watch)), ""
-        except rp.Stuck:
+        except (rp.Stuck, sp.Turned):
             raise
         except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
             why = str(e)
@@ -71,6 +72,11 @@ def _grab(st, watch, say, state, tries: int, looks: int, ready, note, first=lamb
         except rp.Stuck as e:
             st.came = e.came                         # 빈손이고 손이 높이 있다. 왜 섰든 온 길로 돌아온다
             return None, ("halted", f"옆을 돌아보다가 멈춤: {e}. {CALL}")
+        except sp.Turned as e:
+            if not k:                                # 아직 아무것도 안 했다. 그 자세에 맞는 방법으로 바꿔 다시 부른다 (either)
+                raise
+            why = str(e)                             # 한 번 간 뒤에 넘어졌다. 이어서 하지 않는다
+            break
         if watch():
             return None, ("refused" if not k else "missed", watch())
         if not got:
@@ -98,6 +104,29 @@ def _grab(st, watch, say, state, tries: int, looks: int, ready, note, first=lamb
         state("working")
         say(f"못 집었어요 ({why})" + (". 다시 재고 한 번 더 해 볼게요" if k + 1 < tries else ""))
     return None, ("missed", f"{josa(name, '을를')} {tries}번 시도했지만 집지 못했어요 ({why}). {CALL}")
+
+
+def either(make, label: str, todo) -> tuple:
+    """label로 해 보고, 선 줄 알았는데 누워 있으면(또는 그 반대) 그 자세를 잡는 방법으로 바꿔 한다. (결과, 글).
+    make(이름) → (Station, "") 또는 (None, 이유). 바꿀 방법이 없거나 승인되지 않았으면 사람에게 어떻게 놓을지 말하고 출발하지 않는다."""
+    said = ""
+    for _ in range(3):                               # 바꾸는 사이에 누가 세우거나 눕히면 다시 바꾼다
+        st, why = make(label)
+        if why:
+            return "refused", said or why
+        try:
+            return todo(st)
+        except sp.Turned as e:
+            label, said = e.other, str(e)
+        if not label:
+            break
+    return "refused", said
+
+
+def as_it_was(label: str, goal, things: dict) -> str:
+    """되돌릴 자리(Spot)에 있던 자세를 잡는 설정의 이름. 병은 선 것(19.5cm)과 누운 것(6cm)의 높이로 가린다."""
+    names = [n for n in (label, things.get(label, {}).get("other")) if n]
+    return min(names, key=lambda n: abs(things[n]["height"] - (goal.top - goal.table))) if len(names) > 1 else label
 
 
 def fetch(st: "rp.Station", watch, say, state, tries: int = 2, looks: int = 3, waiting=lambda: None, clear=lambda: "", note=lambda spot, scene: None) -> tuple:

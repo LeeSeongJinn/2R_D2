@@ -50,11 +50,13 @@ def _flat(t: float) -> np.ndarray:
     return np.array([[np.cos(t), np.sin(t), 0], [np.sin(t), -np.cos(t), 0], [0, 0, -1.0]])
 
 
-def _above(home, spot: Spot, h: float, angle: float, links, step: float):
-    """물건 위 높이 h에서 수직으로, 손가락이 angle 쪽으로 벌어진 관절. 홈의 손목 방향에서 조금씩 돌려 찾는다. 닿지 않으면 None."""
+def _above(home, spot: Spot, h: float, angle: float, links, step: float, aside: float = 0.0):
+    """물건 위 높이 h에서 수직으로, 손가락이 angle 쪽으로 벌어진 관절. 홈의 손목 방향에서 조금씩 돌려 찾는다. 닿지 않으면 None.
+    aside: 카메라의 반대쪽으로 이만큼 비켜선다 (카메라가 손끝 옆에 달려 있어, 긴 물건은 바로 위에서 보면 화면 끝에 걸린다)."""
     r = joint_path.frame(home, links)[1]
     yaw = float(np.arctan2(r[1, 0], r[0, 0]))
-    at, n = np.array([spot.x, spot.y, h]), max(1, int(np.ceil(abs(angle - yaw) / step)))
+    at = np.array([spot.x, spot.y, h]) - _flat(angle)[:, 1] * aside
+    n = max(1, int(np.ceil(abs(angle - yaw) / step)))
     q = joint_path.reach(home, at, _flat(yaw), links)
     for i in range(1, n + 1):
         q = q if q is None else joint_path.reach(q, at, _flat(yaw + (angle - yaw) * i / n), links)
@@ -68,9 +70,9 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, a
     across, grasp, whys = spot.yaw + np.pi / 2, np.array([spot.x, spot.y, spot.z]), []
 
     def starts():
+        low = {**cfg, "aim": {**cfg["aim"], "hover": s["hover"]}}           # 다시 재니 몇 mm 더 멀면 조금 더 낮춘다
         if old:
             now = old.legs["far"][-1]
-            low = {**cfg, "aim": {**cfg["aim"], "hover": s["hover"]}}       # 다시 재니 몇 mm 더 멀면 조금 더 낮춘다
             for front in overs(now, SimpleNamespace(x=spot.x, y=spot.y, angle=across + old.turn), low):
                 yield old.turn, list(old.legs["far"]), [now, *front]
             return
@@ -81,9 +83,11 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, a
         for skew in s["turns"] if turns is None else turns:
             for turn in half[::-1] if flip else half:
                 for h in s["hover"]:
-                    q = _above(home, spot, h, yaw + turn + skew, links, cfg["aim"]["turn_step"])
-                    if q is not None:
-                        yield skew, list(joint_path.split(home, [q], 0.05)), [q, q]
+                    q = _above(home, spot, h, yaw + turn + skew, links, cfg["aim"]["turn_step"], s.get("aside", 0.0))
+                    if q is None:
+                        continue
+                    for front in overs(q, SimpleNamespace(x=spot.x, y=spot.y, angle=across + skew), low) if s.get("aside") else ([q],):
+                        yield skew, list(joint_path.split(home, [q], 0.05)), [q, *front]
 
     blocked: list = []
 

@@ -214,6 +214,7 @@ def test_cup_posture_comes_from_its_round_top_and_height(monkeypatch, measured, 
     def measure(*a):
         if not measured:
             raise pick.objects.NotGraspable("윗면이 둥글지 않아요")
+        return SimpleNamespace(posture="standing")
     monkeypatch.setattr(pick.objects, "table_plane", lambda *a: np.zeros(3))
     monkeypatch.setattr(pick.objects, "measure", measure)
     view = {"T": np.eye(4), "K": K, "depth": np.zeros((480, 640))}

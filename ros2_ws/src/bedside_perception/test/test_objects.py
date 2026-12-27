@@ -167,3 +167,50 @@ def test_outline_lands_on_the_mask():
     uv = np.vstack(outline(f, K, T))
     ys, xs = np.nonzero(dets[0][2])
     assert np.abs([uv[:, 0].min() - xs.min(), uv[:, 0].max() - xs.max(), uv[:, 1].min() - ys.min(), uv[:, 1].max() - ys.max()]).max() < 6
+
+
+# ── 누운 컵 ──
+def cup_scene(pose, x, y, yaw):
+    """cup_pose의 모양으로 만든 장면. 가장자리의 깊이는 실물처럼 뒤와 섞는다."""
+    import cv2
+    from bedside_perception import cup_pose
+    size, d, o = CFG["sizes"]["cup"]["shape"], rays(), T[:3, 3]
+    table = (ground(o[0], o[1]) - o[2]) / (d[..., 2] - PLANE[0] * d[..., 0] - PLANE[1] * d[..., 1])
+    far = cup_pose.reach(pose, (x, y, yaw), PLANE, size, o, d.reshape(-1, 3)).reshape(SHAPE)
+    m = ~np.isnan(far)
+    depth = cv2.GaussianBlur(np.where(m, far, table), (0, 0), 2)
+    return depth + np.random.default_rng(0).normal(0, 0.002, SHAPE), m
+
+
+@pytest.mark.parametrize("yaw", np.arange(0, 6.2, 0.7).round(1).tolist())
+@pytest.mark.parametrize("x,y", [(0.42, 0.12), (0.55, -0.10)])
+def test_a_lying_cup_is_told_from_a_standing_one(x, y, yaw):
+    depth, m = cup_scene("lying", x, y, yaw)
+    (f,), skipped = locate([("cup", 0.9, m)], depth, K, T, CFG)
+    assert not skipped and f.posture == "lying" and np.hypot(f.x - x, f.y - y) < 0.008 and turn(f.yaw, yaw) < 0.15
+    assert f.top_z - ground(x, y) == pytest.approx(0.078, abs=0.006)
+
+
+@pytest.mark.parametrize("x,y", [(0.40, 0.10), (0.50, 0.0), (0.60, -0.12), (0.63, 0.10)])
+def test_a_standing_cup_is_not_called_lying(x, y):
+    depth, m = cup_scene("standing", x, y, 0.0)
+    (f,), skipped = locate([("cup", 0.9, m)], depth, K, T, CFG)
+    assert not skipped and f.posture == "standing" and np.hypot(f.x - x, f.y - y) < 0.008
+
+
+def test_a_half_hidden_cup_is_refused():
+    depth, m = cup_scene("lying", 0.5, 0.0, 1.0)
+    v = np.nonzero(m)[0]
+    m[: int(np.median(v))] = False                        # 위 절반이 다른 물건에 가렸다
+    found, skipped = locate([("cup", 0.9, m)], depth, K, T, CFG)
+    assert not found and skipped
+
+
+@pytest.mark.parametrize("top,pose", [(0.086, "standing"), (0.070, "lying"), (0.058, "lying")])
+def test_height_settles_what_wild_depth_at_the_mouth_confuses(monkeypatch, top, pose):
+    """실물 2026-12-27: 세운 컵(위 끝 86mm)의 깊이가 튀어 누웠다고 했다. 진짜 누운 컵의 위 끝은 58~74mm."""
+    from bedside_perception import cup_pose
+    monkeypatch.setattr(cup_pose, "compare", lambda *a: {"standing": (0.983, 0.0140, 0.65, 0.02, 0.0), "lying": (0.947, 0.0068, 0.66, 0.02, 0.1)})
+    c = CFG["sizes"]["cup"]
+    assert cup_pose.decide(None, None, None, None, None, c["shape"], None, c["posture"])[0] == "lying"
+    assert (cup_pose.decide(None, None, None, None, None, c["shape"], None, c["posture"], top)[0] or "standing") == pose

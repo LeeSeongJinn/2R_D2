@@ -32,10 +32,13 @@ def into(p, s):
     return float((q - [BOX["half"], BOX["half2"]]).max())
 
 
-def test_the_box_is_too_wide_to_grasp_and_waits_for_approval():
-    assert 2 * BOX["half"] > CFG["gripper"]["open_min"] and BOX["approved"] is False
+def test_the_box_is_too_wide_to_grasp_and_moves_only_when_approved():
+    assert 2 * BOX["half"] > CFG["gripper"]["open_min"]
+    act, side, top = (load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml"))
+    top_pick.setup(act, side, top, "tissue_box", moves=True)             # 사용자 승인 2026-12-27
+    top["things"]["tissue_box"]["approved"] = False
     with pytest.raises(Exception, match="approved"):
-        top_pick.setup(*(load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")), "tissue_box", moves=True)
+        top_pick.setup(act, side, top, "tissue_box", moves=True)
 
 
 def test_off_is_the_distance_to_the_zone():

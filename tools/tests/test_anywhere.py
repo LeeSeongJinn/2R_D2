@@ -14,7 +14,7 @@ from test_clutter import bring, station
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EDGES = {"charger": [(0.62, -0.15), (0.59, 0.24), (0.35, 0.24), (0.36, 0.0)], "airpods": [(0.62, 0.15), (0.59, -0.24)],
-         "cup": [(0.82, 0.24), (0.50, -0.24), (0.42, 0.0)], "bottle": [(0.76, 0.20), (0.76, -0.22), (0.50, 0.0)]}
+         "cup": [(0.75, 0.24), (0.50, -0.24), (0.45, 0.0)], "bottle": [(0.76, 0.20), (0.76, -0.22), (0.50, 0.0)]}
 
 
 @pytest.mark.parametrize("label,x,y", [(k, *at) for k, v in EDGES.items() for at in v])
@@ -134,7 +134,8 @@ def test_a_stop_while_looking_around_halts_there_and_the_same_way_leads_home():
 
 def test_nothing_is_put_back_on_a_place_it_cannot_see_is_taken():
     """원래 자리가 홈의 화면 밖이면 돌아본 뒤에 정한다. 거기에 다른 물건이 있으면 집지 않는다."""
-    goal = side_pick.Spot(0.62, 0.33, 0.042, 0.0, 0.089, -0.005)
+    thing = load_config(config_path(ROOT, "side.yaml"))["things"]["cup"]
+    goal = side_pick.Spot(0.62, 0.33, side_pick.grip_z(-0.005, 0.089, thing), 0.0, 0.089, -0.005)
     for other, want in (({}, "returned"), ({"charger": (0.62, 0.33, 0.3)}, "refused")):
         st, w, cfg = station("cup", {"cup": (0.62, -0.05), **other})
         state, text = ft.put_back(st, goal, lambda: "", lambda s: None, lambda s: None)

@@ -25,8 +25,8 @@ from bedside_interfaces.msg import (DetectedObjects, Emergency, GazeRay, GazeTar
 
 
 class ManagerNode(Node):
-    def __init__(self, cfg: dict, store, llm, remote_llm=None):
-        """llm: 대화 중 규칙 해석. remote_llm: 대기 중 첫 말을 해석 (느리므로 다른 스레드)."""
+    def __init__(self, cfg: dict, store, llm, remote_llm=None, direct: bool = False):
+        """llm: 대화 중 규칙 해석. remote_llm: 대기 중 첫 말을 해석 (느리므로 다른 스레드). direct: fetch_link.direct의 물건은 "드릴까요?"도 묻지 않는다."""
         super().__init__("manager")
         self.cfg, self.store, self.remote = cfg, store, remote_llm
         self.replies: queue.Queue = queue.Queue()
@@ -35,7 +35,8 @@ class ManagerNode(Node):
         self.dialog = fsm.Dialog(llm, store, cfg["timeouts"]["confirm_answer_s"], time.monotonic,
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
                                  cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"],
-                                 cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"], cfg["desk_camera"])
+                                 cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"], cfg["desk_camera"],
+                                 cfg["fetch_link"]["direct"], direct)
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         # 간호사 화면(backend)이 잠깐 꺼져 있어도 다시 켜지면 받도록 최근 호출을 들고 있는다
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -187,6 +188,7 @@ def main() -> None:
     kind = boot.declare_parameter("store", "file").value
     patient_id = boot.declare_parameter("patient_id", "").value
     mode = boot.declare_parameter("mode", "mock").value
+    direct = boot.declare_parameter("direct", False).value
     boot.destroy_node()
     if mode not in ("mock", "real"):
         raise SystemExit("mode는 mock 또는 real")
@@ -205,7 +207,7 @@ def main() -> None:
     elif which != "fake":
         raise SystemExit("llm은 fake, claude, gpt 중 하나")
     try:
-        rclpy.spin(ManagerNode(cfg, store, FakeLLM(), remote))
+        rclpy.spin(ManagerNode(cfg, store, FakeLLM(), remote, direct))
     except KeyboardInterrupt:
         pass
 

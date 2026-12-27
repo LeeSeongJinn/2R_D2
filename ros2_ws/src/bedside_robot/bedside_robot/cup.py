@@ -1,6 +1,6 @@
 """서 있는 컵을 옆에서 수평으로 잡는 길과, 사진에서 컵 입구의 가운데를 재는 것. 로봇에 명령하지 않는다.
 
-tools/grasp/pick.py(직접 실행)와 로봇 서버(tools/act/cup_fetch.py)가 같이 쓴다. 설정은 config/cup_side.yaml.
+tools/grasp/pick.py와 cup_side.py(직접 실행)가 쓴다. 로봇 서버의 컵은 이 길이 아니라 side.yaml의 cup이다. 설정은 config/cup_side.yaml.
 길이는 posx처럼 mm·도, 관절 점은 rad.
 """
 from __future__ import annotations

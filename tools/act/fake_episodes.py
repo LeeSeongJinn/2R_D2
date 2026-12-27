@@ -18,7 +18,7 @@ import record_pick as rp  # noqa: E402
 import spot as sp  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 
-MAKE = {"bottle": fs.bottle, "cup": fs.cup, "charger": fs.charger, "airpods": fs.airpods, "tissue_box": fs.tissue_box}
+MAKE = {"bottle": fs.bottle, "bottle_lying": fs.bottle_lying, "cup": fs.cup, "cup_lying": fs.cup_lying, "charger": fs.charger, "airpods": fs.airpods, "tissue_box": fs.tissue_box}
 
 
 def config(label: str) -> dict:
@@ -35,7 +35,7 @@ def places(cfg: dict, label: str, rng, count: int):
         r, y = rng.uniform(*a["r"]), rng.uniform(-a["y"], a["y"])
         b = MAKE[label](math.sqrt(r * r - y * y), y, rng.uniform(0, math.pi))
         top = fs.TABLE + b.height
-        z = rp.top_pick.grasp_z(fs.TABLE, top, th) if kind is rp.top_pick else fs.TABLE + b.height / 2
+        z = rp.top_pick.grasp_z(fs.TABLE, top, th) if kind is rp.top_pick else rp.side_pick.grip_z(fs.TABLE, top, th)
         s = sp.Spot(b.x, b.y, z, 0.0 if th.get("round") else b.yaw % (math.pi if kind is rp.top_pick else math.pi / 2), top, fs.TABLE)
         try:
             p = kind.plan(s, th, cfg)

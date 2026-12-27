@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "act"))
 import fetch_server as fs  # noqa: E402
+import numpy as np
 import pytest  # noqa: E402
 
 from bedside_core.safety.path import seg_hits_box  # noqa: E402
@@ -126,6 +127,45 @@ def test_http_stop_works_without_token():
     assert h is not None and svc.stop()["ok"]
 
 
+@pytest.mark.parametrize("header,said", [
+    ("%EC%9D%8C%EC%84%B1%20%EC%A0%95%EC%A7%80", "음성 정지"),          # robot 노드가 보낸 이유
+    (None, "중지 버튼을 눌렀어요"),                                     # 화면의 버튼은 이유를 붙이지 않는다
+    ("%ff%zz%0A%0A", ""),                                               # 이유가 깨져 있어도 정지는 된다
+    ("a" * 5000, "a" * 60)])
+def test_the_real_reason_of_a_stop_is_told(header, said):
+    """음성 정지로 멈췄는데 "중지 버튼을 눌렀어요"라고 나왔다 (실물 2026-12-26)."""
+    from http.server import ThreadingHTTPServer
+    from urllib.request import Request, urlopen
+    svc, b = service()
+    b.cfg["fetch"]["mock"]["lift_s"] = 30.0
+    http, done = ThreadingHTTPServer(("127.0.0.1", 0), fs.make_handler(svc, "secret")), threading.Event()
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    keep_polling(svc, done)
+    try:
+        assert svc.fetch("휴지")[0] == 202
+        end = time.monotonic() + 10
+        while svc.status.get()["state"] != "handover" and time.monotonic() < end:
+            time.sleep(0.01)
+        r = Request(f"http://127.0.0.1:{http.server_port}/stop", b"{}", {} if header is None else {"X-Stop-Reason": header})      # 토큰 없이
+        assert urlopen(r, timeout=2).status == 200
+        wait_idle(svc)
+    finally:
+        done.set()
+        http.shutdown()
+        http.server_close()
+    message = svc.status.get()["done"]["message"]
+    assert svc.status.get()["done"]["result"] == "halted" and b.arm.stops >= 1 and "open" not in b.arm.grips
+    assert said in message and "\n" not in message and len(message) < 200, message
+    assert header is None or "중지 버튼" not in message or not said, message
+
+
+def test_the_reason_of_an_old_stop_is_not_told_again():
+    svc, _ = service()
+    svc.stop("음성 정지")
+    svc.stop()
+    assert svc.watch() == "중지 버튼을 눌렀어요"
+
+
 def test_real_arm_uses_the_camera_topic_when_it_is_on():
     """2026-12-24: 카메라 토픽이 켜져 있는데 카메라를 직접 열어 'Device or resource busy'로 죽었다."""
     import inspect
@@ -182,7 +222,7 @@ def test_other_things_are_measured_picked_and_handed_over(item):
     w = b.world
     assert w.grips == ["close", "open"] and max(abs(w.joints() - CFG["start_joints"])) < 0.01
     x, y, z = b.world.bodies[0].x, b.world.bodies[0].y, b.world.bodies[0].up
-    want = [0.55, -0.25] if item in ("물통", "컵") else CFG["give"]["xyz"][:2]
+    want = {"물통": [0.55, -0.25], "컵": [0.70, -0.25]}.get(item, CFG["give"]["xyz"][:2])      # 컵은 cup_side.yaml의 자리
     assert abs(x - want[0]) < 0.01 and abs(y - want[1]) < 0.01                       # 건네줄 곳에서 놓았다
 
 
@@ -206,16 +246,22 @@ def test_a_thing_dropped_while_lifting_is_not_tried_again():
     assert res == "halted" and "놓쳤어요" in msg and "직원" in msg and b.world.grips == ["close"]
 
 
-def test_the_low_force_limit_for_people_is_not_the_bottle_recording_one():
-    """side.yaml의 40N은 근처에 사람이 없을 때만 쓰기로 했다 (2026-12-24 사용자 결정)."""
-    assert fs.thing_config("bottle", moves=False)["force"]["down"] == CFG["force"]["down"] == 8.0
+def test_cups_and_bottles_go_down_without_the_low_limit_and_the_handover_keeps_its_own():
+    """컵 위에서 닿은 것 없이 10.0N이 튀어 멈췄다. 컵과 병만 8N을 없앤다 (2026-12-26 사용자 결정). 사람에게 건넬 때는 15N 그대로."""
+    from bedside_robot.give import slow_cfg
+    for t in ("cup", "cup_lying", "bottle", "bottle_lying"):
+        c = fs.thing_config(t, moves=False)
+        assert c["force"]["down"] == c["force"]["travel"] == 40.0, t
+        assert max(slow_cfg(c)["force"][k] for k in ("down", "travel", "total")) <= CFG["give"]["force_n"] == 15.0
+    assert all(fs.thing_config(t, moves=False)["force"]["down"] == CFG["force"]["down"] == 8.0 for t in ("charger", "airpods"))
 
 
 def test_real_arm_refuses_things_nobody_approved():
-    for t in ("cup", "charger", "airpods"):
+    for t in ("charger", "airpods"):
         with pytest.raises(Exception, match="승인"):
             fs.thing_config(t, moves=True)
-    fs.thing_config("bottle", moves=True)
+    for t in ("bottle", "bottle_lying", "cup", "cup_lying"):       # 컵은 2026-12-26 사용자 승인
+        fs.thing_config(t, moves=True)
 
 
 def test_real_arm_listens_to_the_joint_topic():
@@ -583,3 +629,41 @@ def test_an_arm_moved_by_hand_is_not_driven_home_by_a_fetch(looked):
         time.sleep(0.01)
     done.set()
     assert svc.status.get()["done"]["result"] in ("refused", "halted") and b.commands() == before
+
+
+def test_a_failure_while_getting_ready_again_does_not_freeze_the_server():
+    """실물 2026-12-27: 멈춘 뒤 그리퍼가 안 열리자 일하는 스레드가 죽어, 다시 켜기 전에는 아무것도 못 했다."""
+    svc, b = service()
+    svc.ask, b.mode, tries = (lambda text: True), "real", []
+
+    def recover(ask, stopped):
+        tries.append(1)
+        if len(tries) == 1:
+            raise RuntimeError("그리퍼 안전 오류")
+        return True
+    b.recover = recover
+    svc._recover()
+    assert len(tries) == 2 and svc.status.get()["state"] == "idle"
+
+
+def test_after_a_restart_the_arm_still_knows_the_way_home_from_the_handing_place():
+    """실물 2026-12-27: 병을 건네던 자세에서 프로그램을 다시 켜자 "여기서는 위로 올라갈 수 없어요"로 홈에 못 갔다."""
+    import types
+    import real_trial as rt
+    act = copy.deepcopy(CFG)
+    fs.zones(act, "real")
+    links, legs = act["limits"]["links"], []
+    arm = types.SimpleNamespace(q=np.array([-0.95301, 0.70658, 0.95501, 1.17325, 1.86808, -0.21412]))      # 그때의 관절값
+    arm.joints = lambda: arm.q.copy()
+    assert fs.lying_config(arm.q, act)["side"]["tilt"][0] == pytest.approx(0.3491)                          # 20도면 병
+
+    def go(arm, cfg, leg, watch):
+        legs.append((cfg["speed"]["tip"], leg))
+        assert not fs.joint_path.check(arm.q, leg, cfg["limits"])
+        arm.q = np.array(leg[-1])
+        return ""
+    me = types.SimpleNamespace(rt=types.SimpleNamespace(pick_speed=rt.pick_speed, at_home=rt.at_home, go=go, go_home=rt.go_home), arm=arm, cfg=act, now=act, st=None)
+    start = fs.joint_path.pose(arm.q, links)[0]
+    assert fs.RealBackend._home(me, None) == "" and rt.at_home(arm, act)
+    assert np.linalg.norm(fs.joint_path.pose(legs[0][1][-1], links)[0] - start) == pytest.approx(0.11, abs=0.01)      # 먼저 뒤로 물러난다
+    assert all(v == act["speed"]["slow"]["tip"] for v, _ in legs)

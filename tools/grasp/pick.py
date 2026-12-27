@@ -59,7 +59,6 @@ HOVER = 150.0            # 물건 위 대기 높이
 CLEAR = 90.0             # 다른 물건과 최소 거리
 CUP_STANDING_MM = 75.0   # 저장 사진의 세운 컵은 80mm 이상, 눕힌 컵 2장은 64~68mm (2026-12-25). 사진이 적어 임시값
 CUP_MOUTH = cup.MOUTH         # 컵 입구 지름 (바깥). 정해진 컵이라 재지 않는다
-CUP_HEIGHT = cup.HEIGHT       # 정해진 컵의 높이
 CUP_AXIS_RATIO = 1.15    # 누운 컵: 위에서 본 긴 쪽 퍼짐이 짧은 쪽의 이 배수가 안 되면 방향을 모른다 (임시값)
 GIVE_ABOVE = 365.0       # --give: 건네는 위치 위 이 높이(높은 구간)까지 관절로 가고, 곧게 내려가고 올라온다. 380은 팔이 거의 펴져 3번 관절이 범위를 벗어난다
 RECHECK_MAX = 30.0       # 위에서 다시 잰 자리가 처음 자리와 이보다 멀면 내려가지 않는다 (임시값)
@@ -411,8 +410,7 @@ def cup_posture(height: float, view: dict, mask: np.ndarray):
     depth = view["depth"] / 1000.0
     try:
         plane = objects.table_plane(on_table(cloud(depth, view["K"], T, step=4), cfg), cfg)
-        objects.measure("cup", 1.0, mask, depth, view["K"], T, plane, cfg)
-        return "standing"
+        return objects.measure("cup", 1.0, mask, depth, view["K"], T, plane, cfg).posture      # 누운 컵도 잰다 (2026-12-26, cup_pose.py)
     except objects.NotGraspable:
         return "lying" if height < CUP_STANDING_MM else None
 

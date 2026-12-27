@@ -108,15 +108,25 @@ def test_go_asks_nothing_but_warns_and_waits_before_the_first_move(arm, monkeypa
     out = capsys.readouterr().out
     assert code == 0 and waits == [CFG["go_wait_s"]] and "비상정지" in out and out.index("비상정지") < out.index("홈에 왔습니다")
     assert len(began) == 1 and np.allclose(began[0], CFG["start_joints"], atol=0.02) and rt.at_home(arm, CFG)
+    assert len(out.splitlines()) == 5 and "참고" not in out and "mm" not in out      # 알림, 홈, 갑 찾음, 결과, 홈
     assert '"person": ""' in (tmp_path / "logs/act_trials.jsonl").read_text(encoding="utf-8")
 
 
-def test_go_still_stops_without_a_box_or_after_a_failure(arm, monkeypatch, tmp_path):
+def test_go_still_stops_without_a_box_or_after_a_failure(arm, monkeypatch, tmp_path, capsys):
     code, _, began = _go(arm, monkeypatch, tmp_path, [])
     assert code == 1 and began == []
+    capsys.readouterr()
     code, _, began = _go(arm, monkeypatch, tmp_path, [0.9], ok=False)
-    n = len(arm.log)
-    assert code == 1 and len(began) == 1 and len(arm.log) == n
+    assert code == 1 and len(began) == 1 and np.allclose(arm.joints(), began[0])        # 멈춘 뒤 스스로 움직이지 않는다
+    assert "멈춤: 갑 전체가 안 보여요" in capsys.readouterr().out                         # 멈춘 이유는 줄여도 꼭 보인다
+
+
+def test_open_only_opens_at_home_and_never_moves_the_arm(arm, monkeypatch):
+    opened = []
+    monkeypatch.setattr(arm, "open_gripper", lambda: opened.append(1))
+    assert rt.open_only(arm, CFG) == 1 and opened == []
+    arm.q = np.array(CFG["start_joints"])
+    assert rt.open_only(arm, CFG) == 0 and opened == [1] and arm.log == []
 
 
 def test_enter_in_the_window_is_ignored_but_other_keys_stop():

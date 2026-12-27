@@ -36,6 +36,42 @@ things:
     half2: 0.0275
     force_n: 15                # ★확인 (임시값)
     hold: [0.018, 0.062]
+  bottle_lying:                # 누운 병. 몸통을 가로질러 위에서 잡는다. 서 있으면 side.yaml의 bottle로 한다 (2026-12-26 사용자 요청)
+    approved: true             # 2026-12-26 사용자 승인: 손끝이 테이블 위 3.5cm까지 내려가고 40N으로 쥔다. ★확인: 실물 결과
+    name: 병
+    label: bottle              # 카메라가 부르는 이름
+    posture: lying
+    other: bottle              # 서 있으면 이 방법으로
+    task: pick up the bottle
+    from: top
+    bite: 0.025                # 두께 6cm의 가운데 근처. 손가락 마디가 손끝에서 4cm 위라 1.5cm 남는다. 0.035로는 닫으면서 손끝이 나갈 때(약 7mm) 마디가 병을 눌렀다 (물리 시뮬 2026-12-26)
+    over: 0.020
+    half: 0.0975               # 사용자가 잼: 2026-12-24 세로 19.5cm (뚜껑까지)
+    half2: 0.030               # 사용자가 잼: 2026-12-24 가로 6cm
+    height: 0.060              # 누운 두께. 되돌릴 때 서 있던 것인지 누워 있던 것인지 가리는 데 쓴다
+    force_n: 40                # side.yaml bottle과 같다 (무거운 병)
+    hold: [0.045, 0.080]       # side.yaml bottle과 같다
+    only:
+      force: {down: 40.0, near: 40.0}      # 내려갈 때의 8N 제한을 없앤다 (2026-12-26 사용자 결정, 이유는 side.yaml cup)
+      side: {aside: 0.080}     # 다시 잴 때 카메라 반대쪽으로 비켜선다. 바로 위에서는 길이 19.5cm가 화면 끝에 걸렸다 (계산과 물리 시뮬 2026-12-26)
+  cup_lying:                   # 누운 컵. 몸통 가운데를 가로질러 위에서 잡는다. 서 있으면 side.yaml의 cup으로 한다 (2026-12-26 사용자 요청)
+    approved: true             # 사용자 승인 2026-12-26 (위에서, 손끝은 테이블에서 3.9cm, 10N). 실물은 아직 안 해 봄
+    name: 컵
+    label: cup                 # 카메라가 부르는 이름
+    posture: lying
+    other: cup                 # 서 있으면 이 방법으로
+    task: pick up the cup
+    from: top
+    mid: 0.0665                # 잡는 곳(길이의 가운데)의 꼭대기 높이. perception.yaml sizes.cup.shape에서: (5.5 + 7.8) / 2
+    bite: 0.028                # 손끝이 테이블 위 3.9cm. 실물 2026-12-26 (tools/grasp/pick.py, 책상 위 약 3.9cm): 잡아서 건네는 곳까지 들고 감. 3.0cm에서는 그리퍼 안전 오류 (2026-12-24)
+    over: 0.030
+    half: 0.0475
+    half2: 0.035               # 잡는 곳의 반지름 3.3cm에 손가락 두께만큼 옆으로 굵어지는 것
+    height: 0.0665             # mid와 같게. 되돌릴 때 서 있던 것(9.4cm)인지 누워 있던 것인지 가리는 데 쓴다
+    force_n: 10                # 사용자 결정 2026-12-26 (cup_side.yaml): 20N에서는 폭이 41mm까지 눌렸다
+    hold: [0.045, 0.080]       # 실물 2026-12-26: 들고 있을 때 폭 60mm
+    only:
+      force: {down: 40.0, near: 40.0}      # 내려갈 때의 8N 제한을 없앤다 (2026-12-26 사용자 결정, 이유는 side.yaml cup)
   airpods:                     # 케이스째. 검출기가 아직 이 물건을 배우지 않았다 (objects-yolo·rfdetr v1은 네 가지만 안다)
     approved: false            # ★확인
     name: 에어팟
@@ -50,7 +86,7 @@ things:
     only:                      # 매끈하고 약하게 쥐어서, 손을 돌려 잡으면 손 안에서 14~29mm 미끄러졌다 (물리 시뮬 7번 중 3번). 똑바로 잡을 수 없으면 출발하지 않는다
       side: {turns: [0.0]}
   tissue_box:                  # 곽티슈 상자를 환자 쪽으로 밀기 (push.py). 폭 12cm라 잡지 못한다. 휴지 한 장 뽑기(tissue)와 다른 일이다
-    approved: false            # ★확인
+    approved: true             # 사용자 승인 2026-12-27 (밀 때 한계 10N, 초당 4cm, 한 번에 15cm까지). 실물은 아직 안 해 봄
     name: 휴지 상자
     task: push the tissue box
     from: top

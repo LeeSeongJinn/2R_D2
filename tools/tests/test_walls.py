@@ -13,6 +13,7 @@ import fetch_thing as ft  # noqa: E402
 import real_trial as rt  # noqa: E402
 import record_pick as rp  # noqa: E402
 import sweep  # noqa: E402
+from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot import side_pick, top_pick  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
 
@@ -28,6 +29,16 @@ def test_the_camera_side_counts_when_choosing_a_way():
     cfg["limits"]["forbidden_boxes"] = [WALL]
     with pytest.raises(side_pick.NoWay, match="금지 구역"):
         top_pick.plan(spot, thing, cfg)
+
+
+def rightmost(p, hand, cfg) -> float:
+    """건네러 가서 홈까지 오는 동안 그리퍼·손목·카메라가 가장 오른쪽으로 나가는 y."""
+    there = hand.there(p.legs["up"][-1], cfg)
+    ys = []
+    for q in np.concatenate([np.atleast_2d(v) for v in (there, *hand.home(there[-1], cfg))]):
+        at, rot = joint_path.frame(q, cfg["limits"]["links"])
+        ys += [(np.array([[x, y, z] for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2])]) @ rot.T + at)[:, 1].min() for bs in cfg["body"].values() for a, b in bs]
+    return min(ys)
 
 
 @pytest.mark.parametrize("label", ["charger", "cup"])
@@ -46,7 +57,7 @@ def test_carrying_and_going_home_look_at_the_camera_too(label, monkeypatch):
     thing, top, up = cfg["things"][label], ft.top_pick.from_top(cfg["things"][label]), fe.fs.TABLE + fe.MAKE[label](0, 0, 0).height
     a = cfg["side"]["area"]
     r, y = a["r"][0] + 0.005, -a["y"] * 0.95
-    spot = side_pick.Spot(float(np.sqrt(r * r - y * y)), y, top_pick.grasp_z(fe.fs.TABLE, up, thing) if top else (fe.fs.TABLE + up) / 2, 0.0, up)
+    spot = side_pick.Spot(float(np.sqrt(r * r - y * y)), y, top_pick.grasp_z(fe.fs.TABLE, up, thing) if top else side_pick.grip_z(fe.fs.TABLE, up, thing), 0.0, up)
     p = (top_pick if top else side_pick).plan(spot, thing, cfg)
     hand = ft.Straight() if top else ft.Sideways()
     assert hand.lifted(p, cfg) == ""
@@ -54,7 +65,7 @@ def test_carrying_and_going_home_look_at_the_camera_too(label, monkeypatch):
     arm = out["팔"][0][1]
     cfg["limits"]["forbidden_boxes"] = [{"name": "벽", "min": [-0.6, -2.0, -0.005], "max": [1.0, far + 0.01, 1.2]}]
     if far < arm - 0.02:                                               # 팔 선은 안 닿고 튀어나온 것만 닿을 때
-        assert "금지 구역" in hand.lifted(p, cfg)
+        assert "금지 구역" in (hand.lifted(p, cfg) or "") or rightmost(p, hand, cfg) > far + 0.01      # 컵은 손을 돌려 벽을 피하는 길이 있다
     cfg["limits"]["forbidden_boxes"][0]["max"][1] = min(far, arm) - 0.03
     assert hand.lifted(p, cfg) == ""
 

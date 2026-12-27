@@ -94,7 +94,7 @@ venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --test --near
 ### 9. ⚠ 전체를 이어서, 사람은 말만
 ```bash
 venvs/bedside/bin/python tools/act/fetch_server.py --real                  # 1
-pm2 start tools/robot/pm2.config.js                                        # 음성, 물체 인식
+pm2 start tools/robot/pm2.config.js                                        # 음성, 물체 인식, VLA
 ros2 launch bedside_bringup real.launch.py camera:=2                       # 2
 ```
 사람은 고정 카메라에 보이면서 팔이 닿지 않는 곳에서 말한다 (아무도 안 보이면 감시 실패로 보고 출발하지 않는다). 건네는 자리에서 30초(`give.wait_s`) 동안 아무도 받지 않으면 들고 선다. 이때 차례로 본다:

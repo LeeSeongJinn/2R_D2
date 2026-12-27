@@ -201,12 +201,33 @@ def test_window_does_not_reopen_after_answer_during_question(node):
 
 
 @pytest.mark.parametrize("heard,sent", [("물 드릴까요?  어", ["어"]), ("물 드릴까요 네 줘", ["네줘"]),
-                                        ("물 드릴까요?", []), ("물 드릴까요 아니", [])])
+                                        ("물 드릴까요?", []), ("물 드릴까요 아니", ["아니"])])
 def test_answer_recorded_together_with_the_question(node, heard, sent):
     # 마이크가 로봇의 질문과 대답을 한 덩어리로 녹음한다 (2026-12-25 시뮬에서 확인)
     node.asked = "물 드릴까요?"
     _say_over_robot(node, heard)
     assert [m.text for m in of(node, Utterance)] == sent
+
+
+@pytest.mark.parametrize("asked,heard,sent", [
+    ("드릴지 말지 말씀해 주세요", "드릴지 말지 말씀해 주세요  갖다 달라고", ["갖다달라고"]),      # 실물 2026-12-26: 통째로 버려졌다
+    ("컵 드릴까요?", "컵을 드릴까요? 갖다 줘", ["갖다줘"]),                                       # 안내가 조금 다르게 적혀도
+    ("드릴지 말지 말씀해 주세요", "말지 말씀해 주세요 응", ["응"]),                               # 안내의 앞부분이 잘려도
+    ("컵 드릴까요?", "컵 드릴까요? " + WAKE + " 응", ["응"]),
+    ("드릴지 말지 말씀해 주세요", "드릴지 말지 말씀해 주세요", []),                               # 로봇 목소리뿐
+    ("드릴지 말지 말씀해 주세요", "드릴지 말지 말씀 해주세요.", []),
+    ("컵 드릴까요?", "꼭 드릴까요?", []),
+    ("드릴지 말지 말씀해 주세요", "말지 말씀해", []),
+])
+def test_only_the_robots_own_words_are_removed(node, asked, heard, sent):
+    node.asked = asked
+    _say_over_robot(node, heard)
+    assert [m.text for m in of(node, Utterance)] == sent
+
+
+def test_what_follows_a_statement_still_needs_a_wake_word_or_a_request(node):      # 묻지 않은 안내 뒤의 옆 대화
+    assert over(node, "가져다 드렸어요", "가져다 드렸어요 오늘 날씨 좋다") == []
+    assert over(node, "가져다 드렸어요", "가져다 드렸어요 컵 갖다줘") == ["컵갖다줘"]
 
 
 def test_calling_the_nurse_needs_no_wake_word():      # 거절 뒤 환자가 부르는 길 (2026-12-25)
