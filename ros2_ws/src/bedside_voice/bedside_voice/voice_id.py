@@ -1,0 +1,87 @@
+"""등록한 한 사람의 목소리인지 확인한다. 정지·긴급·도움 말은 여기를 거치지 않는다 (voice_node.py). 노트북 스피커 소리를 듣는 speaker.py와는 다른 것이다.
+
+견본(숫자 묶음)은 tools/voice_id/enroll.py가 만든다. 소리는 저장하지 않는다. 보안 장치가 아니다 (녹음 재생은 통과할 수 있다).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from .vad import CHUNK, SR, SileroVAD
+
+
+def speech_only(audio: np.ndarray, prob, threshold: float = 0.5):
+    """앞뒤 침묵을 잘라 낸 소리와 그 길이(초). 말이 없으면 빈 배열과 0."""
+    voiced = [i for i in range(len(audio) // CHUNK) if prob(audio[i * CHUNK:(i + 1) * CHUNK]) >= threshold]
+    if not voiced:
+        return audio[:0], 0.0
+    cut = audio[voiced[0] * CHUNK:(voiced[-1] + 1) * CHUNK]
+    return cut, len(cut) / SR
+
+
+def unit(v) -> np.ndarray:
+    v = np.asarray(v, dtype=np.float32)
+    n = float(np.linalg.norm(v))
+    return v / n if n else v
+
+
+def voiceprint(embeddings: list) -> np.ndarray:
+    return unit(np.mean([unit(e) for e in embeddings], axis=0))
+
+
+class Embedder:
+    def __init__(self, path: Path):
+        import sherpa_onnx
+        self.name = Path(path).stem
+        config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(path), num_threads=1, provider="cpu")
+        self.model = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+
+    def __call__(self, audio: np.ndarray):
+        """너무 짧아 계산할 수 없으면 None."""
+        stream = self.model.create_stream()
+        stream.accept_waveform(sample_rate=SR, waveform=audio)
+        stream.input_finished()
+        return np.array(self.model.compute(stream)) if self.model.is_ready(stream) else None
+
+
+class VoiceID:
+    def __init__(self, embed, prob_factory, prints: list, min_score: float, short_min_score: float):
+        """prob_factory: 새로 시작한 말소리 감지기. 듣는 쪽 감지기와 상태를 같이 쓰지 않는다. prints: 견본들 (긴 말, 짧은 명령)."""
+        self.embed, self.prob_factory, self.prints = embed, prob_factory, [unit(v) for v in prints]
+        self.min_score, self.short_min_score = min_score, short_min_score
+
+    def check(self, audio: np.ndarray, short: bool):
+        """(받을지, 점수). 말소리가 없거나 너무 짧아 잴 수 없으면 (False, None)."""
+        cut, seconds = speech_only(audio, self.prob_factory())
+        embedding = self.embed(cut) if seconds else None
+        if embedding is None:
+            return False, None
+        score = round(max(float(np.dot(v, unit(embedding))) for v in self.prints), 3)
+        return score >= (self.short_min_score if short else self.min_score), score
+
+
+def save(path, prints: list, model: str) -> None:
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    np.savez(path, prints=np.stack(prints), model=model)
+
+
+def load_voice_id(cfg: dict, warn=print):
+    """쓸 수 없으면 이유를 알리고 None (누구 말이든 받는다). 경로는 저장소 최상위 기준."""
+    if not cfg.get("enabled"):
+        return None
+    try:
+        model = Path(cfg["model"])
+        with np.load(cfg["voiceprint"]) as saved:
+            prints, made_with = list(saved["prints"]), str(saved["model"])
+        if made_with != model.name:
+            raise ValueError(f"견본을 만든 모델({made_with})이 설정의 모델과 다릅니다. 다시 등록해 주세요")
+        embed, vad = Embedder(model), SileroVAD()
+
+        def fresh():
+            vad.reset()
+            return vad
+        return VoiceID(embed, fresh, prints, cfg["min_score"], cfg["short_min_score"])
+    except Exception as e:
+        warn(f"화자 확인을 쓸 수 없어 누구 목소리든 받습니다: {type(e).__name__}: {e}")
+        return None

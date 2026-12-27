@@ -171,8 +171,9 @@ def test_help_needs_no_name(node, text):
 def test_only_the_name_is_answered_and_the_answer_window_opens(node):
     node.gate.until = float("-inf")
     said = []
-    node.speak = said.append
-    assert hear(node, WAKE + "!") == [] and said == [CFG["wake"]["reply"]]
+    node.speak, chimes = said.append, []
+    node.chime = lambda: chimes.append(1)
+    assert hear(node, WAKE + "!") == [] and chimes == [1] and said == []      # 말 대신 "띵"
     node.gate.until = float("-inf")
     node.says.put("물 맞나요?")
     node.spin()

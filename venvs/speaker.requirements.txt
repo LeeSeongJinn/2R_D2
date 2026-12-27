@@ -1,0 +1,9 @@
+# 화자 구별 측정 (tools/voice_id). bedside 환경은 다른 작업이 함께 써서 따로 만든다.
+# python3 -m venv venvs/speaker && venvs/speaker/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r venvs/speaker.requirements.txt
+numpy==1.26.4
+sherpa-onnx==1.13.4
+torch==2.16.0+cpu      # 말소리 감지(silero). bedside_voice/vad.py를 그대로 쓴다
+sounddevice==0.5.6
+edge-tts==7.4.2        # 로봇 목소리를 스피커로 틀어 점수를 재기
+PyYAML==6.0.1
+pytest==8.4.2

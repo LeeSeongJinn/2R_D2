@@ -20,13 +20,14 @@ import yaml
 from rclpy.node import Node
 
 from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact, wants_help
-from bedside_core.dialog.commands import points_at
+from bedside_core.dialog.commands import NO, points_at
 from bedside_core.dialog.fsm import is_yes
 from bedside_core.env import load_env
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
 
 from .mic import MicHealth
-from .stt import clean_transcript, is_silent
+from .voice_id import load_voice_id
+from .stt import clean_transcript, is_hotword_list, is_silent
 from .vad import CHUNK, SR, Endpointer
 from .wake import Gate
 
@@ -71,13 +72,16 @@ def own_part(said: str, prompt: str) -> int:
 
 
 class VoiceNode(Node):
-    def __init__(self, cfg: dict, prob, transcribe, speak, detect=None):
-        """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다)."""
+    def __init__(self, cfg: dict, prob, transcribe, speak, detect=None, chime=None, voice_id=None):
+        """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다). chime: "띵" 소리 (기다리지 않고 돌아와야 한다). voice_id: 등록한 목소리 확인 (없으면 모두 받는다)."""
         super().__init__("voice")
         self.cfg, self.transcribe, self.speak = cfg, transcribe, speak
         self.health = MicHealth(cfg["mic"]["stale_s"], cfg["mic"]["zero_s"], cfg["mic"]["floor"])
         self.endpointer = Endpointer(prob, cfg["vad"])
         self.gate, self.detect = Gate(cfg["wake"]), detect
+        self.chime = chime or (lambda: None)
+        self.voice_id = voice_id
+        self.called_until = float("-inf")       # 호출어만 부른 뒤 다음 한 마디를 기다리는 시각
         self.speaking = False
         self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가
         self.answered = False                   # 묻는 중에 이미 대답을 받았다
@@ -169,7 +173,8 @@ class VoiceNode(Node):
             self.get_logger().error(f"글자 변환 실패: {e}")
             return
         took = f"변환 {time.monotonic() - started:.1f}초, 소리 {len(audio) / 16000:.1f}초"
-        heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f})"
+        loud = float(np.sqrt(np.mean(np.square(audio))))        # stt.command_rms를 정할 때 본다
+        heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f}, 크기 {loud:.3f})"
         casual = self.cfg["stop"].get("moving_words", True)      # "잠깐"·"안돼"처럼 평소에도 쓰는 말로도 세우는가
         kind = classify(text, casual and self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
         if kind and self.peeked.get(kind, float("-inf")) > began:      # 말이 끝나기 전에 이미 보낸 것
@@ -206,9 +211,17 @@ class VoiceNode(Node):
         if (speaking or laptop) and not (answer or over):      # 로봇 자기 목소리, 영상 소리
             self.show(f"{heard} → 버림: {'안내 음성과' if speaking else '노트북에서 나는 소리와'} 겹침")
             return
+        if is_hotword_list(text, self.cfg["stt"].get("hotwords")):
+            self.show(f"{heard} → 버림: 자주 쓰는 말 목록을 그대로 적음")
+            return
         help_ = wants_help(text) or calls_nurse(text)
-        if not help_ and is_silent(audio, self.cfg["stt"]["command_rms"]):       # 잡음을 "네"로 잘못 적어 출발하지 않게
+        named = after_wake(text, wake["names"])
+        called = bool(compact(named or "")) or self.gate.on and began <= self.called_until    # 환자가 로봇을 부르고 한 말
+        bare = self.gate.on and named is not None and not compact(named)      # 호출어만. 로봇이 움직이지 않으니 크기·화자를 보지 않는다
+        if not help_ and not bare and is_silent(audio, self.cfg["stt"]["command_rms"]):       # 잡음을 "네"로 잘못 적어 출발하지 않게
             self.show(f"{heard} → 버림: 너무 작은 소리")
+            if called:
+                self._retry()
             return
         if self.gate.on and not answer:
             rest = after_wake(text, wake["names"])
@@ -217,22 +230,61 @@ class VoiceNode(Node):
                 return
             if rest is not None and not compact(rest):
                 self.gate.wake(time.monotonic())
+                self.called_until = time.monotonic() + wake["open_s"]
                 self.show(f"{heard} → 호출어. 이어서 말하세요")
-                if wake.get("reply"):
-                    self.says.put(wake["reply"])          # 들렸는지 환자가 알 수 있게
+                if wake.get("reply"):                     # 들렸는지 환자가 알 수 있게
+                    self.says.put(wake["reply"])
+                else:
+                    self._chime()
                 return
             text = text if rest is None else rest
         stt = self.cfg["stt"]
         text = clean_transcript(text, stt["min_chars"], stt["hallucinations"], stt["short_answers"])
-        if not text or len(compact(text)) > stt["max_command_chars"]:
+        limit = stt["max_called_chars" if called else "max_command_chars"]
+        if not text or len(compact(text)) > limit and not help_:      # 도와달라는 말은 길어도 받는다
             self.show(f"{heard} → 버림: {'잡음' if not text else '너무 긴 말'}")
+            if text and called:
+                self._retry()
+            return
+        if not help_ and "간호사" not in compact(text) and not self._mine(audio, text, heard):
             return
         self.gate.close()                       # 한 마디를 받았으면 닫는다
+        self.called_until = float("-inf")
         self.answered |= answer
         m = Utterance(request_id=uuid.uuid4().hex, text=text, confidence=float(confidence))
         m.header.stamp = self.get_clock().now().to_msg()
         self.pub_utterance.publish(m)
+        self._chime()
         self.show(f"{heard} → 보냄")
+
+    def _mine(self, audio, text: str, heard: str) -> bool:
+        """등록한 사람의 말인지. 확인이 고장 나면 받는다 (듣기가 멈추면 "멈춰"도 못 듣는다)."""
+        if not self.voice_id:
+            return True
+        said = compact(text)                    # 낮은 기준은 물은 뒤의 짧은 승낙·거절에만. "저거 줘" 같은 명령은 아니다
+        short = (self.asking and len(said) <= self.cfg["voice_id"]["short_chars"]
+                 and (is_yes(text) or any(w in said for w in NO)))
+        try:
+            ok, score = self.voice_id.check(audio, short)
+        except Exception as e:
+            self.get_logger().error(f"화자 확인 실패. 이번 말은 그냥 받습니다: {type(e).__name__}")
+            return True
+        if ok:                                  # 통과한 점수도 보여야 기준값을 맞출 수 있다
+            self.show(f"목소리 확인 통과 (점수 {score}, {'짧은 대답 기준' if short else '명령 기준'})")
+        else:
+            self.show(f"{heard} → 버림: 등록한 목소리가 아님 (점수 {'없음' if score is None else score})")
+        return ok
+
+    def _chime(self) -> None:
+        """"띵". 안내(speaking)로 치지 않아 바로 이어 말해도 받는다. 스피커로 나간 이 소리를 영상 소리로 보지 않는다."""
+        self.spoke = max(self.spoke, time.monotonic() + self.cfg["tts"]["chime_mute_s"])
+        self.chime()
+
+    def _retry(self) -> None:
+        """부르고 한 말을 못 받았다. 부름 한 번에 한 번만 알린다. 묻는 말이 아니라서 듣는 시간을 새로 열지 않는다."""
+        self.called_until = self.gate.until = float("-inf")
+        if self.cfg["wake"].get("retry"):
+            self.says.put(self.cfg["wake"]["retry"])
 
     def _on_status(self, m) -> None:
         """물건을 들고 서서 받기를 기다릴 때는 움직이는 중이 아니다. 그때 "잠깐만"으로 멈추면 환자가 받을 수 없다."""
@@ -294,7 +346,11 @@ def main() -> None:
         cfg = yaml.safe_load(f)
     load_env(Path(".env"))                          # 호출어를 소리로 찾을 때의 키
     stt = WhisperSTT(cfg["stt"])
-    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]))
+    voice_id = load_voice_id(cfg.get("voice_id", {}))
+    node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]),
+                     lambda: tts.chime(cfg["tts"]), voice_id)
+    node.show(f"화자 확인: {'등록한 목소리만 받음' if voice_id else '꺼짐 (누구 목소리든 받음)'}")
+    threading.Thread(target=tts.warm, args=([cfg["wake"]["retry"], *cfg["tts"]["warm"]], cfg["tts"]), daemon=True).start()
     chunks: queue.Queue = queue.Queue()
 
     def listen() -> None:
@@ -304,7 +360,7 @@ def main() -> None:
     threading.Thread(target=listen, daemon=True).start()
     if cfg["echo"]["use"]:
         threading.Thread(target=echo.listen, args=(Path(path).with_name("echo.conf"), lambda c: chunks.put((c, True)), node.show), daemon=True).start()
-    threading.Thread(target=speaker.listen, args=(node.on_speaker, node.show), daemon=True).start()
+    threading.Thread(target=speaker.listen, args=(node.on_speaker, node.show), kwargs={"can_hear": speaker.Sink()}, daemon=True).start()
     try:
         node.show(f"마이크를 듣고 있어요 (글자 변환: {stt.device})")
         with sd.InputStream(samplerate=SR, channels=1, dtype="float32", blocksize=CHUNK,

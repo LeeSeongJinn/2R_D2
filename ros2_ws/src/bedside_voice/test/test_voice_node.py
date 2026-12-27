@@ -240,11 +240,12 @@ def test_calling_the_nurse_needs_no_wake_word():      # 거절 뒤 환자가 부
 def test_wake_word_alone_is_answered_so_the_patient_knows(node):     # 2026-12-25 사용자 요청
     spoken = []
     node.speak = spoken.append
+    node.cfg = {**CFG, "wake": {**CFG["wake"], "reply": "네, 말씀하세요"}}   # 말로 대답하게 켠 경우
     assert hear(node, WAKE) == []
     end = time.monotonic() + 2
     while not spoken and time.monotonic() < end:
         time.sleep(0.01)
-    assert spoken == [CFG["wake"]["reply"]]
+    assert spoken == ["네, 말씀하세요"]
     assert hear(node, "지금 몇 시야") == ["지금 몇 시야"]            # 대답한 뒤에도 다음 한 마디는 받는다
 
 
@@ -302,3 +303,55 @@ def test_pointing_request_needs_no_wake_word(node, text):
 def test_talk_that_points_without_asking_is_dropped(node, text):
     node.gate.until = float("-inf")
     assert hear(node, text) == []
+
+
+class Who:
+    """화자 확인 흉내. me가 거짓이면 타인."""
+
+    def __init__(self, me=False, broken=False):
+        self.me, self.broken, self.shorts = me, broken, []
+
+    def check(self, audio, short):
+        if self.broken:
+            raise RuntimeError("x")
+        self.shorts.append(short)
+        return self.me, 0.9 if self.me else 0.1
+
+
+def test_other_voice_cannot_command_or_wake(node):
+    node.voice_id = Who()
+    assert hear(node, WAKE + " 물 줘", "물 줘", WAKE, "물 줘") == []      # 호출어만 부른 뒤의 명령도 확인한다
+
+
+def test_my_voice_commands(node):
+    node.voice_id = Who(me=True)
+    assert hear(node, WAKE + " 물 줘") == ["물 줘"]
+
+
+@pytest.mark.parametrize("text", ["멈춰", "아파", "간호사 불러", "어지러워", "간호사"])
+def test_anyone_can_stop_or_call(node, text):
+    node.voice_id = Who()
+    node.said["text"] = WAKE + " " + text if text == "간호사" else text
+    node.process(AUDIO, speaking=False)
+    node.spin()
+    assert of(node, Emergency) or of(node, Utterance)
+
+
+def test_short_answer_only_while_robot_asks(node):
+    node.voice_id = Who(me=True)
+    hear(node, WAKE + " 응")
+    node.asking = True
+    node.gate.asked(time.monotonic())
+    hear(node, "응", WAKE + " 저거 줘")
+    assert node.voice_id.shorts == [False, True, False]
+
+
+def test_empty_or_unwanted_talk_is_not_checked(node):
+    node.voice_id = Who(me=True)
+    hear(node, "", "오늘 날씨 좋다")
+    assert node.voice_id.shorts == []
+
+
+def test_broken_check_keeps_listening(node):
+    node.voice_id = Who(broken=True)
+    assert hear(node, WAKE + " 물 줘") == ["물 줘"]
