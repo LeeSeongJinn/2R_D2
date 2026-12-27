@@ -34,6 +34,7 @@ HEIGHT = {"cup": 5, "bottle": 10, "eyeglasses": 2, "tissue box": 5,
           "cell phone": 0.5, "remote control": 1,
           "휴지": 5, "티슈": 5, "곽티슈": 5, "화장지": 5, "컵": 5, "물통": 10, "안경": 2}   # 웹에서 등록한 이름
 CARD_HEIGHT = 7      # 세워 둔 예/아니오 카드 가운데 높이(cm)
+ALIGN_MAX = 8.0      # 가운데 점으로 바로잡을 때 이보다 크게 어긋나면 고치지 않는다 (임시값, 실제 얼굴로 확인 전. web/flow.py 맞추기와 같은 값)
 SETUP = os.path.join(MODELS, "gaze_real_setup.json")
 # 실제 물건 보기에 쓸 수 있는 시선 엔진. 화면 좌표를 직접 기억하는 kkrausse는 뺀다.
 # mobilegaze·gaze3d는 사람이 주변 사물을 보는 영상(Gaze360 등)으로 학습해서 아래·옆을 크게 보는 책상 보기에 맞다
@@ -375,9 +376,15 @@ class Gaze:
         if len(feats) < 10:
             return say("눈이 잘 안 보여요")
         now = np.median(self.est.predict(np.array(feats)), axis=0)
-        self.shift = table.angle(*table.points[4]) - now
-        print("바로잡은 각도(도):", self.shift.round(1))
+        center = table.angle(*table.points[4])
+        if apart(center, now) > ALIGN_MAX:              # 딴 곳을 봤거나 웹캠·책상이 움직인 것. 고치지 않는다
+            print(f"바로잡지 않음: 가운데 점에서 {apart(center, now):.1f}도 (한도 {ALIGN_MAX}도)", flush=True)
+            say("웹캠이나 책상이 움직였는지 직원이 확인해 주세요")
+            return False
+        self.shift = center - now
+        print(f"시선 맞추기: 좌우 {self.shift[0]:+.1f}도, 위아래 {self.shift[1]:+.1f}도", flush=True)
         say("맞췄어요")
+        return True
 
 
 def click_corners(desk, grid, eye):
@@ -757,8 +764,16 @@ def view(desk, gaze, table):
             gaze.recenter(table)
 
 
-def publish_loop(desk, gaze, table, url, every=0.2, clock=time.monotonic):
-    """지금 보는 물건 이름과 시선 직선을 계속 보낸다 ("저거 줘"는 로봇 쪽 음성이 듣는다). 예/아니오 카드는 안 쓴다. R 물건 다시 찍기, C 어긋남 바로잡기, ESC 끝."""
+def covering(items, table):
+    """책상 가운데 점(5번)을 가린 물건 이름. 없으면 ""."""
+    u, v = table.px(*table.points[4])
+    return next((i["name"] for i in items
+                 if i["box"][0] - 10 < u < i["box"][2] + 10 and i["box"][1] - 10 < v < i["box"][3] + 10), "")
+
+
+def publish_loop(desk, gaze, table, url, every=0.2, clock=time.monotonic, align=False):
+    """지금 보는 물건 이름과 시선 직선을 계속 보낸다 ("저거 줘"는 로봇 쪽 음성이 듣는다). 예/아니오 카드는 안 쓴다. R 물건 다시 찍기, C 어긋남 바로잡기, ESC 끝.
+    align: 처음에 가운데 점(5번)을 보게 해서 그 사람에 맞춘다 (C 키와 같은 계산). 가운데 점이 가려졌으면 건너뛰고 알린다."""
     def shoot():
         frame, items, skipped = look(desk, table)
         w, d = table.grid                                 # 카드 옆이라 빠진 물건은 도로 넣는다. 책상 밖만 뺀다
@@ -768,6 +783,12 @@ def publish_loop(desk, gaze, table, url, every=0.2, clock=time.monotonic):
                 print(f"{i['name']}의 높이를 몰라 4cm로 봅니다 (HEIGHT에 넣어 주세요)", flush=True)
         return frame, items
     frame, items = shoot()
+    if align:
+        hide = covering(items, table)
+        if hide:
+            say(f"가운데 점이 {hide}에 가려져 있어요. 옆으로 옮기고 R을 누른 뒤 C로 맞춰 주세요")
+        else:
+            gaze.recenter(table)
     gaze.flush()
     sent, was = -every, None
     while True:
@@ -793,6 +814,19 @@ def publish_loop(desk, gaze, table, url, every=0.2, clock=time.monotonic):
             frame, items = shoot()
         if key in (ord("c"), ord("C")):
             gaze.recenter(table)
+
+
+class SegDesk(Desk):
+    """등록한 상자 대신 학습한 검출기(web/desk_seg.py, 기본 RF-DETR)로 물건을 찾는다. 이름은 한글(휴지, 컵, 물통)."""
+
+    def __init__(self, cam, spec):
+        super().__init__(cam, None)
+        import desk_seg                                    # web 폴더 (위에서 경로를 넣음). 검출기는 쓸 때만 불러온다
+        self.seg = desk_seg.make(spec, self.items_file)
+        print("물건 찾기:", self.seg.title, flush=True)
+
+    def find(self, frame):
+        return [(o.label, tuple(int(v) for v in o.box)) for o in self.seg(frame)]
 
 
 def cam_arg(v):
@@ -823,13 +857,15 @@ def main():
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (예: http://127.0.0.1:8765). 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--publish", default="", metavar="URL", help="보는 물건을 로봇 쪽 gaze 노드로 계속 보낸다 (예: http://127.0.0.1:8766). 로봇을 부르지 않는다")
+    p.add_argument("--seg", default="", help="물건 찾기. 비우면 웹에서 등록한 상자(전과 같음) / rfdetr(학습한 검출기) / yolo / trained:<폴더>")
+    p.add_argument("--no-align", action="store_true", help="--publish를 시작할 때 가운데 점(5번)으로 맞추는 단계를 건너뛴다")
     p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775). expression.py")
     a = p.parse_args()
 
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", ""))
     if "--desk" not in sys.argv[1:]:                       # 번호를 직접 정했으면 그대로 쓴다
         check_cams(a.face, a.desk)
-    desk = Desk(a.desk, None, a.conf)
+    desk = SegDesk(a.desk, a.seg) if a.seg else Desk(a.desk, None, a.conf)
     gaze = Gaze(a.face, a.engine)
     print("시선 엔진:", a.engine, "· 보정 파일:", os.path.basename(gaze.model), flush=True)
     # 카메라는 640x480 그대로 (웹에서 등록한 물건 상자가 이 크기·비율 기준. 1280x720으로 바꾸면 화각이 달라져 어긋남).
@@ -868,7 +904,7 @@ def main():
             import expression
             gaze.expression = expression.Runner(a.expression)
         if a.publish:
-            publish_loop(desk, gaze, table, a.publish)
+            publish_loop(desk, gaze, table, a.publish, align=not a.no_align)
         elif a.dots or a.view:                                 # 물건 없이 시선만 확인
             wait_start(desk, gaze, table)
             if a.dots:
