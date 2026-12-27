@@ -1,7 +1,8 @@
-# 사람 감시 (bedside_gaze/human_node.py). ROS의 rclpy를 함께 쓴다:
+# 사람 감시 (bedside_gaze/human_node.py)와 입 위치 재기 (bedside_perception/mouth.py, tools/probe/mouth_look.py). ROS의 rclpy를 함께 쓴다:
 #   python3 -m venv --system-site-packages venvs/human && venvs/human/bin/pip install -r venvs/human.requirements.txt
 # libEGL.so.1이 없다고 하면: sudo apt install libegl1 libgles2
 mediapipe==1.5.0
 numpy==1.26.4
 opencv-contrib-python==4.11.0.86
 pyyaml==6.0.2
+pyrealsense2==2.59.2.11152     # mouth_look.py가 USB 카메라를 직접 열 때

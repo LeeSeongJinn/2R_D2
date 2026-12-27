@@ -7,6 +7,7 @@
 | `bedside_perception/locate.py` | 깊이에서 테이블 높이, 컵 중심·높이·지름, 옆 물건 검사. ROS·장비 없음. 단위 m |
 | `bedside_perception/objects.py` | 검출 마스크와 깊이에서 컵·물통·곽티슈·충전기의 위치, 크기, 방향 (`DetectedObject`에 넣을 값). 가려지거나 잘리면 이유를 내고 재지 않음. ROS·장비 없음 |
 | `config/perception.yaml` | 위 계산의 기준값 |
+| `bedside_perception/mouth.py` | 컬러와 깊이 → 입 위치와 얼굴 방향 (먹여주기, `mouth:`). MediaPipe는 `venvs/human`. 보는 도구는 `tools/probe/mouth_look.py`. 실제 사람으로 확인 전 |
 | `bedside_perception/measure.py` | 검출 마스크와 깊이 → 윗면 중심·크기·방향 (노드는 상자 한가운데로 바꿔 발행) |
 | `bedside_perception/tracker.py` | 프레임 사이에서 같은 물건에 같은 id |
 | `bedside_perception/detector.py` | 학습한 분할 모델 (`venvs/detect`) |
