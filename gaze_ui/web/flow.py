@@ -1,8 +1,10 @@
 """시선으로 물건을 고르고 '예'를 받아 로봇에 보내는 흐름 (상태 전환). 카메라·화면·모델을 import하지 않는다.
 
-  대기(idle) --[시작]--> 선택(select) --3초 응시--> 확인(confirm) --예--> 실행(run) --> 완료(done) / 실패(fail) / 중지(stopped) --> 대기
-                            ^                         |
-                            +-------- 아니오, 무응답 ---+   (로봇에는 아무것도 보내지 않는다)
+  대기(idle) --[시작]--> 맞추기(align) --> 선택(select) --3초 응시--> 확인(confirm) --예--> 실행(run) --> 완료(done) / 실패(fail) / 중지(stopped) --> 대기
+                                            ^                         |
+                                            +-------- 아니오, 무응답 ---+   (로봇에는 아무것도 보내지 않는다)
+  맞추기: 시작할 때마다 책상 가운데 점(5번)을 보게 하고, 어긋난 각도(shift)를 그 뒤의 시선에 더한다. 사람이나 자세가 바뀌어도
+          9점 보정을 다시 하지 않으려는 것 (gaze_real.recenter와 같은 계산). align=None이면 건너뛴다. 저장하지 않는다.
   아니오: 고를 때 시선에 그다음으로 가까운 물건을 묻는다. 두 번 아니라고 하면 이름을 묻고 다시 고른다.
 
 지킬 것:
@@ -21,8 +23,8 @@ from collections import deque
 
 import numpy as np
 
-IDLE, SELECT, CONFIRM, RUN, DONE, FAIL, STOPPED = "idle", "select", "confirm", "run", "done", "fail", "stopped"
-NAMES = {IDLE: "대기", SELECT: "물건 고르는 중", CONFIRM: "확인 중", RUN: "로봇 실행 중", DONE: "완료", FAIL: "실패", STOPPED: "중지"}
+IDLE, ALIGN, SELECT, CONFIRM, RUN, DONE, FAIL, STOPPED = "idle", "align", "select", "confirm", "run", "done", "fail", "stopped"
+NAMES = {IDLE: "대기", ALIGN: "시선 맞추는 중", SELECT: "물건 고르는 중", CONFIRM: "확인 중", RUN: "로봇 실행 중", DONE: "완료", FAIL: "실패", STOPPED: "중지"}
 ROBOT_WORDS = {"idle": "기다리는 중", "working": "가져오는 중", "handover": "건네주는 중", "returning": "돌아가는 중",
                "stopping": "멈추는 중", "stopped": "멈춤 (직원 확인 필요)", "error": "멈춤 (오류, 직원 확인 필요)"}
 
@@ -33,6 +35,11 @@ SELECT_TIMEOUT = 20.0   # 이만큼 아무것도 안 고르면 책상을 다시 
 NEXT_LIMIT = 16.0       # "아니오"면 고를 때 시선에서 이 각도(도) 안의 다음 물건을 묻는다. 임시값
 MAX_NO = 2              # 이만큼 "아니오"면 이름을 묻는다 (bedside_core/dialog/fsm.py와 같음)
 CONFIRM_TIMEOUT = 15.0  # 이만큼 답이 없으면 취소 (무응답)
+ALIGN_WAIT = 3.0        # 맞추기 안내를 듣고 눈을 옮기는 시간. 이동안의 시선은 쓰지 않는다. 아래 ALIGN_* 는 모두 임시값 (실제 얼굴로 확인 전)
+ALIGN_HOLD = 2.0        # 가운데 점을 이만큼 가만히 봐야 맞춘다
+ALIGN_STEADY = 3.0      # 그동안의 시선 90%가 가운데 값에서 이 각도(도) 안이어야 "가만히 본 것"
+ALIGN_MAX = 8.0         # 이보다 크게 어긋나면 고치지 않는다 (딴 곳을 봤거나 웹캠·책상이 움직인 것)
+ALIGN_TIMEOUT = 20.0    # 이만큼 못 맞추면 그만둔다
 LOST_S = 2.0            # 카메라가 이만큼 끊기면 그만둔다
 ROBOT_LOST_S = 3.0      # 실행 중 로봇 서버 응답이 이만큼 없으면 실패로 표시
 POLL_S = 0.3            # 실행 중 로봇 상태를 묻는 간격 (로봇 서버의 끊김 감시 2초보다 짧게)
@@ -77,13 +84,49 @@ class Dwell:
         return [round(float(min(s / self.hold, 1.0)), 3) for s in self.score]
 
 
+class Align:
+    """한 점(target)을 가만히 보는 동안의 시선으로 어긋난 각도를 잰다. step()은 맞춰지면 shift(좌우, 위아래 도), 아니면 None."""
+
+    def __init__(self, target, now: float):
+        self.target, self.begin = np.asarray(target, float), now + ALIGN_WAIT
+        self.seen: deque = deque()
+        self.far = None                                        # 가만히 봤지만 너무 멀 때 그 각도 (안내 글에 쓴다)
+
+    def step(self, now: float, gaze: dict) -> np.ndarray | None:
+        st, ang = gaze.get("state"), gaze.get("angle")
+        if now < self.begin or st == "noface":
+            self.seen.clear()
+            return None
+        if st != "ok" or ang is None:                          # 깜빡임: 짧으면 이어서 센다
+            return None
+        if self.seen and now - self.seen[-1][0] > 0.5:         # 오래 끊겼으면 처음부터
+            self.seen.clear()
+        self.seen.append((now, ang))
+        while now - self.seen[0][0] > ALIGN_HOLD:
+            self.seen.popleft()
+        if now - self.seen[0][0] < ALIGN_HOLD * 0.9 or len(self.seen) < 8:
+            return None
+        a = np.array([x for _, x in self.seen], float)
+        mid = np.median(a, axis=0)
+        if np.percentile([apart(x, mid) for x in a], 90) > ALIGN_STEADY:
+            return None
+        off = apart(mid, self.target)
+        self.far = off if off > ALIGN_MAX else None
+        return None if self.far else self.target - mid
+
+    def progress(self) -> float:
+        return round(min((self.seen[-1][0] - self.seen[0][0]) / (ALIGN_HOLD * 0.9), 1.0), 3) if self.seen else 0.0
+
+
 class Flow:
-    def __init__(self, robot, look, confirm, say=lambda text: None, clock=time.monotonic, hold=HOLD, limit=LIMIT):
+    def __init__(self, robot, look, confirm, say=lambda text: None, clock=time.monotonic, hold=HOLD, limit=LIMIT, align=None):
         """robot: robot_link.RobotLink 또는 mock_robot.MockRobot (enabled, state, fetch, undo, stop).
-        look(): 책상을 찍어 (물건 목록, 뺀 것, 오류 글). 물건은 {"label", "angle", "poly", ...}. 오류가 있으면 물건을 쓰지 않는다.
-        confirm: confirm.Confirm (지금은 GazeCards)."""
+        look(): 책상을 찍어 (물건 목록, 뺀 것, 오류 글). 물건은 {"label", "angle", "poly", ...}, 가운데 점을 가리면 "on_center". 오류가 있으면 물건을 쓰지 않는다.
+        confirm: confirm.Confirm (지금은 GazeCards).
+        align: 시작할 때 볼 책상 가운데 점의 각도 (좌우, 위아래 도). None이면 맞추기를 건너뛴다."""
         self.robot, self.look, self.confirm, self.say, self.clock = robot, look, confirm, say, clock
         self.hold, self.limit = hold, limit
+        self.align_at, self.align, self.shift = align, None, np.zeros(2)
         self.lock = threading.RLock()
         self.state, self.message, self.items, self.skipped = IDLE, "시작 버튼을 누르세요", [], []
         self.queue, self.said_no = [], 0                      # "아니오"면 물어볼 다음 물건
@@ -97,7 +140,7 @@ class Flow:
     def start(self) -> tuple:
         """(됐는지, 이유)."""
         with self.lock:
-            if self.state in (SELECT, CONFIRM, RUN):
+            if self.state in (ALIGN, SELECT, CONFIRM, RUN):
                 return False, "이미 진행 중이에요"
             if self.robot.enabled:
                 d = self.robot.state()
@@ -105,13 +148,31 @@ class Flow:
                     return False, "로봇 서버에 연결이 안 돼요"
                 if d.get("state") != "idle":
                     return False, f"로봇이 {ROBOT_WORDS.get(d.get('state'), d.get('state'))} 상태예요"
-            self._select(self.clock())
+            now, self.shift = self.clock(), np.zeros(2)       # 지난번 사람의 값은 쓰지 않는다
+            if self.align_at is None:
+                self._select(now)
+            else:
+                items, skipped, err = self.look()              # 맞추기 전에 책상을 한 번 봐서 가운데 점이 보이는지 확인
+                hide = next((it for it in [*items, *skipped] if it.get("on_center")), None)
+                if hide and not err:
+                    self._set(IDLE, f"가운데 점이 {hide['label']}에 가려져 있어요. 옆으로 옮기고 다시 시작해 주세요")
+                    self.say(self.message)
+                    return False, self.message
+                self.lost = {"face": None, "desk": None}
+                self.items, self.skipped, self.target = [], [], None
+                if err:
+                    self._end(FAIL, err + ". 로봇에는 아무것도 보내지 않았어요")
+                    return True, ""
+                now = self.clock()
+                self.align = Align(self.align_at, now)
+                self._set(ALIGN, "시작할게요. 책상 가운데 점을 봐 주세요")
+                self.say(self.message)
             return True, ""
 
     def undo(self, i: str) -> tuple:
         """마지막으로 건넨 물건을 원래 자리로. i: 버튼에 보이던 일의 id. (됐는지, 이유)."""
         with self.lock:
-            if self.state in (SELECT, CONFIRM, RUN):
+            if self.state in (ALIGN, SELECT, CONFIRM, RUN):
                 return False, "진행 중에는 되돌릴 수 없어요"
             now, out = self.clock(), self.robot.undo(i)
             if not out.get("accepted"):
@@ -129,7 +190,7 @@ class Flow:
             if self.state == RUN:                            # 잠금을 기다리는 사이에 실행으로 넘어왔으면 여기서 보낸다
                 out = out or self._robot_stop()
                 self._end(STOPPED, f"중지했어요 ({by})" + ("" if out.get("ok") else " · 로봇에 멈춤을 못 보냈어요. 비상정지 버튼을 누르세요"))
-            elif self.state in (SELECT, CONFIRM):
+            elif self.state in (ALIGN, SELECT, CONFIRM):
                 self._set(IDLE, f"중지했어요 ({by}). 로봇에는 아무것도 보내지 않았어요")
             return {"ok": True, "state": self.state, "robot": out}
 
@@ -139,10 +200,13 @@ class Flow:
             now = self.clock()
             if not face_ok:                                  # 끊긴 카메라의 마지막 시선으로 차오르지 않게
                 gaze = {"state": "noface", "angle": None}
-            if self.state in (SELECT, CONFIRM):
+            if self.state in (ALIGN, SELECT, CONFIRM):
                 why = self._cams(now, face_ok, desk_ok)
                 if why:
                     return self._end(FAIL, why + ". 로봇에는 아무것도 보내지 않았어요")
+            if self.state == ALIGN:
+                return self._aligning(now, gaze)
+            gaze = self.fixed(gaze)
             if self.state == SELECT:
                 got = self.dwell.step(now, gaze)
                 if got is not None:
@@ -168,6 +232,11 @@ class Flow:
             elif self.state in (DONE, FAIL, STOPPED) and now - self.since > SHOW_S:
                 self._set(IDLE, "시작 버튼을 누르세요")
 
+    def fixed(self, gaze: dict) -> dict:
+        """시작할 때 맞춘 만큼 옮긴 시선."""
+        ang = gaze.get("angle")
+        return gaze if ang is None else {**gaze, "angle": [float(v) for v in np.asarray(ang, float) + self.shift]}
+
     def snapshot(self) -> dict:
         with self.lock:
             prog = []
@@ -178,6 +247,8 @@ class Flow:
                     "items": [{k: it[k] for k in ("label", "poly", "box") if k in it} for it in self.items],
                     "skipped": [{k: it[k] for k in ("label", "poly", "box", "why") if k in it} for it in self.skipped],
                     "target": self.target, "progress": prog, "confirm": conf,
+                    "align": self.align.progress() if self.state == ALIGN and self.align else 0.0,
+                    "shift": [round(float(v), 1) for v in self.shift],
                     "looking": self.dwell.cur if self.state == SELECT and self.dwell else None,
                     "robot": self.robot_state, "sent": self.sent, "history": list(self.history),
                     "elapsed": round(self.clock() - self.since, 1)}
@@ -198,6 +269,17 @@ class Flow:
             if self.lost[k] is not None and now - self.lost[k] > LOST_S:
                 return "얼굴 카메라가 끊겼어요" if k == "face" else "책상 카메라가 끊겼어요"
         return ""
+
+    def _aligning(self, now, gaze) -> None:
+        got = self.align.step(now, gaze)
+        if got is not None:
+            self.shift = got
+            print(f"시선 맞추기: 좌우 {got[0]:+.1f}도, 위아래 {got[1]:+.1f}도", flush=True)
+            return self._select(now)
+        if now - self.since > ALIGN_TIMEOUT:
+            why = ("시선이 가운데 점에서 많이 벗어나 있어요. 웹캠이나 책상이 움직였는지 직원이 확인해 주세요" if self.align.far
+                   else "시선을 맞추지 못했어요. 가운데 점을 보고 다시 시작해 주세요")
+            self._end(FAIL, why + ". 로봇에는 아무것도 보내지 않았어요")
 
     def _select(self, now) -> None:
         items, skipped, err = self.look()

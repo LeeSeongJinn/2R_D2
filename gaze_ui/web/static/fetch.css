@@ -18,12 +18,13 @@
 #overlay text { font: 700 20px "Pretendard", "Noto Sans CJK KR", sans-serif; fill: #fff; stroke: #000; stroke-width: 4; paint-order: stroke; }
 #overlay .card-mark { fill: none; stroke: #fff; stroke-width: 3; }
 #overlay .card-mark.on { stroke: var(--ring); stroke-width: 6; }
+#overlay .align-mark { fill: var(--hi); stroke: #fff; stroke-width: 3; }
 #overlay .gaze { fill: none; stroke: #ff3df0; stroke-width: 4; }
-#overlay .ring { fill: none; stroke: var(--hi); stroke-width: 6; stroke-linecap: round; }
+#overlay .ring { opacity: 1; fill: none; stroke: var(--hi); stroke-width: 6; stroke-linecap: round; }
 
 .side { display: flex; flex-direction: column; gap: 18px; }
 .state-card { border-width: 3px; }
-.state-card[data-state="select"], .state-card[data-state="confirm"] { border-color: var(--hi); }
+.state-card[data-state="align"], .state-card[data-state="select"], .state-card[data-state="confirm"] { border-color: var(--hi); }
 .state-card[data-state="run"] { border-color: var(--brand); }
 .state-card[data-state="done"] { border-color: var(--ok); }
 .state-card[data-state="fail"], .state-card[data-state="stopped"] { border-color: var(--bad); }
