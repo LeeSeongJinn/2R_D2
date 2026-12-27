@@ -21,7 +21,7 @@ MERGE (x)-[:CONTAINS]->(i);
 
 // 환자
 UNWIND [
-  {id: 'demo-01', npo: false, swallow: 'normal',   head_up: true, limit: 1500},
+  {id: 'demo-01', npo: false, swallow: 'normal',   head_up: true, limit: 400},    // 수분 한도: 물 200ml 두 번까지, 세 번째는 거절
   {id: 'demo-02', npo: true,  swallow: 'normal',   head_up: true, limit: 1500},
   {id: 'demo-03', npo: false, swallow: 'normal',   head_up: true, limit: 1000},
   {id: 'demo-04', npo: false, swallow: 'impaired', head_up: false, limit: 1500}

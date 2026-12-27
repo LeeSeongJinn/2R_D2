@@ -37,7 +37,7 @@ wake:                   # 호출어. 정지어·긴급어·도와달라는 말·
   keyword_file: ""      # Picovoice Console에서 만든 한국어 호출어 .ppn
   model_file: ""        # porcupine_params_ko.pv
   sensitivity: 0.6      # 임시값
-voice_id:               # 등록한 한 사람의 말만 받는다. 정지어·긴급어·도움·간호사 말은 누구든 받는다. 견본이 없으면 꺼진다
+voice_id:               # 등록한 사람(여러 명 가능)의 말만 받는다. 정지어·긴급어·도움·간호사 말은 누구든 받는다. 견본이 없으면 꺼진다
   enabled: true
   model: models/speaker/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx   # MLflow speaker-campplus v1. 승인 전
   voiceprint: data/voice_id/voiceprint.npz   # tools/voice_id/enroll.py가 만든다. git에 올리지 않는다
