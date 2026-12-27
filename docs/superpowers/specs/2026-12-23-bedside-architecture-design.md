@@ -300,3 +300,5 @@ M0609 연속 동작 확인은 VLA 담당자와 누가 할지 정해 1과 함께 
 | 프론트엔드 기술 | 미정 |
 
 2026-12-26 덧붙임: "저거"를 화면에서 고르기 (`screen_boxes`, `TaskStatus.step=choose`). 자세한 것은 `2026-12-24-patient-screen-design.md`와 `docs/INTERFACES.md`.
+
+2026-12-27 덧붙임: 환자 화면의 시선 켬/끔 (`gaze_enabled`, backend → manager). 끄면 "저거"가 시선을 쓰지 않고 화면에서 고른다. 자세한 것은 `2026-12-27-gaze-toggle-design.md`.

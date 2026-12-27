@@ -63,6 +63,9 @@ class Recorder:
     def stop(self):
         self.stops += 1
 
+    def gaze(self, on):
+        self.gazes = getattr(self, "gazes", []) + [on]
+
 
 @pytest.fixture
 def serve():
@@ -88,8 +91,8 @@ def serve():
         thread.join(timeout=3)
 
 
-def post(url, body, origin=ORIGIN):
-    req = urllib.request.Request(f"{url}/pick", body, {"Origin": origin, "Content-Type": "application/json"})
+def post(url, body, origin=ORIGIN, path="/pick"):
+    req = urllib.request.Request(f"{url}{path}", body, {"Origin": origin, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=2) as r:
             return r.status
@@ -298,3 +301,39 @@ def test_items_and_cancel_can_be_picked_on_the_choose_screen():
         assert deliver(pick, ITEMS, said.append, lambda: None, screen="choose") == 200
     assert said == ["물 줘", "취소"]
     assert deliver("water", ITEMS, said.append, lambda: None, screen="choose", level="safe") == 403
+
+
+def gaze_mode(url, body, origin=ORIGIN):
+    return post(url, body, origin, "/gaze-mode")
+
+
+class Tracker:
+    def __init__(self):
+        self.enabled = []
+
+    def set_enabled(self, on):
+        self.enabled.append(on)
+
+    def latest(self):
+        return None
+
+
+def state_of(url):
+    return json.loads(urllib.request.urlopen(url + "/api/state").read())
+
+
+def test_gaze_toggle_tells_the_manager_and_the_camera(serve):
+    sender, tracker = Recorder(), Tracker()
+    url = serve(sender, tracker=tracker, level="safe")
+    assert state_of(url)["gaze_on"] is True and state_of(url)["gaze_toggle"] is True
+    assert gaze_mode(url, b'{"on": false}') == 200
+    assert sender.gazes == [False] and tracker.enabled == [False] and state_of(url)["gaze_on"] is False
+
+
+def test_gaze_toggle_refuses(serve):
+    sender = Recorder()
+    assert gaze_mode(serve(None), b'{"on": false}') == 404
+    url = serve(sender)
+    assert gaze_mode(url, b'{"on": false}', origin="http://evil.example") == 403
+    assert gaze_mode(url, b'{"on": "no"}') == 400
+    assert not hasattr(sender, "gazes")

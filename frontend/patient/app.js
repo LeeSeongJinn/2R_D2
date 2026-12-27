@@ -1,7 +1,7 @@
 // backend의 /api/state를 그린다. 고른 것은 pick() 한 곳에서만 보낸다 (눈으로 고르기도 여기를 쓴다).
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let canCalibrate = false, canInput = false, picks = [], shown = "", drawn = "", sending = false, stopFailedAt = -1e9;
+let gazeOn = true, canCalibrate = false, canInput = false, picks = [], shown = "", drawn = "", sending = false, stopFailedAt = -1e9;
 
 async function pick(target) {
   const stop = target === "stop";                 // 멈춤은 다른 타일의 입력 잠금을 기다리지 않는다
@@ -88,11 +88,17 @@ function render(v) {
   canInput = v.input;
   picks = v.picks || [];
   shown = v.item || "";
+  gazeOn = v.gaze_on !== false;
+  Gaze.enable(gazeOn);
+  $("cGaze").hidden = !v.gaze_toggle;
+  $("cGaze").innerHTML = `<span class="sw" aria-hidden="true"></span>시선 ${gazeOn ? "켬" : "끔"}`;
+  $("cGaze").setAttribute("aria-pressed", gazeOn);
+  $("cEye").hidden = !gazeOn;
   Gaze.connect(v.gaze_url);
   Gaze.relock(v.relock_s);
   Gaze.screen(v.screen);
-  canCalibrate = !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
-  if (v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
+  canCalibrate = gazeOn && !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
+  if (!gazeOn || v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
   if (canCalibrate && !location.hash.includes("gaze=mouse")) Calib.offer();
   const eye = Gaze.problem();
   document.body.dataset.s = v.screen;
@@ -101,7 +107,8 @@ function render(v) {
   // 누를 수 없는 화면에서 "누르세요"라고 하지 않는다
   const sub = v.screen === "idle" && !v.tiles.some(t => picks.includes(t.id)) ? "말씀하세요"
     : v.screen === "confirm" && !picks.includes("yes") ? "드시려면 “응”이라고 말하세요" : v.sub;
-  $("sub").textContent = !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : sub;
+  $("sub").textContent = !gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요"
+    : !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : sub;
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   $("cEye").innerHTML = `${I.eye}시선${eye ? " " + eye : ""}`;
   $("cEye").classList.toggle("off", !!eye);
@@ -133,6 +140,8 @@ $("main").addEventListener("click", e => {
   if (b) pick(b.dataset.pick);
 });
 $("cEye").addEventListener("click", () => canCalibrate && Calib.open());
+$("cGaze").addEventListener("click", () => fetch("/gaze-mode", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ on: !gazeOn }) }).catch(() => {}));        // 결과는 다음 상태 읽기가 그린다
 const tick = () => ($("clock").textContent = new Date().toTimeString().slice(0, 5));
 tick();
 setInterval(tick, 5000);
@@ -143,7 +152,7 @@ async function poll() {
     if (!r.ok) throw new Error(r.status);
     render(await r.json());
   } catch {
-    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "“멈춰”라고 말하거나 병상의 호출 버튼을 누르세요", steps: [], tiles: [], input: false, mock: false, voice: false, robot: false });
+    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "“멈춰”라고 말하거나 병상의 호출 버튼을 누르세요", steps: [], tiles: [], input: false, mock: false, voice: false, robot: false, gaze_on: gazeOn });
   }
   setTimeout(poll, 250);
 }

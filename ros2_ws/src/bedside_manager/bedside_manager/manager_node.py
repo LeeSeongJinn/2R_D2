@@ -10,6 +10,7 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
@@ -47,6 +48,9 @@ class ManagerNode(Node):
         self.create_subscription(Emergency, "emergency", self._on_emergency, 10)
         self.create_subscription(GazeTarget, "gaze_target", lambda m: self.dialog.on_gaze(m.label), 10)
         self.create_subscription(GazeRay, "gaze_ray", self._on_ray, 10)
+        # 화면의 시선 켬/끔. 늦게 켜도 받는다. 받은 적이 없으면 켬
+        self.create_subscription(Bool, "gaze_enabled", lambda m: self.dialog.on_gaze_enabled(m.data),
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10)
         self.create_subscription(DetectedObjects, "desk_objects", lambda m: self.dialog.on_desk({o.label: o.confidence for o in m.objects}), 10)
         self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)

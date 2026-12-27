@@ -127,3 +127,27 @@ def test_worker_gives_a_preview_only_while_the_camera_is_alive():
     w.image = ("f1", 10.0)
     assert w.command(ask, 10.5) == {"type": "reply", "id": 3, "ok": True, "jpeg": "jpg:f1"}
     assert w.command(ask, 12.0)["ok"] is False          # 끊긴 뒤의 옛 화면은 주지 않는다
+
+
+def test_off_stops_the_child_and_on_starts_one_without_waiting(tmp_path):
+    p = proc(tmp_path, ECHO, restart_s=30)
+    try:
+        first = wait(p.latest)["t"]
+        p.set_enabled(False)
+        assert wait(lambda: p.proc is None) and p.latest() is None
+        time.sleep(0.2)
+        assert p.proc is None
+        p.set_enabled(True)
+        assert wait(p.latest)["t"] != first
+    finally:
+        p.close()
+
+
+def test_off_before_the_child_is_up_leaves_none(tmp_path):
+    p = proc(tmp_path, SILENT)
+    try:
+        p.set_enabled(False)
+        time.sleep(3.0)                 # 그 사이에 떴어도 2초 안에 내린다 (표준입력을 안 읽는 자식)
+        assert p.proc is None
+    finally:
+        p.close()

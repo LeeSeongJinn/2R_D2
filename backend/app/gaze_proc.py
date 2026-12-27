@@ -1,4 +1,4 @@
-"""시선 자식 프로그램을 띄우고 지키는 쪽. 죽으면 restart_s 뒤에 다시 띄운다. ROS를 모른다."""
+"""시선 자식 프로그램을 띄우고 지키는 쪽. 죽으면 restart_s 뒤에 다시 띄운다. set_enabled(False)면 내리고 띄우지 않는다. ROS를 모른다."""
 from __future__ import annotations
 
 import itertools
@@ -18,6 +18,8 @@ class GazeProcess:
         self.proc, self.gaze, self.waiting = None, None, {}
         self.ids = itertools.count(1)
         self.closed = threading.Event()
+        self.enabled = True
+        self.wake = threading.Event()      # 기다리던 것을 깨운다 (다시 켬, 끝냄)
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
@@ -25,14 +27,21 @@ class GazeProcess:
 
     def _run(self) -> None:
         while not self.closed.is_set():
+            self.wake.clear()
+            if not self.enabled:
+                self.wake.wait()
+                continue
             try:
                 proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=self.env)
             except OSError as e:
                 print("시선 프로그램을 못 띄웠어요:", e, flush=True)
-                self.closed.wait(self.restart_s)
+                self.wake.wait(self.restart_s)
                 continue
             with self.lock:
                 self.proc = proc
+                off = not self.enabled or self.closed.is_set()     # 띄우는 사이에 껐다
+            if off:
+                self._end(proc)
             for line in proc.stdout:
                 self._receive(line)
             proc.wait()
@@ -40,7 +49,8 @@ class GazeProcess:
                 self.proc, self.gaze = None, None
                 for slot in self.waiting.values():     # 기다리는 요청은 바로 실패시킨다
                     slot[0].set()
-            self.closed.wait(self.restart_s)
+            if self.enabled:
+                self.wake.wait(self.restart_s)
 
     def _receive(self, line: str) -> None:
         try:
@@ -58,7 +68,25 @@ class GazeProcess:
 
     def latest(self):
         with self.lock:
-            return self.gaze
+            return self.gaze if self.enabled else None
+
+    def set_enabled(self, on: bool) -> None:
+        """끄면 자식을 내려 카메라를 놓는다 (최대 2초). 켜면 바로 다시 띄운다."""
+        with self.lock:
+            self.enabled = on
+            proc = self.proc
+        if on:
+            self.wake.set()
+        elif proc:
+            self._end(proc)
+
+    @staticmethod
+    def _end(proc) -> None:
+        try:
+            proc.stdin.close()
+            proc.wait(timeout=2)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            proc.kill()
 
     def request(self, cmd: str, timeout: float = 5.0, **kw) -> dict:
         slot = [threading.Event(), None]
@@ -71,7 +99,7 @@ class GazeProcess:
             try:
                 proc.stdin.write(json.dumps({"id": rid, "cmd": cmd, **kw}) + "\n")
                 proc.stdin.flush()
-            except OSError:
+            except (OSError, ValueError):     # 방금 끈 자식
                 self.waiting.pop(rid)
                 return dict(GONE)
         slot[0].wait(timeout)
@@ -81,11 +109,8 @@ class GazeProcess:
 
     def close(self) -> None:
         self.closed.set()
+        self.wake.set()
         with self.lock:
             proc = self.proc
         if proc:
-            try:
-                proc.stdin.close()
-                proc.wait(timeout=2)
-            except (OSError, subprocess.TimeoutExpired):
-                proc.kill()
+            self._end(proc)

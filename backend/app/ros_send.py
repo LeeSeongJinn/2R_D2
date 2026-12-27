@@ -4,6 +4,9 @@ from __future__ import annotations
 import threading
 import uuid
 
+from rclpy.qos import DurabilityPolicy, QoSProfile
+from std_msgs.msg import Bool
+
 from bedside_interfaces.msg import Emergency, Utterance
 from bedside_interfaces.srv import ReleaseStop
 
@@ -14,6 +17,8 @@ class Sender:
         self.pub = node.create_publisher(Utterance, "utterance", 10)
         self.pub_stop = node.create_publisher(Emergency, "emergency", 10)
         self.release_client = node.create_client(ReleaseStop, "release_stop")
+        self.pub_gaze = node.create_publisher(Bool, "gaze_enabled", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.gaze(True)                   # 처음은 켬. 끈 채로 죽었던 것도 다시 켜진다
 
     def release(self, wait_s: float = 3.0) -> tuple:
         """정지 해제를 청한다. (풀렸나, 이유). 웹 요청의 스레드에서 부르고, 답은 node를 돌리는 스레드가 받는다."""
@@ -27,6 +32,9 @@ class Sender:
             return False, "로봇이 답하지 않아요"
         r = future.result()
         return r.success, r.reason
+
+    def gaze(self, on: bool) -> None:
+        self.pub_gaze.publish(Bool(data=on))
 
     def send(self, text: str) -> None:
         self.node.get_logger().info(f"화면에서: {text}")

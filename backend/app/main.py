@@ -39,10 +39,12 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     web = ROOT / "frontend" / "patient"
     origin = f"http://{cfg['host']}:{cfg['port']}"
+    gaze_on, switching = True, asyncio.Lock()     # 화면의 시선 켬/끔. 저장하지 않는다
 
     @app.get("/api/state")
     def get_state():
         return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "",
+                "gaze_on": gaze_on, "gaze_toggle": sender is not None,
                 "relock_s": (cfg.get("gaze") or {}).get("relock_s", 20)}
 
     async def read_json(request: Request):
@@ -116,6 +118,25 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         now = state.view()
         return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
                                             screen=now["screen"], level=level, item=now["item"], on=data.get("item")))
+
+    @app.post("/gaze-mode")
+    async def gaze_mode(request: Request):
+        """음성+시선 ↔ 음성만. 팔을 움직이지 않으므로 safe에서도 된다."""
+        nonlocal gaze_on
+        if sender is None:
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        on = data.get("on")
+        if not isinstance(on, bool):
+            return Response(status_code=400)
+        async with switching:                       # 빨리 두 번 눌러도 차례로
+            gaze_on = on
+            sender.gaze(on)
+            if tracker:
+                await run_in_threadpool(tracker.set_enabled, on)
+        return Response(status_code=200)
 
     @app.post("/release")
     async def release(request: Request):
