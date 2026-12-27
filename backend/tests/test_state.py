@@ -120,3 +120,11 @@ def test_choose_screen_shows_boxes_over_a_fresh_picture():
     task("choose", "running")
     s.on_frame(b"jpeg")
     assert s.view()["boxes"] == []
+
+
+def test_eye_mode_gets_boxes_on_the_idle_screen_too():
+    s, _, task = make()
+    task()
+    s.on_frame(b"jpeg")
+    s.on_boxes([("water", 0.1, 0.2, 0.3, 0.4)])
+    assert s.view()["screen"] == "idle" and [b["id"] for b in s.view()["boxes"]] == ["water"]

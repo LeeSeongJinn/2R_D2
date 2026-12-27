@@ -57,6 +57,23 @@ def test_restarts_dead_child(tmp_path):
         p.close()
 
 
+def test_can_be_turned_on_again_after_off(tmp_path):
+    """모드를 끄면 웹캠도 끈다. 바로 다시 켜도 자식은 하나만 돈다."""
+    p = proc(tmp_path, ECHO)
+    try:
+        first = wait(p.latest)["t"]
+        p.close()
+        assert p.latest() is None and p.request("status")["ok"] is False
+        p.start()
+        p.start()
+        second = wait(p.latest)["t"]
+        assert second != first
+        time.sleep(0.4)                        # restart_s(0.1)가 지나도 예전 스레드가 하나 더 띄우지 않는다
+        assert p.latest()["t"] == second
+    finally:
+        p.close()
+
+
 def test_request_to_dead_child_fails_fast(tmp_path):
     p = proc(tmp_path, "pass", restart_s=30)
     try:

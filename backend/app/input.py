@@ -21,6 +21,12 @@ def allowed(level: str, items: dict) -> list:
     return [] if not level else list(SAFE) if level == "safe" else [*SAFE, "yes", *items]
 
 
+def eyes_pick(mock_input: bool, touch: str, gaze: dict) -> bool:
+    """눈으로 고른 물건과 "예"를 받을까. 아니면 연습이다 (화면에서 고르는 것만 보인다).
+    실제 로봇에서는 얼마나 맞는지 재서 통과한 뒤 backend.yaml의 gaze.enabled를 켜야 한다."""
+    return mock_input or touch == "all" and bool(gaze.get("enabled"))
+
+
 def phrase(pick, items: dict) -> str:
     """화면이 고른 것 → 말. 정해 둔 것 밖이면 ""."""
     if not isinstance(pick, str):

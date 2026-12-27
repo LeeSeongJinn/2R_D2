@@ -1,4 +1,4 @@
-"""시선 계산 자식 프로그램. backend가 venvs/gaze의 파이썬으로 띄운다.
+"""시선 계산 자식 프로그램. backend가 venvs/gaze의 파이썬으로 띄운다. 인자: 시선 엔진 이름 (없으면 eyetrax)
 
   표준출력(한 줄에 JSON 하나): {"type":"gaze",face,blink,x,y,t} 또는 {"type":"reply",id,...}
   표준입력: {"id", "cmd": "start"|"collect"|"finish"|"reset"|"status"|"frame", "x", "y", "ms"}
@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 BLINK_HOLD = 0.25        # 눈을 막 뜬 직후에는 시선이 튄다. 잠깐 깜빡임으로 본다
 FRAME_FRESH_S = 1.0      # 이보다 오래된 카메라 화면은 주지 않는다
 PREVIEW_WIDTH = 480
+FOCAL = 0.8              # 얼굴 카메라 초점거리 / 영상 가로. gaze_ui 기본값과 같다
 
 
 class Worker:
@@ -96,8 +98,10 @@ def main() -> None:
         small = cv2.flip(cv2.resize(frame, (PREVIEW_WIDTH, h * PREVIEW_WIDTH // w)), 1)
         return base64.b64encode(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 60])[1]).decode()
 
-    engine = engines.EyetraxEngine(None)
-    worker = Worker(Calibration(Path(MODELS) / "screen" / "calib.npz", engine.version), encode)
+    name = sys.argv[1] if len(sys.argv) > 1 else "eyetrax"
+    engine = engines.ENGINES[name](SimpleNamespace(focal=FOCAL))
+    # 특징이 엔진마다 달라 맞춘 값도 따로 둔다
+    worker = Worker(Calibration(Path(MODELS) / "screen" / f"calib_{name}.npz", engine.version, engine.weights), encode)
     inbox: queue.Queue = queue.Queue()
 
     def read() -> None:

@@ -113,3 +113,24 @@
   .tile.pickbox b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -50%); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .2vh 1vw; font-size: min(3.6vh, 2.4vw); line-height: 1.4; }
   .tile.pickbox.looking { background: #0369a133; transform: none; border-color: #38bdf8; }
   .pickview img[hidden] ~ .pickbox { display: none; }                  /* 영상이 끊기면 상자도 내린다 */
+  /* 눈으로 고르기 모드: 로봇 카메라만. 대답과 멈춤이 필요할 때만 큰 칸이 생긴다 */
+  body.eyes { display: block; padding: 0; background: #0c2f47; }
+  body.eyes > header, body.eyes > .title, body.eyes > footer { display: none; }
+  body.eyes main { height: 100vh; gap: 0; }
+  body.eyes .live { flex: 1; border: 0; border-radius: 0; background: #0c2f47; container-type: size; }
+  body.eyes .live:not(.pickview) .frame { position: relative; width: 100%; height: 100%; }
+  body.eyes .tile { flex: 1; border-radius: 0; transform: none; }
+  body.eyes .tile.stop { flex: .5; }
+  .eyebox { position: absolute; border: .3vh solid #ffffff99; border-radius: 2vh; }
+  .eyebox b { display: none; position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -1vh); white-space: nowrap; background: #0369a1; color: #fff; border-radius: 99px; padding: .4vh 2vw; font-size: 5vh; }
+  .eyebox.looking { border: 1vh solid #38bdf8; background: linear-gradient(to top, #0369a1aa var(--w, 0%), transparent var(--w, 0%)); }
+  .eyebox.looking b { display: block; }
+  .pickview img[hidden] ~ .eyebox { display: none; }
+  #eyesay { position: fixed; left: 50%; top: 2vh; transform: translateX(-50%); z-index: 8; background: #0c2f47e6; color: #fff; border-radius: 99px; padding: 1vh 2.4vw; font-size: min(5vh, 3.4vw); font-weight: 800; white-space: nowrap; pointer-events: none; }
+  #eyebar { position: fixed; right: 1.2vw; bottom: 1.6vh; z-index: 8; display: flex; gap: .8vw; opacity: .75; }
+  #eyebar button { font: inherit; font-size: 2.4vh; font-weight: 700; padding: .8vh 1.2vw; border-radius: 99px; border: 0; background: #0c2f47; color: #fff; cursor: pointer; }
+  body.eyes #gazehint { top: auto; bottom: 4vh; }
+  .tile.eyes { flex: .62; background: var(--primary); border-color: var(--primary); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
+  .tile.eyes .ic { width: 12vh; height: 12vh; stroke-width: 1.6; }
+  .tile.eyes b { padding: 0; font-size: min(4.4vh, 3vw); }
+  #calib button:disabled { opacity: .4; }

@@ -117,7 +117,7 @@ class State:
                 if t["step"] in AT and t["step"] != "done":
                     done, mark = AT[t["step"]], "fail"
             elif result == "running" and t["step"] == "choose":
-                screen, title, sub, done, mark = "choose", "어느 것을 드릴까요?", "바라보거나 이름을 말씀하세요", 1, "now"
+                screen, title, sub, done, mark = "choose", "어느 것을 드릴까요?", "누르거나 이름을 말씀하세요", 1, "now"
             elif result == "running" and t["step"] == "find":
                 screen, title, sub, done, mark = "busy", josa(name, "을", "를") + " 찾고 있어요", "잠시만 기다려 주세요", 1, "now"
             elif result == "running" and t["step"] == "confirm":
@@ -140,4 +140,4 @@ class State:
             return {"screen": screen, "title": title, "sub": sub, "steps": STEPS, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
                     "robot": robot, "called": called, "prompt": self.prompt if voice else "",
-                    "boxes": self._boxes(fresh) if screen == "choose" else []}
+                    "boxes": self._boxes(fresh)}

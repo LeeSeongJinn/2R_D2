@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.input import deliver, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import deliver, eyes_pick, pin_mock_env, same_page  # noqa: E402
 from backend.app.main import make_app  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
@@ -70,8 +70,8 @@ def serve():
     import uvicorn
     servers = []
 
-    def start(sender, tracker=None, level="all", state=None):
-        app = make_app(state or State(CFG, ITEMS), CFG, True, sender=sender, tracker=tracker, level=level)
+    def start(sender, tracker=None, level="all", state=None, eye_pick=True):
+        app = make_app(state or State(CFG, ITEMS), CFG, True, sender=sender, tracker=tracker, level=level, eye_pick=eye_pick)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -124,7 +124,14 @@ def test_state_says_whether_input_is_on(serve):
 
 class FakeGaze:
     def __init__(self):
-        self.asked = []
+        self.asked, self.running, self.starts = [], 0, 0
+
+    def start(self):
+        self.starts += not self.running          # 진짜처럼, 켜져 있으면 그대로
+        self.running = 1
+
+    def close(self):
+        self.running = 0
 
     def latest(self):
         return {"type": "gaze", "face": True, "blink": False, "x": 0.5, "y": 0.5, "t": 1.0}
@@ -163,7 +170,7 @@ def test_gaze_stream_and_state(serve):
         assert json.loads(r.readline().decode()[6:])["x"] == 0.5
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         v = json.load(r)
-        assert (v["gaze_url"], v["relock_s"]) == ("/events/gaze", 20)
+        assert v["gaze_url"] == "/events/gaze"
 
 
 def test_without_tracker_there_is_no_gaze(serve):
@@ -298,3 +305,54 @@ def test_items_and_cancel_can_be_picked_on_the_choose_screen():
         assert deliver(pick, ITEMS, said.append, lambda: None, screen="choose") == 200
     assert said == ["물 줘", "취소"]
     assert deliver("water", ITEMS, said.append, lambda: None, screen="choose", level="safe") == 403
+
+
+# ── 눈으로 고르기 모드 ──
+@pytest.mark.parametrize("mock_input,touch,enabled,expected", [
+    (True, "", False, True),            # 모의
+    (False, "", True, False),           # 보기 전용
+    (False, "safe", True, False),       # 물건도 "예"도 못 고르는 화면
+    (False, "all", False, False),       # 실제 로봇: 재서 통과한 뒤 설정을 켜야 한다
+    (False, "all", True, True),
+])
+def test_eyes_cannot_start_the_real_arm_until_measured(mock_input, touch, enabled, expected):
+    assert eyes_pick(mock_input, touch, {"enabled": enabled}) is expected
+
+
+def test_practice_refuses_eye_picks_that_start_the_arm_but_not_stop(serve):
+    sender = Recorder()
+    url = serve(sender, FakeGaze(), eye_pick=False)
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        v = json.load(r)
+    assert v["gaze_url"] and v["eye_pick"] is False
+    for pick in ("water", "yes"):
+        assert post(url, json.dumps({"pick": pick, "by": "eyes"}).encode()) == 403
+    assert post(url, b'{"pick":"stop","by":"eyes"}') == 200
+    assert (sender.said, sender.stops) == ([], 1)
+
+
+def test_webcam_runs_only_while_a_screen_is_in_eye_mode(serve):
+    gaze = FakeGaze()
+    url = serve(None, gaze)
+    urllib.request.urlopen(f"{url}/api/state", timeout=2).read()
+    assert gaze.running == 0 and gaze.starts == 0
+    a, b = (urllib.request.urlopen(f"{url}/events/gaze", timeout=2) for _ in range(2))
+    a.readline(), b.readline()
+    assert (gaze.running, gaze.starts) == (1, 1)
+    a.close()
+    time.sleep(0.4)
+    assert gaze.running == 1
+    b.close()
+    for _ in range(50):
+        if not gaze.running:
+            break
+        time.sleep(0.05)
+    assert gaze.running == 0
+
+
+def test_other_page_cannot_turn_the_webcam_on(serve):
+    gaze = FakeGaze()
+    req = urllib.request.Request(f"{serve(None, gaze)}/events/gaze", headers={"Origin": "http://evil.test"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=2)
+    assert e.value.code == 403 and gaze.starts == 0
