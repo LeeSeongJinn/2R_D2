@@ -3,10 +3,12 @@
   ./run_fetch.sh                                   # 모의: 화면 안의 가짜 로봇 (장비 안 움직임)
   ./run_fetch.sh --robot http://127.0.0.1:8765     # 로봇 서버(tools/act/fetch_server.py)에 잇는다. 그 서버도 기본은 모의, --real일 때만 팔이 움직인다
   ./run_fetch.sh --seg manual                      # 물건 찾기를 웹에서 손으로 등록한 상자로 (기본 rfdetr: 학습한 RF-DETR, GAZE_SEG_RUN=<폴더>)
+  ./run_fetch.sh --mouse --seg manual              # 시연: 시선 엔진 없이 책상 화면 위 마우스가 시선 대신 (흐름·화면 보기용, GPU 필요 없음)
 
 먼저 한 번 (책상 점·시선 보정은 실제 물건 모드와 같은 파일을 쓴다. 웹과 동시에 켜지 마세요):
   ./run_real.sh --engine gazetorch_vit --setup --calib --grid 45 45 --eye 55 60
 
+시작하면 먼저 책상 가운데 점(5번)을 보게 해서 그 사람의 시선에 맞춘다 (--no-align이면 건너뜀). 가운데 점은 물건으로 가리지 않는다.
 흐름은 flow.py, 확인 입력은 confirm.py, 물건 찾기는 desk_seg.py. 얼굴 영상은 메모리에서만 쓰고 저장하지 않는다.
 화면의 [중지] 버튼(또는 Space)은 새 동작 명령을 멈추게 할 뿐, 비상정지 버튼을 대신하지 않는다.
 """
@@ -27,6 +29,7 @@ import flow as fl  # noqa: E402
 from confirm import GazeCards  # noqa: E402
 from mock_robot import MockRobot  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
+from tts import EdgeVoice  # noqa: E402
 
 STATIC = os.path.join(WEB, "static")
 STOP = threading.Event()
@@ -38,6 +41,8 @@ S = {}                                     # 실행 중 쓰는 것들 (main에�
 def say(text):
     print("[안내]", text, flush=True)
     SPEECH.append((SPEECH[-1][0] + 1 if SPEECH else 1, text))
+    if S.get("voice"):
+        S["voice"].prepare(text)                    # 화면이 받으러 오기 전에 미리 만든다 (한 문장 약 1초)
 
 
 class FaceLoop(threading.Thread):
@@ -96,6 +101,40 @@ class FaceLoop(threading.Thread):
             cap.release()
 
 
+class MouseGaze:
+    """시연용: 시선 엔진 대신 책상 화면 위 마우스 위치. FaceLoop와 같은 모양(gaze, ok, jpg, fps)으로 흐름에 넣는다.
+    물건 상자 안이면 그 물건의 각도, 예/아니오 카드 근처면 카드 각도, 아니면 책상 면의 각도. 흐름·확인 코드는 그대로 쓴다."""
+    CARD_PX = 45
+
+    def __init__(self):
+        self.gaze, self.ok, self.jpg, self.fps = {"state": "noface", "angle": None, "t": 0.0}, True, None, 0.0
+
+    def start(self):
+        pass
+
+    def set(self, u, v):
+        now = time.time()
+        if u is None or v is None:
+            self.gaze = {"state": "noface", "angle": None, "t": now}
+            return
+        table = S["table"]
+        ang = None
+        for it in list(S["flow"].items):
+            a, b, c, e = it["box"]
+            if a <= u <= c and b <= v <= e:
+                ang = list(it["angle"])
+                break
+        if ang is None:
+            for c in table.cards:
+                cu, cv = table.px(*c)
+                if (u - cu) ** 2 + (v - cv) ** 2 <= self.CARD_PX ** 2:
+                    ang = [float(x) for x in table.angle(*c, gr.CARD_HEIGHT)]
+                    break
+        if ang is None:
+            ang = [float(x) for x in table.angle(*table.cm(u, v))]
+        self.gaze = {"state": "ok", "angle": ang, "t": now, "spot": [u, v]}
+
+
 class DeskLoop(threading.Thread):
     """책상 카메라(C270) 최신 장면. app.py DeskWorker와 같다 (뒤집기 포함)."""
 
@@ -145,13 +184,15 @@ def look():
         return [], [], f"물건 찾기 오류 ({e!r})"
     cards = [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards]
     w, d = table.grid
+    cu, cv = table.px(*table.points[4])
     items, skipped = [], []
     for o in objs:
         a, b, c, e = o.box
         x, y = table.cm((a + c) / 2, e - min((c - a) / 4, (e - b) / 2))      # 물건이 책상에 닿은 자리의 가운데
         ang = table.angle(x, y, gr.HEIGHT.get(o.label, gr.HEIGHT.get(o.name, 4)))
         it = {"label": o.label, "name": o.name, "conf": round(o.conf, 2), "box": list(o.box), "poly": o.poly,
-              "xy": [round(float(x), 1), round(float(y), 1)], "angle": [float(v) for v in ang]}
+              "xy": [round(float(x), 1), round(float(y), 1)], "angle": [float(v) for v in ang],
+              "on_center": bool(a - 10 < cu < c + 10 and b - 10 < cv < e + 10)}     # 시작할 때 볼 가운데 점을 가림
         if not (-10 < x < w + 10 and -10 < y < d + 10):
             skipped.append({**it, "why": "책상 밖"})
         elif min(fl.apart(ang, k) for k in cards) <= gr.APART:
@@ -204,6 +245,16 @@ def desk_jpg():
     return jpeg(S["desk"].jpg, "책상")
 
 
+@app.get("/api/speech/<int:n>.mp3")
+def speech_mp3(n):
+    """안내 n번의 자연스러운 음성 (edge-tts). 못 만들면 503 → 화면이 브라우저 음성으로 읽는다. 안내로 나온 글만 읽는다."""
+    text = next((t for i, t in list(SPEECH) if i == n), None)
+    data = S["voice"].get(text) if text and S.get("voice") else None
+    if not data:
+        return "음성 없음", 503
+    return Response(data, mimetype="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/robot/camera.jpg")
 def robot_jpg():
     return jpeg(S["robot"].camera(), "로봇")
@@ -214,18 +265,18 @@ def flow_state():
     f, face, desk, table = S["flow"], S["face"], S["desk"], S["table"]
     snap = f.snapshot()
     g = face.gaze
-    spot = None
-    if g.get("angle") is not None:
-        spot = table.px(*table.hit(g["angle"]))
+    spot = g.get("spot")                           # 마우스 시연이면 마우스 자리 그대로
+    if spot is None and g.get("angle") is not None:
+        spot = table.px(*table.hit(f.fixed(g)["angle"]))
     h, w = desk.frame.shape[:2] if desk.frame is not None else (480, 640)
     robot = S["robot"]
     info = snap["robot"] if snap["state"] == fl.RUN and snap["robot"] else S.get("robot_info") or {}
     if snap["state"] == fl.RUN:
         info = {**info, "connected": True}
-    return jsonify(flow=snap, gaze={"state": g["state"], "spot": spot}, speech=list(SPEECH)[-1] if SPEECH else None,
+    return jsonify(flow=snap, gaze={"state": g["state"], "spot": spot}, speech=list(SPEECH)[-1] if SPEECH else None, voice=S["voice"].title if S.get("voice") else "browser",
                    cams={"face": face.ok, "desk": desk.ok, "fps": round(face.fps, 1)},
-                   cards=[table.px(*c) for c in table.cards], desk_size=[w, h],
-                   engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title,
+                   cards=[table.px(*c) for c in table.cards], center=table.px(*table.points[4]), desk_size=[w, h],
+                   engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title, mouse=S["mouse"],
                    robot_mode=("mock-inapp" if isinstance(robot, MockRobot) else info.get("mode") or "?"),
                    robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode", "undo")},
                    robot_url=robot.url, setup=S["setup_note"], calib_cmd=S["calib_cmd"])
@@ -243,6 +294,19 @@ def start():
 def undo():
     ok, why = S["flow"].undo(str((request.get_json(silent=True) or {}).get("id") or ""))
     return jsonify(ok=ok, msg=why), (200 if ok else 409)
+
+
+@app.post("/api/mouse")
+def mouse():
+    if not S["mouse"]:
+        return jsonify(ok=False), 404
+    d = request.get_json(silent=True) or {}
+    try:
+        u, v = float(d["u"]), float(d["v"])
+    except (KeyError, TypeError, ValueError):
+        u = v = None
+    S["face"].set(u, v)
+    return jsonify(ok=True)
 
 
 @app.post("/api/stop")
@@ -263,7 +327,11 @@ def main():
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (fetch_server.py). 없으면 화면 안의 가짜 로봇. 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
+    p.add_argument("--no-align", action="store_true", help="시작할 때 가운데 점(5번)을 보고 시선을 맞추는 단계를 건너뛴다")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
+    p.add_argument("--mouse", action="store_true", help="시연: 시선 엔진 없이 책상 화면 위 마우스로 고른다 (보정 필요 없음)")
+    p.add_argument("--voice", choices=["edge", "browser"], default=os.environ.get("GAZE_VOICE", "edge"),
+                   help="안내 음성: edge(기본, 자연스러운 신경망 음성, 인터넷 필요. 안 되면 브라우저 음성) / browser(브라우저 음성만)")
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
     a = p.parse_args()
@@ -278,20 +346,25 @@ def main():
     if [round(v) for v in setup["grid"]] != [45, 45] or [round(v) for v in setup["eye"]] != [55, 60]:
         print(f"⚠ 책상 설정이 실측값(--grid 45 45 --eye 55 60)과 달라요: {note}. 다시: {calib_cmd}", flush=True)
         note += " (실측값과 다름)"
-    est = gr.EngineEstimator(a.engine)
-    est.table = table
-    calibrated = False
-    try:
-        est.load_model(gr.model_path(a.engine))
-        calibrated = True
-    except (OSError, ValueError, KeyError) as e:
-        print(f"시선 보정을 못 읽었어요 ({e}). 먼저: {calib_cmd}", flush=True)
+    if a.mouse:
+        est, calibrated, a.engine = None, True, "마우스 (시연, 시선 대신)"
+    else:
+        est = gr.EngineEstimator(a.engine)
+        est.table = table
+        calibrated = False
+        try:
+            est.load_model(gr.model_path(a.engine))
+            calibrated = True
+        except (OSError, ValueError, KeyError) as e:
+            print(f"시선 보정을 못 읽었어요 ({e}). 먼저: {calib_cmd}", flush=True)
     seg = desk_seg.make(a.seg, os.path.join(MODELS, "web_items.json"), a.seg_conf)
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     confirm = GazeCards(fl.Dwell, [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards], fl.CONFIRM_HOLD, fl.LIMIT)
+    S["voice"] = EdgeVoice() if a.voice == "edge" else None
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, calib_cmd=calib_cmd,
-             face=FaceLoop(est, 0.5), desk=DeskLoop())
-    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold)
+             face=MouseGaze() if a.mouse else FaceLoop(est, 0.5), desk=DeskLoop(), mouse=a.mouse)
+    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold,
+                        align=None if a.no_align else table.angle(*table.points[4]))
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
     print("로봇:", robot.url if a.robot else "화면 안의 가짜 로봇 (모의, 장비 안 움직임)", flush=True)

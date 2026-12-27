@@ -20,13 +20,32 @@ function el(name, attrs, parent) {
   return e;
 }
 
-function speak(text) {
-  // 환자는 화면을 안 보므로 소리로 안내한다 (브라우저 음성, 한국어)
+// 환자는 화면을 안 보므로 소리로 안내한다. 서버의 자연스러운 음성(edge-tts)을 먼저, 못 받으면 브라우저 음성
+let audio = null;
+function browserSpeak(text) {
   if (!("speechSynthesis" in window)) return;
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = "ko-KR";
   window.speechSynthesis.speak(u);
+}
+function speak(id, text, natural) {
+  if (audio) { audio.pause(); audio = null; }         // 새 안내가 오면 앞의 것은 끊는다
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  if (!natural) return browserSpeak(text);
+  const a = audio = new Audio(`/api/speech/${id}.mp3`);
+  let done = false;
+  const fallback = () => {
+    if (done || audio !== a) return;
+    done = true;
+    a.pause();
+    audio = null;
+    browserSpeak(text);
+  };
+  const late = setTimeout(fallback, 3000);           // 3초 안에 소리가 시작 안 되면 브라우저 음성
+  a.onplaying = () => { done = true; clearTimeout(late); };
+  a.onerror = () => { clearTimeout(late); fallback(); };
+  a.play().catch(() => { clearTimeout(late); fallback(); });
 }
 
 function draw(d) {
@@ -56,12 +75,18 @@ function draw(d) {
     el("rect", { class: "card-mark" + (on ? " on" : ""), x: x - 34, y: y - 22, width: 68, height: 44, rx: 8 }, svg);
     el("text", { x, y: y + 7, "text-anchor": "middle" }, svg).textContent = word;
   });
+  if (f.state === "align") {
+    const [x, y] = d.center, r = 26, len = 2 * Math.PI * r;
+    el("circle", { class: "align-mark", cx: x, cy: y, r: 8 }, svg);
+    el("circle", { class: "ring", cx: x, cy: y, r, "stroke-dasharray": `${len * f.align} ${len}`, transform: `rotate(-90 ${x} ${y})` }, svg);
+  }
   if (d.gaze.spot) el("circle", { class: "gaze", cx: d.gaze.spot[0], cy: d.gaze.spot[1], r: 14 }, svg);
 }
 
 function bars(f) {
   const box = $("bars");
   let rows = [];
+  if (f.state === "align") rows = [{ name: "가운데 점", v: f.align, cls: "" }];
   if (f.state === "select") rows = f.items.map((it, i) => ({ name: it.label, v: f.progress[i] || 0, cls: "" }));
   if (f.state === "confirm") rows = [{ name: "예", v: f.confirm.yes || 0, cls: "yes" }, { name: "아니오", v: f.confirm.no || 0, cls: "no" }];
   box.replaceChildren(...rows.map((r) => {
@@ -103,7 +128,10 @@ async function tick() {
   const f = d.flow;
   pill("pillEngine", true, `시선 ${d.engine}`);
   pill("pillCalib", d.calibrated, d.calibrated ? "보정 있음" : "보정 없음");
-  pill("pillFace", d.cams.face, `얼굴 카메라 ${d.cams.fps || 0}장/초`);
+  pill("pillFace", d.cams.face, d.mouse ? "얼굴 카메라 안 씀" : `얼굴 카메라 ${d.cams.fps || 0}장/초`);
+  MOUSE.on = d.mouse;
+  MOUSE.size = d.desk_size;
+  $("faceCard").hidden = d.mouse;
   pill("pillDesk", d.cams.desk);
   const ri = d.robot_info || {};
   pill("pillRobot", ri.connected, ri.connected ? `로봇 ${ROBOT_WORDS[ri.state] || ri.state || ""}` : "로봇 연결 안 됨");
@@ -115,9 +143,9 @@ async function tick() {
   $("stateName").textContent = f.name;
   $("stateMsg").textContent = f.message;
   $("robotLine").textContent = f.state === "run" && f.robot.state ? `로봇: ${ROBOT_WORDS[f.robot.state] || f.robot.state}` : "";
-  $("btnStart").disabled = busy || ["select", "confirm", "run"].includes(f.state) || !d.calibrated;
+  $("btnStart").disabled = busy || ["align", "select", "confirm", "run"].includes(f.state) || !d.calibrated;
   undoId = (ri.undo && ri.undo.id) || "";
-  $("btnUndo").disabled = busy || !undoId || ri.state !== "idle" || ["select", "confirm", "run"].includes(f.state);
+  $("btnUndo").disabled = busy || !undoId || ri.state !== "idle" || ["align", "select", "confirm", "run"].includes(f.state);
   $("btnUndo").textContent = undoId ? `${ri.undo.name} 되돌리기` : "되돌리기";
   $("deskMsg").hidden = d.cams.desk;
   $("faceBadge").textContent = !d.cams.face ? "연결 안 됨" : { ok: "시선 잡힘", blink: "눈 감음", noface: "얼굴이 안 보여요" }[d.gaze.state];
@@ -129,7 +157,7 @@ async function tick() {
   bars(f);
   history(f.history);
   if (d.speech && d.speech[0] !== lastSpeech) {
-    if (lastSpeech) speak(d.speech[1]);
+    if (lastSpeech) speak(d.speech[0], d.speech[1], d.voice !== "browser");
     lastSpeech = d.speech[0];
   }
 }
@@ -162,6 +190,18 @@ $("btnStop").onclick = () => stopNow("버튼");
 document.addEventListener("keydown", (e) => {
   if (e.code === "Space") { e.preventDefault(); stopNow("Space"); }
 });
+
+// 시연(--mouse): 책상 화면 위 마우스 위치를 시선 대신 보낸다. 가만히 있어도 0.1초마다 다시 보낸다 (흐름은 0.5초 넘은 시선을 버림)
+const MOUSE = { on: false, size: [640, 480], u: null, v: null };
+$("deskStage").addEventListener("mousemove", (e) => {
+  const r = $("deskImg").getBoundingClientRect();
+  MOUSE.u = ((e.clientX - r.left) / r.width) * MOUSE.size[0];
+  MOUSE.v = ((e.clientY - r.top) / r.height) * MOUSE.size[1];
+});
+$("deskStage").addEventListener("mouseleave", () => { MOUSE.u = MOUSE.v = null; });
+setInterval(() => {
+  if (MOUSE.on) post("/api/mouse", { u: MOUSE.u, v: MOUSE.v }).catch(() => {});
+}, 100);
 
 function refreshImg(img, url) {
   // 이전 사진을 다 받은 뒤에만 다음 사진을 부른다 (밀리지 않게)

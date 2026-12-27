@@ -248,3 +248,125 @@ def test_undo_can_be_stopped_and_refused():
     f, robot, clock = make()
     f.start()
     assert not f.undo("e1")[0] and robot.calls == []
+
+
+# ───────── 시작할 때 가운데 점으로 시선 맞추기 ─────────
+
+CENTER = [0.0, -38.0]
+TISSUE_NEAR = [-6.0, -40.0]
+
+
+def aligned(items=None):
+    f, robot, clock = make(items)
+    f.align_at = CENTER
+    return f, robot, clock
+
+
+def off(ang, by):
+    return [ang[0] + by[0], ang[1] + by[1]]
+
+
+def near():
+    return [{"label": n, "angle": a, "poly": [], "box": [0, 0, 1, 1]} for n, a in (("휴지", [-6.0, -40.0]), ("컵", [4.0, -40.0]))]
+
+
+BIAS = [7.0, -2.0]                                              # 이 사람은 늘 이만큼 어긋나게 나온다
+
+
+def test_without_align_a_biased_gaze_picks_the_neighbour():
+    f, robot, clock = make(near())
+    f.start()
+    look_at(f, clock, off(TISSUE_NEAR, BIAS), fl.HOLD + 0.2)
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "컵"       # 휴지를 봤는데 컵
+
+
+def test_align_fixes_the_same_gaze_then_selects_and_sends():
+    f, robot, clock = aligned(near())
+    assert f.start()[0] and f.state == fl.ALIGN and not f.start()[0]
+    look_at(f, clock, off(CENTER, BIAS), fl.ALIGN_WAIT + fl.ALIGN_HOLD + 0.2)
+    assert f.state == fl.SELECT and robot.calls == []
+    assert abs(f.shift[0] + BIAS[0]) < 0.1 and abs(f.shift[1] + BIAS[1]) < 0.1
+    look_at(f, clock, off(TISSUE_NEAR, BIAS), fl.HOLD + 0.2)
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "휴지"
+    look_at(f, clock, off(YES, BIAS), fl.CONFIRM_HOLD + 0.2)
+    assert robot.calls == [("fetch", "휴지")]
+
+
+def test_align_does_not_start_when_the_center_dot_is_hidden():
+    items = near()
+    items[0]["on_center"] = True
+    f, robot, clock = aligned(items)
+    ok, why = f.start()
+    assert not ok and "휴지에 가려져" in why and f.state == fl.IDLE and f.message == why       # 화면에 이유가 남는다
+
+
+def test_align_ignores_gaze_during_the_guide():
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, off(CENTER, [5.0, 0.0]), fl.ALIGN_WAIT - 0.2)     # 안내를 듣는 동안 옆을 봄
+    look_at(f, clock, CENTER, fl.ALIGN_HOLD + 0.4)
+    assert f.state == fl.SELECT and abs(f.shift[0]) < 0.1
+
+
+def test_align_refuses_far_or_moving_gaze():
+    for ang, word in ((off(CENTER, [15.0, 0.0]), "직원이 확인"), (None, "다시 시작")):
+        f, robot, clock = aligned()
+        f.start()
+        for i in range(int((fl.ALIGN_TIMEOUT + 1) / 0.05)):
+            clock.t += 0.05
+            f.tick({"state": "ok", "angle": ang or off(CENTER, [6.0 if i // 10 % 2 else -6.0, 0.0])}, True, True)
+        assert f.state == fl.FAIL and word in f.message and robot.calls == [] and not f.shift.any()
+
+
+def test_align_blink_ok_but_lost_face_starts_over():
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, CENTER, fl.ALIGN_WAIT + 1.0)
+    look_at(f, clock, None, 0.2, state="blink")
+    look_at(f, clock, CENTER, 1.0)
+    assert f.state == fl.SELECT                                 # 짧은 깜빡임은 이어서 센다
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, CENTER, fl.ALIGN_WAIT + 1.0)
+    look_at(f, clock, None, 0.2, state="noface")
+    look_at(f, clock, CENTER, 1.0)
+    assert f.state == fl.ALIGN                                  # 얼굴이 사라지면 처음부터
+
+
+def test_align_stop_and_camera_loss_send_nothing():
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, CENTER, 1.0)
+    f.stop()
+    assert f.state == fl.IDLE and robot.calls == []
+    f.start()
+    look_at(f, clock, CENTER, fl.LOST_S + 0.3, face_ok=False)
+    assert f.state == fl.FAIL and robot.calls == []
+
+
+def test_each_start_forgets_the_last_person():
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, off(CENTER, [6.0, 0.0]), fl.ALIGN_WAIT + fl.ALIGN_HOLD + 0.2)
+    assert f.shift.any()
+    f.stop()
+    f.start()
+    assert f.state == fl.ALIGN and not f.shift.any()
+
+
+def test_align_desk_camera_loss_sends_nothing():
+    f, robot, clock = aligned()
+    f.start()
+    look_at(f, clock, CENTER, fl.LOST_S + 0.3, desk_ok=False)
+    assert f.state == fl.FAIL and "책상 카메라" in f.message and robot.calls == [] and not f.shift.any()
+
+
+def test_align_works_at_10_frames_per_second_but_not_at_3():
+    """맞추려면 1.8초 안에 시선 8장 이상이 필요하다. GPU(30장/초)·초당 10장은 되고, CPU의 큰 모델(초당 3~4장)은 못 맞춘다."""
+    for fps, ok in ((10, True), (3, False)):
+        f, robot, clock = aligned()
+        f.start()
+        for _ in range(int((fl.ALIGN_WAIT + fl.ALIGN_HOLD + 1.0) * fps)):
+            clock.t += 1 / fps
+            f.tick({"state": "ok", "angle": off(CENTER, [4.0, 1.0])}, True, True)
+        assert (f.state == fl.SELECT) is ok and robot.calls == []

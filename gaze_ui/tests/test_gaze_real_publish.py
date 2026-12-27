@@ -80,3 +80,75 @@ def test_no_more_than_five_a_second(monkeypatch, table):
     monkeypatch.setattr(gr.cv2, "waitKey", key)
     gr.publish_loop(Desk(), Eyes([("noface", None)] * 100), table, "http://x", clock=lambda: t[0])
     assert 12 <= len(sent) <= 16                                      # 3초
+
+
+def run_publish(monkeypatch, desk, gaze, table, said, align=True):
+    monkeypatch.setattr(gr.publish, "send", lambda url, name, **more: True)
+    monkeypatch.setattr(gr, "show", lambda img: None)
+    monkeypatch.setattr(gr, "write", lambda img, texts: img)
+    monkeypatch.setattr(gr, "say", lambda text, **k: said.append(text))
+    monkeypatch.setattr(gr.cv2, "waitKey", lambda ms: 27)
+    gr.publish_loop(desk, gaze, table, "http://x", align=align)
+
+
+class Centering(Eyes):
+    def __init__(self):
+        super().__init__([("noface", None)] * 5)
+        self.centered = 0
+
+    def recenter(self, table):
+        self.centered += 1
+
+
+class Clear(Desk):
+    def find(self, frame):                                           # 가운데 점(약 320, 270)은 비어 있다
+        return [("휴지", (40, 60, 90, 110)), ("컵", (500, 380, 540, 430))]
+
+
+def test_publish_starts_by_aligning_on_the_center_dot(monkeypatch, table):
+    eyes, said = Centering(), []
+    run_publish(monkeypatch, Clear(), eyes, table, said)
+    assert eyes.centered == 1
+    eyes = Centering()
+    run_publish(monkeypatch, Clear(), eyes, table, said, align=False)
+    assert eyes.centered == 0                                         # --no-align: 전과 같음
+
+
+def test_publish_skips_align_when_something_hides_the_center_dot(monkeypatch, table):
+    u, v = table.px(*table.points[4])
+
+    class Covered(Desk):
+        def find(self, frame):
+            return [("휴지", (int(u) - 30, int(v) - 30, int(u) + 30, int(v) + 30))]
+    eyes, said = Centering(), []
+    run_publish(monkeypatch, Covered(), eyes, table, said)
+    assert eyes.centered == 0 and any("가운데 점이 휴지에 가려져" in t for t in said)
+
+
+class Est:
+    def __init__(self, ang):
+        self.ang = ang
+
+    def predict(self, X):
+        return np.array([self.ang] * len(X))
+
+
+def recentered(monkeypatch, table, by):
+    said = []
+    monkeypatch.setattr(gr, "say", lambda text, **k: said.append(text))
+    center = np.asarray(table.angle(*table.points[4]))
+    g = SimpleNamespace(shift=np.zeros(2), stare=lambda: [np.zeros(3)] * 12, est=Est(center + by))
+    return g, gr.Gaze.recenter(g, table), said
+
+
+def test_recenter_fixes_small_offset_but_refuses_large(monkeypatch, table):
+    g, ok, said = recentered(monkeypatch, table, np.array([5.0, -2.0]))
+    assert ok and np.allclose(g.shift, [-5.0, 2.0])
+    g, ok, said = recentered(monkeypatch, table, np.array([12.0, 0.0]))
+    assert ok is False and not g.shift.any() and any("직원이 확인" in t for t in said)
+
+
+def test_trained_detector_names_go_out_in_korean():
+    d = object.__new__(gr.SegDesk)
+    d.seg = lambda frame: [SimpleNamespace(label="휴지", box=(10.4, 20.0, 50.0, 80.9)), SimpleNamespace(label="컵", box=(1, 2, 3, 4))]
+    assert d.find(None) == [("휴지", (10, 20, 50, 80)), ("컵", (1, 2, 3, 4))]
