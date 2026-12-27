@@ -1,6 +1,7 @@
 """⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--dry-run 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
 
   venvs/grasp/bin/python tools/grasp/pick.py --dry-run        움직이지 않는다: 무엇을 어디서 잡을지만 보여 준다
+  venvs/grasp/bin/python tools/grasp/pick.py --tumbler --object 1   처음 보는 텀블러·병: 모양으로 눕힘(위에서)/세움(옆에서 수평). 실물 미검증
   venvs/grasp/bin/python tools/grasp/pick.py --target cup     YOLO(objects-yolo v1, approve 전)가 컵으로 본 것을 잡는다
       --give                        잡은 뒤 건네는 위치(act.yaml give.xyz, 공중)로 가져가 선다. 받는 사람이 받친 뒤 Enter를 누르면 연다
       --go                          묻지 않고 바로 끝까지 간다. 건네며 그리퍼를 열기 전에만 5초 기다린다 (사용자 2026-12-26)
@@ -221,6 +222,180 @@ def lying_bottle(item: dict, view: dict, mask: np.ndarray) -> dict:
 
 
 
+def solid(item: dict, view: dict, shrink: int) -> tuple:
+    """덩어리를 화면에 비춘 윤곽과, 그 안쪽의 깊이만 다시 옮긴 점 [mm]. 윤곽 끝의 깊이는 뒤와 섞여 폭이 2cm까지 넓게 재진다."""
+    import cv2
+    inv = np.linalg.inv(view["T"])
+    c = item["points"] @ inv[:3, :3].T + inv[:3, 3]
+    u = np.rint(c @ view["K"].T / c[:, 2:]).astype(int)
+    h, w = view["depth"].shape
+    ok = (u[:, 0] >= 0) & (u[:, 0] < w) & (u[:, 1] >= 0) & (u[:, 1] < h)
+    mask = np.zeros((h, w), np.uint8)
+    mask[u[ok, 1], u[ok, 0]] = 1
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    inner = cv2.erode(mask, np.ones((shrink, shrink), np.uint8)) > 0
+    T = view["T"].copy()
+    T[:3, 3] /= 1000.0
+    p = cloud(np.where(inner, view["depth"] / 1000.0, 0), view["K"], T) * 1000.0
+    return mask > 0, p[p[:, 2] > item["table"] + 10.0]
+
+
+def cut_off(item: dict, mask: np.ndarray) -> None:
+    """look()의 범위나 화면 끝에 걸린 덩어리는 일부만 보여 가운데가 틀린다. 끝낸다."""
+    edge = yaml.safe_load(PERCEPTION.read_text(encoding="utf-8"))["objects"]["edge_px"]
+    x, y = item["points"][:, 0], item["points"][:, 1]
+    v, u = np.nonzero(mask)
+    if x.max() > 745 or x.min() < 255 or np.abs(y).max() > 345:
+        sys.exit("물건이 보는 범위 끝에 걸려 일부만 보여요. 로봇 쪽 안으로 옮겨 주세요")
+    if len(u) and (min(u.min(), v.min()) < edge or u.max() >= mask.shape[1] - edge or v.max() >= mask.shape[0] - edge):
+        sys.exit("물건이 화면 끝에 걸려 일부만 보여요. 움직이지 않아요")
+
+
+def tumbler_posture(item: dict, points: np.ndarray, t: dict) -> tuple:
+    """("lying" | "standing", 위에서 본 (가운데, 긴 쪽, 좁은 쪽, yaw) [mm]). 모양만 본다. 애매하면 끝낸다."""
+    height = item["height"]
+    upper = points[points[:, 2] - item["table"] > 0.5 * height]
+    if len(upper) < 100:
+        sys.exit("깊이 점이 모자라 모양을 못 쟀어요 (투명하거나 번들거릴 수 있음). 움직이지 않아요")
+    c, a, b, yaw = objects.footprint(upper[:, :2] / 1000.0)
+    seen = (np.asarray(c) * 1000.0, a * 1000.0, b * 1000.0, yaw)
+    if seen[1] >= t["lying_ratio"] * height:
+        if seen[2] < t["lying_round"] * height:          # 눕힌 원통은 폭이 높이만 하다
+            sys.exit(f"폭 {seen[2]:.0f}mm가 높이 {height:.0f}mm에 비해 좁아요 (다 안 보임). 움직이지 않아요")
+        return "lying", seen
+    if height >= t["standing_ratio"] * seen[1]:
+        return "standing", seen
+    sys.exit(f"누웠는지 섰는지 모르겠어요 (높이 {height:.0f}mm, 긴 쪽 {seen[1]:.0f}mm). 움직이지 않아요")
+
+
+def tumbler_size(item: dict, mask: np.ndarray, points: np.ndarray, view: dict, t: dict, lowest: float, table: float) -> tuple:
+    """서 있는 것의 (가운데 [mm], cup.plan에 줄 size). lowest: 잡는 z의 하한, table: 설정의 책상 z. 못 믿겠으면 끝낸다."""
+    h = points[:, 2] - item["table"]
+    # 높이는 윗면 점의 가운데 값. 상위 2%는 5~9mm 높게 나와 뚜껑으로 잰 가운데가 앞뒤로 14mm까지 밀렸다
+    lid = h[h > item["height"] - 15]
+    height = float(np.median(lid)) if len(lid) >= 100 else item["height"]
+    highest = max(height, item["height"])                 # 충돌 검사는 높은 쪽으로 (열린 컵은 중앙값이 20mm 낮게 나왔다)
+    if not t["height"][0] <= height <= t["height"][1]:
+        sys.exit(f"높이 {height:.0f}mm는 옆에서 잡는 범위({t['height'][0]:.0f}~{t['height'][1]:.0f}mm) 밖이라 움직이지 않아요")
+    cfg = yaml.safe_load(PERCEPTION.read_text(encoding="utf-8"))["objects"]
+    T = view["T"].copy()
+    T[:3, 3] /= 1000.0
+    try:                                   # 가운데는 뚜껑에서: 윤곽의 먼 쪽 호를 잰 높이에 내려 원을 맞춘다
+        c, r, err, seen = objects.far_circle(mask, view["K"], T, np.array([0.0, 0.0, item["table"] / 1000.0]), height / 1000.0)
+    except objects.NotGraspable as e:
+        sys.exit(f"{e}. 움직이지 않아요")
+    if err > cfg["max_rim_error_m"] or seen < cfg["min_rim_deg"]:
+        sys.exit("윗면이 둥글게 보이지 않아 가운데를 몰라요. 움직이지 않아요")
+    c, top_dia = np.asarray(c) * 1000.0, 2000.0 * r
+    z = max(lowest, table + height / 2)
+    away = c - view["T"][:2, 3]
+    side = np.array([-away[1], away[0]]) / np.linalg.norm(away)              # 카메라에서 본 좌우: 이쪽 폭은 다 보인다
+    rel = points[:, :2] - c
+    s, along = rel @ side, rel @ (away / np.linalg.norm(away))
+
+    def band(mask_):
+        lo, hi = np.percentile(s[mask_], [2, 98])
+        return hi - lo, (hi + lo) / 2
+
+    bands = [band(m)[0] for m in (((h >= k) & (h < k + 10)) for k in np.arange(10.0, height, 10.0)) if m.sum() >= 20]
+    at = np.abs(h - (z - table)) <= 10
+    if at.sum() < 20:
+        sys.exit("몸통이 잘 안 보여 폭을 못 쟀어요. 움직이지 않아요")
+    grip, off = band(at)
+    widest = max(top_dia, max(bands, default=0.0) + t["width_margin"])          # 깎임 보정은 몸통 폭에만 (뚜껑 원은 비교값과 4mm 안)
+    front = np.percentile(along[at & (np.abs(s - off) < 0.2 * grip)], 2) + grip / 2      # 몸통 앞면에서 잰 앞뒤 가운데
+    if abs(front) > t["off_depth"]:
+        sys.exit(f"뚜껑과 몸통 앞면으로 잰 가운데가 앞뒤로 {abs(front):.0f}mm 어긋나요. 움직이지 않아요")
+    if abs(off) > t["off_center"]:
+        sys.exit(f"뚜껑과 몸통의 가운데가 {abs(off):.0f}mm 어긋나요 (손잡이가 있거나 잘못 잼). 움직이지 않아요")
+    if widest > t["max_width"]:
+        sys.exit(f"폭이 {widest:.0f}mm라 움직이지 않아요 (한계 {t['max_width']:.0f}mm)")
+    print(f"세운 물건: 높이 {height:.0f}mm, 뚜껑 지름 {top_dia:.0f}mm, 잡는 곳 폭 {grip:.0f}mm, 가장 넓은 폭(여유 포함) {widest:.0f}mm, 잡는 높이 z {z:.0f}")
+    size = {"z": z, "radius": widest / 2 + t["center_margin"], "height": highest + t["height_margin"], "force_n": t["force_n"],
+            "above": max(80.0, table + highest - z + t["clear_above"]), "hold": [min(grip, top_dia) - 15.0, widest + 5.0]}
+    return c, size
+
+
+def lying_item(item: dict, mid, long: float, short: float, yaw: float, t: dict) -> dict:
+    """눕힌 것: 크기가 범위 안이면 잡을 자리(가운데, 가로지르는 방향)를 넣은 item. 아니면 끝낸다."""
+    width = short + t["width_margin"]                                  # 윤곽을 깎아 좁게 재진다
+    for what, value, key in (("폭", width, "lying_width"), ("높이", item["height"], "lying_height"), ("길이", long, "lying_length")):
+        lo, hi = t[key]
+        if not lo <= value <= hi:
+            sys.exit(f"눕힌 물건은 {what} {lo:.0f}~{hi:.0f}mm만 잡아요. 잰 값 {value:.0f}mm라 움직이지 않아요")
+    return {**item, "xy": mid, "size": short, "measured": True, "across": np.array([-math.sin(yaw), math.cos(yaw), 0.0])}
+
+
+def look_again_tumbler(bot, plan: dict) -> dict:
+    """눕힌 것 위에서 다시 찍어, 계획 자리에 가장 가까운 덩어리를 다시 잰다."""
+    _, n, d, view = objs_view = look(bot.flange())
+    items = describe(objs_view[0], n, d)
+    if not items:
+        sys.exit("위에서 물건이 안 보여 내려가지 않아요")
+    item = min(items, key=lambda it: np.linalg.norm(it["xy"] - plan["tip"][:2]))
+    t = load_config(config_path(ROOT, "cup_side.yaml"))["tumbler"]
+    mask, points = solid(item, view, t["shrink_px"])
+    cut_off(item, mask)
+    way, seen = tumbler_posture(item, points, t)
+    if way != "lying":
+        sys.exit("위에서 보니 눕힌 것이 아니에요. 내려가지 않아요")
+    return refine(plan, lying_item(item, *seen, t), bot.tcp()[3:])
+
+
+def find_vessels(view: dict) -> list:
+    """컵·병으로 본 것들 [(이름, 점수, 마스크)]. venvs/detect에서 따로 돌린다. 사진은 끝나면 지운다."""
+    import cv2
+    with tempfile.TemporaryDirectory() as tmp:
+        image, out = Path(tmp) / "view.png", Path(tmp) / "found.npz"
+        cv2.imwrite(str(image), view["bgr"])
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        subprocess.run([str(ROOT / "venvs/detect/bin/python"), str(Path(__file__).with_name("coco_mask.py")), str(image), str(out)],
+                       check=True, env=env)
+        with np.load(out) as f:
+            return list(zip(f["names"].tolist(), f["scores"].tolist(), f["masks"]))
+
+
+def pick_vessel(items: list, view: dict, found: list) -> int:
+    """컵·병이 하나뿐이면 그 덩어리 번호(1부터). 없거나 여러 개거나 손이 붙었으면 끝낸다."""
+    hits = {}
+    for name, score, mask in found:
+        j = match_target(items, view, mask)
+        if j is not None:
+            old = hits.get(j)
+            hits[j] = (name, score, mask) if old is None else (old[0], old[1], old[2] | mask)
+    if len(hits) != 1:
+        sys.exit(f"컵·병으로 보이는 것이 {len(hits)}개라 고르지 못해요. --object 번호로 골라 주세요")
+    (j, (name, score, mask)), = hits.items()
+    if outside_ratio(items[j]["points"], view, mask) > MAX_OUTSIDE:
+        sys.exit(f"#{j + 1}에 손이나 다른 물건이 붙어 있는 것 같아요. 움직이지 않아요")
+    print(f"자동 선택: #{j + 1} ({name} {score:.2f})")
+    return j + 1
+
+
+def tumbler(a, items: list, view: dict) -> tuple:
+    """--tumbler: 눕힘/세움과 크기는 깊이 모양만으로. 어느 것인지는 --object, 없으면 컵·병 모델이 고른다.
+    서 있으면 (번호, (가운데, size)), 누워 있으면 (번호, None)이고 items[번호]를 잰 값으로 바꾼다."""
+    for i, it in enumerate(items):
+        print(f"#{i + 1}: x {it['xy'][0]:.0f}, y {it['xy'][1]:.0f}, 높이 {it['height']:.0f}mm")
+    if a.object is None:
+        a.object = pick_vessel(items, view, find_vessels(view))
+    if a.object is None or not 1 <= a.object <= len(items):
+        sys.exit("--object 번호로 잡을 물건을 골라 주세요")
+    i = a.object - 1
+    c = load_config(config_path(ROOT, "cup_side.yaml"))
+    t = c["tumbler"]
+    mask, points = solid(items[i], view, t["shrink_px"])
+    cut_off(items[i], mask)
+    way, (mid, long, short, yaw) = tumbler_posture(items[i], points, t)
+    print(f"판정: {'누워짐' if way == 'lying' else '세워짐'} (높이 {items[i]['height']:.0f}mm, 위에서 본 {long:.0f} x {short:.0f}mm)")
+    if way == "lying":
+        items[i] = lying_item(items[i], mid, long, short, yaw, t)
+        return i, None
+    if any(np.linalg.norm(o["points"][:, :2] - items[i]["xy"], axis=1).min() < CLEAR for j, o in enumerate(items) if j != i):
+        sys.exit("옆에 다른 물건이 있어 움직이지 않아요")
+    return i, tumbler_size(items[i], mask, points, view, t, c["pose"][2], c["table"])
+
+
 def cup_force() -> float:
     """컵을 쥐는 힘 [N] (cup_side.yaml force_n)."""
     return load_config(config_path(ROOT, "cup_side.yaml"))["force_n"]
@@ -294,10 +469,10 @@ def rim_center(view: dict, mask: np.ndarray, table: float) -> np.ndarray:
     return c
 
 
-def side_cup(a, bot, xy: np.ndarray, ask) -> None:
+def side_cup(a, bot, xy: np.ndarray, ask, size: dict | None = None) -> None:
     """잰 자리에 정해진 수평 자세로 잡는다 (cup_side). 길 검사를 통과해야 움직인다."""
     import cup_side
-    legs, c, m = cup_side.plan(xy, give=a.give)
+    legs, c, m = cup_side.plan(xy, give=a.give, size=size)
     why = cup_side.why_not(legs, c, m)
     if why:
         sys.exit(f"움직이지 않아요. {why}\n옆에서 잡으려면 컵이 x 600mm 이상, y -77~100 안에 있어야 해요 (지금 x {xy[0]:.0f}, y {xy[1]:.0f})")
@@ -561,12 +736,16 @@ def parse_args():
     ap.add_argument("--object", type=int, help="잡을 물건 번호 (--dry-run에 나오는 번호)")
     ap.add_argument("--target", choices=["cup", "bottle", "tissue_box", "charger"],
                     help="YOLO가 이 종류로 본 물건만 잡는다 (--object 대신)")
+    ap.add_argument("--tumbler", action="store_true",
+                    help="처음 보는 텀블러·병: 깊이로 눕힘/세움을 보고 잰 값으로 잡는다 (--object로 고른다, 실물 미검증)")
     ap.add_argument("--flange", type=float, nargs=6)
     ap.add_argument("--give", action="store_true", help="건네는 위치로 가져간다 (act.yaml give.xyz)")
     ap.add_argument("--shot", help="저장한 사진 폴더로 계산만 (--dry-run에서만. 로봇도 카메라도 없이)")
     a = ap.parse_args()
     if a.flange and not a.dry_run:
         sys.exit("--flange는 --dry-run에서만 써요")
+    if a.tumbler and (a.target or a.go or a.auto):
+        sys.exit("--tumbler는 --target, --go, --auto와 같이 못 써요 (실물 미검증이라 단계마다 확인)")
     if a.shot and not a.dry_run:
         sys.exit("--shot은 --dry-run에서만 써요")
     return a
@@ -817,7 +996,17 @@ def main() -> None:
     bot, start, tcp, flange = start_pose(a, ask)
     objs, n, d, view = look(flange, shot)
     items = describe(objs, n, d)
-    pick, mask = find_object(a, items, view)
+    if a.tumbler:
+        pick, standing = tumbler(a, items, view)
+        if standing:
+            side_cup(a, bot, standing[0], ask, standing[1])
+            return
+        _, why = choose(items, pick + 1)
+        if pick in why:
+            sys.exit(f"조건에 맞지 않아 움직이지 않아요: {why[pick]}")
+        mask = None
+    else:
+        pick, mask = find_object(a, items, view)
     way = approach_of(a.target, items[pick]["height"])
     if a.target == "cup":
         posture = cup_posture(items[pick]["height"], view, mask)
@@ -852,7 +1041,9 @@ def main() -> None:
         print("--dry-run: 움직이지 않고 끝냅니다")
         return
     try:
-        again = (lambda: look_again(bot, plan)) if a.target == "bottle" and items[pick].get("measured") else None
+        again = None
+        if items[pick].get("measured") and (a.tumbler or a.target == "bottle"):
+            again = lambda: (look_again_tumbler if a.tumbler else look_again)(bot, plan)
         execute(bot, plan, start, ask, again)
     except (KeyboardInterrupt, RuntimeError) as e:
         stop_and_exit(bot, e)

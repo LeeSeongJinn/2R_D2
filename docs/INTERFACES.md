@@ -12,6 +12,7 @@
 | `Heartbeat` | voice, gaze → robot | source |
 | `GazeRay` | gaze → manager | origin, direction, confidence (책상 위치를 쟀을 때만 온다) |
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
+| `std_msgs/Bool` `gaze_enabled` | backend `--input`·`--touch` → manager | 화면의 시선 켬/끔. TRANSIENT_LOCAL. 끄면 manager가 `gaze_target`·`gaze_ray`를 쓰지 않는다. 받은 적 없으면 켬 |
 | `HumanState` | human (고정 카메라) → robot | valid, heads[], bodies[], hands[]. 점 하나가 아니라 멀고 가까움을 모르는 만큼 시선 방향으로 늘어놓은 점들이다. valid=false: 아무도 안 보임, 자리를 못 잼, 영상이 멈춤, 카메라가 움직임 |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
 | `RobotStatus` | robot → manager, backend, voice (움직이는 중인지: "잠깐만"도 정지로) | state, phase, reason, stop_cause, needs_release, refused (마지막 목표를 받지 않은 이유. 액션의 거부에는 이유가 실리지 않는다), holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
@@ -38,7 +39,7 @@
 
 ## 환자 화면 (2026-12-24)
 
-`screen_boxes`(`ScreenBoxes`, perception → backend, 2026-12-26)는 `detected_objects`에 실은 물건이 손목 카메라 영상에서 차지한 곳이다 (영상 크기 비율). 환자 화면의 "저거" 고르기만 쓴다. robot은 받지 않는다.
+`screen_boxes`(`ScreenBoxes`, perception → backend, 2026-12-26)는 `detected_objects`에 실은 물건이 손목 카메라 영상에서 차지한 곳이다 (영상 크기 비율). 환자 화면의 "저거" 고르기와 시선을 켠 대기·완료 화면이 쓴다. robot은 받지 않는다.
 | 이름 | 종류 | 방향 | 내용 |
 |---|---|---|---|
 | `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다 |

@@ -16,6 +16,15 @@ def is_silent(audio: np.ndarray, rms_threshold: float) -> bool:
     return a.size == 0 or float(np.sqrt(np.mean(a * a))) < rms_threshold
 
 
+def is_hotword_list(text: str, hotwords: str) -> bool:
+    """글 전체가 hotwords의 낱말 3개 이상을 목록 순서대로 늘어놓은 것인지. 글자 변환이 소리 대신 목록을 적은 것으로 본다."""
+    left, count = compact(text), 0
+    for word in map(compact, (hotwords or "").split()):
+        if word and left.startswith(word):
+            left, count = left[len(word):], count + 1
+    return not left and count >= 3
+
+
 def clean_transcript(text: str, min_chars: int, hallucinations: list, short_answers: list = ()) -> str:
     t = (text or "").strip().strip(".,!?… ")
     n = compact(t)

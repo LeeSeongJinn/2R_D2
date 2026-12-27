@@ -51,8 +51,9 @@ def give_path(top, c: dict, links, steps: int = 40):
     return (carry, back) if back else None
 
 
-def plan(root, xy=None, give: bool = False, zones: list = ()) -> tuple:
+def plan(root, xy=None, give: bool = False, zones: list = (), size: dict | None = None) -> tuple:
     """xy: 카메라로 잰 컵 가운데 [mm]. 없으면 설정의 고정 자리. 높이와 손목 자세는 늘 설정의 값이다.
+    size: 컵이 아닌 것(텀블러)의 잰 값. {z, above, radius, height, hold, force_n} [mm, N]. 안전 기준(바닥, 틈, 관절 범위)은 못 바꾼다.
     돌려주는 것: (길, 컵 설정, 팔 모형). 길은 구간 이름 → 관절 점들 [rad]. 첫 구간은 홈에서 출발한다."""
     c = load_config(config_path(root, "cup_side.yaml"))
     side = load_config(config_path(root, "side.yaml"))
@@ -67,6 +68,10 @@ def plan(root, xy=None, give: bool = False, zones: list = ()) -> tuple:
     m = {"links": limits["links"], "body": side["body"], "limits": limits}
     if xy is not None:
         c["pose"] = [float(xy[0]), float(xy[1]), *c["pose"][2:]]
+    if size:
+        c["pose"] = [*c["pose"][:2], float(size["z"]), *c["pose"][3:]]
+        c.update(above=float(size["above"]), hold=list(size["hold"]), force_n=size["force_n"],
+                 cup={"radius": float(size["radius"]), "height": float(size["height"])})
     grasp, rot = np.array(c["pose"][:3]) / 1000.0, zyz(c["pose"][3:])
     q = joint_path.reach(np.radians(c["seed"]), grasp, rot, m["links"])
     up = None if q is None else joint_path.line(q, grasp + [0, 0, c["above"] / 1000.0], m["links"])

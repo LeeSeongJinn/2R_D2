@@ -4,7 +4,7 @@
 const HOLD = { yes: 2000, no: 2000, stop: 1000 }, HOLD_ITEM = 3000, STALE_MS = 700;
 const Gaze = (() => {
   const dwell = new Dwell(), mouse = location.hash.includes("gaze=mouse");
-  let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "", paused = false, hadStop = false;
+  let url = "", source = null, at = -1e9, msg = null, hist = [], screen = "", paused = false, hadStop = false, enabled = true;   // enabled: 화면의 시선 켬/끔
   const median = a => [...a].sort((p, q) => p - q)[a.length >> 1];
 
   function receive(g) {
@@ -40,14 +40,14 @@ const Gaze = (() => {
     return [median(hist.map(v => v[0])) * innerWidth, median(hist.map(v => v[1])) * innerHeight];
   }
   function frame() {
-    const now = performance.now(), p = paused ? null : point(), blink = !!msg?.blink;
+    const now = performance.now(), off = paused || !enabled, p = off ? null : point(), blink = !!msg?.blink;
     const hit = p && document.elementFromPoint(p[0], p[1]);
     const target = hit?.closest("[data-pick]")?.dataset.pick ?? null, hold = HOLD[target] ?? HOLD_ITEM;
     const hasStop = !!document.querySelector('[data-pick="stop"]');
     if (hasStop && !hadStop) dwell.stopShown();
     hadStop = hasStop;
     let picked = null;
-    if (paused) dwell.reset();
+    if (off) dwell.reset();
     else if (p) picked = dwell.update(target, HOLD[dwell.cand] ?? HOLD_ITEM, blink, now, !!hit?.closest(".title"));
     else dwell.lost(now);
     document.querySelectorAll("[data-pick]").forEach(t => {
@@ -63,7 +63,7 @@ const Gaze = (() => {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  return { connect, problem, pause(on) { paused = on; dwell.reset(); }, relock(s) { if (s) dwell.relockMs = s * 1000; }, screen(name) {
+  return { connect, problem, pause(on) { paused = on; dwell.reset(); }, enable(on) { if (on !== enabled) { enabled = on; hist = []; dwell.reset(); } }, relock(s) { if (s) dwell.relockMs = s * 1000; }, screen(name) {
     if (name === screen) return;
     screen = name;
     // 멈춤을 보는 중에 화면이 바뀌어도 (찾는 중 → 가져오는 중) 세던 것을 잇는다

@@ -27,3 +27,5 @@ httpx==0.29.0          # 시험(TestClient)에만
 # DB (store:=neo4j). psycopg2는 시스템 패키지(python3-psycopg2)를 쓴다
 neo4j==6.4.1
 # 환자 화면 backend. 지금은 시스템 패키지를 쓴다 (--system-site-packages): fastapi 0.101.0, uvicorn 0.27.1
+# 화자 확인 (voice.yaml speaker). 없으면 누구 목소리든 받는다
+sherpa-onnx==1.13.4

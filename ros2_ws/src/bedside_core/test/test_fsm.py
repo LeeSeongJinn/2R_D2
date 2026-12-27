@@ -6,6 +6,7 @@ import pytest
 from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import classify
 from bedside_core.dialog.fsm import (CallNurse, Cancel, Deliver, Dialog, Look, Obj, Say)
+from bedside_core.dialog.fsm import POINT_OFF
 from bedside_core.llm.fake import FakeLLM
 from bedside_core.safety.patient import Card, Item
 
@@ -742,6 +743,61 @@ def test_choice_times_out_and_stop_and_latch_close_it():
     d.on_robot_latched(True)
     d.on_utterance("r2", "휴지 줘")
     assert d.state == "IDLE" and d.status.result == "cancelled"
+
+
+def gaze_dialog():
+    now = {"t": 0.0}
+    d = Dlg(FakeLLM(), Store(), 10, lambda: now["t"],
+            gaze={"window_s": 4.0, "min_dwell_s": 1.0, "ratio": 2.0, "max_gap_s": 0.5})
+    d.now = now
+    return d
+
+
+def look(d, label="water", seconds=2.0):
+    for _ in range(int(seconds * 5)):
+        d.on_gaze(label)
+        d.now["t"] += 0.2
+    d.on_objects([WATER1])
+
+
+def test_gaze_off_points_on_screen_instead_of_using_gaze():
+    d = gaze_dialog()
+    look(d)
+    d.on_gaze_enabled(False)
+    said = of(d.on_utterance("r1", "저거 줘"), Say)
+    assert d.status.step == "choose" and [s.text for s in said] == [POINT_OFF]
+
+
+def test_gaze_off_ignores_new_gaze_and_on_again_does_not_reuse_old():
+    d = gaze_dialog()
+    d.on_gaze_enabled(False)
+    look(d)
+    d.on_gaze_enabled(True)
+    d.on_utterance("r1", "저거 줘")
+    assert d.status.step == "choose"
+
+
+def test_gaze_on_still_picks_what_was_looked_at():
+    d = gaze_dialog()
+    d.on_gaze_enabled(True)
+    look(d)
+    d.on_utterance("r1", "저거 줘")
+    assert d.status.step == "confirm"
+
+
+def test_gaze_off_drops_the_ray_too():
+    now = {"t": 0.0}
+    d = Dlg(FakeLLM(), Store(), 10, lambda: now["t"], gaze={"window_s": 4.0, "min_dwell_s": 1.0, "ratio": 2.0, "max_gap_s": 0.5},
+            ray={"same": 0.12, "limit": 0.14, "next": 0.28})
+    for _ in range(10):
+        d.on_ray((0.0, 0.0, 1.0), (1.0, 0.0, -1.0))
+        now["t"] += 0.2
+    d.on_objects([WATER1])
+    assert d.rays.pick(now["t"])                          # 켜져 있었으면 골랐을 시선
+    d.on_gaze_enabled(False)
+    d.on_ray((0.0, 0.0, 1.0), (1.0, 0.0, -1.0))
+    d.on_utterance("r1", "저거 줘")
+    assert d.status.step == "choose"
 
 
 @pytest.mark.parametrize("text,yes", [("갖다 달라고", True), ("갖다 줘", True), ("컵 갖다 달라고", True), ("컵을 갖다줘", True), ("컵 좀 줘", True), ("응 컵", False),

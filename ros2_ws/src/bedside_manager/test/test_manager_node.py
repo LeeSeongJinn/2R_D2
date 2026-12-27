@@ -9,6 +9,8 @@ rclpy = pytest.importorskip("rclpy")
 pytest.importorskip("bedside_interfaces")
 from rclpy.action import ActionServer, GoalResponse                                    # noqa: E402
 from rclpy.executors import MultiThreadedExecutor                        # noqa: E402
+from rclpy.qos import DurabilityPolicy, QoSProfile                      # noqa: E402
+from std_msgs.msg import Bool                                        # noqa: E402
 
 from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.dialog import fsm                                  # noqa: E402
@@ -232,3 +234,20 @@ def test_latched_robot_is_told_before_asking(rig):
     rig.say("물 줘")
     assert rig.wait(lambda: any(p.question == "해제를 기다리고 있어요" for p in rig.prompts))
     assert not any(p.object_id for p in rig.prompts)
+
+
+def test_a_late_manager_still_gets_gaze_off(tmp_path):
+    rclpy.init()
+    backend = rclpy.create_node("backend_probe")
+    qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    backend.create_publisher(Bool, "gaze_enabled", qos).publish(Bool(data=False))
+    r = Rig(tmp_path)
+    try:
+        end = time.time() + 3
+        while r.node.dialog.gaze_on and time.time() < end:
+            time.sleep(0.05)
+        assert r.node.dialog.gaze_on is False
+    finally:
+        r.close()
+        backend.destroy_node()
+        rclpy.shutdown()

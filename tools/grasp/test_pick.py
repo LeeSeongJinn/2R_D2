@@ -376,3 +376,128 @@ def test_a_lying_cup_is_also_gripped_with_10_newton():
     bot.g = {"force_n": 20}
     pick.execute(bot, {**place_plan(), "force": pick.cup_force()}, [1, 1, 0, 0, 0, 0], lambda *a, **k: None)
     assert bot.g["force_n"] == 10
+
+
+TUMBLER = {"lying_ratio": 2.0, "standing_ratio": 1.2, "lying_round": 0.6}
+
+
+def cylinder(length, dia, upright: bool):
+    """책상(z 0) 위의 원통 겉면 점 [mm]."""
+    a = np.linspace(0, 2 * np.pi, 60)
+    t = np.linspace(0, length, 60)
+    A, T = np.meshgrid(a, t)
+    r = dia / 2
+    if upright:
+        p = np.c_[600 + r * np.cos(A).ravel(), r * np.sin(A).ravel(), T.ravel()]
+    else:
+        p = np.c_[500 + T.ravel(), r * np.cos(A).ravel(), r + r * np.sin(A).ravel()]
+    return p, {"table": 0.0, "height": length if upright else dia}
+
+
+@pytest.mark.parametrize("upright,way", [(True, "standing"), (False, "lying")])
+def test_tumbler_posture_from_the_shape_alone(upright, way):
+    points, item = cylinder(180.0, 70.0, upright)
+    got, (mid, *_) = pick.tumbler_posture(item, points, TUMBLER)
+    assert got == way
+    assert np.allclose(mid, [600, 0] if upright else [590, 0], atol=6)
+
+
+def test_a_squat_thing_is_neither_standing_nor_lying():
+    points, item = cylinder(80.0, 75.0, True)
+    with pytest.raises(SystemExit, match="모르겠어요"):
+        pick.tumbler_posture(item, points, TUMBLER)
+
+
+@pytest.mark.parametrize("flag", ["--go", "--auto"])
+def test_the_tumbler_path_always_asks(monkeypatch, flag):
+    monkeypatch.setattr("sys.argv", ["pick.py", "--tumbler", flag])
+    with pytest.raises(SystemExit, match="tumbler"):
+        pick.parse_args()
+
+
+LYING = {"width_margin": 8.0, "lying_width": [45.0, 85.0], "lying_height": [45.0, 95.0], "lying_length": [150.0, 300.0]}
+
+
+def test_a_lying_tumbler_is_held_in_the_middle_across_its_axis():
+    it = pick.lying_item({"height": 60.0}, np.array([500.0, 0.0]), 200.0, 62.0, 0.0, LYING)
+    assert it["measured"] and np.allclose(it["across"], [0, 1, 0]) and np.allclose(it["xy"], [500, 0])
+
+
+@pytest.mark.parametrize("height,long,short,what", [(60, 200, 80, "폭"), (60, 200, 30, "폭"), (100, 250, 60, "높이"),
+                                                    (40, 200, 60, "높이"), (60, 140, 60, "길이"), (60, 310, 60, "길이")])
+def test_a_lying_thing_outside_the_limits_is_refused(height, long, short, what):
+    with pytest.raises(SystemExit, match=what):
+        pick.lying_item({"height": float(height)}, np.zeros(2), float(long), float(short), 0.0, LYING)
+
+
+@pytest.mark.parametrize("dia,passes", [(55.0, True), (60.0, True), (75.0, False)])
+def test_a_standing_tumbler_is_measured_and_checked_against_the_fingers(dia, passes):
+    """비스듬히 본 원통 (높이 180mm)을 만들어, 잰 값으로 길 검사까지 지난다."""
+    import cv2
+
+    import cup_side
+    height, mid, r = 180.0, np.array([650.0, 0.0]), dia / 2
+    eye, aim = np.array([350.0, 0.0, 550.0]), np.array([650.0, 0.0, 90.0])
+    z = (aim - eye) / np.linalg.norm(aim - eye)
+    x = np.cross(z, [0, 0, 1.0]) / np.linalg.norm(np.cross(z, [0, 0, 1.0]))
+    T = np.eye(4)
+    T[:3, :3], T[:3, 3] = np.c_[x, np.cross(z, x), z], eye
+    K = np.array([[600.0, 0, 424], [0, 600, 240], [0, 0, 1]])
+    a, t = np.meshgrid(np.linspace(0, 2 * np.pi, 180), np.linspace(0, height, 90))
+    side = np.c_[mid[0] + r * np.cos(a).ravel(), mid[1] + r * np.sin(a).ravel(), t.ravel()]
+    q, w = np.meshgrid(np.linspace(0, 2 * np.pi, 120), np.linspace(0, r, 25))
+    top = np.c_[mid[0] + (w * np.cos(q)).ravel(), mid[1] + (w * np.sin(q)).ravel(), np.full(q.size, height)]
+    cam = (np.vstack([side, top]) - eye) @ T[:3, :3]
+    mask = np.zeros((480, 848), np.uint8)
+    cv2.fillConvexPoly(mask, cv2.convexHull(np.rint(cam[:, :2] / cam[:, 2:] * 600 + [424, 240]).astype(np.int32)), 1)
+    seen = side[(side[:, :2] - mid) @ (eye[:2] - mid) > 0]                      # 카메라 쪽 몸통과 뚜껑
+    points = np.vstack([seen, top])
+    c = pick.load_config(pick.config_path(pick.ROOT, "cup_side.yaml"))
+    xy, size = pick.tumbler_size({"height": height, "table": 0.0}, mask > 0, points, {"T": T, "K": K},
+                                 c["tumbler"], c["pose"][2], c["table"])
+    assert np.linalg.norm(xy - mid) < 3.0 and abs(size["z"] - 85.0) < 2.0
+    assert size["hold"][0] < dia < size["hold"][1]
+    assert (cup_side.why_not(*cup_side.plan(xy, give=True, size=size)) == "") is passes
+
+
+@pytest.mark.parametrize("x,y", [(748.0, 0.0), (500.0, 349.0)])
+def test_a_thing_cut_by_the_view_range_is_refused(x, y):
+    with pytest.raises(SystemExit, match="끝에 걸려"):
+        pick.cut_off({"points": np.array([[x, y, 50.0], [500.0, 0.0, 50.0]])}, np.zeros((480, 848), bool))
+
+
+SHOT = pick.ROOT / "vision/datasets/raw/20261224_val/train_bottle_lying/01"
+
+
+@pytest.mark.skipif(not SHOT.exists(), reason="저장 사진이 없음")
+def test_looking_again_at_the_same_picture_does_not_move_a_lying_tumbler(monkeypatch, capsys):
+    pytest.importorskip("open3d")                    # venvs/grasp에만 있다
+    shot, flange = pick.load_shot(str(SHOT))
+    real = pick.look
+    _, n, d, view = real(flange, shot)
+    items = pick.describe(*real(flange, shot)[:3])
+    a = SimpleNamespace(object=1 if len(items) == 1 else max(range(len(items)), key=lambda i: len(items[i]["points"])) + 1)
+    i, standing = pick.tumbler(a, items, view)
+    assert standing is None
+    plan = pick.plan_grasp(items[i], [0, 0, 0, 0.0, 180.0, 0.0])
+    monkeypatch.setattr(pick, "look", lambda f: real(f, shot))
+    bot = SimpleNamespace(flange=lambda: flange, tcp=lambda: [0, 0, 0, *plan["abc"]])
+    again = pick.look_again_tumbler(bot, plan)
+    assert np.linalg.norm(again["tip"] - plan["tip"]) < 1.0
+
+
+def test_the_only_vessel_is_chosen_and_two_parts_of_it_count_once():
+    items = [blob(-100), blob(100)]
+    assert pick.pick_vessel(items, VIEW, [("cup", 0.8, mask_at(420)), ("bottle", 0.5, mask_at(420))]) == 2
+
+
+@pytest.mark.parametrize("found", [[], [("cup", 0.8, mask_at(420)), ("cup", 0.8, mask_at(220))], [("cup", 0.8, mask_at(320))]])
+def test_none_or_two_vessels_are_left_to_the_person(found):
+    with pytest.raises(SystemExit, match="object"):
+        pick.pick_vessel([blob(-100), blob(100)], VIEW, found)
+
+
+def test_a_vessel_with_a_hand_attached_is_refused():
+    stuck = {"points": np.vstack([blob(100)["points"], blob(100)["points"], blob(-100)["points"]])}
+    with pytest.raises(SystemExit, match="붙어"):
+        pick.pick_vessel([stuck], VIEW, [("cup", 0.8, mask_at(420))])

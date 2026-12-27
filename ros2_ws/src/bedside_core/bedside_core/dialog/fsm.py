@@ -25,6 +25,7 @@ ORIGIN = "origin"                # Deliver.destination: 되돌리기 (common.yam
 CLOSER = "closer"                # Deliver.destination: 건네지 않고 환자 쪽으로 옮기기 (common.yaml fetch_link.closer)
 ASK_NAME = "어느 것인지 이름을 말씀해 주세요"
 POINT = "화면에서 보고 고르거나 이름을 말씀해 주세요"
+POINT_OFF = "화면을 보고 이름을 말씀해 주세요"       # 시선을 끈 때
 MAX_NO = 2                       # "아니"를 이만큼 들으면 다음 후보를 대지 않고 이름을 묻는다
 WAITING, RETURNING = "받기 기다림", "돌아오기"      # robot이 알리는 단계 (common.yaml fetch_link.phases)
 FULL = ("다먹었", "잘먹었", "배불러", "배부르", "안먹", "치워")      # 먹여 주는 중에 끝내 달라는 말. "그만"은 정지어라 여기 오지 않는다
@@ -112,6 +113,7 @@ class Dialog:
         self.wanted: list = []               # 찾는 물건의 label (물어볼 순서대로). "저거"면 여럿일 수 있다
         self.options: tuple = ()
         self.said_no = 0
+        self.gaze_on = True                  # 화면의 시선 켬/끔
         self.again, self.again_at = 0, float("-inf")      # 잇달아 못 알아들은 횟수, 마지막 시각
         self.gaze = GazeHistory(**gaze) if gaze else None
         self.rays = RayHistory(**gaze, same=ray["same"]) if gaze and ray else None
@@ -155,15 +157,24 @@ class Dialog:
     def _feeding(self) -> bool:
         return self.state == DELIVERING and self.pending is not None and self.pending.intake == "food"
 
+    def on_gaze_enabled(self, on: bool) -> list:
+        """화면의 시선 켬/끔. 끄면 모아 둔 시선을 버린다 (다시 켠 뒤 예전 것으로 고르지 않게). 진행 중인 요청은 그대로."""
+        self.gaze_on = bool(on)
+        if not on:
+            for history in (self.gaze, self.rays):
+                if history:
+                    history.seen.clear()
+        return []
+
     def on_gaze(self, label: str) -> list:
         """지금 보고 있는 물건 (없으면 빈 값)."""
-        if self.gaze:
+        if self.gaze and self.gaze_on:
             self.gaze.add(label, self.clock())
         return []
 
     def on_ray(self, origin, direction) -> list:
         """지금 시선의 (눈 자리, 방향), 로봇 좌표."""
-        if self.rays:
+        if self.rays and self.gaze_on:
             self.rays.add(origin, direction, self.clock())
         return []
 
@@ -347,7 +358,7 @@ class Dialog:
         self.request_id, self.said, self.label = request_id, text, ""
         self.state, self.options, self.deadline = CHOOSING, options, self.clock() + self.confirm_answer_s
         self._mark("choose")
-        return [Say(POINT)]
+        return [Say(POINT if self.gaze_on else POINT_OFF)]
 
     def _close_choice(self) -> None:
         """화면에서 고르기를 띄웠으면 내린다 (안 내리면 화면이 고르기에 남는다)."""

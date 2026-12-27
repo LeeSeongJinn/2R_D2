@@ -1,7 +1,7 @@
 // backend의 /api/state를 그린다. 고른 것은 pick() 한 곳에서만 보낸다 (눈으로 고르기도 여기를 쓴다).
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let canCalibrate = false, canInput = false, picks = [], shown = "", drawn = "", sending = false, stopFailedAt = -1e9;
+let gazeOn = true, canCalibrate = false, canInput = false, picks = [], shown = "", drawn = "", sending = false, stopFailedAt = -1e9;
 
 async function pick(target) {
   const stop = target === "stop";                 // 멈춤은 다른 타일의 입력 잠금을 기다리지 않는다
@@ -31,17 +31,22 @@ const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
 const THING_KEY = { water: "물통", tissue: "휴지", charger: "충전기" };
 
+const PICKVIEW = `<div class="live pickview"><div class="frame"><img alt="로봇 카메라 화면" hidden></div></div>`;
+const onCamera = v => (v.screen === "idle" || v.screen === "done") && !!v.camera && !!v.gaze_toggle && v.gaze_on !== false;
+
 function body(v) {
   // manager·robot 소식이 끊기면 로봇이 움직이는지 알 수 없으므로 멈춤을 남긴다. backend에 못 닿으면 보낼 곳이 없어 두지 않는다
   if (v.screen === "offline") return stopTile();
   if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + cancelTile() + nurse(v.called);
+  // 시선을 켜면 물건 타일 대신 로봇 카메라에서 고른다. 영상이 없으면 타일 (빈 화면이면 고를 것이 없다)
+  if (onCamera(v)) return PICKVIEW + nurse(v.called);
   if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => tile(t.id, "", `${figure(t.id)}<b>${esc(t.name)}</b>`)).join("") + nurse(v.called);
   // 취소는 팔이 물건을 가져가기 전에만 (움직이는 중의 팔은 취소해도 제자리로 못 돌아가고 선다. 그때는 멈춤)
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
     return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile()) + nurse(v.called);
   // 로봇 카메라 영상 위에 물건마다 고를 곳을 올린다. 상자는 placeBoxes가 따로 놓는다 (여기 넣으면 영상이 계속 다시 그려진다)
-  if (v.screen === "choose") return `<div class="live pickview"><div class="frame"><img alt="로봇 카메라 화면" hidden></div></div>` + cancelTile() + nurse(v.called);
+  if (v.screen === "choose") return PICKVIEW + cancelTile() + nurse(v.called);
   return nurse(v.called);                        // 거부, 실패
 }
 
@@ -88,20 +93,27 @@ function render(v) {
   canInput = v.input;
   picks = v.picks || [];
   shown = v.item || "";
+  gazeOn = v.gaze_on !== false;
+  Gaze.enable(gazeOn);
+  $("cGaze").hidden = !v.gaze_toggle;
+  $("cGaze").innerHTML = `<span class="sw" aria-hidden="true"></span>시선 ${gazeOn ? "켬" : "끔"}`;
+  $("cGaze").setAttribute("aria-pressed", gazeOn);
+  $("cEye").hidden = !gazeOn;
   Gaze.connect(v.gaze_url);
   Gaze.relock(v.relock_s);
   Gaze.screen(v.screen);
-  canCalibrate = !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
-  if (v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
+  canCalibrate = gazeOn && !!v.gaze_url && (v.screen === "idle" || v.screen === "done");
+  if (!gazeOn || v.screen !== "idle" && v.screen !== "done") Calib.close();      // 일이 시작되면 멈춤을 가리지 않는다
   if (canCalibrate && !location.hash.includes("gaze=mouse")) Calib.offer();
   const eye = Gaze.problem();
   document.body.dataset.s = v.screen;
   const lost = v.screen === "offline";
   $("title").textContent = v.title;
   // 누를 수 없는 화면에서 "누르세요"라고 하지 않는다
-  const sub = v.screen === "idle" && !v.tiles.some(t => picks.includes(t.id)) ? "말씀하세요"
+  const sub = v.screen === "idle" && !(onCamera(v) ? v.boxes : v.tiles).some(t => picks.includes(t.id)) ? "말씀하세요"
     : v.screen === "confirm" && !picks.includes("yes") ? "드시려면 “응”이라고 말하세요" : v.sub;
-  $("sub").textContent = !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : sub;
+  $("sub").textContent = !gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요"
+    : !eye && v.screen === "idle" ? "바라보거나 말씀하세요" : sub;
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   $("cEye").innerHTML = `${I.eye}시선${eye ? " " + eye : ""}`;
   $("cEye").classList.toggle("off", !!eye);
@@ -112,7 +124,7 @@ function render(v) {
   if (v.screen !== "stopped") closeRelease();
   const html = body(v) + (v.screen === "stopped" && v.release ? releaseTile() : "");
   if (html !== drawn) $("main").innerHTML = drawn = html;      // 같으면 다시 그리지 않는다 (움직임·초점 유지)
-  if (v.screen === "choose") placeBoxes(v.boxes || []);
+  if (v.screen === "choose" || onCamera(v)) placeBoxes(v.boxes || []);
   $("steps").style.display = v.show_steps && !lost ? "" : "none";
   $("steps").innerHTML = v.steps.map((t, j) => {
     const cls = j < v.done ? "done" : j === v.done ? v.mark : "";
@@ -133,6 +145,8 @@ $("main").addEventListener("click", e => {
   if (b) pick(b.dataset.pick);
 });
 $("cEye").addEventListener("click", () => canCalibrate && Calib.open());
+$("cGaze").addEventListener("click", () => fetch("/gaze-mode", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ on: !gazeOn }) }).catch(() => {}));        // 결과는 다음 상태 읽기가 그린다
 const tick = () => ($("clock").textContent = new Date().toTimeString().slice(0, 5));
 tick();
 setInterval(tick, 5000);
@@ -143,7 +157,7 @@ async function poll() {
     if (!r.ok) throw new Error(r.status);
     render(await r.json());
   } catch {
-    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "“멈춰”라고 말하거나 병상의 호출 버튼을 누르세요", steps: [], tiles: [], input: false, mock: false, voice: false, robot: false });
+    render({ screen: "offline", title: "화면 연결이 끊겼어요", sub: "“멈춰”라고 말하거나 병상의 호출 버튼을 누르세요", steps: [], tiles: [], input: false, mock: false, voice: false, robot: false, gaze_on: gazeOn });
   }
   setTimeout(poll, 250);
 }
