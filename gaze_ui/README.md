@@ -121,6 +121,11 @@ GPU 모델(`kkrausse`·`unigaze`·`gazetorch_vit`·`gaze3d`)을 시험할 때. *
 - 영상은 어느 쪽에도 저장하지 않습니다. 이 PC 안에서만 열고(`--host` 없이) SSH 터널(`ssh -L 8770:127.0.0.1:8770 이PC`)로 이어도 됩니다 (이 PC에 openssh-server 필요).
 - 얼굴 카메라도 이 PC에서 보내야 할 때: `--cams desk,face`, 받는 쪽 `GAZE_FACE_CAM=http://<이PC>:8770/face.mjpg`.
 
+## 실제 물건 시선을 로봇("저거 줘")에 보내기
+로봇 PC에서 `tools/robot/gaze.sh` (docs/SETUP.md "시선"). `gaze_real.py --publish`를 아래 설정으로 켠다. 로봇을 부르지 않고 보는 물건 이름과 시선 직선만 gaze 노드로 보낸다.
+- `--engine gazetorch_vit --seg rfdetr`: 등록한 상자 대신 학습한 검출기로 물건을 찾는다 (`--seg`를 비우면 전과 같이 등록한 상자)
+- 켤 때 책상 가운데 점(5번)으로 맞춘다 (`--no-align`으로 끔). 가운데 점이 물건에 가려졌으면 건너뛰고 알린다. 8도 넘게 어긋나면 고치지 않는다 (C 키도 같음)
+
 ## 구조
 
 ```

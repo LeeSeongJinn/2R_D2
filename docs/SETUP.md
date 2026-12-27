@@ -104,9 +104,13 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 - 정지 해제: 환자 화면의 멈춤 화면에서 "정지 해제" (화면에 닿는 누구나 누를 수 있다). 또는 `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
 
 ## 시선 ("저거 줘")
-mock launch는 시선 입구(`bedside_gaze`)도 켠다. 시선 프로그램을 붙이려면 다른 터미널에서:
+mock launch와 `tools/robot/start.sh`는 시선 입구(`bedside_gaze`)도 켠다. 실제 물건 시선을 붙이려면 같은 PC의 다른 터미널에서 (로봇을 움직이지 않는다):
 
-    ./gaze_ui/run_real.sh --engine gazetorch_vit --publish http://127.0.0.1:8766
+    tools/robot/gaze.sh                    # 처음 한 번은 tools/robot/gaze.sh --setup --calib (책상 점 45x45, 9점 보정)
+
+- 엔진 `gazetorch_vit`(GPU), 물건 찾기는 학습한 RF-DETR(책상 영상, `gaze_ui/web/desk_seg.py`), 보낼 곳 `http://127.0.0.1:8766`
+- 켤 때마다 책상 가운데 점(5번)을 2초쯤 보게 해서 그 사람에 맞춘다 (C 키와 같은 계산, 8도 넘게 어긋나면 고치지 않음, 저장 안 함). 건너뛰기 `--no-align`
+- 책상 영상은 `perception.yaml`의 `desk.url`(다른 PC의 `cam_stream.py`), 토큰은 `.env`의 `GAZE_CAM_TOKEN`. 가상환경은 `GAZE_ENV` 또는 `~/gaze_gpu_env` (torch, timm 1.x, scikit-image)
 
 장비 없이는 `fake_inputs`에 `보기 water`(물건 이름) 또는 `시선 0.6 0.0`(테이블의 자리 m, 이름 없이 직선만)을 치고 2초 뒤 `저거 줘`.
 웹에 등록하지 않은 물건도 고르려면 책상 위치를 한 번 잰다. 로봇을 움직이지 않는다. 책상이나 로봇을 옮기면 다시 잰다.
@@ -187,6 +191,7 @@ flowchart LR
 | 터미널 1 | 로봇 드라이버 |
 | 터미널 2: `tools/robot/start.sh` | 손목 카메라, VLA 모델 서버(휴지), robot, manager, 시선. 사람 감시는 뒤에 `human:=true camera:=번호` |
 | 터미널 3: `tools/robot/arm_run.sh tools/act/fetch_server.py --real --smolvla` | 로봇 서버. 비상정지 확인을 묻기 때문에 따로 켠다 |
+| 터미널 4: `tools/robot/gaze.sh` | 실제 물건 시선 → 시선 입구 ("저거 줘"). 얼굴 카메라는 이 PC, 책상 영상은 다른 PC. 로봇을 움직이지 않는다 |
 | 카메라가 꽂힌 다른 PC | 책상 카메라 보내기 (`backend/run_cam_stream.sh`), 환자 화면 |
 
 `start.sh`는 이미 켜진 것이 있으면 켜지 않고 알려 준다 (`--check`는 보기만). manager가 두 개면 질문도 전달 명령도 두 번 나간다.
