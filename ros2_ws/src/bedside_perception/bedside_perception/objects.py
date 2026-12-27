@@ -200,7 +200,7 @@ def _cup(label, conf, pts, h, plane, cfg, view) -> Found:
 def _any_cup(label, conf, pts, h, plane, cfg, view, depth) -> Found:
     """섰는지 누웠는지 가려서 잰다. 누운 컵의 자리는 길이의 가운데, yaw는 누운 방향, 높이는 가장 높은 입구 테두리다."""
     s = cfg["sizes"][label]
-    pose, *at = cup_pose.decide(view[0], depth, *view[1:], plane, s["shape"], np.median(pts[:, :2], axis=0), s["posture"])
+    pose, *at = cup_pose.decide(view[0], depth, *view[1:], plane, s["shape"], np.median(pts[:, :2], axis=0), s["posture"], float(np.percentile(h, 98)))
     if pose != "lying":                  # 가까이에서는 컵이 화면 끝에 걸려 윤곽으로 모를 수 있다. 윗면이 둥글어야만 선 것으로 본다
         return _cup(label, conf, pts, h, plane, cfg, view)
     _check(label, "누운 높이가", float(np.percentile(h, 90)), s["lying"]["height"])      # 다른 물건 위에 있거나, 자세를 잘못 안 것

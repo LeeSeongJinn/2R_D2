@@ -78,8 +78,11 @@ def for_thing(cfg: dict, thing: dict) -> dict:
 
 
 def grip_z(table: float, top: float, thing: dict) -> float:
-    """옆에서 잡을 손끝 높이: 물건에 정해 둔 높이(grip, 테이블에서). 없으면 가운데."""
-    return table + thing["grip"] if "grip" in thing else (table + top) / 2
+    """옆에서 잡을 손끝 높이: 물건에 정해 둔 높이(grip, 테이블에서). 없으면 가운데.
+    lowest가 있으면 테이블이 낮게 재져도 그보다 낮게 가지 않는다. 다만 몸통(body_z) 위로는 올리지 않는다."""
+    if "grip" not in thing:
+        return (table + top) / 2
+    return max(table + thing["grip"], min(thing.get("lowest", -1.0), table + thing["body_z"][1]))
 
 
 def facing(az: float, tilt: float) -> np.ndarray:

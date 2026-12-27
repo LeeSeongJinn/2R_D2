@@ -119,11 +119,14 @@ def compare(mask: np.ndarray, depth: np.ndarray, K, T, plane, size: dict, xy) ->
     return out
 
 
-def decide(mask: np.ndarray, depth: np.ndarray, K, T, plane, size: dict, xy, c: dict) -> tuple:
+def decide(mask: np.ndarray, depth: np.ndarray, K, T, plane, size: dict, xy, c: dict, top: float | None = None) -> tuple:
     """(자세 "standing"/"lying", x, y, yaw). 모르겠으면 ("", 이유). 점수는 겹침 비율 - 거리 어긋남 / per_share_m.
-    c: share(겹쳐야 하는 비율), sure(두 자세의 점수가 이만큼은 달라야 한다), per_share_m."""
+    c: share(겹쳐야 하는 비율), sure(두 자세의 점수가 이만큼은 달라야 한다), per_share_m, split_m(이보다 높으면 세운 쪽).
+    top: 테이블에서 잰 위 끝. 입구 언저리의 깊이는 30mm까지 튀어서 거리만으로는 세운 컵을 누웠다고 할 때가 있다 (실물 2026-12-27)."""
     got = compare(mask, depth, K, T, plane, size, xy)
     score = {p: g[0] - g[1] / c["per_share_m"] for p, g in got.items()}
+    if top is not None:
+        score["standing"] += float(np.clip(top - c["split_m"], -0.01, 0.01)) / c["per_share_m"]
     pose = max(score, key=score.get)
     told = ", ".join(f"{'세움' if p == 'standing' else '누움'} {g[0]:.0%} {g[1] * 1000:.0f}mm" for p, g in got.items())
     if got[pose][0] < c["share"]:

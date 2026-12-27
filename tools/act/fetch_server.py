@@ -39,6 +39,7 @@ import copy
 import hmac
 import importlib.util
 import json
+import math
 import os
 import signal
 import sys
@@ -620,18 +621,22 @@ class RealBackend:
 
     def _home(self, watch) -> str:
         """멈춘 자리에서 홈으로. 옆으로 잡던 중이면 손이 누워 있어 옆 잡기의 돌아오는 길을 쓴다. 문제면 이유."""
+        slow = {**self.now, "speed": self.rt.pick_speed(self.now["speed"], True)}      # 서 있다가 다시 출발하며 43.3N이 튀어 멈췄다 (실물 2026-12-27). 한계는 그대로 두고 천천히 간다
         came = self.st.came if self.st else None
         if came:                                         # 방금 지나온 길을 거꾸로 가는 것이 먼저다
             from bedside_robot import side_pick
             self.st.came = None
-            why = side_pick.retrace(self.arm, self.now, came, watch)
+            why = side_pick.retrace(self.arm, slow, came, watch)
             if why or self.rt.at_home(self.arm, self.cfg):
                 return why or ""
-        if "things" not in self.now or top_down(self.arm.joints(), self.cfg):
-            return self.rt.go_home(self.arm, self.now, watch)
+        if top_down(self.arm.joints(), self.cfg):
+            return self.rt.go_home(self.arm, slow, watch)
+        if "things" not in slow:                         # 다시 켜서 무엇을 잡던 중인지 모른다 (실물 2026-12-27: "여기서는 위로 올라갈 수 없어요")
+            slow = lying_config(self.arm.joints(), self.cfg)
+            slow["speed"] = self.rt.pick_speed(slow["speed"], True)
         from bedside_robot import side_give, side_pick
         now = self.arm.joints()
-        cfg, legs = side_pick.widen(self.now, now), "낮은 곳"
+        cfg, legs = side_pick.widen(slow, now), "낮은 곳"
         g = cfg["side"]["give"]
         if joint_path.pose(now, cfg["limits"]["links"])[0][2] >= min(cfg["side"]["split_z"], g["xyz"][2] - g["below"]):      # 건네주던 높이면 손가락 사이에 물건과 받는 손이 있을 수 있다. 건네준 뒤처럼 곧게 물러난 다음 돌아간다
             legs = side_give.Sideways().home(now, cfg)
@@ -642,6 +647,12 @@ class RealBackend:
             if why:
                 return why
         return legs if isinstance(legs, str) else ""
+
+
+def lying_config(q, act: dict) -> dict:
+    """손이 누워 있는데 무엇을 잡던 중인지 모를 때 돌아올 설정: 옆으로 잡는 물건(병, 컵) 가운데 손 기울기가 가장 가까운 것."""
+    tilt = math.pi / 2 - joint_path.pose(q, act["limits"]["links"])[1]             # 수평에서 아래로
+    return min((thing_config(label, moves=True) for label in ("bottle", "cup")), key=lambda c: min(abs(t - tilt) for t in c["side"]["tilt"]))
 
 
 def top_down(q, act: dict) -> bool:
@@ -871,7 +882,15 @@ class FetchService:
             if not self.ask("다시 받을 준비를 할까요?"):
                 continue
             self.stop_ev.clear()
-            if self.backend.recover(self.ask, self._stopped):
+            t0, before = time.monotonic(), len(self.trace)
+            try:
+                ok = self.backend.recover(self.ask, self._stopped)
+            except Exception as e:                       # 그리퍼 안전 스위치가 걸려 안 열리자 이 스레드가 죽어 서버가 멎었다 (실물 2026-12-27)
+                ok = False
+                print(f"준비하지 못함: {e}", flush=True)
+            if self.trace[before:]:                      # 돌아가다 멈춰도 힘을 볼 수 있게 따로 남긴다
+                self._write_log("홈으로", "recovered" if ok else "halted", "멈춘 뒤 홈으로", time.monotonic() - t0, self.trace[before:])
+            if ok:
                 self.status.set(state="idle", result="recovered", message="다시 고를 수 있어요")
                 return
 
@@ -880,13 +899,14 @@ class FetchService:
         """구간마다 잰 힘(push, total)과 속도(tip), 그 한계(limit). 실제 팔에만 있다. 헛멈춤이 나면 이것을 보고 고친다."""
         return getattr(self.backend.arm, "trace", [])
 
-    def _write_log(self, item, res, msg, s) -> None:
+    def _write_log(self, item, res, msg, s, trace=None) -> None:
         if not self.log_dir:
             return
+        trace = self.trace if trace is None else trace
         self.log_dir.mkdir(parents=True, exist_ok=True)
         with (self.log_dir / "fetch_server.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%F %T"), "mode": self.backend.mode, "item": item, "result": res,
-                                "message": msg, "s": round(s, 1), **({"trace": self.trace} if self.trace else {})}, ensure_ascii=False) + "\n")
+                                "message": msg, "s": round(s, 1), **({"trace": trace} if trace else {})}, ensure_ascii=False) + "\n")
 
 
 def make_handler(svc: FetchService, token: str):

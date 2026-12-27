@@ -181,6 +181,13 @@ def _points(depth_m, use, k, t) -> np.ndarray:
     return np.c_[(u - k[2]) / k[0] * z, (v - k[3]) / k[1] * z, z] @ t[:3, :3].T + t[:3, 3]
 
 
+def middle(deep: list) -> np.ndarray:
+    """이어서 찍은 깊이 그림들의 픽셀마다 가운데 값 (못 잰 0은 뺀다). 한 장의 튀는 깊이로 물건을 잘못 재지 않게."""
+    a = np.sort(np.where(np.stack(deep) > 0, np.stack(deep).astype(float), np.inf), axis=0)
+    n = np.isfinite(a).sum(0)
+    return np.where(n > 0, np.take_along_axis(a, np.maximum(n - 1, 0)[None] // 2, 0)[0], 0.0)
+
+
 def tall(depth_m, k, t, x: float, y: float, r: float):
     """(x, y) 둘레 r 안에서 가장 높은 곳 (튀는 점은 뺀다). 점이 모자라면 None."""
     p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
@@ -194,6 +201,26 @@ def standing_at(mask, depth_m, k, t, posts: list) -> bool:
         return False
     p = _points(depth_m, np.asarray(mask).astype(bool), k, t)
     return len(p) > 0 and any(np.hypot(*(np.median(p[:, :2], axis=0) - [o.x, o.y])) < o.half + 0.03 for o in posts)
+
+
+def paper(found: list, depth_m, k, t, names: dict, pcfg: dict, c: dict) -> np.ndarray:
+    """티슈 갑 위로 나온 휴지인 픽셀 (H, W). 갑에 붙어 솟은 덩어리가 휴지가 닿는 범위(c["paper"]) 안에서 끝날 때만 휴지로 본다.
+    조금이라도 그 밖으로 이어지면 (갑에 얹은 손은 팔이 이어진다) 하나도 빼지 않는다. 갑을 못 쟀을 때도."""
+    none, p = np.zeros(depth_m.shape, bool), c["paper"]
+    try:
+        box = [g for g in table_of([s for s in found if s.label == p["label"]], depth_m, k, t, "", names, pcfg)]
+    except NotYet:
+        return none
+    if len(box) != 1:
+        return none
+    mine, rest = (np.any([none, *[np.asarray(s.mask).astype(bool) for s in found if (s.label == p["label"]) == b]], axis=0) for b in (True, False))
+    at = np.zeros((*depth_m.shape, 3))
+    at[depth_m > 0] = _points(depth_m, ~none, k, t)
+    up = (depth_m > 0) & ~rest & (at[..., 2] > box[0].top_z - p["down"])
+    blobs = cv2.connectedComponents((up | mine).astype(np.uint8))[1]
+    up &= np.isin(blobs, np.unique(blobs[mine]))
+    out = up & ((np.hypot(at[..., 0] - box[0].x, at[..., 1] - box[0].y) > p["reach"]) | (at[..., 2] > box[0].top_z + p["up"]))
+    return none if out.sum() > p["spill"] else up & ~out
 
 
 def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> int:

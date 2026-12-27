@@ -204,3 +204,13 @@ def test_a_half_hidden_cup_is_refused():
     m[: int(np.median(v))] = False                        # 위 절반이 다른 물건에 가렸다
     found, skipped = locate([("cup", 0.9, m)], depth, K, T, CFG)
     assert not found and skipped
+
+
+@pytest.mark.parametrize("top,pose", [(0.086, "standing"), (0.070, "lying"), (0.058, "lying")])
+def test_height_settles_what_wild_depth_at_the_mouth_confuses(monkeypatch, top, pose):
+    """실물 2026-12-27: 세운 컵(위 끝 86mm)의 깊이가 튀어 누웠다고 했다. 진짜 누운 컵의 위 끝은 58~74mm."""
+    from bedside_perception import cup_pose
+    monkeypatch.setattr(cup_pose, "compare", lambda *a: {"standing": (0.983, 0.0140, 0.65, 0.02, 0.0), "lying": (0.947, 0.0068, 0.66, 0.02, 0.1)})
+    c = CFG["sizes"]["cup"]
+    assert cup_pose.decide(None, None, None, None, None, c["shape"], None, c["posture"])[0] == "lying"
+    assert (cup_pose.decide(None, None, None, None, None, c["shape"], None, c["posture"], top)[0] or "standing") == pose

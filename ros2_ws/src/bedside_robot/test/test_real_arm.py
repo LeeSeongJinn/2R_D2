@@ -214,6 +214,15 @@ def test_rg2_safety_switch_is_an_error(status, bad):
         assert grip.close()
 
 
+def test_rg2_says_the_safety_switch_even_while_it_reports_busy():
+    """실물 2026-12-27: 쥔 병을 힘으로 빼 S1이 걸렸는데 "시간 초과"라고만 했다."""
+    cli = Modbus()
+    read = cli.read_holding_registers
+    cli.read_holding_registers = lambda reg, count=1, slave=0: Reply(value=73) if reg == 268 else read(reg, count, slave)
+    with pytest.raises(RobotError, match="안전 오류"):
+        Rg2(dict(CFG["gripper"], settle_s=0, cmd_timeout_s=0.02, poll_s=0.005), cli).open()
+
+
 def test_rg2_that_stays_busy_or_cannot_be_read_is_an_error():
     cli, seen = Modbus(), []
     read = cli.read_holding_registers

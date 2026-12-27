@@ -130,10 +130,9 @@ def test_the_front_of_the_box_is_part_of_the_way_ahead():
     assert fs.where(w, cfg["limits"]["links"])["ahead"] == [*before, [0.4, -0.2, 0.06]]
 
 
-def test_real_arm_refuses_until_a_person_approves():
-    assert BOX["approved"] is False
-    with pytest.raises(Exception, match="approved"):
-        fs.thing_config("tissue_box", moves=True)
+def test_a_person_approved_the_push_for_the_real_arm():
+    assert BOX["approved"] is True and BOX["push"]["force_n"] == 10          # 사용자 승인 2026-12-27. 힘을 바꾸면 다시 승인받는다
+    fs.thing_config("tissue_box", moves=True)
 
 
 def test_the_card_covers_the_box_too(tmp_path):

@@ -170,7 +170,8 @@ class VoiceNode(Node):
             return
         took = f"변환 {time.monotonic() - started:.1f}초, 소리 {len(audio) / 16000:.1f}초"
         heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f})"
-        kind = classify(text, self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
+        casual = self.cfg["stop"].get("moving_words", True)      # "잠깐"·"안돼"처럼 평소에도 쓰는 말로도 세우는가
+        kind = classify(text, casual and self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
         if kind and self.peeked.get(kind, float("-inf")) > began:      # 말이 끝나기 전에 이미 보낸 것
             return
         if peek and not kind:

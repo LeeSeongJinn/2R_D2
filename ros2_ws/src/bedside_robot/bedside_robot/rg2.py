@@ -54,10 +54,14 @@ class Rg2:
         while self._read(REG_STATUS) & 0x1:
             w = self.width()
             if time.monotonic() > end:
+                self._safe()                             # 안전 스위치가 걸린 것이면 시간 초과가 아니라 그 이유를 말한다
                 raise RobotError(f"그리퍼 동작 시간 초과 ({wait_s:g}초, 폭 {w * 1000:.1f}mm)")
             if self.on_width:
                 self.on_width(w)
             time.sleep(self.g["poll_s"])
+        self._safe()
+
+    def _safe(self) -> None:
         status = self._read(REG_STATUS)
         if status & SAFETY_BITS:
             raise RobotError(f"그리퍼 안전 오류(상태 {status}): 눌린 것을 치우고 그리퍼 전원을 다시 넣으세요")

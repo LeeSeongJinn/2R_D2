@@ -10,6 +10,8 @@
   python tools/act/record_pick.py --vla      모델(SmolVLA)이 가까이까지 데려가고 재어서 잡는다. 천천히, 구간마다 Enter. 모델 서버(8790)를 먼저 켠다 (학습에는 안 쓴다)
   python tools/act/record_pick.py            녹화: 병을 놓고 Enter → 잡아 올린다(여기까지 저장) → 제자리에 내려놓고 홈으로
 
+  python tools/act/record_pick.py --thing cup --auto 50    모두 50회가 될 때까지 스스로: 잡아 올리고(저장) → 다른 빈 자리에 내려놓고 → 홈 → 다시. 문제가 생기면 멈춰서 묻는다
+
 자리는 매번 카메라로 새로 잰다: 홈에서 한 번, 가까이 가서 한 번 더 (티슈와 같은 방법). 저장하는 곳은 data/vla/<물건>/<시각>/ (형식은 bedside_vla/record.py).
 움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 스페이스나 글자 키 (Enter는 무시).
 시험 전용이다: 사람 감시가 없으므로 팔이 지나가는 곳에 아무도 없을 때만 쓴다.
@@ -23,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -36,8 +39,9 @@ import spot as sp  # noqa: E402
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_core.safety import body, joint_path  # noqa: E402
-from bedside_robot import plug, side_pick, top_pick  # noqa: E402
+from bedside_robot import plug, put_back, side_pick, top_pick  # noqa: E402
 from bedside_robot.act_run import Touch  # noqa: E402
+from bedside_robot.give import slow_cfg  # noqa: E402
 from bedside_robot.vla_side import VlaSideRun  # noqa: E402
 from bedside_vla.client import PolicyClient, model_for  # noqa: E402
 from bedside_vla.record import Recorder, check_episode, usable  # noqa: E402
@@ -156,17 +160,20 @@ class Station:
 
     def _look(self) -> sp.Spot:
         """지금 선 자세에서 잰 자리. 앞서 다른 자세로 본 옆 물건들(self.table)에 더한다."""
-        pose, since, out = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), []
+        pose, since, out, deep = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), [], []
         while len(out) < self.c["frames"]:
             img, mm, t = self.cam.read()
             if t > since:
+                since, deep = t, [*deep[1 - self.c["depth_frames"]:], mm]
+                if len(deep) < self.c["depth_frames"]:
+                    continue
                 every, d = self.eyes.find(img), mm * 0.001
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
-                out.append(sp.look(found, d, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
+                out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
         s = sp.steady(out, self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
         if self.c["size_from_depth"] and self.kind is side_pick:       # 잰 높이로 길을 고른다
             self.thing = sp.sized(self.cfg["things"][self.label], s)
-        before, now = self.views, (np.any([np.asarray(f.mask) for f in every], axis=0) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
+        before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
         self.views = [*before, now]
         if self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)]):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
@@ -184,6 +191,10 @@ class Station:
     def beside(self, at) -> bool:
         """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면."""
         return self._crowded(at, self.views)
+
+    def _known(self, every: list, d, pose) -> np.ndarray:
+        """무엇인지 아는 픽셀: 찾은 물건들과, 티슈 갑 위로 나온 휴지."""
+        return np.any([sp.paper(every, d, self.k, pose, self.names, self.pcfg, self.c), *[np.asarray(f.mask).astype(bool) for f in every]], axis=0)
 
     def _crowded(self, at, views: list, known=()) -> bool:
         return any(sp.beside(m, d, self.k, pose, at, self.thing, self.c, [*self.fixed, *known]) > self.c["around_points"] for m, d, pose in views)
@@ -204,7 +215,7 @@ class Station:
         def other():
             img, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
             pose, every = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), self.eyes.find(img)
-            self.views.append((np.any([np.asarray(f.mask) for f in every], axis=0) if every else np.zeros(d.shape, bool), d, pose))
+            self.views.append((self._known(every, d, pose), d, pose))
             self._around([f for f in every if f.label != self.label and not sp.standing_at(f.mask, d, self.k, pose, self.fixed)], d, pose)
         sides, why = self.cfg["side"]["glance"], None
         if at is None:
@@ -316,8 +327,8 @@ class Station:
             return kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
         return kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw)
 
-    def once(self, spot, plan) -> str:
-        """한 번 잡아 올리고 제자리에 내려놓고 홈으로. 로봇이 멈춰 선 채로 끝났으면 이유."""
+    def once(self, spot, plan, goal=None) -> str:
+        """한 번 잡아 올리고 제자리(goal이 있으면 그 자리)에 내려놓고 홈으로. 로봇이 멈춰 선 채로 끝났으면 이유."""
         test, name = self.mode in ("test", "vla"), self.thing["name"]
         before = (lambda text: "" if wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if test and not self.go else (lambda text: "")
         say = (lambda s: None) if self.go else (lambda s: print("  " + s, flush=True))
@@ -340,14 +351,16 @@ class Station:
         else:
             print(f"  {'잡아 올림' if ok else '멈춤: ' + why} ({took:.0f}초, 사진 {len(self.rec.frames)}장{', 저장 문제: ' + ', '.join(bad) if bad else ''})\n  힘(최대/한계): {force or '없음'}", flush=True)
         self._log(run, spot, plan, ok, why, bad)
+        self.last = (ok and not bad, why, isinstance(run.why, side_pick.Miss))
         if ok and not test and not bad:
             self.spots.append(self.rec.meta["xy"])
         if why and not isinstance(run.why, side_pick.Miss) and isinstance(run.why, Touch):
             self.avoid.bump(run.gone(), self.arm.joints(), self.cfg)              # 다음 번에는 부딪힌 자리를 덜 지나는 길로 간다
         if why and not isinstance(run.why, side_pick.Miss) and (self.go or wait("  로봇이 서 있습니다. 온 길로 돌아 홈에 갈까요? (Enter = 예, q = 그대로 둠)") != ""):      # --go도 멈춘 뒤 스스로 움직이지 않는다
             return why
-        self.watch.why = ""
-        back = run.leave()
+        if why:                                          # 잘 집었으면 지우지 않는다. 그 끝에 누른 정지를 놓치지 않게
+            self.watch.why = ""
+        back = (self._elsewhere(run, goal) if ok and goal else "") or run.leave()
         self._note("돌아오기", back)
         if back and run.lost:
             if self.go or wait(f"  {josa(name, '을를')} 떨어뜨렸어요. 치우고 물러난 뒤 Enter (홈으로 갑니다, q = 그대로 둠)") != "":
@@ -356,6 +369,101 @@ class Station:
             if not back:
                 self.arm.open_gripper()
         return back
+
+    def _elsewhere(self, run, goal) -> str:
+        """든 채로 goal로 옮기고, 거기서 내려놓도록 run을 바꾼다. 길이 없으면 그대로 둔다(제자리에 놓는다). 옮기다 멈췄으면 이유."""
+        now, slow = self.arm.joints(), slow_cfg(self.cfg)
+        try:
+            path, plan = put_back.plan(now, run.p.tilt, goal, self.thing, slow, run.load)
+        except side_pick.NoWay as e:
+            print(f"  옮길 길이 없어 제자리에 놓습니다: {e}", flush=True)
+            return ""
+
+        def carry() -> None:
+            run.force0 = np.asarray(self.arm.force(), float)
+            run._go(path, "다음 자리로 옮기기")
+        keep, run.c = run.c, slow
+        why = run.then(carry)
+        run.c = keep
+        if not why:
+            run.p, run.spot, run.post = plan, goal, side_pick.post_of(goal, self.thing)
+        return why
+
+    def goals(self, spot, rng) -> list:
+        """물건을 옮겨 놓을 빈 자리들. 이미 녹화한 자리와 지금 자리에서 먼 것부터."""
+        a, area = self.c["auto"], self.cfg["side"]["area"]
+        been = np.array([*[[x / 1000, y / 1000] for x, y in self.spots], [spot.x, spot.y]])
+        some = [xy for xy in rng.uniform([a["x"][0], a["y"][0]], [a["x"][1], a["y"][1]], (a["pick"], 2)) if not sp.move_hint(*xy, area)]
+        some.sort(key=lambda xy: -np.linalg.norm(been - xy, axis=1).min())
+        out = [replace(spot, x=float(x), y=float(y), yaw=0.0 if self.thing.get("round") else spot.yaw) for x, y in some]
+        return [g for g in out if self.sees(g) and not put_back.blocked(g, self.thing, self.cfg)]
+
+    def _next(self, rng) -> tuple:
+        """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay."""
+        spot, slow, why = self.look(), slow_cfg(self.cfg), None
+        for goal in self.goals(spot, rng)[:self.c["auto"]["tries"]]:
+            def ready(at, plan) -> str:
+                try:
+                    put_back.plan(plan.legs["up"][-1], plan.tilt, goal, self.thing, slow, side_pick.held_by(plan, at, self.thing, self.links))
+                except side_pick.NoWay as e:
+                    return str(e)
+                return ""
+            if self.beside(goal):
+                continue
+            try:
+                return (*self.measure(ok=ready, spot=spot), goal)
+            except side_pick.NoWay as e:
+                why = e
+        raise why or sp.NotYet("옮겨 놓을 빈 자리가 없어요")
+
+    def _pause(self) -> str:
+        """다음 출발 전에 쉰다. 그사이 그만두라고 했으면 이유."""
+        end = time.monotonic() + self.c["auto"]["wait_s"]      # 돌아오는 끝에 누른 것도 남아 있게 why를 지우지 않는다
+        while time.monotonic() < end:
+            why = self.watch()
+            if why:
+                return why
+            time.sleep(0.02)
+        return ""
+
+    def auto(self, total: int, rng=None) -> int:
+        """녹화가 모두 total회가 될 때까지 스스로 자리를 바꿔 가며 되풀이한다. 멈췄거나 이어서 못 집으면 끝낸다."""
+        a, name, rng = self.c["auto"], self.thing["name"], rng or np.random.default_rng()
+        blind = missed = 0
+        if self.arm.width() < self.cfg["gripper"]["open_min"]:
+            print("그리퍼가 닫혀 있어 시작하지 않습니다")
+            return 1
+        while len(self.spots) < total:
+            why = self._pause()
+            if why:
+                print(f"그만둡니다: {why}")
+                break
+            try:
+                spot, plan, goal = self._next(rng)
+            except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
+                blind += 1
+                print(f"  출발하지 않음 ({blind}/{a['looks']}): {e}", flush=True)
+                self._note("출발", str(e))
+                if blind >= a["looks"]:
+                    return 1
+                continue
+            why = self.watch()                           # 재고 길을 찾는 몇 초 동안 누른 것
+            if why:
+                print(f"그만둡니다: {why}")
+                break
+            blind = 0
+            print(f"[{len(self.spots) + 1}/{total}] {name} ({spot.x * 100:.0f}, {spot.y * 100:.0f})cm → 다음 자리 ({goal.x * 100:.0f}, {goal.y * 100:.0f})cm", flush=True)
+            why = self.once(spot, plan, goal)
+            if why:
+                print(f"로봇이 서 있습니다: {why}. 더 움직이지 말고 알려 주세요")
+                return 1
+            good, reason, miss = self.last
+            missed = 0 if good else missed + 1
+            if reason and not miss or missed >= a["misses"]:
+                print(f"멈춥니다: {reason or '저장에 문제가 있어요'}. 원인을 보고 다시 시작하세요")
+                return 1
+        print(f"학습에 쓸 수 있는 녹화 {len(self._old_spots())}회 ({self.root})")
+        return 0
 
     def _note(self, step: str, why: str) -> None:
         """집기 말고 다른 데서 멈춘 이유. 화면에만 나와서 나중에 알 수 없었다 (2026-12-26 14:36 돌아오다 섬, 14:45 출발하지 않음)."""
@@ -454,12 +562,15 @@ def main() -> int:
     for k in ("--check", "--mock", "--test", "--vla"):
         ap.add_argument(k, action="store_true")
     ap.add_argument("--go", action="store_true", help="묻지 않고 한 번만 (--test, --mock과 함께)")
+    ap.add_argument("--auto", type=int, default=0, metavar="N", help="녹화가 모두 N회가 될 때까지 물건을 다른 자리로 옮겨 놓으며 스스로 되풀이한다")
     ap.add_argument("--near", action="store_true", help="힘 한계를 fetch_server.py(사람에게 건네기)와 같게 낮춘다")
     ap.add_argument("--thing", default="bottle")
     a = ap.parse_args()
     mode = "check" if a.check else "mock" if a.mock else "test" if a.test else "vla" if a.vla else "record"
     if a.go and mode not in ("test", "mock"):
         raise SystemExit("--go는 --test나 --mock과 함께 씁니다")
+    if a.auto and mode != "record":
+        raise SystemExit("--auto는 다른 방식과 함께 쓰지 않습니다")
     from fetch_server import zones
 
     def config(label: str) -> dict:
@@ -541,6 +652,10 @@ def main() -> int:
                     print(f"홈으로 못 갔습니다: {why}")
                     st._note("홈으로", why)
                     return 1
+            if a.auto:
+                if wait(f"비상정지에 손이 닿고, 테이블에 {st.thing['name']}만 있고, 팔이 닿는 곳에 아무도 없습니까? 모두 {a.auto}회까지 스스로 움직입니다. 말로는 멈추지 않습니다 (Enter = 시작, q = 그만)") != "":
+                    return 0
+                return st.auto(a.auto)
             return (fit(st) if a.go else st).loop()
     finally:
         for x in (stream, eyes, cam):

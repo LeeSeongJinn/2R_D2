@@ -140,7 +140,7 @@ def test_a_standing_cup_is_still_picked_from_the_side():
     res, msg = b.run("cup", lambda: "", lambda t: None, lambda s: None, Hold(), lambda spot, scene: spots.append(spot))
     assert res == "handed", msg
     assert spots[0].top - spots[0].table > 0.085 and ft.as_it_was("cup", spots[0], KINDS) == "cup"
-    assert spots[0].z - spots[0].table == pytest.approx(KINDS["cup"]["grip"])
+    assert spots[0].z - spots[0].table == pytest.approx(KINDS["cup"]["grip"], abs=0.004)
 
 
 def test_the_standing_cup_is_held_the_way_the_team_tried_on_the_real_arm():
@@ -162,6 +162,16 @@ def test_the_hand_comes_straight_down_over_the_standing_cup_and_straight_up(x, y
     for leg in ("near", "up"):
         tips = np.array([ft.side_pick.joint_path.frame(q, links)[0] for q in p.legs[leg]])
         assert np.ptp(tips[:, :2], axis=0).max() < 0.003 and np.ptp(tips[:, 2]) == pytest.approx(0.080, abs=0.003)
+
+
+@pytest.mark.parametrize("table", [0.0, -0.005, -0.008, -0.011, -0.014])
+def test_a_table_measured_too_low_does_not_push_the_hand_under_its_limit(table):
+    """실물 2026-12-27: 책상이 낮게 재지면 "손끝이 허용 범위를 벗어나요", "테이블에 너무 가까워요 (손목)"로 출발하지 않았다."""
+    c = fs.thing_config("cup", moves=False)
+    th = c["things"]["cup"]
+    z = ft.side_pick.grip_z(table, table + 0.094, th)
+    assert z >= th["lowest"] > c["limits"]["low"]["min"][2] and z - table <= th["body_z"][1]
+    ft.side_pick.plan(ft.side_pick.Spot(0.67, 0.0, z, 0.0, table + 0.094, table), th, c)
 
 
 def test_the_bottle_is_still_held_in_the_middle_from_the_front():

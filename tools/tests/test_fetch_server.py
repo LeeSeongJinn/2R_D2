@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "act"))
 import fetch_server as fs  # noqa: E402
+import numpy as np
 import pytest  # noqa: E402
 
 from bedside_core.safety.path import seg_hits_box  # noqa: E402
@@ -628,3 +629,41 @@ def test_an_arm_moved_by_hand_is_not_driven_home_by_a_fetch(looked):
         time.sleep(0.01)
     done.set()
     assert svc.status.get()["done"]["result"] in ("refused", "halted") and b.commands() == before
+
+
+def test_a_failure_while_getting_ready_again_does_not_freeze_the_server():
+    """실물 2026-12-27: 멈춘 뒤 그리퍼가 안 열리자 일하는 스레드가 죽어, 다시 켜기 전에는 아무것도 못 했다."""
+    svc, b = service()
+    svc.ask, b.mode, tries = (lambda text: True), "real", []
+
+    def recover(ask, stopped):
+        tries.append(1)
+        if len(tries) == 1:
+            raise RuntimeError("그리퍼 안전 오류")
+        return True
+    b.recover = recover
+    svc._recover()
+    assert len(tries) == 2 and svc.status.get()["state"] == "idle"
+
+
+def test_after_a_restart_the_arm_still_knows_the_way_home_from_the_handing_place():
+    """실물 2026-12-27: 병을 건네던 자세에서 프로그램을 다시 켜자 "여기서는 위로 올라갈 수 없어요"로 홈에 못 갔다."""
+    import types
+    import real_trial as rt
+    act = copy.deepcopy(CFG)
+    fs.zones(act, "real")
+    links, legs = act["limits"]["links"], []
+    arm = types.SimpleNamespace(q=np.array([-0.95301, 0.70658, 0.95501, 1.17325, 1.86808, -0.21412]))      # 그때의 관절값
+    arm.joints = lambda: arm.q.copy()
+    assert fs.lying_config(arm.q, act)["side"]["tilt"][0] == pytest.approx(0.3491)                          # 20도면 병
+
+    def go(arm, cfg, leg, watch):
+        legs.append((cfg["speed"]["tip"], leg))
+        assert not fs.joint_path.check(arm.q, leg, cfg["limits"])
+        arm.q = np.array(leg[-1])
+        return ""
+    me = types.SimpleNamespace(rt=types.SimpleNamespace(pick_speed=rt.pick_speed, at_home=rt.at_home, go=go, go_home=rt.go_home), arm=arm, cfg=act, now=act, st=None)
+    start = fs.joint_path.pose(arm.q, links)[0]
+    assert fs.RealBackend._home(me, None) == "" and rt.at_home(arm, act)
+    assert np.linalg.norm(fs.joint_path.pose(legs[0][1][-1], links)[0] - start) == pytest.approx(0.11, abs=0.01)      # 먼저 뒤로 물러난다
+    assert all(v == act["speed"]["slow"]["tip"] for v, _ in legs)
