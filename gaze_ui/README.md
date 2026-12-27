@@ -240,6 +240,7 @@ python gaze/gaze_select.py
   - 가운데 점이 아니라 8도 안의 다른 곳을 가만히 보면 잘못 맞춰질 수 있다. 그래서 예/아니오 확인은 그대로 둔다
   - 8도·3초·2초는 임시값이고 실제 얼굴로는 확인하지 않았다. 끄기: `./run_fetch.sh --no-align`
   - 2초 동안 시선이 8장 이상 필요하다 (초당 약 5장 이상). GPU에서는 충분하고, CPU에서 gazetorch_vit(초당 3~4장)는 못 맞춘다
+- **고개짓 예/아니오 `--nod`:** 고개를 두 번 끄덕이면 예, 저으면 아니오 (카드도 그대로 받는다). 기준은 `web/confirm.py` 맨 위의 임시값이고 실제 얼굴로 확인하지 않았다. 그래서 `--robot`과 함께 쓰면 켜지지 않는다
 - 물건 찾기 `--seg`: `rfdetr`(기본, 학습한 RF-DETR `objects-rfdetr`) / `manual`(웹에서 손으로 그린 상자) / `yoloe`(학습 안 함) / `trained:<폴더>`.
   폴더는 `GAZE_SEG_RUN` → `vision/models/objects-rfdetr_v2`(MLflow에서 받은 것) → `vision/runs/detect/`의 가장 새 `*_rfdetr_*`. 기준값 0.75 (vision 담당 검증 사진 제안). 필요한 패키지 `rfdetr==1.14.0`
   RF-DETR은 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점하지 않았다. 채점·재학습은 vision 담당
@@ -247,7 +248,7 @@ python gaze/gaze_select.py
 - 배운 모델이 있는 물건만 가져온다 (`bedside_robot/config/act.yaml`의 `fetch.items`, 지금은 휴지뿐). 다른 물건은 거부하고 명령을 내지 않는다
 - 로봇은 손목 카메라로 갑을 다시 찾는다 (책상 웹캠은 무엇을 골랐는지만 정함. ACT·검출기는 손목 카메라로 학습)
 - [중지] 버튼·Space: 실행 중이면 로봇 서버에 멈춤을 먼저 보낸다. 화면이 로봇 서버를 2초 넘게 안 물으면 로봇 서버가 스스로 멈춘다. **비상정지 버튼을 대신하지 않는다**
-- 사람 감시(HumanState)는 쓰지 않는다 (2026-12-24 사용자 결정, `fetch_server.py`의 `HumanGuard` 자리만 있음). 고개 끄덕임 확인도 자리만 있다 (`web/confirm.py`의 `HeadNod`)
+- 사람 감시(HumanState)는 쓰지 않는다 (2026-12-24 사용자 결정, `fetch_server.py`의 `HumanGuard` 자리만 있음).
 - 건네줄 곳 `[0.45, -0.25, 0.25]m`(-y 쪽, 관절 범위 검사를 계산으로 통과)와 위로 당기는 힘의 부호는 ★확인 전. 실물에서 느린 속도로 먼저 확인한다
 - 얼굴 영상은 메모리에서만 쓰고 저장하지 않는다
 - 시험 (장비 없이): `cd gaze_ui && ~/gaze_env/bin/python -m pytest -q tests`, 로봇 쪽 `tools/tests/test_fetch_server.py`, `bedside_robot/test/test_give.py`

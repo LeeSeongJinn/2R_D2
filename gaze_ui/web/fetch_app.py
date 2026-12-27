@@ -26,7 +26,7 @@ from common import FACE, MODELS, capture, desk_cam, desk_flip, fix_desk, is_url,
 import gaze_real as gr  # noqa: E402  (Table, EngineEstimator, 보정 파일, 물건 높이)
 import desk_seg  # noqa: E402
 import flow as fl  # noqa: E402
-from confirm import GazeCards  # noqa: E402
+from confirm import Either, GazeCards, HeadNod  # noqa: E402
 from mock_robot import MockRobot  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
 from tts import EdgeVoice  # noqa: E402
@@ -84,7 +84,8 @@ class FaceLoop(threading.Thread):
             except Exception as e:                          # 한 장 실패로 멈추지 않게
                 print("시선 계산 오류:", repr(e), flush=True)
                 feat, blink = None, False
-            g = {"state": "noface" if feat is None else "blink" if blink else "ok", "angle": None, "t": now}
+            g = {"state": "noface" if feat is None else "blink" if blink else "ok", "angle": None, "t": now,
+                 "head": None if feat is None else getattr(self.est, "head", None)}      # 고개짓 (깜빡이는 동안에도 준다)
             if feat is None:
                 self.recent.clear()
             elif not blink and S.get("calibrated"):
@@ -328,6 +329,7 @@ def main():
                    help="로봇 서버 주소 (fetch_server.py). 없으면 화면 안의 가짜 로봇. 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
     p.add_argument("--no-align", action="store_true", help="시작할 때 가운데 점(5번)을 보고 시선을 맞추는 단계를 건너뛴다")
+    p.add_argument("--nod", action="store_true", help="고개 끄덕임(두 번)=예, 젓기=아니오도 받는다 (카드와 함께). 실제 얼굴로 확인하기 전이라 가짜 로봇에서만")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
     p.add_argument("--mouse", action="store_true", help="시연: 시선 엔진 없이 책상 화면 위 마우스로 고른다 (보정 필요 없음)")
     p.add_argument("--voice", choices=["edge", "browser"], default=os.environ.get("GAZE_VOICE", "edge"),
@@ -335,6 +337,10 @@ def main():
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
     a = p.parse_args()
+    if a.nod and a.robot:
+        p.error("--nod는 아직 가짜 로봇에서만 써요 (--robot 또는 GAZE_ROBOT_URL을 빼세요)")
+    if a.nod and a.mouse:
+        p.error("--mouse에는 얼굴이 없어 --nod를 쓸 수 없어요")
 
     calib_cmd = f"./run_real.sh --engine {a.engine} --setup --calib --grid 45 45 --eye 55 60"
     if not os.path.exists(gr.SETUP):
@@ -360,6 +366,8 @@ def main():
     seg = desk_seg.make(a.seg, os.path.join(MODELS, "web_items.json"), a.seg_conf)
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     confirm = GazeCards(fl.Dwell, [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards], fl.CONFIRM_HOLD, fl.LIMIT)
+    if a.nod:
+        confirm = Either(confirm, HeadNod(), ask="고개를 두 번 끄덕이거나 예 카드를 봐 주세요. 아니면 고개를 저어 주세요")
     S["voice"] = EdgeVoice() if a.voice == "edge" else None
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, calib_cmd=calib_cmd,
              face=MouseGaze() if a.mouse else FaceLoop(est, 0.5), desk=DeskLoop(), mouse=a.mouse)
@@ -367,6 +375,7 @@ def main():
                         align=None if a.no_align else table.angle(*table.points[4]))
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
+    print("확인 입력:", confirm.title, flush=True)
     print("로봇:", robot.url if a.robot else "화면 안의 가짜 로봇 (모의, 장비 안 움직임)", flush=True)
     if a.expression:
         import expression

@@ -177,12 +177,16 @@ class EngineEstimator:
             self.eng.blink = engines.Blink(0.6)
         self.cam_size = getattr(self.eng, "cam_size", None)
         self.table, self.geo = None, None
+        self.head = None                               # 지금 고개 [좌우, 위아래] 도. 얼굴이 없거나 엔진이 주지 않으면 None
 
     def extract_features(self, frame):
         """(특징, 깜빡임). 얼굴이 없으면 (None, False). 특징 [2:5] 시선 방향, [5:8] 눈 위치(m) — engines.dir_feat"""
+        self.head = None
         o = self.eng.step(frame)
         if not o.face:
             return None, False
+        pose = getattr(o, "pose", None)
+        self.head = None if pose is None else np.degrees(pose[:2]).tolist()
         if o.blink or o.feat is None:
             return np.zeros(1), True
         return np.asarray(o.feat, float), False
