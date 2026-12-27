@@ -4,3 +4,4 @@ cup:     {names: [컵, 물컵, 종이컵], intake: drink, ml: 200, ingredients: 
 tissue:  {names: [곽티슈, 휴지, 티슈], intake: none, ml: 0, ingredients: []}
 charger: {names: [충전기, 충전선], intake: none, ml: 0, ingredients: []}
 airpods: {names: [에어팟, 이어폰], intake: none, ml: 0, ingredients: []}
+snack:   {names: [과자, 막대과자], intake: food, ml: 0, ingredients: null}      # 먹여주기. ★확인: 쓸 과자의 포장에 적힌 성분을 적는다. 비어 있는 동안은 거부한다

@@ -342,7 +342,9 @@ def ward(tmp_path):
 def test_every_item_of_the_server_is_known_to_the_patient_rules(ward):
     svc, _, book, form = ward
     book.save(form, "A", "")
-    assert {t: svc.gate.refuse(t) for t in set(CFG["fetch"]["items"].values())} == dict.fromkeys(set(CFG["fetch"]["items"].values()), "")
+    why = {t: svc.gate.refuse(t) for t in set(CFG["fetch"]["items"].values())}
+    assert why.pop("snack") in ("", "물건의 성분이 확인되지 않았어요")          # 과자는 성분을 적기 전까지(items.yaml) 거부한다. 모르는 물건은 아니다
+    assert set(why.values()) == {""}
 
 
 def test_no_card_or_fasting_is_refused_and_the_nurse_is_told(ward):

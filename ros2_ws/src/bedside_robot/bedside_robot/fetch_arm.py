@@ -106,6 +106,15 @@ class FetchArm:
         """물건을 들고 서서 환자가 받기를 기다리는 중."""
         return bool(self.state().get("waiting"))
 
+    @property
+    def feeding(self) -> bool:
+        """과자를 들고 입 앞에 선 때부터 제자리에 둘 때까지."""
+        return bool(self.state().get("feeding"))
+
+    def finish(self) -> None:
+        """다 드셨다고 알린다 (기다리지 않는다). 전하지 못해도 서버가 정한 시간(feeding.yaml wait_s) 뒤에 물러난다."""
+        threading.Thread(target=self._call, args=("/done", {}), daemon=True).start()
+
     def position(self):
         with self.lock:
             tip = self.last.get("tip")

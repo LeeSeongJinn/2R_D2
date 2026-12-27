@@ -36,7 +36,7 @@ class ManagerNode(Node):
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
                                  cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"],
                                  cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"], cfg["desk_camera"],
-                                 cfg["fetch_link"]["direct"], direct)
+                                 cfg["fetch_link"]["direct"], direct, cfg["fetch_link"]["fixed"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         # 간호사 화면(backend)이 잠깐 꺼져 있어도 다시 켜지면 받도록 최근 호출을 들고 있는다
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -98,7 +98,7 @@ class ManagerNode(Node):
             self.dialog.on_ray((m.origin.x, m.origin.y, m.origin.z), (m.direction.x, m.direction.y, m.direction.z))
 
     def _on_status(self, m) -> None:
-        self.dialog.on_robot_phase(m.phase, bool(m.holding_object_id))
+        self._run(self.dialog.on_robot_phase(m.phase, bool(m.holding_object_id)))
         self.dialog.on_robot_latched(m.needs_release)
         if self.was_latched and not m.needs_release:
             self._run(self.dialog.on_released())

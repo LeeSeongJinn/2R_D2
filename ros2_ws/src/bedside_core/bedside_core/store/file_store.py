@@ -35,7 +35,7 @@ class FileStore:
         """못 읽으면 빈 목록. 대화는 "물건 정보를 확인할 수 없어요"로 거절하고 간호사를 부른다."""
         try:
             d = yaml.safe_load(self.items_path.read_text(encoding="utf-8"))
-            return {k: Item(k, tuple(v["names"]), v["intake"], v["ml"], tuple(v["ingredients"]))
+            return {k: Item(k, tuple(v["names"]), v["intake"], v["ml"], None if v["ingredients"] is None else tuple(v["ingredients"]))      # None: 확인 안 됨. 그 물건만 거부된다
                     for k, v in d.items()}
         except Exception as e:
             logging.getLogger(__name__).error("물건 정보를 못 읽음: %s", type(e).__name__)

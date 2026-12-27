@@ -1,0 +1,189 @@
+"""옆에서 잡아 든 병을 컵 위로 옮겨 기울였다 세우고, 들어 올린 자리로 돌아오는 길. ROS 없음, 길이 m, 각도 rad.
+
+순서: side_pick으로 잡아 올린 자세(now) → 손의 기울기는 그대로 두고 컵 옆으로 옮긴다 (put_back._carry, 막히면 더 든 다음 돈다)
+→ 6번 관절만 돌려 병을 기울인다 → side.pour.hold_s 멈춘다 → 거꾸로 세운다 → 온 길로 now에 돌아온다. 그 뒤 내려놓기는 SideRun.leave() 그대로.
+6번 관절은 손끝 z축을 축으로 돌므로 손끝(병 가운데 가까이)은 제자리이고 병 입구만 옆으로 돈다. 손끝 높이·기울기 검사는 기울이는 동안 바뀌지 않는다.
+side.pour.angle은 병이 세운 자세에서 기운 각도다. 손이 수평에서 side.tilt만큼 아래를 보므로 6번 관절은 그보다 더 돌아야 한다 (20도 아래면 100도 → 약 110도).
+기울였을 때 병의 가장 낮은 곳(네모난 상자로 본 병의 모서리. 실제 입구는 목이 좁아 이보다 높다)이 컵 테두리보다 side.pour.above 위,
+병 윗면 가운데가 컵 가운데 바로 위에 오게 손끝 자리를 정한다. 길은 움직이기 전에 끝까지 만들어 관절 범위, 높이, 바닥, 금지 구역, 컵을 포함한 옆 물건을 검사한다.
+2026-12-27 계산으로 만든 것이고 실물 미확인.
+"""
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from bedside_core.safety import body, joint_path
+
+from . import put_back
+from .act_run import Halt
+from .side_pick import LEGS, NoWay, SideRun, Spot, guard, no_way
+
+
+@dataclass
+class Pour:
+    carry: list           # now에서 컵 옆(병을 세운 채)까지 관절 점들. 첫 점은 now
+    tilt: list            # 컵 옆에서 기울인 자세까지 관절 점들. 첫 점은 carry의 끝
+    turn: float           # 옮기며 손을 돌린 각도 (위에서 본 회전)
+    side: int             # 6번 관절을 돌린 방향 (+1, -1)
+    mouth: np.ndarray     # 기울였을 때 병 윗면 가운데 (로봇 기준)
+    turn6: float          # 6번 관절을 돌린 각도 (부호 포함)
+    low: float            # 기울였을 때 병의 가장 낮은 곳 높이
+
+    def there(self) -> list:
+        """now에서 기울인 자세까지 이어진 관절 점들."""
+        return [*self.carry, *self.tilt[1:]]
+
+
+def cup_of(spot: Spot, thing: dict) -> body.Post:
+    """카메라로 잰 컵 자리 → 둥근 물건. 지나갈 때의 틈은 가장 넓은 곳(widest)으로 본다."""
+    return body.Post(thing["name"], spot.x, spot.y, thing.get("widest", thing["half"]), 0.0, spot.top, round=True)
+
+
+def mouth_in_hand(bottle: Spot, grasp_q, links) -> tuple:
+    """(병 윗면 가운데, 밑면 가운데에서 윗면 쪽 단위 방향)을 손끝 좌표계로. 잡은 뒤로 손과 함께 움직인다."""
+    top, bottom = body.in_hand(np.array([[bottle.x, bottle.y, bottle.top], [bottle.x, bottle.y, bottle.table]]), grasp_q, links)
+    return top, (top - bottom) / np.linalg.norm(top - bottom)
+
+
+def lean(q, axis, links) -> float:
+    """자세 q에서 병이 위에서 기운 각도."""
+    a = joint_path.frame(q, links)[1] @ axis
+    return math.acos(max(-1.0, min(1.0, float(a[2]))))
+
+
+def turn_for(now, axis, side: int, angle: float, links) -> float | None:
+    """병이 angle만큼 기울 때까지 6번 관절을 side 쪽으로 돌릴 각도 (부호 포함). 손을 위에서 보아 돌려도 같다. 반 바퀴 안에 안 되면 None."""
+    q = np.asarray(now, float)
+
+    def at(d):
+        t = q.copy()
+        t[5] += side * d
+        return lean(t, axis, links)
+    if at(math.pi) < angle:
+        return None
+    lo, hi = 0.0, math.pi
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if at(mid) < angle else (lo, mid)
+    return side * hi
+
+
+def _yaw(a: float) -> np.ndarray:
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _over(now, r, d: float, held, mouth, cup: body.Post, c: dict, links):
+    """손 방향 r로 세운 채 컵 옆에 선 관절과, 6번 관절을 d만큼 돌린 관절. 기울였을 때 병 윗면 가운데가 컵 가운데 위에,
+    병의 가장 낮은 곳이 컵 테두리보다 above 위에 오도록 손끝 자리를 고친다. 손끝 자리만 바꾸면 병의 점들이 그만큼 그대로 옮겨지므로 몇 번이면 맞는다. 닿지 않으면 None."""
+    p, seed = np.array([cup.x, cup.y, cup.top + c["above"] + 0.10]), np.asarray(now, float)
+    for _ in range(6):
+        q = joint_path.reach(seed, p, r, links)
+        if q is None:
+            return None
+        t = q.copy()
+        t[5] += d
+        pt, rt = joint_path.frame(t, links)
+        m, low = pt + rt @ mouth, float((held @ rt.T + pt)[:, 2].min())
+        err = np.array([cup.x - m[0], cup.y - m[1], cup.top + c["above"] - low])
+        if np.abs(err).max() < 5e-4:
+            return q, t, m, low
+        p, seed = p + err, q
+    return None
+
+
+def _tilt(q, d: float, c: dict) -> list:
+    n = max(1, math.ceil(abs(d) / c["step"]))
+    return [q + np.r_[0, 0, 0, 0, 0, d * i / n] for i in range(n + 1)]
+
+
+def plan(now, held, mouth, cup: body.Post, cfg: dict) -> Pour:
+    """검사를 모두 통과한 붓는 길. now: 병을 들어 올린 관절, held: 쥔 병의 점들 (body.in_hand), mouth: mouth_in_hand의 (윗면, 방향). 없으면 NoWay(처음 이유)."""
+    c, links, lim = cfg["side"]["pour"], cfg["limits"]["links"], cfg["limits"]
+    cfg = {**cfg, "others": [o for o in cfg.get("others", ()) if o.name != cup.name] + [cup]}       # 컵은 언제나 피할 물건이다
+    now, r0, whys = np.asarray(now, float), joint_path.frame(now, links)[1], []
+    mouth, axis = mouth
+    for side in c["sides"]:
+        d = turn_for(now, axis, side, c["angle"], links)
+        if d is None:
+            whys.append("병을 그만큼 기울일 수 없어요")
+            continue
+        for turn in c["turns"]:
+            got = _over(now, _yaw(turn) @ r0, d, held, mouth, cup, c, links)
+            if got is None:
+                whys.append("팔이 닿지 않아요")
+                continue
+            q, t, m, low = got
+            tilt = _tilt(q, d, c)
+            if np.abs(tilt[-1] - t).max() > 1e-9:
+                whys.append("팔이 닿지 않아요")
+                continue
+            carry, why = put_back._carry(now, q, cfg, held)
+            why = why or joint_path.check(q, tilt[1:], lim) or guard(q, tilt[1:], cfg, None, held)
+            if why:
+                whys.append(why)
+                continue
+            return Pour(carry if np.abs(carry[0] - now).max() < 1e-9 else [now, *carry], tilt, turn, side, m, d, low)
+    raise no_way(whys, "컵에 붓기")
+
+
+class Pouring:
+    """SideRun으로 잡아 올린 병을 붓고 들어 올린 자리로 돌아온다. 감시(힘, 속도, 멈춤, 묻기)는 SideRun 그대로다.
+    run.pick()이 ""를 돌려준 뒤 pour()를 부르고, 그다음 run.leave()로 제자리에 내려놓는다. 멈춘 채로 끝났으면 back()으로 온 길을 거꾸로 간 뒤 leave()."""
+
+    def __init__(self, run: SideRun, p: Pour, hold_s: float, rec=None):
+        self.run, self.p, self.hold_s, self.rec = run, p, hold_s, rec
+        self.path = [np.asarray(q, float) for q in p.there()]
+
+    def _event(self, name: str, **kw) -> None:
+        if self.rec:
+            self.rec.event(name, **kw)
+
+    def pour(self) -> str:
+        return self.run.then(self._pour)
+
+    def back(self) -> str:
+        """지금 선 자리에서 붓는 길을 거꾸로 들어 올린 자리(now)까지. 이미 거기 있으면 아무것도 하지 않는다."""
+        return self.run.then(self._back)
+
+    def _pour(self) -> None:
+        run = self.run
+        if run.leg != LEGS[-1] or not run.held:
+            raise Halt("병을 들어 올린 뒤에만 부어요")
+        if np.abs(np.asarray(run.arm.joints(), float) - self.path[0]).max() > run.c["loop"]["start_tol"]:
+            raise Halt("들어 올린 자리가 아니에요")
+        run._go(self.p.carry[1:], "컵 옆으로 옮기기")
+        self._event("pour_tilt")
+        run._go(self.p.tilt[1:], "병 기울이기")
+        end = time.monotonic() + self.hold_s
+        while time.monotonic() < end:
+            run._stop_if()
+            time.sleep(run.c["loop"]["poll_s"])
+        self._event("pour_upright")
+        run._go(self.p.tilt[-2::-1], "병 세우기")
+        run._go(self.p.carry[-2::-1], "들어 올린 자리로")
+        self._event("pour_done")
+
+    def _back(self) -> None:
+        now = np.asarray(self.run.arm.joints(), float)
+        k = int(np.abs(np.array(self.path) - now).max(1).argmin())
+        if np.abs(self.path[k] - now).max() > self.run.c["side"]["strayed"]:
+            raise Halt("붓는 길에서 벗어나 있어요. 직원이 확인해 주세요")
+        back = self.path[:k][::-1]
+        if back:
+            self.run._go(back, "붓는 길을 거꾸로")
+
+
+def for_episode(run: SideRun, bottle: Spot, cup_spot: Spot, cup_thing: dict, rec=None) -> Pouring:
+    """잡아 올린 run에서 붓기 준비. 길이 없으면 NoWay."""
+    c, links = run.c, run.c["limits"]["links"]
+    grasp_q = run.p.legs["up"][0]
+    p = plan(run.arm.joints(), run.load, mouth_in_hand(bottle, grasp_q, links), cup_of(cup_spot, cup_thing), c)
+    return Pouring(run, p, c["side"]["pour"]["hold_s"], rec)
+
+
+__all__ = ["Pour", "Pouring", "NoWay", "cup_of", "for_episode", "lean", "mouth_in_hand", "plan", "turn_for"]

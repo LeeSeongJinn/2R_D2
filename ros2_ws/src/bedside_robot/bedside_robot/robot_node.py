@@ -258,10 +258,13 @@ class RobotNode(Node):
         link = self.cfg["fetch_link"]
         if goal.destination == link["origin"]:
             return self._undo_refusal(goal, where)
-        if self.frame != self.cfg["frames"]["base"]:
+        fixed = not goal.object_id and goal.label in link["fixed"] and goal.destination == link["destination"]      # 정해진 자리에 있다. 카메라로 찾지 않는다
+        if self.frame != self.cfg["frames"]["base"] and not fixed:
             return f"좌표 기준이 달라요: {self.frame}"
         alone = goal.label in link["direct"] and goal.object_id not in objects      # 서버가 스스로 찾는 물건은 그사이 화면에서 빠져도 된다
-        if (alone or not goal.object_id and goal.label in link["search"]) and goal.destination == link["destination"]:
+        if fixed:
+            pass
+        elif (alone or not goal.object_id and goal.label in link["search"]) and goal.destination == link["destination"]:
             if time.monotonic() - self.objects_at > self.cfg["objects_stale_s"]:          # 화면에 없는 것과 카메라가 끊긴 것은 다르다
                 return "물체가 보이지 않아요"
         elif goal.object_id not in objects:
@@ -333,6 +336,9 @@ class RobotNode(Node):
     def _on_cancel(self, handle):
         with self.lock:
             if self.phase in NO_CANCEL and not getattr(self.arm, "fetches", False):   # 서버 팔은 취소가 곧 멈춤이라 언제나 받는다
+                return CancelResponse.REJECT
+            if getattr(self.arm, "feeding", False):            # 입 앞에 선 뒤의 취소는 "그만 먹을게요"다. 그 자리에 멈추지 않고 물러나 끝까지 한다
+                self.arm.finish()
                 return CancelResponse.REJECT
             self.cancelled = True
             self.halt.set()
