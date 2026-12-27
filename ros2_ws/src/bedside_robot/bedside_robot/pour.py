@@ -101,11 +101,38 @@ def _tilt(q, d: float, c: dict) -> list:
     return [q + np.r_[0, 0, 0, 0, 0, d * i / n] for i in range(n + 1)]
 
 
-def plan(now, held, mouth, cup: body.Post, cfg: dict) -> Pour:
-    """검사를 모두 통과한 붓는 길. now: 병을 들어 올린 관절, held: 쥔 병의 점들 (body.in_hand), mouth: mouth_in_hand의 (윗면, 방향). 없으면 NoWay(처음 이유)."""
+def room(now, points, cfg: dict, held) -> float:
+    """길을 가는 동안 그리퍼·카메라·손목과 쥔 병이 옆 물건, 금지 구역, 바닥(side.floor)에서 떨어진 가장 작은 거리 (m). 클수록 여유 있는 길."""
+    from bedside_core.safety.joint_path import split
+    links, side = cfg["limits"]["links"], cfg["side"]
+    parts = np.concatenate([np.concatenate([body.skin(b, 0.015) for b in boxes]) for boxes in cfg["body"].values()])
+    least = float("inf")
+    for q in split(now, points, 0.035):
+        p, r = joint_path.frame(q, links)
+        arm, load = parts @ r.T + p, held @ r.T + p
+        least = min(least, float(arm[:, 2].min()) - side["floor"])
+        for at in (arm, load):
+            for o in cfg.get("others", ()):
+                least = min(least, float(body.distance(at, o).min()))
+            for x in cfg["limits"].get("forbidden_boxes", ()):
+                e = np.maximum(np.asarray(x["min"], float) - at, at - np.asarray(x["max"], float))
+                least = min(least, float((np.linalg.norm(np.maximum(e, 0), axis=1) + np.minimum(e.max(1), 0)).min()))
+    return least
+
+
+def travel(path) -> float:
+    """관절이 도는 양의 합 (rad). 작을수록 덜 돌아가는 길."""
+    q = np.asarray(path, float)
+    return float(np.abs(np.diff(q, axis=0)).sum())
+
+
+def plan(now, held, mouth, cup: body.Post, cfg: dict, every: bool = False):
+    """검사를 모두 통과한 붓는 길 가운데 가장 나은 것: 여유(room)가 side.pour.room_step 단위로 큰 것, 같으면 관절을 덜 도는 것.
+    now: 병을 들어 올린 관절, held: 쥔 병의 점들 (body.in_hand), mouth: mouth_in_hand의 (윗면, 방향). 없으면 NoWay(처음 이유).
+    every: 통과한 것 전부를 좋은 것부터 [(Pour, 여유, 관절)]로."""
     c, links, lim = cfg["side"]["pour"], cfg["limits"]["links"], cfg["limits"]
     cfg = {**cfg, "others": [o for o in cfg.get("others", ()) if o.name != cup.name] + [cup]}       # 컵은 언제나 피할 물건이다
-    now, r0, whys = np.asarray(now, float), joint_path.frame(now, links)[1], []
+    now, r0, whys, good = np.asarray(now, float), joint_path.frame(now, links)[1], [], []
     mouth, axis = mouth
     for side in c["sides"]:
         d = turn_for(now, axis, side, c["angle"], links)
@@ -127,8 +154,13 @@ def plan(now, held, mouth, cup: body.Post, cfg: dict) -> Pour:
             if why:
                 whys.append(why)
                 continue
-            return Pour(carry if np.abs(carry[0] - now).max() < 1e-9 else [now, *carry], tilt, turn, side, m, d, low)
-    raise no_way(whys, "컵에 붓기")
+            w = Pour(carry if np.abs(carry[0] - now).max() < 1e-9 else [now, *carry], tilt, turn, side, m, d, low)
+            path = w.there()
+            good.append((w, room(path[0], path[1:], cfg, held), travel(path)))
+    if not good:
+        raise no_way(whys, "컵에 붓기")
+    good.sort(key=lambda g: (-math.floor(g[1] / c["room_step"] + 1e-9), g[2]))
+    return good if every else good[0][0]
 
 
 class Pouring:
