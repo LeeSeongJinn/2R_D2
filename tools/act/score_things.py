@@ -32,7 +32,7 @@ K, EDGE = (603.0, 603.0, 423.0, 247.0), 40          # 848x480 컬러의 (fx, fy,
 def spot_of(meta: dict, thing: dict) -> side_pick.Spot:
     x, y, top = meta["xy"][0] / 1000, meta["xy"][1] / 1000, meta["top_z"] / 1000
     table = top - thing["height"] if "height" in thing else -0.005
-    z = top_pick.grasp_z(table, top, thing) if top_pick.from_top(thing) else table + thing["height"] / 2
+    z = top_pick.grasp_z(table, top, thing) if top_pick.from_top(thing) else side_pick.grip_z(table, top, thing)
     return side_pick.Spot(x, y, z, np.radians(meta["angle"]), top, table)
 
 

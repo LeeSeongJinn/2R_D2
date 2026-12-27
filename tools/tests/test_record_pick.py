@@ -191,3 +191,36 @@ def test_second_look_keeps_the_height_measured_at_home(monkeypatch):
     monkeypatch.setattr(sp, "look", lambda *a: seen_c.append(a[9]) or old)
     sp.again([seen()], np.zeros((480, 848)), (603, 603, 423, 247), np.eye(4), "bottle", THING, {}, {**CFG["record"], "size_from_depth": True}, old)
     assert seen_c[0]["size_from_depth"] is False
+
+
+def _go_station(monkeypatch, measured):
+    """--go로 도는 Station. 무엇이든 물으면 실패한다."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(rp, "wait", lambda text, *_: pytest.fail("물었다: " + text))
+    st = object.__new__(rp.Station)
+    done, opened = [], []
+    st.go, st.mode, st.thing, st.spots, st.c = True, "test", {"name": "컵"}, [], {"target": 1}
+    st.cfg = {"gripper": {"open_min": 0.05}}
+    st.arm = SimpleNamespace(width=lambda: 0.0, open_gripper=lambda: opened.append(1))
+
+    def measure():
+        if isinstance(measured, Exception):
+            raise measured
+        return measured
+    st.measure, st.once = measure, lambda spot, plan: done.append(1) or ""
+    return st, done, opened
+
+
+def test_go_picks_once_without_asking(monkeypatch):
+    from types import SimpleNamespace
+    st, done, opened = _go_station(monkeypatch, (SimpleNamespace(x=0.5, y=0.0, z=0.04, table=0.0), None))
+    assert st.loop() == 0 and done == [1] and opened == [1]
+
+
+def test_go_does_not_start_or_retry_when_the_cup_is_not_ready(monkeypatch, capsys, tmp_path):
+    st, done, _ = _go_station(monkeypatch, rp.sp.NotYet("컵이 안 보여요"))
+    st.key = "cup"
+    monkeypatch.setattr(rp, "LOG", tmp_path / "pick_trials.jsonl")
+    assert st.loop() == 1 and done == [] and capsys.readouterr().out.count("컵이 안 보여요") == 1
+    note = json.loads((tmp_path / "pick_after.jsonl").read_text(encoding="utf-8"))         # 화면을 못 봐도 이유를 알 수 있게 (2026-12-26 14:45)
+    assert (note["thing"], note["step"], note["ok"], note["reason"]) == ("cup", "출발", False, "컵이 안 보여요")

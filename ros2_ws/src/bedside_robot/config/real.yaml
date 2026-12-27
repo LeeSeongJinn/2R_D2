@@ -31,4 +31,5 @@ gripper:                       # OnRobot RG2 (Compute Box Modbus TCP). 아직 �
   settle_s: 0.15
   poll_s: 0.05
   cmd_timeout_s: 3.0
+  close_timeout_s: 6.0          # 닫을 때는 더 기다린다. 컵(10N)은 천천히 눌려 3초를 조금 넘겨 끝났다: 3.1초에 폭 58.8mm, 뒤에 읽으니 상태 2(잡음), 폭 58.8mm (실물 2026-12-26)
   publish_hz: 10               # tools/robot/gripper_values.py가 폭을 토픽으로 내는 횟수. 한 번 읽는 데 11ms (2026-12-24)

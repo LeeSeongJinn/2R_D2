@@ -98,6 +98,25 @@ def test_stop_word_halts_the_server_and_needs_release(make):
     assert rig.wait(lambda: rig.state().state == RobotStatus.IDLE and not rig.state().holding_object_id)
 
 
+def test_the_server_says_why_the_robot_node_stopped_it(make):
+    """음성 정지인데 서버가 "중지 버튼을 눌렀어요"라고 해서, 누르지 않은 사람이 원인을 찾을 수 없었다 (실물 2026-12-26)."""
+    rig = make(lift_s=60.0)
+    handle = rig.deliver()
+    assert rig.wait(lambda: rig.node.arm.still, 30), (rig.node.latch.reason, rig.svc.status.get())
+    rig.stop(Emergency.STOP)
+    result(rig, handle, 10)
+    message = rig.svc.status.get()["done"]["message"]
+    assert "음성 정지" in message and "버튼" not in message, message
+
+
+@pytest.mark.parametrize("why", ["가" * 20000, "깨진 글자 \udcff", "줄\n바꿈"])
+def test_a_strange_reason_never_keeps_the_stop_from_arriving(make, why):
+    """이유에는 오류 문구도 들어온다. 그 때문에 정지를 보내는 스레드가 죽거나 서버가 거절하면 안 된다."""
+    rig = make()
+    rig.node.arm.stop(why)
+    assert rig.wait(lambda: not rig.node.arm.stops, 3) and rig.svc.stop_ev.is_set()
+
+
 def test_stop_that_arrives_just_before_the_job_still_stops_it(make):
     """"멈춰"가 가져오기 요청보다 먼저 서버에 닿으면, 서버는 새 일을 시작하며 그 정지를 지운다. 그래도 멈춰야 한다 (2026-12-25 코드 점검)."""
     rig = make(lift_s=60.0)
@@ -106,7 +125,7 @@ def test_stop_that_arrives_just_before_the_job_still_stops_it(make):
     def late(path, *a):
         if path == "/fetch":
             halt.set()                                                   # robot 노드의 _trip과 같은 순서
-            arm.stop()
+            arm.stop("음성 정지")
             end = time.monotonic() + 5
             while arm.stops and time.monotonic() < end:
                 time.sleep(0.01)
@@ -115,6 +134,7 @@ def test_stop_that_arrives_just_before_the_job_still_stops_it(make):
     arm._call = late
     assert not arm.deliver("water", halt)
     assert rig.svc.status.get()["done"]["result"] == "halted" and rig.back.arm.grips == []
+    assert "음성 정지" in rig.svc.status.get()["done"]["message"]
 
 
 def test_stop_after_letting_go_reports_that_the_patient_has_it(make):

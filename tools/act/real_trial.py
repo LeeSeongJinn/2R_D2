@@ -6,6 +6,7 @@
   python tools/act/real_trial.py --auto        구간마다 묻지 않고 이어서 간다 (위의 것이 된 뒤에)
   python tools/act/real_trial.py --go          한 번도 묻지 않는다: 알리고 몇 초 뒤 홈 → 뽑기 → 홈. 이 명령을 치는 것이
                                                "비상정지 옆에 있고, 근처에 아무도 없고, 티슈 갑만 있다"는 확인이다. 검사와 한계는 그대로
+  python tools/act/real_trial.py --open        팔은 그대로 두고 그리퍼만 연다 (--go가 쥐고 온 티슈를 받을 때. 로봇 서버는 열려 있어야 일을 받는다)
 
   python tools/act/real_trial.py --model-only  마지막 맞추기도 모델에 맡긴다 (비교용. 옆을 집을 수 있다)
   --smolvla 를 붙이면 ACT 대신 SmolVLA로 한다 (모델 서버도 SmolVLA로 켜 둔다)
@@ -16,6 +17,7 @@
 움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 스페이스나 글자 키 (Enter는 무시).
 """
 import argparse
+import contextlib
 import json
 import signal
 import sys
@@ -272,7 +274,8 @@ def start_at_home(arm, cfg: dict, watch, sure: bool = False) -> bool:
     if at_home(arm, cfg):
         return True
     p = joint_path.pose(arm.joints(), cfg["limits"]["links"])[0] * 1000
-    print(f"홈 자세가 아닙니다 (손끝 {p[0]:.0f}, {p[1]:.0f}, {p[2]:.0f}mm)")
+    if not sure:
+        print(f"홈 자세가 아닙니다 (손끝 {p[0]:.0f}, {p[1]:.0f}, {p[2]:.0f}mm)")
     if not sure and not ask("비상정지 옆에 있고 테이블 근처에 아무도 없습니까? 홈으로 갑니다"):
         return False
     why = go_home(arm, cfg, watch)
@@ -320,7 +323,7 @@ def stop_test(arm, cfg: dict, watch) -> int:
 def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool = False, go_on: bool = False) -> int:
     auto = auto or go_on
     if go_on:
-        print(f"⚠ 묻지 않고 이어서 움직입니다. 비상정지 옆에 사람이 있고, 팔 근처에 아무도 없고, 책상에 티슈 갑만 있어야 합니다. {cfg['go_wait_s']}초 뒤 출발 (그만두기: Ctrl+C)", flush=True)
+        print(f"⚠ {cfg['go_wait_s']}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 팔 근처를 비우고, 책상에는 티슈 갑만", flush=True)
         time.sleep(cfg["go_wait_s"])
     if not start_at_home(arm, cfg, watch, go_on):
         return 1
@@ -334,21 +337,24 @@ def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool 
     if not seen:
         print("카메라에서 티슈 갑을 찾지 못해 움직이지 않습니다")
         return 1
-    print("티슈 갑을 찾았습니다 (확신 " + ", ".join(f"{c:.2f}" for c in seen) + ")")
+    print("티슈 갑을 찾았습니다" + ("" if go_on else " (확신 " + ", ".join(f"{c:.2f}" for c in seen) + ")"))
     if not auto:
         cfg["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     before = (lambda text: "") if auto else (lambda text: "" if ask("다음: " + text) else "사람이 그만둠")
     with watch:
-        r = ActRun(cfg, arm, cam, policy, watch, lambda s: print("  " + s, flush=True), before, box_finder(cam, cfg), None if model_only else aimer(cam, cfg)).run()
-    print(("끝까지 감 (티슈가 실제로 뽑혔는지는 눈으로 보세요): 닫은 폭 " + " → ".join(f"{w * 1000:.1f}" for w in r.widths) + "mm" if r.ok else "멈춤: " + r.reason) + f"\n  (참고: {r.segments}구간, 힘은 최대 {r.peak_n:.1f}N으로 한계 {cfg['force']['total']:.0f}N)"
-          + (f", 닫은 자리 ({', '.join(f'{v * 1000:.0f}' for v in r.closed_at)})mm" if r.closed_at else ""))
+        r = ActRun(cfg, arm, cam, policy, watch, (lambda s: None) if go_on else (lambda s: print("  " + s, flush=True)), before, box_finder(cam, cfg), None if model_only else aimer(cam, cfg)).run()
+    if go_on:
+        print("끝까지 감. 휴지가 잡혔는지 눈으로 보세요" if r.ok else "멈춤: " + r.reason)
+    else:
+        print(("끝까지 감 (티슈가 실제로 뽑혔는지는 눈으로 보세요): 닫은 폭 " + " → ".join(f"{w * 1000:.1f}" for w in r.widths) + "mm" if r.ok else "멈춤: " + r.reason) + f"\n  (참고: {r.segments}구간, 힘은 최대 {r.peak_n:.1f}N으로 한계 {cfg['force']['total']:.0f}N)"
+              + (f", 닫은 자리 ({', '.join(f'{v * 1000:.0f}' for v in r.closed_at)})mm" if r.closed_at else ""))
     LOG.parent.mkdir(exist_ok=True)
     said = "" if go_on else input("눈으로 본 결과를 적어 주세요 (예: 성공 / 옆으로 3cm 빗나감 / 갑이 딸려 옴): ").strip()
     with LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"time": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "model": f"{cfg['model']['name']} v{cfg['model']['version']}", "ok": r.ok,
                             "reason": r.reason, "closed_at": r.closed_at, "segments": r.segments, "peak_n": r.peak_n, "auto": auto, "person": said, "widths": r.widths, "aim": r.aim, "model_only": model_only, "trace": r.trace}, ensure_ascii=False) + "\n")
     if not r.ok:
-        print("로봇은 그 자리에 서 있습니다. 상태를 알려 주세요. 원인을 보기 전에는 다시 움직이지 마세요")
+        print("로봇은 그 자리에 서 있습니다" if go_on else "로봇은 그 자리에 서 있습니다. 상태를 알려 주세요. 원인을 보기 전에는 다시 움직이지 마세요")
         return 1
     if go_on:                                  # 티슈를 쥔 채 홈으로. 다음에 켤 때 홈에서 그리퍼를 연다
         why = go_home(arm, cfg, watch)
@@ -358,6 +364,16 @@ def trial(arm, cfg: dict, cam, det, policy, watch, auto: bool, model_only: bool 
         arm.open_gripper()
     if ask("홈으로 갈까요?"):
         print(go_home(arm, cfg, watch) or "홈")
+    return 0
+
+
+def open_only(arm, cfg: dict) -> int:
+    """홈에서 그리퍼만 연다. 다른 자리에서는 무엇을 쥐고 어디에 떨어뜨릴지 모르므로 열지 않는다."""
+    if not at_home(arm, cfg):
+        print("홈이 아니라서 열지 않습니다")
+        return 1
+    arm.open_gripper()
+    print("그리퍼를 열었습니다")
     return 0
 
 
@@ -389,21 +405,26 @@ def warn_zones() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--stop-test", "--auto", "--go", "--model-only", "--smolvla", "--slow"):
+    for k in ("--check", "--stop-test", "--auto", "--go", "--open", "--model-only", "--smolvla", "--slow"):
         ap.add_argument(k, action="store_true")
     a = ap.parse_args()
     from fetch_server import zones
     cfg, real = zones(load_config(config_path(ROOT, "act.yaml")), "real"), load_config(config_path(ROOT, "real.yaml"))
-    warn_zones()
+    say = (lambda text: None) if (a.go or a.open) and not a.check else print      # --go는 티슈 뽑기에 필요한 말만 한다 (2026-12-26 사용자 요청)
+    if say is print:
+        warn_zones()
     cfg["model"] = pick_model(cfg, a.smolvla)
     cfg["speed"] = pick_speed(cfg["speed"], a.slow)
-    print(f"모델 {cfg['model']['name']} v{cfg['model']['version']}, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
-    policy = None if a.stop_test else PolicyClient(cfg["model"], cfg["limits"]["links"])
-    arm = connect(cfg, real)
-    cam = topic_camera() or Camera()
-    print("카메라: " + ("토픽으로 받음 (다른 PC와 같이 봄)" if not isinstance(cam, Camera) else "직접 엶"))
+    say(f"모델 {cfg['model']['name']} v{cfg['model']['version']}, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
+    policy = None if a.stop_test or a.open else PolicyClient(cfg["model"], cfg["limits"]["links"])
+    with contextlib.redirect_stdout(sys.stdout if say is print else sys.stderr):      # 두산 라이브러리가 찍는 이름들
+        arm = connect(cfg, real)
+        cam = topic_camera() or Camera()
+    say("카메라: " + ("토픽으로 받음 (다른 PC와 같이 봄)" if not isinstance(cam, Camera) else "직접 엶"))
     try:
-        print(f"연결됨: 홈과 차이 {np.degrees(np.abs(arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {arm.width() * 1000:.0f}mm, 힘 {np.round(arm.force(), 1).tolist()}N")
+        say(f"연결됨: 홈과 차이 {np.degrees(np.abs(arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {arm.width() * 1000:.0f}mm, 힘 {np.round(arm.force(), 1).tolist()}N")
+        if a.open:
+            return open_only(arm, cfg)
         if a.stop_test:
             return stop_test(arm, cfg, Watch(cam))
         det = open_detector()
@@ -429,4 +450,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as e:
+        if "--go" in sys.argv or "--open" in sys.argv:
+            print(f"멈춤: {e}", flush=True)      # tissue.sh는 stderr를 파일로 돌리므로 이유 한 줄은 화면에 남긴다
+        raise

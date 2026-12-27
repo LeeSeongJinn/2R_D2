@@ -623,6 +623,42 @@ def test_desk_camera_alone_is_not_enough_when_the_wrist_camera_is_silent():
     assert of(d.on_utterance("r1", "물 줘"), Look)
 
 
+# ── 묻지 않고 바로 (휴지, VLA) ──
+@pytest.mark.parametrize("said", ["휴지 갖다줘", "휴지 가져다줘", "휴지 줘"])
+@pytest.mark.parametrize("seen", [(), (Obj("2", "tissue", 0.9),)])
+def test_tissue_goes_straight_to_the_robot_without_asking(said, seen):
+    d = dialog(seen)
+    d.direct, d.at_once = ("tissue",), True
+    out = d.on_utterance("r1", said)
+    goal, = of(out, Deliver)
+    assert (goal.object_id, goal.label, goal.destination) == ("", "tissue", "delivery") and d.state == "DELIVERING"
+    assert not of(out, Look) and of(d.on_utterance("r2", "취소"), Cancel)
+
+
+def test_other_things_are_still_asked_about():
+    d = dialog((WATER1,))
+    d.direct = ("tissue",)
+    assert d.on_utterance("r1", "물 줘") == [Say("물 드릴까요?", "1")]
+
+
+@pytest.mark.parametrize("before, after", [((), ()), ((Obj("2", "tissue", 0.9),), ()), ((), (Obj("2", "tissue", 0.9),))])
+def test_tissue_is_asked_once_then_left_to_the_robot_even_when_the_wrist_camera_misses_it(before, after):
+    """2026-12-26 사용자 결정: "드릴까요?"를 묻고 "응"이면 바로 VLA. 손목 카메라에서 깜빡여도 다시 묻지 않는다."""
+    d = dialog(before)
+    d.direct = ("tissue",)
+    asked, = of(d.on_utterance("r1", "휴지 갖다줘"), Say)
+    assert asked.text == "휴지 드릴까요?" and d.state == "CONFIRMING"
+    d.on_objects(list(after))
+    goal, = of(d.on_utterance("r2", "응"), Deliver)
+    assert goal.label == "tissue" and d.state == "DELIVERING"
+
+
+def test_tissue_that_the_desk_camera_does_not_see_is_not_offered():
+    d = desk_dialog({}, absent=("tissue",))
+    d.direct = ("tissue",)
+    assert d.on_utterance("r1", "휴지 갖다줘") == [Say("휴지가 책상에 안 보여요")]
+
+
 # ── robot이 정지해 있으면 묻지 않고 알린다 ──
 WAIT = "해제를 기다리고 있어요"
 
@@ -706,6 +742,22 @@ def test_choice_times_out_and_stop_and_latch_close_it():
     d.on_robot_latched(True)
     d.on_utterance("r2", "휴지 줘")
     assert d.state == "IDLE" and d.status.result == "cancelled"
+
+
+@pytest.mark.parametrize("text,yes", [("갖다 달라고", True), ("갖다 줘", True), ("컵 갖다 달라고", True), ("컵을 갖다줘", True), ("컵 좀 줘", True), ("응 컵", False),
+                                      ("컵", False), ("갖다", False), ("컵 말고 물 줘", False), ("컵 주지 마", False), ("안 갖다줘도 돼", False), ("물 갖다줘", False)])
+def test_asking_again_for_the_same_thing_is_a_yes(text, yes):
+    """2026-12-26 실물: "컵 드릴까요?"에 "갖다 달라고"라고 해도 "드릴지 말지 말씀해 주세요"만 되풀이했다."""
+    from bedside_core.dialog.fsm import agrees
+    assert agrees(text, ("컵", "종이컵")) is yes
+
+
+def test_side_talk_after_the_question_is_not_answered_forever():
+    d = desk_dialog({"water": 1.0})
+    d.on_utterance("r1", "물 줘")
+    said = [d.on_utterance(f"t{k}", "먼저 값을 잡고 그 다음에 넣어 줄게요") for k in range(5)]
+    assert [len(a) for a in said] == [1, 1, 0, 0, 0] and d.state == "CONFIRMING"
+    assert any(isinstance(a, Deliver) for a in d.on_utterance("r9", "응"))          # 그래도 대답은 받는다
 
 
 # ── 먹여주기 (과자) ──

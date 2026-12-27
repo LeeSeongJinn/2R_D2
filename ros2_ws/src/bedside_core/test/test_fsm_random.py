@@ -81,7 +81,7 @@ def run(seed: int) -> int:
             if isinstance(a, fsm.Say):
                 assert classify(a.text) is None, a.text
             if isinstance(a, fsm.Deliver):
-                assert goal is None and before == fsm.CONFIRMING and (fsm.is_yes(text) or wants_undo(text))
+                assert goal is None and before == fsm.CONFIRMING and (fsm.agrees(text, ITEMS[a.label].names if a.label in ITEMS else ()) or wants_undo(text))
                 if a.destination != fsm.ORIGIN:
                     assert not check_delivery(st.card(), ITEMS[a.label], st.used_ml(None), datetime.now(), 12).reason
                 goal, sent = a, sent + 1

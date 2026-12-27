@@ -59,10 +59,17 @@ def thing_xml(body: fs.Body, rnd: float, mass: float, mu: float) -> tuple:
     extra = f'{WORLD} friction="{mu} 0.003 0.0001" condim="4" group="1"'
     rgb = lambda p: f'rgba="{p[5][2] / 255:.2f} {p[5][1] / 255:.2f} {p[5][0] / 255:.2f} 1"'  # noqa: E731
     p = body.parts[0]
+    if body.label == "cup" and body.height < 0.09:        # 누운 컵: 옆면이 테이블에 닿은 원뿔대. 바닥 쪽이 -x
+        a, t = np.linspace(0, 2 * np.pi, 48, endpoint=False), np.arctan2(0.0115, 0.095)
+        ring = lambda r, k: np.stack([(k - 0.5) * 0.095 * np.cos(t) - r * np.sin(a) * np.sin(t), r * np.cos(a), 0.0275 * np.cos(t) + k * 0.095 * np.sin(t) + r * np.sin(a) * np.cos(t)], -1)  # noqa: E731
+        return f'<geom type="mesh" mesh="cup" mass="{mass}" {rgb(p)} {extra}/>', _hull("cup", np.r_[ring(0.0275, 0), ring(0.039, 1)])
     if body.label == "cup":
         a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
         ring = lambda r, z: np.stack([r * np.cos(a), r * np.sin(a), np.full(48, z)], -1)  # noqa: E731
         return f'<geom type="mesh" mesh="cup" mass="{mass}" {rgb(p)} {extra}/>', _hull("cup", np.r_[ring(0.030, 0.0), ring(0.0375, body.height)])
+    if body.label == "bottle" and body.height < 0.1:      # 누운 병: 네모난 몸통 16cm와 뚜껑 3.5cm. 무게는 몸통에 있어 가운데에서 1.75cm 치우친다
+        return (f'<geom type="box" pos="-0.0175 0 0.030" size="0.080 0.030 0.030" mass="{mass * 0.98}" {rgb(p)} {extra}/>'
+                f'<geom type="cylinder" fromto="0.0625 0 0.030 0.0975 0 0.030" size="0.026" mass="{mass * 0.02}" {rgb(p)} {extra}/>'), ""
     if rnd:
         return f'<geom type="mesh" mesh="round" mass="{mass}" {rgb(p)} {extra}/>', _hull("round", _rounded(p[1], p[2], p[4], rnd))
     out = []

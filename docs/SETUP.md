@@ -141,7 +141,7 @@ mock launch와 `tools/robot/start.sh`는 시선 입구(`bedside_gaze`)도 켠다
 이불이나 팔에 가린 손은 못 본다. 위험한 자리는 `common.yaml`의 `forbidden_boxes`에도 적는다.
 
 ## 무엇을 어디서 켜나
-ROS는 프로그램끼리 말을 주고받는 방법이고, pm2는 프로그램을 뒤에서 켜 두는 방법이다. 음성과 물체 인식은 ROS 노드이면서 pm2로 켠다.
+ROS는 프로그램끼리 말을 주고받는 방법이고, pm2는 프로그램을 뒤에서 켜 두는 방법이다. 음성과 물체 인식은 ROS 노드이면서 pm2로 켠다. VLA 모델 서버는 ROS를 쓰지 않는 파이썬 프로그램이고 pm2로 켠다.
 **로봇을 움직이거나 정지를 기억하는 것은 pm2에 넣지 않는다.** 저절로 다시 켜지면 걸려 있던 정지가 풀린 채로 시작한다.
 
 ```mermaid
@@ -187,16 +187,20 @@ flowchart LR
 
 | 켜는 방법 | 프로그램 |
 |---|---|
-| pm2 (`tools/robot/pm2.config.js`) | `voice` 음성, `items` 물체 인식 (손목 카메라 + 책상 카메라) |
+| pm2 (`tools/robot/pm2.config.js`) | `voice` 음성, `items` 물체 인식 (손목 카메라 + 책상 카메라), `vla` SmolVLA 모델 서버 (휴지, 8790) |
 | 터미널 1 | 로봇 드라이버 |
-| 터미널 2: `tools/robot/start.sh` | 손목 카메라, VLA 모델 서버(휴지), robot, manager, 시선. 사람 감시는 뒤에 `human:=true camera:=번호` |
-| 터미널 3: `tools/robot/arm_run.sh tools/act/fetch_server.py --real --smolvla` | 로봇 서버. 비상정지 확인을 묻기 때문에 따로 켠다 |
-| 터미널 4: `tools/robot/gaze.sh` | 실제 물건 시선 → 시선 입구 ("저거 줘"). 얼굴 카메라는 이 PC, 책상 영상은 다른 PC. 로봇을 움직이지 않는다 |
+| 터미널 2: `tools/robot/start.sh` | 손목 카메라, robot, manager, 시선, 로봇 서버. 켜면 묻지 않고 몇 초 뒤 홈으로 간다. 사람 감시는 뒤에 `watch_people:=true human:=true camera:=번호` |
+| 터미널 3: `tools/robot/gaze.sh` | 실제 물건 시선 → 시선 입구 ("저거 줘"). 얼굴 카메라는 이 PC, 책상 영상은 다른 PC. 로봇을 움직이지 않는다 |
 | 카메라가 꽂힌 다른 PC | 책상 카메라 보내기 (`backend/run_cam_stream.sh`), 환자 화면 |
 
-`start.sh`는 이미 켜진 것이 있으면 켜지 않고 알려 준다 (`--check`는 보기만). manager가 두 개면 질문도 전달 명령도 두 번 나간다.
+**휴지 (2026-12-26 사용자 결정).** "휴지 갖다줘" → "곽티슈 드릴까요?" → "응" → 로봇 서버 → VLA. 손목 카메라의 목록에 없어도 묻는다 (서버가 출발 전에 스스로 찾는다). 책상 카메라에 없으면 "안 보여요".
+이때 robot은 **사람 감시 없이** 움직인다 (`watch_people:=false`). 팔 근처를 비우고 비상정지 옆에 사람이 있을 때만 쓴다. "멈춰", 음성 끊김, 환자 카드, 길·힘·속도 검사는 그대로 있다. 노드의 기본값은 감시함(`true`)·물어봄(`false`)이다.
+호출어 없이 "휴지 줘"와 "응"이 들리면 누가 말해도 움직인다. 쓰지 않을 때는 로봇 서버를 끈다.
+
+`start.sh`는 손목 카메라와 VLA가 이미 켜져 있으면 그대로 쓰고, robot·manager·시선이 이미 켜져 있으면 멈추고 알려 준다 (`--check`는 보기만). manager가 두 개면 질문도 전달 명령도 두 번 나간다.
 `real.launch.py`는 음성과 물체 인식을 켜지 않는다 (2026-12-26, 전에는 켜서 pm2와 두 개씩 떴다). pm2가 없는 PC에서는 `voice:=true perception:=true`를 붙인다.
 책상 카메라의 토큰은 저장소 최상위 `.env`의 `GAZE_CAM_TOKEN`, 주소는 `perception.yaml`의 `desk.url`이다. 고친 뒤에는 `pm2 restart items`.
+`vla`를 다시 켰으면 `start.sh`도 다시 켠다 (로봇 서버는 켤 때 한 번 연결한다). `vla`가 꺼져 있으면 `start.sh`가 대신 켜므로 pm2를 먼저 켠다.
 
 ## 실제 로봇
 **사람이 비상정지 옆에서 직접 실행한다.** 처음에는 아무도 가까이 두지 않고, 빈 물건으로 한다. `docs/HW_SETUP.md` 1장(펜던트 안전 설정)이 먼저이고, 처음이면 [FIRST_RUN.md](FIRST_RUN.md)를 위에서부터 따라간다.

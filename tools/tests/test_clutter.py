@@ -63,11 +63,18 @@ def test_recording_still_wants_one_thing_only():
 
 @pytest.mark.parametrize("label", ["bottle", "cup", "charger"])
 def test_one_thing_is_handed_over_and_the_rest_stay(label):
-    (state, text), w, cfg = bring(label, TABLE)
+    table = {**TABLE, "cup": (0.55, 0.10), "tissue_box": (0.65, 0.26, 0.1)} if label == "cup" else TABLE      # 컵은 손이 낮게 누워 가서 앞(로봇 쪽)이 비어 있어야 한다
+    (state, text), w, cfg = bring(label, table)
     assert state == "handed", text
     for b in w.scene():
         if b.label != label:
-            assert (b.x, b.y) == pytest.approx(TABLE[b.label][:2])
+            assert (b.x, b.y) == pytest.approx(table[b.label][:2])
+
+
+def test_a_box_between_the_robot_and_the_cup_is_named_and_nothing_moves():
+    """실물 2026-12-26 17:09: 컵 앞 18cm에 티슈 갑이 있어 출발하지 않았다."""
+    (state, text), w, _ = bring("cup", TABLE)
+    assert state == "refused" and "티슈 갑이 있어요" in text and not w.log
 
 
 def test_nothing_starts_when_the_way_is_blocked():
