@@ -1,5 +1,6 @@
 """시선 화면 → 로봇 서버 (fetch_server.py) 모의: 가짜 팔만 쓴다. 장비를 안 움직인다."""
 import copy
+import json
 import sys
 import threading
 import time
@@ -299,6 +300,20 @@ def test_undo_one_by_one_and_tissue_is_not_on_the_list():
     assert b.at["charger"][:2] == pytest.approx(home[:2], abs=0.006)
     assert svc.status.get()["undo"]["name"] == "에어팟"
     assert do(svc, svc.undo)["result"] == "returned" and svc.status.get()["undo"] is None and svc.undo()[0] == 400
+
+
+def test_undo_tells_what_changed_on_the_table():
+    """되돌리기 전에 저장한 장면과 지금 장면을 견준다. 알려 주기만 하고 움직임은 그대로다."""
+    svc, b = service()
+    do(svc, lambda: svc.fetch("충전기"))
+    e = svc.past.last()
+    path = svc.past.dir / e["scene"]
+    d = json.loads(path.read_text(encoding="utf-8"))
+    assert "relations" in d and d["objects"]
+    d["objects"].append({"label": "cup", "name": "컵", "x": 0.7, "y": -0.2, "z": 0.05})
+    path.write_text(json.dumps(d), encoding="utf-8")
+    st = do(svc, svc.undo)
+    assert st["result"] == "returned" and "그 사이 컵이 안 보여요" in st["message"]
 
 
 def test_stop_during_undo_keeps_it_on_the_list():

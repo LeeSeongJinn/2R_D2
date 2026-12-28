@@ -7,7 +7,7 @@ from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import classify
 from bedside_core.dialog.fsm import (CallNurse, Cancel, Deliver, Dialog, Look, Obj, Say)
 from bedside_core.dialog.fsm import POINT_OFF
-from bedside_core.llm.fake import FakeLLM
+from bedside_core.llm.fake import FakeLLM, Intent
 from bedside_core.safety.patient import Card, Item
 
 WATER1, WATER2 = Obj("1", "water", 0.9), Obj("2", "water", 0.6)
@@ -892,3 +892,84 @@ def test_feeding_words_do_not_stop_the_robot():
     d, waiting, out = feeding()
     said = [*says(out), *says(d.on_robot_phase(waiting, True)), *says(d.on_utterance("r3", "맛있다")), *says(d.on_utterance("r4", "됐어")), *says(d.on_utterance("r5", "됐어"))]
     assert said and all(classify(t, moving=True) is None and not fsm.is_yes(t) for t in said)
+
+
+# ── 장면을 보는 LLM (AMP1 방식)의 답 ──
+CUP9 = Obj("9", "tissue", 0.8)
+
+
+def failed(reason="물통이 안 보여요", objs=(WATER1, CUP9)):
+    d = dialog(objs)
+    ask(d)
+    d.on_utterance("r1", "응")
+    return d, d.on_deliver_done(False, reason)
+
+
+def test_many_of_a_kind_says_why_and_does_not_go():
+    d = dialog()
+    out = d.on_utterance("r1", "왼쪽 물통 줘", Intent("many", "water"))
+    assert "여러 개" in of(out, Say)[0].text and len(out) == 1 and d.state == "IDLE"
+
+
+@pytest.mark.parametrize("reason, code", [("병이 안 보여요", "not_seen"), ("1번 관절이 배운 범위를 벗어나요 (-75도)", "no_path"), ("집다가 멈춤: 닿은 것 같아요. 직원을 불러 주세요", ""),
+                                          ("금식 중이에요", ""), ("사람이 가까이 있어요", ""), ("고정 카메라에 머리가 안 보여요", ""), ("홈까지 갈 길이 없어요", ""), ("가는 길에 컵이 있어요 (손, 틈 3mm)", "no_path"), ("거부됨", ""), ("", ""), ("안 보여요. 멈춰", "")])
+def test_only_harmless_reasons_can_be_tried_again(reason, code):
+    assert fsm.trouble_code(reason) == code
+
+
+@pytest.mark.parametrize("action, label, text", [("retry", "water", "다시 가져와 볼까요?"), ("other", "tissue", "대신 휴지를 드릴까요?")])
+def test_advice_asks_first_and_still_calls_the_nurse(action, label, text):
+    d, out = failed()
+    assert of(out, CallNurse) and d.trouble == ("물 줘", "water", "not_seen")
+    out = d.on_advice(action, label)
+    assert text in out[0].text and not of(out, Deliver) and d.state == "CONFIRMING"
+    d.on_objects([WATER1, CUP9])
+    assert of(d.on_utterance("r2", "응"), Deliver)[0].label == label
+
+
+def test_advice_only_once():
+    d, _ = failed()
+    d.on_advice("retry", "water")
+    d.on_utterance("r2", "응")
+    d.on_deliver_done(False, "물통이 안 보여요")
+    assert d.trouble is None and d.on_advice("retry", "water") == []
+
+
+def test_advice_still_meets_the_patient_card():
+    d, _ = failed()
+    d.on_advice("retry", "water")
+    d.store._card = Store(npo=True)._card
+    assert not of(d.on_utterance("r2", "응"), Deliver)
+
+
+def test_advice_is_dropped_when_it_no_longer_fits():
+    for change in (lambda d: d.on_utterance("r2", "휴지 줘"), lambda d: d.on_emergency("STOP", "e", "멈춰"), lambda d: d.on_robot_latched(True), lambda d: d.on_objects([])):
+        d, _ = failed()
+        change(d)
+        assert d.on_advice("retry", "water") == []
+    for bad in (("retry", "tissue"), ("other", "water"), ("other", "knife"), ("", ""), ("bring", "water")):
+        d, _ = failed()
+        assert d.on_advice(*bad) == [] and d.state == "IDLE"
+
+
+def test_random_talk_with_advice_never_moves_without_a_yes():
+    """말, 제안, 결과, 정지를 아무 순서로 넣어도 승낙("응") 없이는 출발하지 않고, 정지 뒤에는 묻지도 않는다."""
+    import random
+    for seed in range(300):
+        rng, d = random.Random(seed), dialog((WATER1, CUP9))
+        for _ in range(40):
+            d.now["t"] += rng.random() * 3
+            d.on_objects(rng.choice([[WATER1, CUP9], [WATER1], []]))
+            k, asking, label = rng.randrange(6), d.state, d.label
+            if k < 2:
+                text = rng.choice(["물 줘", "휴지 줘", "응", "아니", "컵 옆에 있는 거 줘"])
+                out = d.on_utterance("r", text, Intent(rng.choice(["deliver", "many"]), rng.choice(["water", "tissue"])) if text[0] == "컵" and asking == "IDLE" else None)
+                yes = text == "응" or text == {"water": "물 줘", "tissue": "휴지 줘"}.get(label)      # 물은 물건의 이름을 다시 대도 승낙이다
+                assert not of(out, Deliver) or yes and asking == "CONFIRMING", (seed, text)
+            elif k < 4:
+                out = d.on_advice(rng.choice(["retry", "other", ""]), rng.choice(["water", "tissue", "knife", ""]))
+                assert not of(out, Deliver) and (not out or asking == "IDLE" and not d.latched)
+            elif k == 4:
+                out = d.on_deliver_done(rng.random() < 0.3, rng.choice(["물통이 안 보여요", "길이 없어요", "사람이 가까이 있어요"]))
+            else:
+                out = d.on_emergency("STOP", str(rng.random()), "멈춰") if rng.random() < 0.3 else d.on_robot_latched(rng.random() < 0.3)

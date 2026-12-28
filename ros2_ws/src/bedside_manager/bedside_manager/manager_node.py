@@ -18,6 +18,7 @@ from bedside_core.dialog.commands import points_at, wants_closer, wants_undo
 from bedside_core.dialog.emergency_words import compact, wants_help
 from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
+from bedside_core.scene.graph import Node as Thing
 from bedside_core.store import make_store
 from bedside_interfaces.action import Deliver, LookAt
 from bedside_interfaces.msg import (DetectedObjects, Emergency, GazeRay, GazeTarget, NurseCall, PatientPrompt,
@@ -31,6 +32,7 @@ class ManagerNode(Node):
         self.cfg, self.store, self.remote = cfg, store, remote_llm
         self.replies: queue.Queue = queue.Queue()
         self.asked = 0                  # 늦게 온 이전 해석은 버린다
+        self.things, self.things_at = [], float("-inf")      # 마지막으로 본 책상 (장면 그래프용)
         self.create_timer(0.05, self._take_reply)
         self.dialog = fsm.Dialog(llm, store, cfg["timeouts"]["confirm_answer_s"], time.monotonic,
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
@@ -71,8 +73,9 @@ class ManagerNode(Node):
                 self._run(self.dialog.on_utterance(m.request_id, m.text))
                 return
             no, items = self.asked, self.store.items()
+            seen = (self._seen(),) if getattr(self.remote, "uses_scene", False) else ()
             threading.Thread(target=lambda: self.replies.put(
-                (no, m.request_id, m.text, self.remote.interpret(m.text, items))), daemon=True).start()
+                (no, m.request_id, m.text, self.remote.interpret(m.text, items, *seen))), daemon=True).start()
             return
         self._run(self.dialog.on_utterance(m.request_id, m.text))
 
@@ -81,7 +84,24 @@ class ManagerNode(Node):
             no, request_id, text, intent = self.replies.get()
             if no == self.asked and self.dialog.state == fsm.IDLE:
                 self.request_id = request_id
-                self._run(self.dialog.on_utterance(request_id, text, intent))
+                self._run(self.dialog.on_advice(*intent) if text is None else self.dialog.on_utterance(request_id, text, intent))
+
+    def _seen(self) -> list:
+        """지금 책상의 물건들. 오래되었으면 없는 것으로 친다."""
+        if time.monotonic() - self.things_at > self.cfg["objects_stale_s"]:
+            return []
+        items = self.store.items()
+        return [Thing(o.id, o.label, items[o.label].names[0], (o.position.x, o.position.y, o.position.z), (o.size.x, o.size.y, o.size.z))
+                for o in self.things if o.label in items]
+
+    def _delivered(self, r) -> list:
+        """전달 결과. 출발하지 못했고 장면을 보는 LLM이 있으면 다시 할지, 다른 물건을 물을지 고르게 한다 (말은 dialog가 하고, 승낙해야 움직인다)."""
+        out = self.dialog.on_deliver_done(r.success, r.reason, r.handed)
+        if self.dialog.trouble and getattr(self.remote, "uses_scene", False):
+            self.asked += 1
+            no, i, trouble, items, seen = self.asked, self.request_id, self.dialog.trouble, self.store.items(), self._seen()
+            threading.Thread(target=lambda: self.replies.put((no, i, None, self.remote.advise(*trouble, items, seen))), daemon=True).start()
+        return out
 
     def _on_emergency(self, m) -> None:
         self.asked += 1                 # 해석을 기다리던 요청은 버린다
@@ -90,6 +110,7 @@ class ManagerNode(Node):
 
     def _on_objects(self, m) -> None:
         if m.header.frame_id == self.cfg["frames"]["base"]:
+            self.things, self.things_at = m.objects, time.monotonic()
             self._run(self.dialog.on_objects([fsm.Obj(o.id, o.label, o.confidence, (o.position.x, o.position.y, o.position.z))
                                               for o in m.objects]))
 
@@ -139,7 +160,7 @@ class ManagerNode(Node):
             elif isinstance(a, fsm.Deliver):
                 goal = Deliver.Goal(request_id=a.request_id, object_id=a.object_id, label=a.label,
                                     destination=a.destination)
-                self._send(self.deliver, goal, lambda r: self.dialog.on_deliver_done(r.success, r.reason, r.handed))
+                self._send(self.deliver, goal, self._delivered)
             elif isinstance(a, fsm.Cancel):
                 self.cancel_wanted = True
                 if self.goal_handle is not None:
@@ -198,8 +219,10 @@ def main() -> None:
     if which == "gpt":
         load_env(root / ".env")
         from bedside_core.llm.chat import openai_llm
-        remote = openai_llm(cfg["llm"]["openai_model"], cfg["timeouts"]["llm_s"],
-                            rclpy.logging.get_logger("llm").warn)
+        from bedside_core.llm.scene_tools import scene_llm
+        made = (cfg["llm"]["openai_model"], cfg["timeouts"]["llm_s"])
+        log = rclpy.logging.get_logger("llm").warn
+        remote = scene_llm(*made, cfg["scene"], log) if cfg["llm"]["openai_scene"] else openai_llm(*made, log)
     elif which == "claude":
         load_env(root / ".env")
         from bedside_core.llm.claude import claude_llm

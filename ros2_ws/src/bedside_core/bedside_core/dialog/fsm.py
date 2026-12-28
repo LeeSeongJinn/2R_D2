@@ -32,10 +32,19 @@ FULL = ("다먹었", "잘먹었", "배불러", "배부르", "안먹", "치워") 
 AGAIN = "다시 말씀해 주세요"
 MAX_AGAIN = 2                    # AGAIN은 잇달아 이만큼만 말하고 그친다. 말할 때마다 호출어 없이 듣는 시간이 열려, 옆 대화에 끝없이 되물었다 (2026-12-26, 사용자 요청)
 STAYED = "그 자리에 섬"             # 취소했는데 돌려놓지 못하는 팔(로봇 서버)의 전달 결과
+NOT_SEEN, NO_PATH = ("안 보여요",), ("길이 없", "길이 막", "가는 길에", "닿지 않", "관절이", "너무 가까워")
+KEEP_OUT = ("직원", "사람", "머리", "얼굴", "손이", "홈까지", "건네")      # 이 말이 든 이유는 사람이 봐야 하거나 다시 해도 같다
 # 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
 _YES = "응|네|예|어|그래요|그래|맞아요|맞아|맞어|맞습니다|맞다고|맞다|좋아요|좋아|오케이|그럼요|그럼|달라고|달라|줘"
 _WITH = "갖다|가져다|그거|그걸로|그것|가져다줘|가져다주세요|갖다줘|갖다주세요|해줘|해주세요|부탁해요|부탁해|주세요|줘"
 _AGREE = re.compile(f"(?:(?:{_WITH}))*(?:{_YES})(?:(?:{_YES}|{_WITH}))*")
+
+
+def trouble_code(reason: str) -> str:
+    """출발하지 못한 이유 가운데 다시 하거나 다른 물건을 물어볼 만한 것. 나머지(멈춤, 사람 감시, 환자 상태, 모르는 것)는 ""."""
+    if any(w in reason for w in KEEP_OUT) or classify(reason):
+        return ""
+    return "not_seen" if any(w in reason for w in NOT_SEEN) else "no_path" if any(w in reason for w in NO_PATH) else ""
 
 
 def is_yes(text: str) -> bool:
@@ -136,6 +145,8 @@ class Dialog:
         self.undoable = ("", "")             # 로봇이 되돌릴 수 있는 마지막 일의 (id, 물건 이름)
         self.undoing = None                  # 되돌릴지 물어보는 중이거나 되돌리는 중인 일
         self.called: set = set()
+        self.trouble = None                  # 출발하지 못한 요청의 (한 말, label, 이유 코드). manager가 LLM에 다음 제안을 물을 때 쓴다
+        self.advised = False                 # 지금 요청이 그 제안에서 나왔다. 제안은 요청마다 한 번만
 
     def _mark(self, step: str, result: str = "running", reason: str = "") -> None:
         self.status = Status(step, result, self.label, reason)
@@ -188,6 +199,7 @@ class Dialog:
 
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
+        self.trouble = None
         help_wanted = wants_help(text)
         if help_wanted or "간호사" in compact(text) or calls_nurse(text):     # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
             reason = "도움 요청" if help_wanted else "환자 요청"
@@ -273,11 +285,29 @@ class Dialog:
             self._mark("done", "done")
             return [Say("가져다 드렸어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"건넨 뒤 로봇 문제: {reason}", self.said)]
         self._mark("grasp", "failed", reason)
+        if item and item.intake != "food" and self.where == "delivery" and not self.advised and trouble_code(reason):
+            self.trouble = (self.said, item.label, trouble_code(reason))
         if item and item.intake == "food" and reason and reason != "거부됨" and not classify(reason):       # 자리를 옮기거나 고개를 들면 되는 일이 많아 이유를 말해 준다
             return [Say(f"{reason}. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"먹여주기 실패: {reason}", self.said)]
         return [Say(("가까이 옮기지" if self.where == CLOSER else "가져다 드리지") + " 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
 
+    def on_advice(self, action: str, label: str) -> list:
+        """출발하지 못한 뒤 LLM의 제안: retry(다시) | other(다른 물건). 지금 화면에 보일 때만 묻고, 승낙하면 처음부터 모두 다시 검사한다."""
+        trouble, self.trouble = self.trouble, None
+        if not trouble or self.state != IDLE or self.latched or action not in ("retry", "other") or label not in self.store.items():
+            return []
+        if (label == trouble[1]) != (action == "retry"):
+            return []
+        self.said, self.wanted, self.said_no, self.ray, self.where = trouble[0], [label], 0, None, "delivery"
+        self.candidates = self._fresh()
+        if not self.candidates:
+            return []
+        self.advised = True
+        name, ask = self.store.items()[label].names[0], self._confirm()
+        return [Say(f"{josa(name, '을를')} 다시 가져와 볼까요?" if action == "retry" else f"대신 {josa(name, '을를')} 드릴까요?", a.object_id) if isinstance(a, Say) else a for a in ask]
+
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
+        self.trouble = None
         out: list = []
         if self.state == LOOKING:        # 전달 취소는 '돌려놓아라'라서 정지 때는 보내지 않는다. robot이 직접 선다
             out.append(Cancel())
@@ -307,7 +337,7 @@ class Dialog:
 
     # ── 흐름 ──
     def _request(self, request_id: str, text: str, intent=None) -> list:
-        items = self.store.items()
+        items, self.advised = self.store.items(), False
         intent = intent or self.llm.interpret(text, items)
         if intent.kind == "unknown" and asked_item(text, items):         # LLM이 끊겨도 "물통 줘"는 알아듣는다
             intent = Intent("deliver", asked_item(text, items))
@@ -330,6 +360,8 @@ class Dialog:
             seen = [n for n in (self.gaze.rank(self.clock()) if self.gaze else []) if n in items]
             ray = self.rays.pick(self.clock()) if self.rays and not seen else None
             return self._seek(request_id, text, seen, ray) if seen or ray else self._point(request_id, text)
+        if intent.kind == "many":
+            return [Say(f"{josa(items[intent.label].names[0], '이가')} 여러 개라 어느 것인지 가려서 집을 수 없어요")]
         if intent.kind == "choose":
             self.state, self.options, self.deadline = CHOOSING, intent.options, self.clock() + self.confirm_answer_s
             return [Say(self._which(items))]

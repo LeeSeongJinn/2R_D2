@@ -63,6 +63,7 @@ from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_core.memory.episodes import Episodes  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
+from bedside_core.scene import graph  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
 from bedside_robot.act_run import ActRun  # noqa: E402
 from bedside_core.safety.crowd import Crowd  # noqa: E402
@@ -765,9 +766,9 @@ class FetchService:
         self.stop_ev, self.last_poll, self.lock = threading.Event(), time.monotonic(), threading.Lock()
         self.ask = ask or (lambda text: input(text + " (Enter = 예, n = 아니오) ").strip().lower() not in ("n", "no", "아니오"))
         self.log_dir, self.thread = log_dir, None
-        u = cfg["fetch"]["undo"]
+        u, self.scene = cfg["fetch"]["undo"], load_config(config_path(ROOT, "common.yaml"))["scene"]
         self.tmp = None if log_dir else tempfile.TemporaryDirectory()          # 기록할 곳을 안 정했으면(시험) 끝날 때 지운다
-        self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"])       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
+        self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"], rel=lambda things: graph.relations(graph.from_saved(things), self.scene))       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
         self._tell_undo()
         self.gate, self.giving = gate, ""                # giving: 화면이 시켜 환자에게 가져다주는 중인 물건
         self.stopped_at = 0.0                            # 마지막으로 중지를 받은 때
@@ -894,9 +895,18 @@ class FetchService:
             return "halted", why, None
         import fetch_thing as ft
         goal = Spot(**e["from"])
+        saved, moved = self.past.scene(e), []
         kinds = {k: v for f in ("side.yaml", "top.yaml") for k, v in load_config(config_path(ROOT, f))["things"].items()}
-        res, msg = self.backend.undo(ft.as_it_was(e["label"], goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s),
-                                     lambda spot, scene: note(self.past.begin(e["item"], e["label"], e["name"], asdict(spot), scene, e["id"])))
+
+        def first(spot, scene) -> None:
+            note(self.past.begin(e["item"], e["label"], e["name"], asdict(spot), scene, e["id"]))
+            if saved is not None:                        # 알려 주기만 한다. 갈지 말지는 지금 화면으로 따로 본다 (put_back)
+                moved.extend(graph.changes(saved, scene, self.scene["moved"], e["label"]))
+                if moved:
+                    self._say("그 사이 " + ", ".join(moved))
+        res, msg = self.backend.undo(ft.as_it_was(e["label"], goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s), first)
+        if moved and res == "returned":
+            msg += ". 그 사이 " + ", ".join(moved)
         if res == "already":                             # 움직이지 않았지만 이 일은 끝난 것으로 치고 그 앞의 일을 되돌릴 수 있게 한다
             note(self.past.begin(e["item"], e["label"], e["name"], e["from"], [], e["id"]))
         return res, msg, e["from"] if res in ("returned", "already") else None

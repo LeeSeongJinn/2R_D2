@@ -19,14 +19,14 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class Stack:
-    def __init__(self, root: Path, arm: str = "mock", objects: bool = True, quick: str = ""):
+    def __init__(self, root: Path, arm: str = "mock", objects: bool = True, quick: str = "", llm: str = "fake"):
         """quick: 사람 감시 없이 (start.sh). direct면 휴지를 묻지도 않는다."""
         self.root = root
         self.procs = {}
         for name, module in (("robot", "bedside_robot.robot_node"), ("manager", "bedside_manager.manager_node"),
                              ("inputs", "bedside_bringup.fake_inputs")):
             self.procs[name] = subprocess.Popen(
-                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else []),
+                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else ["-p", f"llm:={llm}"] if name == "manager" else []),
                  *(["-p", {"robot": "watch_people:=false", "manager": f"direct:={str(quick == 'direct').lower()}", "inputs": "human_valid:=false"}[name]] if quick else []),
                  *(["-p", "objects:=false"] if name == "inputs" and not objects else [])],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)

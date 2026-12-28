@@ -251,3 +251,70 @@ def test_a_late_manager_still_gets_gaze_off(tmp_path):
         r.close()
         backend.destroy_node()
         rclpy.shutdown()
+
+
+class SceneLLM:
+    """장면을 보는 LLM 흉내. 받은 것을 남긴다."""
+    uses_scene = True
+
+    def __init__(self, action="retry", wait=0.0):
+        self.action, self.wait, self.asked, self.advice = action, wait, [], []
+
+    def interpret(self, text, items, nodes):
+        self.asked.append((text, list(nodes)))
+        return FakeLLM().interpret("물 줘", items)
+
+    def advise(self, said, label, why, items, nodes):
+        self.advice.append((said, label, why, [n.label for n in nodes]))
+        time.sleep(self.wait)
+        return self.action, label
+
+
+def test_the_scene_goes_with_the_words(rig):
+    llm = rig.node.remote = SceneLLM()
+    rig.say("컵 옆에 있는 거 줘")
+    assert rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+    text, nodes = llm.asked[0]
+    assert text == "컵 옆에 있는 거 줘" and [(n.id, n.label, n.name) for n in nodes] == [("1", "water", rig.store.items()["water"].names[0])]
+
+
+def test_an_old_scene_is_not_used(rig):
+    llm = rig.node.remote = SceneLLM()
+    rig.frame = "camera"                                    # 이제 책상이 새로 오지 않는다
+    time.sleep(rig.node.cfg["objects_stale_s"] + 0.3)
+    rig.say("컵 옆에 있는 거 줘")
+    assert rig.wait(lambda: llm.asked) and llm.asked[0][1] == []
+
+
+def refused(rig, why="물통이 안 보여요"):
+    rig.refuse = why
+    rig.say("물 줘")
+    assert rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+    rig.say("응")
+    assert rig.wait(lambda: rig.calls)                         # 간호사는 전과 같이 부른다
+
+
+def test_after_a_refusal_it_asks_again_and_moves_only_on_yes(rig):
+    llm = rig.node.remote = SceneLLM()
+    refused(rig)
+    assert rig.wait(lambda: any("다시 가져와 볼까요" in p.question for p in rig.prompts))
+    assert llm.advice == [("물 줘", "water", "not_seen", ["water"])] and rig.goals == []
+    rig.refuse = ""
+    rig.say("응")
+    assert rig.wait(lambda: rig.goals) and rig.goals[0].label == "water"
+
+
+def test_other_reasons_are_not_sent_out(rig):
+    llm = rig.node.remote = SceneLLM()
+    refused(rig, "금식 중이에요")
+    time.sleep(0.5)
+    assert llm.advice == [] and rig.goals == []
+
+
+def test_late_advice_after_an_emergency_is_dropped(rig):
+    llm = rig.node.remote = SceneLLM(wait=0.6)
+    refused(rig)
+    assert rig.wait(lambda: llm.advice)
+    rig.pub[Emergency].publish(Emergency(kind=Emergency.EMERGENCY, event_id="e1", text="아파"))
+    time.sleep(1.0)
+    assert not any("볼까요" in p.question for p in rig.prompts) and rig.goals == []

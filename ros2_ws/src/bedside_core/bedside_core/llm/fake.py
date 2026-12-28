@@ -8,7 +8,7 @@ from ..dialog.emergency_words import compact
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str                 # deliver | closer | choose | that | undo | call_nurse | cancel | unknown
+    kind: str                 # deliver | closer | choose | that | undo | call_nurse | cancel | unknown | many(여럿이라 가려서 집을 수 없음)
     label: str = ""
     options: tuple = ()       # choose일 때 되물을 물건들
 
