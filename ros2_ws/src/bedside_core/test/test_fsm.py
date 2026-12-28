@@ -283,7 +283,7 @@ def test_save_the_table():
 
 def test_load_the_only_one_after_yes():
     d = table_dialog(EVE1, MORN)
-    assert d.on_utterance("r", "어제 저녁 테이블로 해 줘") == [Say("어제 오후 7시 10분에 저장한 테이블로 할까요? 컵, 휴지가 있었어요")] and d.state == fsm.CONFIRMING
+    assert d.on_utterance("r", "어제 저녁 테이블로 해 줘") == [Say("어제 오후 7시 10분에 저장한 테이블로 할까요? 컵, 휴지가 있었어요. 컵은 비워 두셔야 해요")] and d.state == fsm.CONFIRMING
     assert d.on_utterance("r2", "응") == [Say("그때처럼 해 볼게요"), Deliver("r", "e1", "", "restore")]
     assert d.on_deliver_done(True, "1번 옮겨서 그때처럼 해 두었어요") == [Say("1번 옮겨서 그때처럼 해 두었어요")] and d.state == fsm.IDLE and d.tabling is None
 

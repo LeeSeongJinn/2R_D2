@@ -86,7 +86,7 @@ def wait_lift(arm, cfg: dict, stop_if, base) -> float | None:
 
 
 class Straight:
-    """수직으로 잡은 것 (티슈, 충전기, 에어팟): 곧게 옮기고, 놓은 뒤 위로 올라가 홈으로."""
+    """수직으로 잡은 것 (티슈, 충전기): 곧게 옮기고, 놓은 뒤 위로 올라가 홈으로."""
     held = None
 
     def _clear(self, now, legs, cfg: dict, held=None) -> str:

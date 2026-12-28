@@ -447,7 +447,7 @@ class Dialog:
         self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
         if len(found) == 1:
             items = found[0]["items"]
-            return [Say(f"{say_table(found[0], now)}로 할까요?" + (f" {josa(', '.join(items), '이가')} 있었어요" if items else ""))]
+            return [Say(f"{say_table(found[0], now)}로 할까요?" + (f" {josa(', '.join(items), '이가')} 있었어요" if items else "") + (". 컵은 비워 두셔야 해요" if "컵" in items else ""))]
         more = f"모두 {len(found)}개 중 최근 {TABLES_ASKED}개예요. " if len(found) > TABLES_ASKED else ""
         return [Say(more + ", ".join(say_time(e, now) + (f" '{e['name']}'" if e["name"] else "") for e in self.tabling) + " 중에 어느 것으로 할까요?")]
 

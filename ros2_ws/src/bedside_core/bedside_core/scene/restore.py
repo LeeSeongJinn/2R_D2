@@ -65,6 +65,25 @@ def next_step(saved: dict, now: dict, cfg: dict, near: float, stuck=(), area=(),
     return None
 
 
+def aside(label: str, mover: str, saved: dict, now: dict, cfg: dict, area=(), fixed=(), turn: float = 0.0) -> Step | None:
+    """mover가 지나갈 길을 비우려고 label을 비켜 둘 곳. mover의 지금 자리와 갈 자리에서 손과 손목이 놓일 줄에서 먼 곳부터. 곧 물건이 놓일 자리는 피한다.
+    turn: 손이 들어가는 방향 (로봇에서 물건을 보는 방향에서 잰 각도, side.turn). cfg["hand"]: 손끝에서 손목 끝까지."""
+    o, ends = now[label], (now[mover], saved[mover])
+
+    def off(p, t) -> float:                                    # 물건에서 손목 쪽으로 뻗은 선분까지의 거리
+        a = math.atan2(t.y, t.x) + turn
+        s = min(max((t.x - p[0]) * math.cos(a) + (t.y - p[1]) * math.sin(a), 0.0), cfg["hand"])
+        return math.hypot(t.x - s * math.cos(a) - p[0], t.y - s * math.sin(a) - p[1])
+    free = [p for p in area if not _hits(o, *p, [*now.values(), *fixed], cfg["gap"]) and not _hits(o, *p, saved.values(), cfg["gap"])]
+    rest = [t for t in [*now.values(), *fixed] if t.label not in (label, mover)]
+    free.sort(key=lambda p: -min([off(p, t) for t in ends] + [math.hypot(p[0] - t.x, p[1] - t.y) - t.r for t in rest]))      # 다른 물건 옆이면 내려놓는 손이 걸린다
+    spots: list = []
+    for p in free:                                             # 막힌 곳의 바로 옆을 또 해 보지 않는다
+        if len(spots) < cfg["park_tries"] and all(math.dist(p, q) > cfg["apart"] for q in spots):
+            spots.append(p)
+    return Step(label, tuple(spots), True) if spots else None
+
+
 def report(saved: list, now: list, near: float, why: dict, by_hand=()) -> list:
     """끝난 뒤 저장한 것과 다른 점을 문장으로. why: {label: 못 옮긴 이유}."""
     from ..korean import josa

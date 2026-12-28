@@ -234,7 +234,7 @@ def test_the_table_is_saved_and_made_the_same_again_by_voice(fetch, tmp_path):
     fetch.say("지금 테이블 저장해")
     assert fetch.wait(said("테이블로 저장했어요"), 40), [p.question for p in fetch.prompts]
     saved = json.loads(next((tmp_path / "logs/mock/tables").glob("*.json")).read_text(encoding="utf-8"))
-    assert {o["label"] for o in saved["objects"]} == {"bottle", "cup", "charger", "airpods", "tissue_box"}
+    assert {o["label"] for o in saved["objects"]} == {"bottle", "cup", "charger", "tissue_box"}
     assert fetch.wait(lambda: fetch.states[-1].state == RobotStatus.IDLE)
     fetch.say("저장한 테이블로 해 줘")
     assert fetch.wait(said("저장한 테이블로 할까요?")), [p.question for p in fetch.prompts]

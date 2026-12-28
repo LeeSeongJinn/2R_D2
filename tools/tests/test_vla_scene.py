@@ -24,7 +24,7 @@ def config(label):
 
 
 START = FILES[0]["start_joints"]
-THINGS = {"bottle": fs.bottle(0.65, -0.05, 0.4), "cup": fs.cup(0.65, -0.05), "charger": fs.charger(0.45, -0.05, 0.4), "airpods": fs.airpods(0.45, 0.05, 2.0)}
+THINGS = {"bottle": fs.bottle(0.65, -0.05, 0.4), "cup": fs.cup(0.65, -0.05), "charger": fs.charger(0.45, -0.05, 0.4)}
 HAND = np.load(rp.ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy")
 TCP = rp.load_config(rp.config_path(rp.ROOT, "real.yaml"))["arm"]["tcp_length"]
 
@@ -96,9 +96,17 @@ def test_a_hand_beside_the_bottle_keeps_the_robot_home(monkeypatch, tmp_path):
         station(monkeypatch, tmp_path, [fs.bottle(0.65, -0.05, 0.4), hand])
 
 
-@pytest.mark.parametrize("label", ["charger", "airpods"])
+@pytest.mark.parametrize("label", ["charger", "cup_lying"])
 def test_unapproved_limits_never_reach_the_real_arm(label, monkeypatch):
     """AI가 제안한 낮은 높이 값은 사람이 승인하기 전에는 실제 팔로 가지 않는다. 카메라도 로봇도 연결하기 전에 끝난다."""
+    load = rp.load_config
+
+    def not_yet(*paths):
+        c = load(*paths)
+        if label in c.get("things", {}):
+            c["things"][label]["approved"] = False
+        return c
+    monkeypatch.setattr(rp, "load_config", not_yet)
     monkeypatch.setattr(rp, "topic_camera", lambda: pytest.fail("거부하기 전에 연결했다"))
     monkeypatch.setattr(rp.rt, "connect", lambda *a: pytest.fail("거부하기 전에 연결했다"))
     for mode in ("--test", "--vla", None):

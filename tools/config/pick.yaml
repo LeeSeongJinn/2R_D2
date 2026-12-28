@@ -16,7 +16,7 @@ eyes:                                      # 위에서부터 있는 것을 쓴�
   spare_conf: {bottle: 0.30, cup: 0.50, tissue_box: 0.30}   # 저장된 사진: 자갈 병(세움) 0.62~0.77, 투명 병 0.14~0.90, 컵 0.72~0.93, 갑 0.45~0.80. 눕힌 병은 0.24 아래라 못 찾는다
   keep_px: [[125, 0], [530, 0], [625, 480], [0, 480], [0, 440], [120, 130]]   # 홈 자세에서 이 밖은 회색으로 가리고 찾는다 (vision capture.auto.keep_px와 같음. 옆 책상과 사람)
   gray: 114
-names: {bottle: 병, cup: 컵, tissue_box: 티슈 갑, charger: 충전기, airpods: 에어팟}
+names: {bottle: 병, cup: 컵, tissue_box: 티슈 갑, charger: 충전기}
 
 tumbler_eyes:                              # pick.py --tumbler에서 --object가 없을 때 컵·병을 골라 주는 모델. 크기는 깊이로 잰다
   model: vision/models/coco-rfdetr_v1      # MLflow coco-rfdetr v1 (COCO 사전학습 그대로, 팀이 학습하지 않음, approve 전, 실물 미확인)

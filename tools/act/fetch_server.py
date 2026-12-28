@@ -1,7 +1,7 @@
 """⚠ --real 일 때 이 프로그램은 로봇과 그리퍼를 움직인다. 사람이 비상정지 버튼 옆에서 직접 실행한다. 기본은 모의 (장비를 안 움직임).
 
 시선 화면(gaze_ui/web/fetch_app.py)이 환자의 '예'를 받은 뒤 보낸 물건을 환자에게 건넨다.
-티슈는 학습한 모델(ACT, --smolvla면 SmolVLA)로 뽑고, 병·컵·충전기·에어팟은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
+티슈는 학습한 모델(ACT, --smolvla면 SmolVLA)로 뽑고, 병·컵·충전기은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
 
   python tools/act/fetch_server.py                                  # 모의: 가짜 팔. 장비 없이 화면 흐름 시험 (127.0.0.1:8765)
   ROBOT_TOKEN=아무글자 python tools/act/fetch_server.py --host 0.0.0.0    # 다른 PC(시선 PC)에서 받는다. 토큰 필수
@@ -367,7 +367,7 @@ class MockBackend:
         return scan(lambda name: (self._station(name, desk=True)[1], ""), labels, watch, exact)
 
     def _station(self, label: str, desk: bool = False) -> tuple:
-        """병·컵·충전기·에어팟: 만들어 낸 카메라와 테이블에서, 실제 팔과 같은 코드(fetch_thing.py)를 그대로 돌린다. desk: 다른 물건들도 함께 있는 테이블 (테이블 저장)."""
+        """병·컵·충전기: 만들어 낸 카메라와 테이블에서, 실제 팔과 같은 코드(fetch_thing.py)를 그대로 돌린다. desk: 다른 물건들도 함께 있는 테이블 (테이블 저장)."""
         import fake_episodes as fe
         import fake_scene as fs
         import fetch_thing as ft
@@ -559,7 +559,7 @@ def open_gate_detector(cfg: dict):
 
 
 def thing_config(label: str, moves: bool, where: str = "") -> dict:
-    """병·컵·충전기·에어팟의 설정 (사람에게 건네는 일이라 낮은 곳 힘 한계는 act.yaml 값). moves: 실제 팔이 움직이면 True (승인 안 된 물건은 거부). where: 자리 구역 (real, mock). 비우면 moves를 따른다."""
+    """병·컵·충전기의 설정 (사람에게 건네는 일이라 낮은 곳 힘 한계는 act.yaml 값). moves: 실제 팔이 움직이면 True (승인 안 된 물건은 거부). where: 자리 구역 (real, mock). 비우면 moves를 따른다."""
     import fetch_thing as ft
     act, side, top = (load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml"))
     return ft.near_people(ft.top_pick.setup(zones(act, where or ("real" if moves else "mock")), side, top, label, moves=moves), act)
@@ -916,7 +916,7 @@ class FetchService:
         p, steps = c["park"], lambda a, b: np.arange(a, b + 1e-6, c["park"]["step"]).round(3).tolist()
         area, want = [(x, y) for x in steps(*p["x"]) for y in steps(*p["y"])], restore.things(saved)
         goals, whys, keep, parked, moved = {o["label"]: o.get("spot") for o in saved}, {}, set(c["by_hand"]), set(), 0
-        stuck, fine = set(keep), set()                   # keep: 다시 옮기지 않을 것. fine: 자세히 재니 이미 제자리였던 것
+        stuck, fine, later, step = set(keep), set(), {}, None      # later: {비켜 둔 것: 그것을 기다리는 물건}. keep: 다시 옮기지 않을 것. fine: 자세히 재니 이미 제자리였던 것
         why = self.backend.home(self.watch)
         if why:
             return "halted", why
@@ -926,7 +926,13 @@ class FetchService:
                 return ("halted", why) if self.watch() else ("missed", f"{moved}번 옮긴 뒤 테이블을 다시 재지 못했어요: {why}") if moved else ("refused", why)
             two = restore.twins(now)
             fixed = [restore.Thing(o["label"], o["name"], o["x"], o["y"], float(np.hypot(o["length"], o["width"])) / 2) for o in now if o["label"] in two]
-            step = restore.next_step(want, restore.things(now), c, near, stuck, area, parked, fixed) if moved < c["most"] else None
+            here = restore.things(now)
+            if step is None and moved < c["most"]:
+                later = {o: k for o, k in later.items() if k not in stuck}
+                step = restore.next_step(want, here, c, near, stuck | set(later), area, parked, fixed)
+                if step is None and later:               # 기다리던 물건은 할 만큼 했다. 비켜 둔 것을 제자리로
+                    later = {}
+                    step = restore.next_step(want, here, c, near, stuck, area, parked, fixed)
             if step is None:
                 break
             k = step.label
@@ -939,6 +945,8 @@ class FetchService:
             for x, y in step.spots if base else ():
                 goal = Spot(**{**base, **({"x": x, "y": y} if step.park else {})})
                 res, msg = self.backend.undo(ft.as_it_was(k, goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s), lambda spot, scene: None, desk=True)
+                if step.park and res == "already":       # 비켜 둘 곳이 지금 자리와 거의 같다. 다음 곳으로
+                    res = "refused"
                 if res not in ("refused", "already"):    # 옮겼거나 옮기다 섰다. 그 앞의 일은 이제 되돌리지 않는다
                     self.past.cut()
                 if res != "refused" or self.watch():
@@ -949,16 +957,26 @@ class FetchService:
             if self.watch():
                 return "halted", self.watch()
             self.status.set(state="working")
+            park, step = step.park, None
             if res == "refused":
                 stuck.add(k)
                 whys[k] = msg
+                o = next((o for o in c["clear"] if o != k and o in here and here[o].name in msg and o in want and goals[o] and o not in parked | set(c["by_hand"])), None) if "가는 길에" in msg and not park and moved + 2 < c["most"] else None
+                step = restore.aside(o, k, want, here, c, area, fixed, load_config(config_path(ROOT, "side.yaml"))["side"]["turn"]) if o else None
+                if step:                                 # 하나를 비켜 두고 다시 해 본다
+                    later[o] = k
             elif res == "already":
                 stuck.add(k)
                 keep.add(k)
                 fine.add(k)
             else:
                 moved += 1
-                if not step.park:                        # 하나가 치워졌으니 막혔던 것을 다시 해 본다. 제자리에 놓은 것은 다시 옮기지 않는다
+                if park:                                 # 비켜 둔 것은 나중에 제자리로 가야 한다
+                    keep.discard(k)
+                    stuck.discard(k)
+                if k in later:                           # 길을 비웠다. 막혔던 물건을 다시
+                    stuck.discard(later[k])
+                if not park:                             # 하나가 치워졌으니 막혔던 것을 다시 해 본다. 제자리에 놓은 것은 다시 옮기지 않는다
                     keep.add(k)
                     stuck, whys = set(keep), {}
         left = restore.report([o for o in saved if o["label"] not in fine], now, near, whys, c["by_hand"])

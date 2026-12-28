@@ -15,22 +15,11 @@ from bedside_robot import side_pick, top_pick  # noqa: E402
 from bedside_robot.act_run import Halt, Touch  # noqa: E402
 from test_clutter import station  # noqa: E402
 
-AT = {"bottle": (0.65, 0.05, 0.4), "cup": (0.65, 0.05, 0.0), "charger": (0.45, 0.05, 0.3), "airpods": (0.45, 0.05, 0.3)}
+AT = {"bottle": (0.65, 0.05, 0.4), "cup": (0.65, 0.05, 0.0), "charger": (0.45, 0.05, 0.3)}
 
 
 def grasp(p):
     return np.asarray(p.legs["near"][-1], float)
-
-
-def test_airpods_are_only_grasped_squarely():
-    """매끈해서 비스듬히 잡으면 손 안에서 미끄러진다 (시뮬). 다른 자세가 없으면 거부한다."""
-    st, _, _ = station("airpods", {"airpods": AT["airpods"]})
-    one = st.measure()[1]
-    assert one.turn == 0.0
-    st.avoid.add(grasp(one))
-    assert st.measure()[1].turn == 0.0
-    with pytest.raises(side_pick.NoUse, match="건네줄 수 없음"):
-        st.measure(ok=lambda s, p: "건네줄 수 없음")
 
 
 @pytest.mark.parametrize("label", ["bottle", "cup", "charger"])
@@ -186,7 +175,7 @@ def test_the_real_server_remembers_between_jobs():
     assert "self.avoid.setdefault(label" in text and "st.avoid.bumps, self.st = self.bumps, st" in text and srv.RealBackend is not None
 
 
-@pytest.mark.parametrize("label", ["cup", "bottle", "charger", "airpods"])
+@pytest.mark.parametrize("label", ["cup", "bottle", "charger"])
 def test_after_stop_at_the_handover_it_backs_out_of_the_hand_first(label, monkeypatch):
     """건네주려고 기다리다 "멈춰"로 섰을 때: 손가락 사이에 물건과 받는 손이 있다. 온 길로 옆으로 가면 끌고 간다 (시뮬에서 에어팟을 18cm 끌고 가다 8N)."""
     import real_trial as rt

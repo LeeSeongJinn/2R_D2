@@ -2,7 +2,6 @@
 import math
 import random
 
-import pytest
 
 from bedside_core.scene.restore import left_to_do, next_step, report, things
 
@@ -11,7 +10,7 @@ AREA = [(0.40 + 0.05 * i, -0.30 + 0.05 * j) for i in range(8) for j in range(13)
 
 
 def o(label, x, y, r=0.04):
-    return {"label": label, "name": {"cup": "컵", "charger": "충전기", "airpods": "에어팟", "bottle": "물통"}.get(label, label), "x": x, "y": y, "length": r * math.sqrt(2), "width": r * math.sqrt(2)}
+    return {"label": label, "name": {"cup": "컵", "charger": "충전기", "tissue_box": "휴지", "bottle": "물통"}.get(label, label), "x": x, "y": y, "length": r * math.sqrt(2), "width": r * math.sqrt(2)}
 
 
 def play(saved, now, stuck=(), most=30):
@@ -49,24 +48,24 @@ def test_swapped_things_use_a_free_place():
 
 
 def test_a_new_thing_in_the_way_is_moved_aside_but_not_if_it_must_not_be_touched():
-    saved, now = [o("cup", 0.6, 0.0)], [o("cup", 0.5, 0.2), o("airpods", 0.6, 0.0)]
-    assert play(saved, now)[0] == [("airpods", True), ("cup", False)] and play(saved, now, stuck=("airpods",))[0] == []
+    saved, now = [o("cup", 0.6, 0.0)], [o("cup", 0.5, 0.2), o("tissue_box", 0.6, 0.0)]
+    assert play(saved, now)[0] == [("tissue_box", True), ("cup", False)] and play(saved, now, stuck=("tissue_box",))[0] == []
 
 
 def test_missing_twins_and_reasons():
-    saved = [o("cup", 0.6, 0.0), o("charger", 0.6, 0.2), o("airpods", 0.5, 0.2), o("bottle", 0.4, 0)]
-    now = [o("cup", 0.5, 0.0), o("cup", 0.7, 0.0), o("airpods", 0.5, 0.0), o("bottle", 0.4, 0.3)]
-    assert report(saved, now, NEAR, {"airpods": "길이 없어요"}, ("bottle",)) == ["컵이 여러 개라 가려서 옮길 수 없어요", "충전기가 안 보여요", "에어팟은 옮기지 못했어요: 길이 없어요", "물통은 제가 옮기지 않아요. 직접 옮겨 주세요"]
-    assert play(saved, now, stuck=("bottle",))[0] == [("airpods", False)]
+    saved = [o("cup", 0.6, 0.0), o("charger", 0.6, 0.2), o("tissue_box", 0.5, 0.2), o("bottle", 0.4, 0)]
+    now = [o("cup", 0.5, 0.0), o("cup", 0.7, 0.0), o("tissue_box", 0.5, 0.0), o("bottle", 0.4, 0.3)]
+    assert report(saved, now, NEAR, {"tissue_box": "길이 없어요"}, ("bottle",)) == ["컵이 여러 개라 가려서 옮길 수 없어요", "충전기가 안 보여요", "휴지는 옮기지 못했어요: 길이 없어요", "물통은 제가 옮기지 않아요. 직접 옮겨 주세요"]
+    assert play(saved, now, stuck=("bottle",))[0] == [("tissue_box", False)]
     assert report(saved, saved, NEAR, {}) == []
 
 
 def test_random_tables_always_end_as_saved():
-    rng, sizes, done = random.Random(3), {"cup": 0.055, "charger": 0.04, "airpods": 0.038, "tissue_box": 0.084, "bottle": 0.05}, 0
+    rng, sizes, done = random.Random(3), {"cup": 0.055, "charger": 0.04, "tissue_box": 0.084, "bottle": 0.05}, 0
 
     def table():
         out = []
-        while len(out) < 5:
+        while len(out) < 4:
             x, y, k = rng.uniform(0.4, 0.75), rng.uniform(-0.3, 0.3), list(sizes)[len(out)]
             if all(math.hypot(q["x"] - x, q["y"] - y) > sizes[k] + sizes[q["label"]] + 0.04 for q in out):
                 out.append(o(k, x, y, sizes[k]))
@@ -77,3 +76,14 @@ def test_random_tables_always_end_as_saved():
         done += not left_to_do(things(saved), things(end), NEAR)
         assert len(did) <= 10
     assert done >= 285, done
+
+
+def test_a_blocker_is_set_aside_far_from_the_way():
+    from bedside_core.scene.restore import aside
+    saved, now = things([o("cup", 0.6, 0.2), o("charger", 0.46, 0.1)]), things([o("cup", 0.5, 0.2), o("charger", 0.46, 0.1)])
+    cfg = {"gap": 0.03, "park_tries": 2, "hand": 0.45, "apart": 0.09}
+    s = aside("charger", "cup", saved, now, cfg, [(0.46, 0.15), (0.5, 0.0), (0.5, -0.2)])
+    assert s.label == "charger" and s.park and s.spots == ((0.5, -0.2), (0.5, 0.0))
+    assert aside("charger", "cup", saved, now, cfg, [(0.6, 0.2)]) is None
+    under, clear = (0.45, -0.15), (0.40, 0.05)                 # 오른쪽에서 들어가면 멀어도 손목 밑인 곳과, 가까워도 비는 곳
+    assert aside("charger", "cup", saved, now, cfg, [under, clear], turn=1.0).spots[0] == clear

@@ -1,4 +1,4 @@
-# 위에서 잡기 (충전기 머리, 에어팟 케이스). act.yaml 위에 겹쳐 쓴다. 속도·힘·멈춤 기준과 관절 범위는 act.yaml 그대로다 (내려가다 8N이면 멈춤).
+# 위에서 잡기 (충전기 머리). act.yaml 위에 겹쳐 쓴다. 속도·힘·멈춤 기준과 관절 범위는 act.yaml 그대로다 (내려가다 8N이면 멈춤).
 # 길이 m, 각도 rad. 계산으로 정한 값이고 실물 미검증 (2026-12-24).
 # 아래 limits는 act.yaml보다 낮은 곳까지 허용하는 AI의 제안값이다. 물건마다 approved: false라서, 사람이 보고 true로 바꾸기 전에는 실제 팔에서 거부한다.
 limits:
@@ -26,7 +26,7 @@ record:
   table_z: [-0.022, 0.015]
 things:
   charger:                     # 1단계: 이미 꽂힌 충전선의 끝을 거치대에 두고 집는다. 2단계의 어댑터도 같은 방법으로 집는다
-    approved: false            # ★확인
+    approved: true             # 사용자 승인 2026-12-28 (위에서, 손끝은 테이블에서 1cm까지, 15N). 실물은 아직 안 해 봄
     name: 충전기
     task: pick up the charger
     from: top
@@ -72,19 +72,6 @@ things:
     hold: [0.045, 0.080]       # 실물 2026-12-26: 들고 있을 때 폭 60mm
     only:
       force: {down: 40.0, near: 40.0}      # 내려갈 때의 8N 제한을 없앤다 (2026-12-26 사용자 결정, 이유는 side.yaml cup)
-  airpods:                     # 케이스째. 검출기가 아직 이 물건을 배우지 않았다 (objects-yolo·rfdetr v1은 네 가지만 안다)
-    approved: false            # ★확인
-    name: 에어팟
-    task: pick up the earbuds case
-    from: top
-    bite: 0.014
-    over: 0.010
-    half: 0.033                # 프로 케이스 6.1x4.5x2.2cm 기준 (제품 치수, 자로 확인 전)
-    half2: 0.026
-    force_n: 6                 # ★확인: 약하게 (RG2 최소 3N)
-    hold: [0.030, 0.056]
-    only:                      # 매끈하고 약하게 쥐어서, 손을 돌려 잡으면 손 안에서 14~29mm 미끄러졌다 (물리 시뮬 7번 중 3번). 똑바로 잡을 수 없으면 출발하지 않는다
-      side: {turns: [0.0]}
   tissue_box:                  # 곽티슈 상자를 환자 쪽으로 밀기 (push.py). 폭 12cm라 잡지 못한다. 휴지 한 장 뽑기(tissue)와 다른 일이다
     approved: true             # 사용자 승인 2026-12-27 (밀 때 한계 10N, 초당 4cm, 한 번에 15cm까지). 실물은 아직 안 해 봄
     name: 휴지 상자

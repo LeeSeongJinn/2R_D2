@@ -28,7 +28,6 @@ things:                        # 무게와 마찰의 범위, 모서리 둥글기
   cup: {mass: [0.015, 0.25], friction: [0.4, 0.7]}       # 빈 컵부터 물이 든 컵까지
   cup_lying: {mass: [0.015, 0.05], friction: [0.4, 0.7]}               # 누운 컵은 비어 있다
   charger: {mass: [0.04, 0.12], friction: [0.3, 0.6]}
-  airpods: {mass: [0.045, 0.055], friction: [0.25, 0.5], round: 0.009}     # 매끈하고 모서리가 둥글다
   tissue_box: {mass: [0.10, 0.35], friction: [0.3, 0.6]}
 person: {after_s: 1.5, pull_n: 5.0}      # 받는 사람: 기다리기 시작한 뒤 이만큼 지나 위로 당긴다
 bad:                           # 이보다 크면 잘못된 것으로 센다

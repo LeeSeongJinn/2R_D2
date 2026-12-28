@@ -17,8 +17,8 @@ import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 rclpy = pytest.importorskip("rclpy")
-AT = {"bottle": (0.65, -0.05, 0.4), "cup": (0.65, -0.05), "cup_lying": (0.50, 0.0, 1.9), "charger": (0.45, -0.05, 0.4), "airpods": (0.45, 0.05, 2.0), "tissue_box": (0.42, 0.03, 0.2)}
-FORCE = {"bottle": 40, "cup": 10, "cup_lying": 10, "charger": 15, "airpods": 6}
+AT = {"bottle": (0.65, -0.05, 0.4), "cup": (0.65, -0.05), "cup_lying": (0.50, 0.0, 1.9), "charger": (0.45, -0.05, 0.4), "tissue_box": (0.42, 0.03, 0.2)}
+FORCE = {"bottle": 40, "cup": 10, "cup_lying": 10, "charger": 15}
 
 
 class Gate:
@@ -145,7 +145,7 @@ def moving(r, low: bool = False) -> None:
     raise AssertionError(r.svc.status.get())
 
 
-@pytest.mark.parametrize("item,label", [("물통", "bottle"), ("에어팟", "airpods"), ("컵", "cup"), ("컵", "cup_lying")])
+@pytest.mark.parametrize("item,label", [("물통", "bottle"), ("충전기", "charger"), ("컵", "cup"), ("컵", "cup_lying")])
 def test_whole_delivery_through_the_real_driver_code(rig, item, label):
     r = rig(label)
     assert r.svc.fetch(item)[0] == 202
@@ -199,8 +199,8 @@ def test_tissue_that_is_too_short_is_said_and_never_pressed(rig):
 
 def test_stop_reaches_the_arm_while_the_driver_is_not_answering(rig):
     """드라이버가 1.5초 동안 답하지 않아도 정지는 따로 나가 팔이 바로 선다. 그 뒤로는 움직이지 않는다."""
-    r = rig("airpods")
-    r.svc.fetch("에어팟")
+    r = rig("charger")
+    r.svc.fetch("충전기")
     moving(r)
     r.dr.hang = 1.5
     time.sleep(0.1)                                                               # 작업 스레드가 그 답을 기다리기 시작한다
@@ -210,13 +210,13 @@ def test_stop_reaches_the_arm_while_the_driver_is_not_answering(rig):
     n = len(r.w.moves)
     assert d["state"] == "stopped" and r.w.moves[-1][1] - t < 0.4, r.w.moves[-1][1] - t
     time.sleep(1.0)
-    assert len(r.w.moves) == n and r.svc.fetch("에어팟")[0] == 409
+    assert len(r.w.moves) == n and r.svc.fetch("충전기")[0] == 409
 
 
 @pytest.mark.parametrize("what,word", [("camera", "카메라"), ("touch", "닿은"), ("guard", "도착하지"), ("topic", "관절값")])
 def test_trouble_in_the_middle_stops_and_waits_for_the_staff(rig, what, word):
-    r = rig("airpods")
-    r.svc.fetch("에어팟")
+    r = rig("charger")
+    r.svc.fetch("충전기")
     moving(r, low=what == "touch")
     t, n = time.monotonic(), len(r.w.moves)
     if what == "camera":
@@ -234,9 +234,9 @@ def test_trouble_in_the_middle_stops_and_waits_for_the_staff(rig, what, word):
 
 
 def test_robot_in_a_protective_stop_gets_no_command(rig):
-    r = rig("airpods")
+    r = rig("charger")
     r.w.state = 5
-    r.svc.fetch("에어팟")
+    r.svc.fetch("충전기")
     d = r.done(20)
     assert "스스로 멈춘" in d["message"] and not r.w.moves and r.w.w == 0.1
 

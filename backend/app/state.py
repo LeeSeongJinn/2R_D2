@@ -13,7 +13,7 @@ import time
 STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건네기"]
 AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
 HAND_PHASES = ("이동", "놓기")
-NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "과자"}
+NAMES = {"water": "물통", "cup": "컵", "tissue": "휴지", "charger": "충전기", "snack": "과자"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
 
