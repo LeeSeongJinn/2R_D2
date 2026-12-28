@@ -35,7 +35,7 @@ HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 �
   POST /home {"who": "robot"} → 돌려 둔 카메라를 온 길로 홈에
   POST /done         → 먹여주기(과자)에서 입 앞에 서서 기다리는 중에 "다 드셨다". 물러나 제자리에 둔다. 202 / 409 먹여주는 중이 아님
   POST /stop         → 200 (언제나 받는다). 헤더 X-Stop-Reason(퍼센트 인코딩)에 이유가 있으면 그대로 말한다. 없으면 화면의 버튼으로 본다
-  GET  /camera.jpg   → 손목 카메라 최신 사진 (저장하지 않음. 모의는 503)
+  GET  /camera.jpg   → 손목 카메라 최신 사진 (저장하지 않음. 모의는 503). 먹여주기 중에는 얼굴 인식과 과자→입 거리를 그린 사진
 """
 from __future__ import annotations
 
@@ -312,23 +312,6 @@ def first_plug(label: str) -> bool:
     return p["use"] and label == p["before"]
 
 
-class Eats:
-    """모의: 기다리기 시작한 뒤 seconds가 지나면 다 드신 것으로 치는 Hold."""
-
-    def __init__(self, hold: Hold, seconds: float):
-        self.hold, self.seconds, self.end = hold, seconds, float("inf")
-
-    def begin(self, **kw) -> None:
-        self.hold.begin(**kw)
-        self.end = time.monotonic() + self.seconds
-
-    def finished(self) -> bool:
-        return self.hold.finished() or time.monotonic() > self.end
-
-    def __call__(self) -> str:
-        return self.hold()
-
-
 class MockBackend:
     """가짜 팔 (MockJointArm). 뽑기는 모델 대신 '갑 위로 가서 닫고 올라옴'을 흉내 내고, 건네기는 실제 give()를 그대로 쓴다.
     가짜 팔은 fast배 빨리 움직이므로 잰 속도 검사만 끈다 (실제 팔 설정은 건드리지 않는다)."""
@@ -441,9 +424,9 @@ class MockBackend:
             s["tip_max"] = 1e9
         m, face = c["mock"], np.radians(c["mock"]["face_deg"])
         seen = SimpleNamespace(point=np.array(m["mouth"], float), facing=np.array([np.cos(face), np.sin(face), 0.0]))
-        thin, self.arm.held = self.arm.held, c["holder"]["radius"] * 2
+        thin, self.arm.held = self.arm.held, c["snack"]["thick"]
         try:
-            return Feeder(self.arm, c, lambda: seen, mock=True).run(watch, say, state, Eats(hold, m["finish_s"]))
+            return Feeder(self.arm, c, lambda: seen, mock=True, bite=lambda t: t > m["bite_s"]).run(watch, say, state, hold)
         finally:
             self.arm.held = thin
 
@@ -596,7 +579,7 @@ class RealBackend:
         self.arm.ready()
         self.turn = Turned(cfg, self.arm)
         self.avoid, self.bumps, self.st = {}, [], None        # 물건마다 못 집은 자세, 모두가 함께 피할 부딪힌 자리, 지금 물건의 Station
-        self.feeder, self.heads, self.mouth = None, None, None                # feeder: 지금 하는 먹여주기. heads: 고정 카메라가 본 머리 (--human일 때만). mouth: 입 재는 함수
+        self.feeder, self.heads, self.mouth, self.view = None, None, None, None     # view: 먹여주기 화면 (feeding/view.py). feeder: 지금 하는 먹여주기. heads: 고정 카메라가 본 머리 (--human일 때만). mouth: 입 재는 함수
         self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
         self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
         self.det = open_gate_detector(cfg)
@@ -614,6 +597,8 @@ class RealBackend:
 
     def camera_jpg(self):
         import cv2
+        if self.view is not None and self.view.run and self.view.jpg():      # 먹여주기 중: 얼굴 인식을 그린 사진
+            return self.view.jpg()
         img, t = self.cam()
         if img is None or time.monotonic() - t > 2.0:
             return None
@@ -672,7 +657,7 @@ class RealBackend:
         return ft.either(lambda name: self._station(name, say), label, go)
 
     def _snack(self, watch, say, state, hold) -> tuple:
-        """먹여주기 (bedside_robot/feeding). 되돌리기 기록은 남기지 않는다: 홀더는 끝나면 제자리에 있다."""
+        """먹여주기 (bedside_robot/feeding). 되돌리기 기록은 남기지 않는다: 과자는 사람이 받았거나 그릇에 도로 꽂혀 있다."""
         from bedside_robot.feeding import camera
         from bedside_robot.feeding import path as feed
         from bedside_robot.feeding.run import Feeder
@@ -682,9 +667,32 @@ class RealBackend:
         if not hasattr(self.cam, "read"):
             return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
         self.mouth = self.mouth or camera.measurer(ROOT, self.arm, self.cam, c["limits"]["links"])
-        self.now, self.arm.g.g["force_n"], self.arm.speed = c, c["holder"]["force_n"], c["speed"]
-        self.feeder = Feeder(self.arm, c, self.mouth, self.heads)
-        return self.feeder.run(watch, say, state, hold)
+        self.now, self.arm.g.g["force_n"], self.arm.speed = c, c["snack"]["force_n"], c["speed"]
+        find = camera.finder(ROOT, self.arm, self.cam, c["limits"]["links"], c["plate"], c["snack"])     # 깊이로 접시의 과자를 찾는다 (학습한 모델 없음)
+        try:                                                 # 얼굴 인식과 과자→입 거리를 그린 사진을 /camera.jpg로 (시선 화면의 로봇 카메라 칸). 저장하지 않는다
+            self.view = camera.viewer(ROOT, self.arm, self.cam, c["limits"]["links"], c["stick"], c["stop"]["gap"], getattr(self.view, "faces", None))
+            self.view.start()
+        except Exception as e:                               # 그림이 안 돼도 먹여주기는 한다 (그림은 팔을 멈추는 데 쓰지 않는다)
+            print(f"먹여주기 화면을 켜지 못했어요: {e}", flush=True)
+            self.view = None
+        view = self.view
+
+        def measure():
+            m = self.mouth()
+            if view:
+                view.checked(m)
+            return m
+
+        def told(text: str) -> None:
+            if view:
+                view.say(text)
+            say(text)
+        self.feeder = Feeder(self.arm, c, measure, self.heads, find=find)
+        try:
+            return self.feeder.run(watch, told, state, hold)
+        finally:
+            if view:
+                view.stop()
 
     def scan(self, watch, say, labels: list, exact: bool = True) -> tuple:
         self._plain()
@@ -731,7 +739,7 @@ class RealBackend:
         """멈춘 뒤: 사람이 확인하고, 원하면 그리퍼를 열고 홈으로 간다. 홈이 아니면 받지 않는다.
         stopped(): 홈으로 가는 중에 멈출 이유 (중지 버튼, Ctrl+C). 일하는 스레드에서 불리므로 real_trial.Watch(신호 처리)는 쓰지 않는다."""
         self.turn.forget()
-        if self.feeder and self.feeder.done:             # 홀더는 여기서 열지 않는다: 잡았던 자리까지 온 길로 돌아가 놓는다
+        if self.feeder and self.feeder.done:             # 과자는 여기서 놓지 않는다: 쥐었던 자리(그릇)까지 온 길로 돌아가 놓는다
             return self.feeder.recover(ask, _Watch(stopped))
         if self.arm.width() < self.cfg["gripper"]["open_min"] and ask("그리퍼를 열까요? (벌어질 자리에 손이 없을 때만)"):
             self.arm.open_gripper()

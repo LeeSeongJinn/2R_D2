@@ -47,9 +47,25 @@ def test_the_bottle_leans_as_far_as_set_with_its_mouth_over_the_cup(way):
     assert math.degrees(pour.lean(w.tilt[-1], axis, LINKS)) == pytest.approx(math.degrees(P["angle"]), abs=0.5)
     pt, rt = joint_path.frame(w.tilt[-1], LINKS)
     m = pt + rt @ top
-    assert np.allclose(m[:2], [c.x, c.y], atol=1e-3)                                         # 병 윗면 가운데가 컵 가운데 위
+    p0, r0 = joint_path.frame(w.tilt[0], LINKS)
+    way = (m - (p0 + r0 @ top))[:2]
+    way /= np.linalg.norm(way)
+    assert np.allclose(m[:2], np.array([c.x, c.y]) - P["pull"] * way, atol=1e-3)             # 병 윗면 가운데가 컵 가운데에서 기우는 반대쪽으로 pull 당긴 곳 위
     assert float((held @ rt.T + pt)[:, 2].min()) == pytest.approx(c.top + P["above"], abs=1e-3)      # 가장 낮은 곳이 테두리 2cm 위
     assert abs(math.degrees(w.turn6)) > math.degrees(P["angle"])                             # 손이 아래를 보므로 6번 관절은 더 돈다
+
+
+def test_the_mouth_is_pulled_back_from_the_cup_centre_against_the_lean():
+    """실물에서 입구가 기우는 쪽으로 깊이 넘어갔다 (2026-12-28 사용자). pull만큼 손 쪽으로 당기고, 0이면 컵 가운데 위."""
+    b, c = bottle(), cup()
+    cfg, post, p, held, mouth = scene(b, c)
+    now = p.legs["up"][-1]
+    near = pour.plan(now, held, mouth, post, cfg)
+    flat = pour.plan(now, held, mouth, post, {**cfg, "side": {**cfg["side"], "pour": {**P, "pull": 0.0}}})
+    hand = joint_path.frame(near.tilt[-1], LINKS)[0]
+    assert np.hypot(flat.mouth[0] - c.x, flat.mouth[1] - c.y) < 1e-3
+    assert np.hypot(near.mouth[0] - c.x, near.mouth[1] - c.y) == pytest.approx(P["pull"], abs=1e-3)
+    assert np.hypot(*(near.mouth - hand)[:2]) < np.hypot(*(flat.mouth - hand)[:2])            # 손 쪽으로 가까워졌다
 
 
 def test_tilting_turns_only_the_last_joint_and_keeps_the_hand_in_place(way):

@@ -173,7 +173,36 @@ class DeskLoop(threading.Thread):
             cap.release()
 
 
+LOOKING = threading.Lock()                 # 물건 찾기 모델을 두 곳(시작할 때, Tracker)에서 동시에 부르지 않는다
+TRACK_S = 0.5                              # 고르는 동안 책상을 다시 보는 간격 (초). 모델이 느리면 그만큼 늦어진다
+
+
 def look():
+    with LOOKING:
+        return _look()
+
+
+class Tracker(threading.Thread):
+    """고르거나 확인하는 동안 책상을 계속 다시 본다. flow는 기다리지 않고 최근 것(seen)을 가져간다 (2026-12-28 사용자: 물건을 옮겨도 따라가게)."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.last = None
+
+    def seen(self):
+        return self.last
+
+    def run(self):
+        while not STOP.is_set():
+            f = S.get("flow")
+            if f is not None and f.state in (fl.SELECT, fl.CONFIRM):
+                t = time.monotonic()                       # flow의 시계와 같다. 찍기 시작한 때
+                items, skipped, err = look()
+                self.last = (items, skipped, err, t)
+            time.sleep(TRACK_S)
+
+
+def _look():
     """책상을 찍어 세그멘테이션 → 물건마다 책상 위치(cm)와 시선 각도. (물건, 뺀 것, 오류 글). gaze_real.look과 같은 규칙."""
     desk, table, seg = S["desk"], S["table"], S["seg"]
     if not desk.ok or desk.frame is None or time.time() - desk.t > 1.0:
@@ -329,7 +358,8 @@ def main():
                    help="로봇 서버 주소 (fetch_server.py). 없으면 화면 안의 가짜 로봇. 토큰은 GAZE_ROBOT_TOKEN")
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
     p.add_argument("--no-align", action="store_true", help="시작할 때 가운데 점(5번)을 보고 시선을 맞추는 단계를 건너뛴다")
-    p.add_argument("--nod", action="store_true", help="고개 끄덕임(두 번)=예, 젓기=아니오도 받는다 (카드와 함께). 실제 얼굴로 확인하기 전이라 가짜 로봇에서만")
+    p.add_argument("--nod", action="store_true", help="예전 옵션. 이제 가짜 로봇이면 늘 켜진다 (실제 로봇·--mouse와 함께 쓰면 오류)")
+    p.add_argument("--no-nod", action="store_true", help="고개짓을 받지 않고 예/아니오 카드만")
     p.add_argument("--port", type=int, default=int(os.environ.get("GAZE_PORT", 5001)))
     p.add_argument("--mouse", action="store_true", help="시연: 시선 엔진 없이 책상 화면 위 마우스로 고른다 (보정 필요 없음)")
     p.add_argument("--voice", choices=["edge", "browser"], default=os.environ.get("GAZE_VOICE", "edge"),
@@ -341,6 +371,9 @@ def main():
         p.error("--nod는 아직 가짜 로봇에서만 써요 (--robot 또는 GAZE_ROBOT_URL을 빼세요)")
     if a.nod and a.mouse:
         p.error("--mouse에는 얼굴이 없어 --nod를 쓸 수 없어요")
+    # 확인 질문에는 카드 응시와 고개짓을 함께 받는다. 따로 고르지 않고 먼저 들어온 답을 쓴다 (2026-12-28 사용자).
+    # 고개짓 기준은 실제 얼굴로 확인하기 전이라, 실제 로봇 서버(--robot)와 --mouse(얼굴 없음)에서는 카드만 받는다
+    nod = not (a.no_nod or a.robot or a.mouse)
 
     calib_cmd = f"./run_real.sh --engine {a.engine} --setup --calib --grid 45 45 --eye 55 60"
     if not os.path.exists(gr.SETUP):
@@ -366,12 +399,15 @@ def main():
     seg = desk_seg.make(a.seg, os.path.join(MODELS, "web_items.json"), a.seg_conf)
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     confirm = GazeCards(fl.Dwell, [table.angle(*c, gr.CARD_HEIGHT) for c in table.cards], fl.CONFIRM_HOLD, fl.LIMIT)
-    if a.nod:
+    if nod:
         confirm = Either(confirm, HeadNod(), ask="고개를 두 번 끄덕이거나 예 카드를 봐 주세요. 아니면 고개를 저어 주세요")
+    elif a.robot and not a.no_nod:
+        print("고개짓은 실제 얼굴로 확인하기 전이라 로봇 서버와 함께일 때는 카드만 받아요", flush=True)
     S["voice"] = EdgeVoice() if a.voice == "edge" else None
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, calib_cmd=calib_cmd,
              face=MouseGaze() if a.mouse else FaceLoop(est, 0.5), desk=DeskLoop(), mouse=a.mouse)
-    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold,
+    S["tracker"] = Tracker()
+    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold, seen=S["tracker"].seen,
                         align=None if a.no_align else table.angle(*table.points[4]))
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
@@ -382,6 +418,7 @@ def main():
         S["expression"] = expression.Runner(a.expression)
     S["face"].start()
     S["desk"].start()
+    S["tracker"].start()
     FlowLoop(daemon=True).start()
     url = f"http://127.0.0.1:{a.port}"
     print("열기:", url, flush=True)

@@ -47,6 +47,42 @@ def test_reads_which_way_a_square_bottle_faces(deg):
     assert abs((math.degrees(got) - deg + 45) % 90 - 45) <= 3 and miss < 0.002
 
 
+def shoulder(deg, n=1500, noise=0.001, seed=2):
+    """네모난 어깨(윗면)의 점들 (가운데 뚜껑 자리는 빈다). 로봇 기준, 테이블 0."""
+    a, h, rng = math.radians(deg), THING["half"], np.random.default_rng(seed)
+    q = rng.uniform(-h, h, (n, 2))
+    q = q[np.hypot(*q.T) > THING["cap_r"]]
+    xy = q @ np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]]) + [0.6, 0.1]
+    return np.c_[xy + rng.normal(0, noise, xy.shape), np.full(len(xy), THING["shoulder"]) + rng.normal(0, noise, len(xy))]
+
+
+@pytest.mark.parametrize("deg", [0, 20, 44, 45, 46, 80])
+def test_reads_which_way_the_bottle_faces_from_its_square_shoulder(deg):
+    """홈은 위에서 비스듬히 보므로 윗면(어깨)은 네 모서리가 다 보인다. 대각선(45도) 근처에서도 맞아야 한다 (2026-12-28 사용자 제안)."""
+    got, miss = sp.top_square(shoulder(deg), 0.0, THING, (0.6, 0.1), CFG["record"])
+    assert math.degrees(sp.turn_gap(got, math.radians(deg))) <= 1.5 and miss < 0.003
+
+
+def test_shoulder_is_not_used_when_too_few_points_or_no_shoulder_is_set():
+    assert sp.top_square(shoulder(30, n=60), 0.0, THING, (0.6, 0.1), CFG["record"]) is None
+    assert sp.top_square(shoulder(30), 0.0, {**THING, "shoulder": None}, (0.6, 0.1), CFG["record"]) is None
+
+
+@pytest.mark.parametrize("top,body,want", [(0.50, 0.52, 0.50), (0.50, None, 0.50), (None, 0.52, 0.52), (0.50, 0.95, "달라요")])
+def test_uses_the_shoulder_first_and_measures_again_when_the_two_disagree(monkeypatch, top, body, want):
+    f = NS(x=0.64, y=-0.01, z=0.09, height=0.19, posture="standing")
+    monkeypatch.setattr(sp.objects, "locate", lambda *a: ([f], []))
+    monkeypatch.setattr(sp, "top_square", lambda *a: None if top is None else (top, 0.001))
+    monkeypatch.setattr(sp, "square", lambda *a: (body, 0.001) if body is not None else (None, 0.0))
+    monkeypatch.setattr(sp, "_points", lambda *a: np.zeros((400, 3)) + [0.64, -0.01, 0.08])
+    args = [seen()], np.zeros((480, 848)), (603, 603, 423, 247), np.eye(4), "bottle", THING, {}, KEEP, {"sizes": {"bottle": {"standing": {}}}}, {**CFG["record"], "yaw_from": "both", "size_from_depth": False}
+    if isinstance(want, str):
+        with pytest.raises(sp.NotYet, match=want):
+            sp.look(*args)
+    else:
+        assert sp.look(*args).yaw == pytest.approx(want)
+
+
 def test_second_look_ignores_something_else_called_a_bottle(monkeypatch):
     """2026-12-24 가까이 간 사진에서 맞은편에 앉은 사람을 0.95로 병이라고 했다."""
     old, real, person = sp.Spot(0.63, -0.17, 0.09, 0.0, 0.19), sp.Spot(0.62, -0.21, 0.09, 1.4, 0.19), sp.Spot(1.1, 0.4, 0.09, 0.0, 0.19)

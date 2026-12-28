@@ -1,6 +1,7 @@
 """'이걸 가져다드릴까요?'에 대한 답을 받는 입력. 로봇을 움직이지 않는다.
 
-기본은 예/아니오 카드 응시(GazeCards). --nod면 고개 끄덕임·젓기(HeadNod)도 함께 받는다(Either). 다른 입력은 Confirm과 같은
+예/아니오 카드 응시(GazeCards)와 고개 끄덕임·젓기(HeadNod)를 함께 받는다(Either): 둘 중 먼저 들어온 답 (2026-12-28 사용자).
+고개짓은 실제 얼굴 확인 전이라 가짜 로봇일 때만 켜진다 (fetch_app.py, --no-nod로 끔). 다른 입력은 Confirm과 같은
 모양(begin, step)의 클래스를 만들어 flow.Flow(confirm=...)에 넘긴다. 흐름(flow.py)은 이 파일 밖의 입력을 보지 않는다.
 """
 from __future__ import annotations

@@ -24,7 +24,7 @@ import run as sim  # noqa: E402  (경로와 시뮬 도구를 그대로 쓴다)
 from bedside_robot import pour  # noqa: E402
 
 BOTTLE_TOP, CUP_TOP = 0.195, 0.095     # tools/act/fake_scene.py의 병 높이, 컵 높이
-MOUTH_OK = 0.010                 # 입구 가운데가 컵 가운데에서 이 안이면 맞은 것 (임시값: 컵 입구 반지름 3.9cm, 병 입구 반지름 약 1.2cm)
+MOUTH_OK = 0.010                 # 입구 가운데가 겨눈 곳(컵 가운데에서 side.pour.pull 당긴 곳)에서 이 안이면 맞은 것 (임시값: 컵 입구 반지름 3.9cm, 병 입구 반지름 약 1.2cm)
 EMPTY_BOTTLE_KG = 0.05          # 테이프 감은 빈 병 (재지 않음. 2026-12-27 사용자: 빈 병)
 LAPTOP = {"name": "노트북 받침대", "min": [0.80, -0.30, -0.60], "max": [0.95, 0.30, 0.25]}      # 베이스 x 방향 책상 끝, 가운데, 폭 60cm (2026-12-28 사용자). 받침대 윗면 = 책상, 그 위 노트북 25cm (대략, 실측 아님)
 GIVE_ABOVE = 0.40               # 건넬 때 컵 바닥이 책상에서 이만큼 위 (2026-12-28 사용자: 40cm, 컵 바닥 기준)
@@ -228,7 +228,9 @@ def once(bottle_xy, cup_xy, yaw: float = 0.3, seed: int = 0, video: str = "", sa
         out["mouth"] = np.round(best.mouth * 1000).tolist()
         if seen:
             out["mouth_true"] = np.round(seen["mouth"] * 1000).tolist()
-            out["mouth_off_mm"] = round(float(np.hypot(*(seen["mouth"] - seen["cup"])[:2])) * 1000, 1)       # 입구 가운데와 컵 가운데의 옆 거리
+            aim = seen["cup"][:2] + (best.mouth[:2] - [cups[0].x, cups[0].y])        # 겨눈 곳: 컵 가운데에서 side.pour.pull만큼 당긴 곳 (참값 컵 기준)
+            out["mouth_off_mm"] = round(float(np.hypot(*(seen["mouth"][:2] - aim))) * 1000, 1)        # 입구 가운데와 겨눈 곳의 옆 거리
+            out["mouth_cup_mm"] = round(float(np.hypot(*(seen["mouth"] - seen["cup"])[:2])) * 1000, 1)       # 입구 가운데와 컵 가운데의 옆 거리
             out["mouth_above_mm"] = round(float(seen["mouth"][2] - (seen["cup"][2] + CUP_TOP)) * 1000, 1)
         out["cup_top_mm"] = round(cups[0].top * 1000)
     return finish(out, arm, film, start)

@@ -6,6 +6,8 @@
   맞추기: 시작할 때마다 책상 가운데 점(5번)을 보게 하고, 어긋난 각도(shift)를 그 뒤의 시선에 더한다. 사람이나 자세가 바뀌어도
           9점 보정을 다시 하지 않으려는 것 (gaze_real.recenter와 같은 계산). align=None이면 건너뛴다. 저장하지 않는다.
   아니오: 고를 때 시선에 그다음으로 가까운 물건을 묻는다. 두 번 아니라고 하면 이름을 묻고 다시 고른다.
+  따라가기: seen이 있으면 선택·확인 중에도 책상을 계속 다시 본 결과로 물건 자리를 바꾼다 (2026-12-28 사용자: 시작할 때 자리를 기억해 옮기면 못 따라간다).
+          같은 이름의 가장 가까운 물건을 같은 것으로 보고 응시를 이어서 센다. 확인 중인 물건이 사라지거나 많이 옮겨지면 확인을 그만두고 다시 고른다.
 
 지킬 것:
   - robot.fetch는 _send 한 곳에서만 부른다. _send는 확인 입력이 'yes'를 낸 바로 그때만 불린다.
@@ -44,6 +46,9 @@ LOST_S = 2.0            # 카메라가 이만큼 끊기면 그만둔다
 ROBOT_LOST_S = 3.0      # 실행 중 로봇 서버 응답이 이만큼 없으면 실패로 표시
 POLL_S = 0.3            # 실행 중 로봇 상태를 묻는 간격 (로봇 서버의 끊김 감시 2초보다 짧게)
 SHOW_S = 5.0            # 결과를 보여 준 뒤 대기로
+MATCH_DEG = 20.0        # 다시 본 물건이 전 자리에서 이 각도(도) 안이고 이름이 같으면 같은 물건 (임시값)
+GONE_S = 1.5            # 물건이 이만큼 안 보이면 없어진 것 (한두 장 못 찾은 것은 봐준다)
+MOVED_DEG = 8.0         # 확인 중인 물건이 물을 때 자리에서 이 각도(도)보다 옮겨지면 다시 고른다 (= LIMIT)
 
 
 def apart(a, b) -> float:
@@ -119,12 +124,14 @@ class Align:
 
 
 class Flow:
-    def __init__(self, robot, look, confirm, say=lambda text: None, clock=time.monotonic, hold=HOLD, limit=LIMIT, align=None):
+    def __init__(self, robot, look, confirm, say=lambda text: None, clock=time.monotonic, hold=HOLD, limit=LIMIT, align=None, seen=None):
         """robot: robot_link.RobotLink 또는 mock_robot.MockRobot (enabled, state, fetch, undo, stop).
         look(): 책상을 찍어 (물건 목록, 뺀 것, 오류 글). 물건은 {"label", "angle", "poly", ...}, 가운데 점을 가리면 "on_center". 오류가 있으면 물건을 쓰지 않는다.
         confirm: confirm.Confirm (지금은 GazeCards).
-        align: 시작할 때 볼 책상 가운데 점의 각도 (좌우, 위아래 도). None이면 맞추기를 건너뛴다."""
-        self.robot, self.look, self.confirm, self.say, self.clock = robot, look, confirm, say, clock
+        align: 시작할 때 볼 책상 가운데 점의 각도 (좌우, 위아래 도). None이면 맞추기를 건너뛴다.
+        seen(): 기다리지 않고 최근에 다시 본 책상 (물건 목록, 뺀 것, 오류 글, 찍은 때 clock 기준) 또는 None. 없으면 시작할 때 본 자리를 그대로 쓴다."""
+        self.robot, self.look, self.confirm, self.say, self.clock, self.seen = robot, look, confirm, say, clock, seen
+        self.looked, self.missing, self.asked_at = 0.0, [], None      # 마지막으로 쓴 다시 본 때, 물건마다 처음 안 보인 때(보이면 None), 물을 때 자리
         self.hold, self.limit = hold, limit
         self.align_at, self.align, self.shift = align, None, np.zeros(2)
         self.lock = threading.RLock()
@@ -207,6 +214,8 @@ class Flow:
             if self.state == ALIGN:
                 return self._aligning(now, gaze)
             gaze = self.fixed(gaze)
+            if self.state in (SELECT, CONFIRM) and self.seen and self._track(now):
+                return
             if self.state == SELECT:
                 got = self.dwell.step(now, gaze)
                 if got is not None:
@@ -255,6 +264,44 @@ class Flow:
 
     # ───────── 안에서만 ─────────
 
+    def _track(self, now) -> bool:
+        """다시 본 책상으로 물건 자리를 바꾼다. 확인을 그만두고 다시 고르게 했으면 True."""
+        got = self.seen()
+        if not got or got[3] <= self.looked:
+            return False
+        items, skipped, err, t = got
+        self.looked = t
+        if err:
+            return False                                       # 카메라가 끊긴 것은 _cams가 본다
+        new, used = [], set()
+        for i, old in enumerate(self.items):                   # 전 물건마다 같은 이름의 가장 가까운 것
+            near = sorted((apart(old["angle"], it["angle"]), j) for j, it in enumerate(items) if j not in used and it["label"] == old["label"])
+            if near and near[0][0] <= MATCH_DEG:
+                used.add(near[0][1])
+                new.append((i, items[near[0][1]], None))
+            elif t - (self.missing[i] or t) <= GONE_S:
+                new.append((i, old, self.missing[i] or t))     # 한두 장 못 찾은 것: 전 자리 그대로
+        if self.state == CONFIRM:
+            mine = next((it for i, it, _ in new if i == self.target), None)
+            why = (f"{self.items[self.target]['label']} 물건이 안 보여요" if mine is None
+                   else f"{mine['label']} 물건이 옮겨졌어요" if apart(mine["angle"], self.asked_at) > MOVED_DEG else "")
+            if why:
+                self.history.appendleft({"t": time.strftime("%H:%M:%S"), "item": self.items[self.target]["label"], "result": "옮겨짐"})
+                self.say(why + ". 다시 골라 주세요")
+                self._select(now)
+                return True
+        score = {i: self.dwell.score[i] for i, _, _ in new} if self.dwell else {}
+        keep = [i for i, _, _ in new]
+        target = keep.index(self.target) if self.target in keep else None
+        self.items = [it for _, it, _ in new] + [it for j, it in enumerate(items) if j not in used]
+        self.missing = [ts for _, _, ts in new] + [None] * (len(self.items) - len(new))
+        self.skipped, self.target = skipped, target
+        if self.dwell:
+            self.dwell.targets = [np.asarray(it["angle"], float) for it in self.items]
+            self.dwell.score = np.array([score.get(i, 0.0) for i in keep] + [0.0] * (len(self.items) - len(keep)))
+        self.queue = [keep.index(k) for k in self.queue if k in keep]
+        return False
+
     def _set(self, state: str, message: str) -> None:
         self.state, self.message, self.since, self.seq = state, message, self.clock(), self.seq + 1
 
@@ -290,6 +337,7 @@ class Flow:
             self.items, self.skipped = [], skipped
             return self._end(FAIL, "물건을 찾지 못했어요. 로봇에는 아무것도 보내지 않았어요")
         self.items, self.skipped, self.target = items, skipped, None
+        self.missing, self.looked = [None] * len(items), now
         self.dwell = Dwell([i["angle"] for i in items], self.hold, self.limit, now)
         self._set(SELECT, "필요한 물건을 바라봐 주세요")
         self.say(self.message)
@@ -301,7 +349,7 @@ class Flow:
         return [k for a, k in far if a <= NEXT_LIMIT]
 
     def _pick(self, now, i: int) -> None:
-        self.target = i
+        self.target, self.asked_at = i, self.items[i]["angle"]
         self.confirm.begin(self.items[i], now)
         self._set(CONFIRM, f"{self.items[i]['label']}, 이걸 가져다드릴까요? {self.confirm.ask}")
         self.say(self.message)

@@ -5,7 +5,7 @@
 6번 관절은 손끝 z축을 축으로 돌므로 손끝(병 가운데 가까이)은 제자리이고 병 입구만 옆으로 돈다. 손끝 높이·기울기 검사는 기울이는 동안 바뀌지 않는다.
 side.pour.angle은 병이 세운 자세에서 기운 각도다. 손이 수평에서 side.tilt만큼 아래를 보므로 6번 관절은 그보다 더 돌아야 한다 (20도 아래면 100도 → 약 110도).
 기울였을 때 병의 가장 낮은 곳(네모난 상자로 본 병의 모서리. 실제 입구는 목이 좁아 이보다 높다)이 컵 테두리보다 side.pour.above 위,
-병 윗면 가운데가 컵 가운데 바로 위에 오게 손끝 자리를 정한다. 길은 움직이기 전에 끝까지 만들어 관절 범위, 높이, 바닥, 금지 구역, 컵을 포함한 옆 물건을 검사한다.
+병 윗면 가운데가 컵 가운데에서 기우는 반대쪽으로 side.pour.pull 당긴 곳 바로 위에 오게 손끝 자리를 정한다 (실물에서 입구가 기우는 쪽으로 넘어가 2026-12-28 2cm로 정함). 길은 움직이기 전에 끝까지 만들어 관절 범위, 높이, 바닥, 금지 구역, 컵을 포함한 옆 물건을 검사한다.
 2026-12-27 계산으로 만든 것이고 실물 미확인.
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ class Pour:
     tilt: list            # 컵 옆에서 기울인 자세까지 관절 점들. 첫 점은 carry의 끝
     turn: float           # 옮기며 손을 돌린 각도 (위에서 본 회전)
     side: int             # 6번 관절을 돌린 방향 (+1, -1)
-    mouth: np.ndarray     # 기울였을 때 병 윗면 가운데 (로봇 기준)
+    mouth: np.ndarray     # 기울였을 때 병 윗면 가운데 (로봇 기준). 컵 가운데에서 pull만큼 당긴 곳
     turn6: float          # 6번 관절을 돌린 각도 (부호 포함)
     low: float            # 기울였을 때 병의 가장 낮은 곳 높이
 
@@ -78,9 +78,11 @@ def _yaw(a: float) -> np.ndarray:
 
 
 def _over(now, r, d: float, held, mouth, cup: body.Post, c: dict, links):
-    """손 방향 r로 세운 채 컵 옆에 선 관절과, 6번 관절을 d만큼 돌린 관절. 기울였을 때 병 윗면 가운데가 컵 가운데 위에,
-    병의 가장 낮은 곳이 컵 테두리보다 above 위에 오도록 손끝 자리를 고친다. 손끝 자리만 바꾸면 병의 점들이 그만큼 그대로 옮겨지므로 몇 번이면 맞는다. 닿지 않으면 None."""
+    """손 방향 r로 세운 채 컵 옆에 선 관절과, 6번 관절을 d만큼 돌린 관절. 기울였을 때 병 윗면 가운데가 컵 가운데에서 pull만큼 기우는 반대쪽에,
+    병의 가장 낮은 곳이 컵 테두리보다 above 위에 오도록 손끝 자리를 고친다. 손끝 자리만 바꾸면 병의 점들이 그만큼 그대로 옮겨지므로 몇 번이면 맞는다. 닿지 않으면 None.
+    기우는 쪽 = 6번을 돌릴 때 윗면 가운데가 옆으로 움직인 방향 (세운 때 → 기울인 때)."""
     p, seed = np.array([cup.x, cup.y, cup.top + c["above"] + 0.10]), np.asarray(now, float)
+    pull = float(c.get("pull", 0.0))
     for _ in range(6):
         q = joint_path.reach(seed, p, r, links)
         if q is None:
@@ -89,7 +91,11 @@ def _over(now, r, d: float, held, mouth, cup: body.Post, c: dict, links):
         t[5] += d
         pt, rt = joint_path.frame(t, links)
         m, low = pt + rt @ mouth, float((held @ rt.T + pt)[:, 2].min())
-        err = np.array([cup.x - m[0], cup.y - m[1], cup.top + c["above"] - low])
+        p0, r0 = joint_path.frame(q, links)
+        way = (m - (p0 + r0 @ mouth))[:2]
+        way = way / max(float(np.linalg.norm(way)), 1e-9)
+        aim = np.array([cup.x, cup.y]) - pull * way
+        err = np.array([aim[0] - m[0], aim[1] - m[1], cup.top + c["above"] - low])
         if np.abs(err).max() < 5e-4:
             return q, t, m, low
         p, seed = p + err, q

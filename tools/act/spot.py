@@ -1,6 +1,7 @@
 """물건 하나의 자리와 방향 재기 (옆에서 잡기, 위에서 잡기). 홈에서 한 번, 가까이 가서 한 번 더 잰다. 로봇에 명령하지 않는다. 길이 m, 각도 rad.
 
-가운데는 팀의 objects.locate가 뚜껑으로 재고, 방향은 몸통의 깊이 점에 네모를 맞춰 구한다. 높이는 record.size_from_depth면 깊이로 재고, 아니면 자로 잰 값(side.yaml height)을 쓴다.
+가운데는 팀의 objects.locate가 뚜껑으로 재고, 방향은 몸통 옆면의 깊이 점에 네모를 맞춰 구한다 (square).
+네모난 어깨가 있는 병은 윗면(어깨, 뚜껑은 뺌)의 점으로도 잰다 (top_square). 어느 것을 쓸지는 record.yaw_from (2026-12-28). 높이는 record.size_from_depth면 깊이로 재고, 아니면 자로 잰 값(side.yaml height)을 쓴다.
 몸통 폭은 재지 않는다. 정해진 물건이라 자로 잰 half를 쓴다.
 """
 from __future__ import annotations
@@ -61,6 +62,39 @@ def square(xy, side: float, c0, step: float = 2.0) -> tuple:
     return best
 
 
+LAST: dict = {}       # 마지막 look에서 잰 방향들 {"body": (도, 어긋남 mm) 또는 None, "top": ...}. 비교용 (tools/sim/yaw_compare.py)
+
+
+def top_square(p, table: float, thing: dict, c0, c: dict):
+    """윗면(어깨)의 점으로 잰 (각도 0~90도 rad, 어긋남 m) 또는 None. 홈 자세는 위에서 비스듬히 보므로 수평인 윗면은 네 모서리가 다 보인다.
+    어깨 높이(thing.shoulder) 근처의 점에서 가운데 뚜껑(thing.cap_r 안)을 빼고, 돌려 보아 두 축의 폭(2~98%) 합이 가장 작은 각도를 쓴다.
+    어긋남 = 그 폭들이 자로 잰 한 변(2*half)에서 벗어난 평균의 절반."""
+    if not thing.get("shoulder"):
+        return None
+    z0, lo, hi = table + thing["shoulder"], *c["top_band"]
+    band = p[(p[:, 2] > z0 - lo) & (p[:, 2] < z0 + hi)][:, :2]
+    band = band[np.hypot(band[:, 0] - c0[0], band[:, 1] - c0[1]) > thing.get("cap_r", 0.0) + 0.003]
+    if len(band) < c["top_points"]:
+        return None
+    xy = band - np.median(band, 0)
+
+    def widths(a):
+        u = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        q = xy @ u
+        return np.percentile(q, 98, 0) - np.percentile(q, 2, 0)
+    grid = np.radians(np.arange(0, 90, 1.0))
+    a = grid[int(np.argmin([widths(g).sum() for g in grid]))]
+    fine = a + np.radians(np.arange(-1, 1.01, 0.1))
+    a = float(fine[int(np.argmin([widths(g).sum() for g in fine]))]) % (math.pi / 2)
+    return a, float(np.abs(widths(a) - 2 * thing["half"]).mean() / 2)
+
+
+def turn_gap(a: float, b: float) -> float:
+    """네모의 두 방향 차이 (rad, 0~45도). 90도마다 같다."""
+    d = (a - b) % (math.pi / 2)
+    return min(d, math.pi / 2 - d)
+
+
 def sized(thing: dict, s: Spot) -> dict:
     """잰 자리의 높이를 넣은 물건 설정. z는 가운데, top은 꼭대기다. thing은 고치지 않는다."""
     return {**thing, "height": s.top - s.table}
@@ -117,7 +151,15 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     p = _points(depth_m, cv2.erode(m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
     part = p[(p[:, 2] > table + thing["body_z"][0]) & (p[:, 2] < table + thing["body_z"][1])]
     seen, miss = square(part[:, :2], 2 * thing["half"], (f.x, f.y)) if len(part) >= c["body_points"] else (None, 0.0)
-    if seen is not None and miss <= c["yaw_miss"]:
+    top = top_square(p, table, thing, (f.x, f.y), c) if c.get("yaw_from", "body") != "body" else None
+    LAST.clear()
+    LAST.update(body=None if seen is None else (seen, miss), top=top, points=(len(part), None))
+    side_ok, top_ok = seen is not None and miss <= c["yaw_miss"], top is not None and top[1] <= c["top_miss"]
+    if top_ok and side_ok and turn_gap(top[0], seen) > c["yaw_agree"]:      # 둘 다 잘 맞는데 서로 다르면 어느 쪽도 믿지 않고 다시 잰다
+        raise NotYet(f"{name} 윗면과 옆면으로 잰 방향이 달라요 ({math.degrees(turn_gap(top[0], seen)):.0f}도). 다시 잴게요")
+    if top_ok:
+        yaw = top[0]
+    elif side_ok:
         yaw = seen
     elif yaw is None:
         raise NotYet(f"{name} 몸통이 잘 안 보여요 (점 {len(part)}개)" if seen is None else f"{josa(name, '이가')} 어느 쪽을 보는지 못 쟀어요 (어긋남 {miss * 1000:.1f}mm)")
