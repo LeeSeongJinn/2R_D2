@@ -907,7 +907,30 @@ class FetchService:
             return "halted" if self.watch() else "refused", why
         e = self.tables.save(name, got)
         self._tell_tables()
-        return "saved", tables.say_time(e, self.tables.clock().replace(tzinfo=None)) + " 테이블로 저장했어요. " + josa(", ".join(tables.brief(e)["items"]), "이가") + " 있어요"
+        close = self._cup_close(got)
+        return "saved", tables.say_time(e, self.tables.clock().replace(tzinfo=None)) + " 테이블로 저장했어요. " + josa(", ".join(tables.brief(e)["items"]), "이가") + " 있어요" + (f". {close}" if close else "")
+
+    def _cup_close(self, got: list) -> str:
+        """컵 옆에 다른 물건이 cup_clear보다 가까우면 떨어뜨려 달라는 말. 되돌릴 때 컵이 막히기 쉽다."""
+        cup = next((o for o in got if o["label"] == "cup"), None)
+        if cup is None:
+            return ""
+        kinds = {k: v for f in ("side.yaml", "top.yaml") for k, v in load_config(config_path(ROOT, f))["things"].items()}
+        side = load_config(config_path(ROOT, "side.yaml"))["side"]
+        cup_r = kinds["cup"]["widest"]                           # 컵 몸통 반지름 (입구 기준, 지나갈 때 틈)
+        near = []
+        for o in got:
+            if o["label"] == "cup" or o["label"] not in kinds:
+                continue
+            d = math.hypot(o["x"] - cup["x"], o["y"] - cup["y"])
+            need = cup_r + kinds[o["label"]]["half"] + side["space"] + side["spare"]     # 최소 간격: 두 반지름 + 손과 물건 틈 + 여유
+            if d < need:
+                near.append((d, o["name"]))
+        near.sort()
+        if not near:
+            return ""
+        names = ", ".join(dict.fromkeys(n for _, n in near))
+        return f"컵 옆에 {names}이(가) 가까워요. 조금 떨어뜨려 두시면 되돌릴 때 컵이 잘 옮겨져요"
 
     def _restore(self, e: dict) -> tuple:
         import fetch_thing as ft

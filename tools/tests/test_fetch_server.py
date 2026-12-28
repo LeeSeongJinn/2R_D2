@@ -805,3 +805,14 @@ def test_after_a_restart_the_arm_still_knows_the_way_home_from_the_handing_place
     assert fs.RealBackend._home(me, None) == "" and rt.at_home(arm, act)
     assert np.linalg.norm(fs.joint_path.pose(legs[0][1][-1], links)[0] - start) == pytest.approx(0.11, abs=0.01)      # 먼저 뒤로 물러난다
     assert all(v == act["speed"]["slow"]["tip"] for v, _ in legs)
+
+
+def test_save_says_when_something_is_close_to_the_cup():
+    """컵 옆 물건이 가까우면 저장할 때 떨어뜨려 달라고 말한다. 멀면 아무 말도 붙지 않는다."""
+    svc, b = table_service()
+    b.at.update(bottle=[0.60, 0.285, 0.0])                       # 컵 (0.58, 0.20)에서 약 9cm: 가깝지만 컵을 잴 수 있을 만큼 떨어져 있다
+    st = do(svc, lambda: svc.save_table("", "robot"), "robot")
+    assert st["result"] == "saved" and "가까워요" in st["message"] and "병" in st["message"], st["message"]
+    svc2, b2 = table_service()
+    st2 = do(svc2, lambda: svc2.save_table("", "robot"), "robot")
+    assert st2["result"] == "saved" and "가까워요" not in st2["message"], st2["message"]
