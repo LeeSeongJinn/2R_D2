@@ -1,12 +1,11 @@
 """장면 그래프 (scene/graph.py). 환자는 로봇과 마주 앉아 -x 쪽을 본다: 환자의 왼쪽은 -y, 가까운 쪽은 +x."""
-import json
 import math
 
 import pytest
 
-from bedside_core.scene.graph import Node, changes, describe, relation, relations
+from bedside_core.scene.graph import Node, at_end, changes, next_to, relation, relations
 
-CFG = {"patient_yaw": math.pi, "near": 0.15, "on_tol": 0.02}
+CFG = {"patient_yaw": math.pi, "near": 0.15, "tie": 0.03, "on_tol": 0.02}
 
 
 def node(i, x, y, z=0.05, label=None, size=(0.08, 0.08, 0.1)):
@@ -39,16 +38,29 @@ def test_every_side_has_its_opposite():
         assert back.get(relation(a, b, CFG), "") == relation(b, a, CFG)
 
 
-def test_text_has_order_and_relations_but_no_numbers():
-    scene, alias = describe([CUP, node("water", 0.61, -0.15), node("tissue", 0.7, 0.3)], CFG)
-    assert [o["name"] for o in scene["objects"]] == ["물통", "컵", "휴지"] and scene["left_to_right"] == ["o1", "o2", "o3"]
-    assert scene["near_to_far"] == ["o3", "o1", "o2"] and alias["o1"].label == "water"
-    assert scene["relations"] == ["o1(물통) = o2(컵)의 왼쪽", "o2(컵) = o1(물통)의 오른쪽"]
-    assert "0." not in json.dumps(scene)
+TABLE = [CUP, node("water", 0.61, -0.15), node("tissue", 0.7, 0.3)]
 
 
-def test_empty_table():
-    assert describe([], CFG) == ({"objects": [], "relations": [], "left_to_right": [], "near_to_far": []}, {}) and relations([CUP], CFG) == []
+def ids(got):
+    return [n.id for n in got]
+
+
+@pytest.mark.parametrize("side, ref, wanted, want", [("left", "cup", "", ["water"]), ("beside", "cup", "", ["water"]), ("right", "cup", "", []), ("right", "water", "", ["cup"]),
+                                                     ("beside", "cup", "tissue", []), ("beside", "knife", "", []), ("up", "cup", "", []), ("beside", "cup", "cup", [])])
+def test_next_to(side, ref, wanted, want):
+    assert ids(next_to(TABLE, side, ref, wanted, CFG)) == want
+
+
+@pytest.mark.parametrize("end, wanted, want", [("leftmost", "", ["water"]), ("rightmost", "", ["tissue"]), ("nearest", "", ["tissue"]), ("farthest", "", ["cup", "water"]),
+                                               ("rightmost", "cup", ["cup"]), ("middle", "", []), ("leftmost", "knife", [])])
+def test_at_end(end, wanted, want):
+    """컵과 물통은 앞뒤로 1cm 차이라 둘 다 가장 먼 것이다 (되묻는다)."""
+    assert ids(at_end(TABLE, end, wanted, CFG)) == want
+
+
+def test_empty_table_and_a_single_thing():
+    assert at_end([], "leftmost", "", CFG) == [] and next_to([], "left", "cup", "", CFG) == [] and relations([CUP], CFG) == []
+    assert ids(at_end([CUP], "leftmost", "", CFG)) == ["cup"]
 
 
 def saved(label, x, y):

@@ -1,7 +1,7 @@
 """책상의 물건들 → 장면 그래프 (물건과 서로의 자리). AMP1 방식을 참고했다. ROS 없음, 길이 m, 각도 rad.
 
 왼쪽·오른쪽·앞·뒤는 환자가 보는 방향으로 말한다. 앞은 환자에게 가까운 쪽이다.
-좌표는 계산에만 쓰고 글에는 넣지 않는다. LLM이 좌표를 만들거나 고치지 못하게 한다.
+어느 물건인지는 여기서 찾는다. 자리를 글로 적어 GPT에게 고르게 했더니 "컵 옆에 있는 거" 같은 말을 자주 틀렸다 (2026-12-28: 120번 중 31번).
 """
 from __future__ import annotations
 
@@ -46,20 +46,24 @@ def relations(nodes: list, cfg: dict) -> list:
     return [(a.id, where, b.id) for a in nodes for b in nodes if a is not b for where in [relation(a, b, cfg)] if where]
 
 
-def describe(nodes: list, cfg: dict) -> tuple:
-    """(LLM에 보낼 장면, {별명: Node}). 별명은 o1, o2 …이고 좌표는 넣지 않는다."""
-    origin, yaw = Node("", "", "", (0.0, 0.0, 0.0)), cfg["patient_yaw"]
-    left = sorted(nodes, key=lambda n: _seen_by(n, origin, yaw)[0])
-    near = sorted(nodes, key=lambda n: -_seen_by(n, origin, yaw)[1])
-    alias = {n.id: f"o{i}" for i, n in enumerate(left, 1)}
-    scene = {"objects": [{"id": alias[n.id], "name": n.name} for n in left],
-             "relations": [f"{alias[a]}({_name(nodes, a)}) = {alias[b]}({_name(nodes, b)})의 {where}" for a, where, b in relations(left, cfg)],
-             "left_to_right": [alias[n.id] for n in left], "near_to_far": [alias[n.id] for n in near]}
-    return scene, {alias[n.id]: n for n in nodes}
+SIDES = {"left": (LEFT,), "right": (RIGHT,), "front": (FRONT,), "behind": (BACK,), "beside": (LEFT, RIGHT, FRONT, BACK), "on_top": (ON,)}
+ENDS = {"leftmost": (0, -1), "rightmost": (0, 1), "nearest": (1, 1), "farthest": (1, -1)}      # (어느 축, 어느 끝)
 
 
-def _name(nodes: list, i: str) -> str:
-    return next(n.name for n in nodes if n.id == i)
+def next_to(nodes: list, side: str, reference: str, wanted: str, cfg: dict) -> list:
+    """reference(label)의 그쪽 바로 옆에 있는 물건들. wanted(label)가 있으면 그 물건만 본다."""
+    refs = [n for n in nodes if n.label == reference]
+    return [n for n in nodes if (not wanted or n.label == wanted) and n.label != reference and any(relation(n, r, cfg) in SIDES.get(side, ()) for r in refs)]
+
+
+def at_end(nodes: list, end: str, wanted: str, cfg: dict) -> list:
+    """책상에서 그쪽 맨 끝의 물건. 끝이 거의 나란하면(tie) 나란한 것을 모두 준다: 부르는 쪽이 되묻는다."""
+    pool = [n for n in nodes if not wanted or n.label == wanted]
+    if end not in ENDS or not pool:
+        return []
+    axis, sign = ENDS[end]
+    far = {n.id: sign * _seen_by(n, Node("", "", "", (0.0, 0.0, 0.0)), cfg["patient_yaw"])[axis] for n in pool}
+    return [n for n in pool if max(far.values()) - far[n.id] < cfg["tie"]]
 
 
 def from_saved(objects: list) -> list:

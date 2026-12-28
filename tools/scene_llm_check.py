@@ -1,5 +1,5 @@
 """장면을 보는 LLM(llm:=gpt, bedside_core/llm/scene_tools.py)이 정해 둔 말을 맞게 고르는지, 얼마나 걸리는지 진짜 GPT로 잰다.
-이 스크립트는 로봇을 움직이지 않는다. .env의 OPENAI_API_KEY를 쓰고, 한 번에 20번쯤 부른다 (요금이 든다).
+이 스크립트는 로봇을 움직이지 않는다. .env의 OPENAI_API_KEY를 쓰고, 한 번에 25번쯤 부른다 (요금이 든다).
 
   venvs/bedside/bin/python tools/scene_llm_check.py [--model gpt-4o] [--times 1]
 """
@@ -29,10 +29,12 @@ def on(label: str, x: float, y: float, i: str = "") -> Node:
 # 환자의 왼쪽은 -y, 가까운 쪽은 +x. 왼쪽부터 물통, 컵, 휴지이고 충전기는 컵 바로 앞(환자 쪽)에 있다
 TABLE = [on("water", 0.60, -0.17), on("cup", 0.60, 0.0), on("tissue", 0.60, 0.30), on("charger", 0.76, 0.0)]
 TWO = [on("cup", 0.6, -0.2, "a"), on("cup", 0.6, 0.2, "b")]
+ROW = [on("water", 0.5, -0.20), on("cup", 0.5, -0.08), on("tissue", 0.5, 0.25)]      # 앞뒤로 나란한 책상: 자리를 GPT에게 맡겼을 때 "맨 오른쪽"을 15번 중 7번 틀렸다
 give, no = lambda k: {Intent("deliver", k)}, {Intent("unknown")}
 CASES = [
     ("컵 왼쪽에 있는 거 줘", TABLE, give("water")), ("맨 오른쪽 거 줘", TABLE, give("tissue")), ("맨 왼쪽에 있는 거 갖다줘", TABLE, give("water")),
     ("나한테 제일 가까운 거 줘", TABLE, give("charger")), ("컵 앞에 있는 거 줘", TABLE, give("charger")), ("물통 오른쪽에 있는 거 줘", TABLE, give("cup")),
+    ("맨 오른쪽 거 줘", ROW, give("tissue")), ("컵 옆에 있는 거 줘", ROW, give("water")), ("컵에 물 따라 줘", ROW, no), ("핸드폰 배터리가 없어", TABLE, give("charger")),
     ("컵 줘", TABLE, give("cup")), ("휴지 좀 갖다줄래", TABLE, give("tissue")), ("충전기 줘", [], give("charger")), ("코 풀고 싶어", TABLE, give("tissue")),
     ("목말라", TABLE, {Intent("deliver", "water"), Intent("choose", options=("water", "cup")), Intent("choose", options=("cup", "water"))}),
     ("휴지 왼쪽에 있는 휴대폰 줘", TABLE, no), ("리모컨 줘", TABLE, no), ("컵 좀 치워 줘", TABLE, no), ("오늘 날씨 어때", TABLE, no),

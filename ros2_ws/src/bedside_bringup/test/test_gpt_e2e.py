@@ -12,7 +12,7 @@ from test_mock_e2e import Stack, ROOT, config_path, prepare_mock, rclpy, shutil 
 
 
 class FakeGPT(HTTPServer):
-    """장면 글만 보고 컵 옆의 물건을 고른다. 좌표는 받지 않는다."""
+    """"컵 옆"이라는 말을 도구로 바꾼다. 어느 물건인지는 manager가 찾는다."""
     def __init__(self):
         self.got = []
         super().__init__(("127.0.0.1", 0), Handler)
@@ -24,8 +24,8 @@ class Handler(BaseHTTPRequestHandler):
         r = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         body = json.loads(r["messages"][1]["content"])
         self.server.got.append(body)
-        near = [x.split("(")[0] for x in body["SCENE"]["relations"] if "(컵)의" in x]
-        call = {"name": "bring", "arguments": json.dumps({"object": near[0]})} if near else {"name": "unclear", "arguments": "{}"}
+        beside = {"action": "hand", "side": "beside", "reference": "cup", "wanted": "none"}
+        call = {"name": "next_to", "arguments": json.dumps(beside)} if body["환자의 말"].startswith("컵 옆") else {"name": "unclear", "arguments": "{}"}
         out = json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "m", "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
             "role": "assistant", "content": None, "tool_calls": [{"id": "c", "type": "function", "function": call}]}}]}).encode()
         self.send_response(200)
@@ -59,7 +59,7 @@ def test_the_thing_next_to_the_cup(tmp_path, monkeypatch):
         s.spin(1.0)
         s.say("컵 옆에 있는 거 줘")
         assert s.wait(lambda: any(p.object_id == water["id"] for p in s.prompts)), [p.question for p in s.prompts]
-        assert "77" not in [p.object_id for p in s.prompts] and str(x) not in json.dumps(gpt.got[0]["SCENE"])
+        assert "77" not in [p.object_id for p in s.prompts] and gpt.got[0]["ON_TABLE"] == ["cup", "water"] and str(x) not in json.dumps(gpt.got[0])
         s.say("응")
         assert s.wait(lambda: any("가져다 드렸어요" in p.question for p in s.prompts), 40), [p.question for p in s.prompts]
     finally:

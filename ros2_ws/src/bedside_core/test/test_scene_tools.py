@@ -12,7 +12,7 @@ from bedside_core.llm.scene_tools import SceneLLM, scene_llm
 from bedside_core.safety.patient import Item
 from bedside_core.scene.graph import Node
 
-CFG = {"patient_yaw": math.pi, "near": 0.15, "on_tol": 0.02}
+CFG = {"patient_yaw": math.pi, "near": 0.15, "tie": 0.03, "on_tol": 0.02}
 ITEMS = {"water": Item("water", ("물", "물통"), "drink", 234, ()), "cup": Item("cup", ("컵",), "drink", 200, ()), "tissue": Item("tissue", ("휴지",), "none", 0, ())}
 WATER, CUP, CUP2 = (Node(i, label, name, (0.61, y, 0.05), (0.08, 0.08, 0.1)) for i, label, name, y in (("7", "water", "물통", -0.15), ("8", "cup", "컵", 0.0), ("9", "cup", "컵", 0.3)))
 
@@ -37,18 +37,34 @@ def ask(*calls, text="컵 옆에 있는 거 줘", nodes=(WATER, CUP), **kw):
     return SceneLLM(Model(*calls, **kw), CFG).interpret(text, ITEMS, nodes)
 
 
+def name(o, action="hand"):
+    return "by_name", {"action": action, "object": o}
+
+
+def near(side, ref, wanted="none", action="hand"):
+    return "next_to", {"action": action, "side": side, "reference": ref, "wanted": wanted}
+
+
+def end(where, wanted="none", action="hand"):
+    return "at_end", {"action": action, "end": where, "wanted": wanted}
+
+
 @pytest.mark.parametrize("call, intent", [
-    (("bring", {"object": "o1"}), Intent("deliver", "water")), (("bring", {"object": "tissue"}), Intent("deliver", "tissue")),
-    (("move_closer", {"object": "o2"}), Intent("closer", "cup")), (("ask_which", {"objects": ["o1", "cup"]}), Intent("choose", options=("water", "cup"))),
-    (("point", {}), Intent("that")), (("undo", {}), Intent("undo")), (("call_nurse", {}), Intent("call_nurse")), (("cancel", {}), Intent("cancel")), (("unclear", {}), Intent("unknown")),
+    (name("tissue"), Intent("deliver", "tissue")), (name("cup", "closer"), Intent("closer", "cup")),
+    (near("beside", "cup"), Intent("deliver", "water")), (near("left", "cup", action="closer"), Intent("closer", "water")), (near("right", "cup"), Intent("unknown")),
+    (end("rightmost"), Intent("deliver", "cup")), (end("leftmost", "cup"), Intent("deliver", "cup")), (end("nearest"), Intent("choose", options=("water", "cup"))), (end("nearest", action="closer"), Intent("unknown")),
+    (("ask_which", {"objects": ["water", "cup"]}), Intent("choose", options=("water", "cup"))),
+    (("point", {}), Intent("that")), (("undo", {}), Intent("undo")), (("call_nurse", {}), Intent("call_nurse")), (("cancel", {}), Intent("cancel")),
+    (("cannot_do", {}), Intent("unknown")), (("unclear", {}), Intent("unknown")),
 ])
 def test_one_tool_becomes_one_intent(call, intent):
     assert ask(call) == intent
 
 
 @pytest.mark.parametrize("calls", [
-    [], [("bring", {"object": "o9"})], [("bring", {"object": "knife"})], [("bring", {})], [("bring", {"object": ["o1"]})], [("bring", None)], [("move_arm", {"x": 1})], [("", {})],
-    [("ask_which", {"objects": "o1"})], [("ask_which", {"objects": [{}, None]})], [("bring", {"object": "o1"}), ("bring", {"object": "o2"})],
+    [], [name("knife")], [name(["cup"])], [name("none")], [name("cup", "throw")], [("by_name", {})], [("by_name", None)], [("move_arm", {"x": 1})], [("", {})],
+    [near("beside", "none")], [near("beside", "knife")], [near(["left"], "cup")], [near("beside", "cup", "knife")], [near("beside", "cup", None)], [end("middle")], [end(None)], [("at_end", {"action": "hand"})],
+    [("ask_which", {"objects": "cup"})], [("ask_which", {"objects": [{}, None]})], [name("water"), name("cup")],
 ])
 def test_a_wrong_answer_does_nothing(calls):
     assert ask(*calls) == Intent("unknown")
@@ -63,19 +79,17 @@ def test_failures_are_logged_without_the_content():
 def test_a_described_one_of_two_is_not_guessed():
     """로봇 서버는 이름으로만 찾는다. 두 컵 가운데 하나를 자리로 고르면 다른 컵을 집을 수 있다."""
     both = (CUP, CUP2)
-    assert ask(("bring", {"object": "o2"}), text="오른쪽 컵 줘", nodes=both) == Intent("many", "cup")
-    assert ask(("ask_which", {"objects": ["o1", "o2"]}), text="저쪽 컵 줘", nodes=both) == Intent("many", "cup")
-    assert ask(("bring", {"object": "o1"}), text="컵 줘", nodes=both) == Intent("deliver", "cup")
+    assert ask(end("rightmost", "cup"), nodes=both) == Intent("many", "cup") and ask(name("cup"), nodes=both) == Intent("deliver", "cup")
 
 
 def test_what_is_sent():
     m = Model(("unclear", {}))
     SceneLLM(m, CFG).interpret("목말라", ITEMS, (WATER, CUP, Node("5", "knife", "칼", (0.5, 0, 0))))
     sent = str(m.sent)
-    assert "목말라" in sent and "o1(물통) = o2(컵)의 왼쪽" in sent and "칼" not in sent
+    assert "목말라" in sent and '"ON_TABLE": ["cup", "water"]' in sent and "칼" not in sent
     assert "0.61" not in sent and "234" not in sent and "npo" not in sent
     assert m.kw == {"tool_choice": "required", "strict": True, "parallel_tool_calls": False}
-    assert m.tools[0]["function"]["parameters"]["properties"]["object"]["enum"] == ["o1", "o2", "water", "cup", "tissue"]
+    assert m.tools[0]["function"]["parameters"]["properties"]["object"]["enum"] == ["water", "cup", "tissue"]
 
 
 @pytest.mark.parametrize("call, out", [(("retry", {}), ("retry", "water")), (("offer_other", {"object": "cup"}), ("other", "cup")), (("stop", {}), ("", "")),
@@ -97,7 +111,7 @@ def test_the_real_client_against_a_fake_server():
     class H(BaseHTTPRequestHandler):
         def do_POST(self):
             got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            call = {"id": "c1", "type": "function", "function": {"name": "bring", "arguments": '{"object": "o1"}'}}
+            call = {"id": "c1", "type": "function", "function": {"name": "next_to", "arguments": json.dumps(near("beside", "cup")[1])}}
             out = json.dumps({"id": "x", "object": "chat.completion", "created": 1, "model": "m", "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
                               "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None, "tool_calls": [call]}}]}).encode()
             self.send_response(200)
@@ -117,4 +131,5 @@ def test_the_real_client_against_a_fake_server():
     finally:
         srv.shutdown()
     r = got[0]
-    assert r["tool_choice"] == "required" and r["parallel_tool_calls"] is False and all(t["function"]["strict"] for t in r["tools"]) and len(r["tools"]) == 8
+    assert r["temperature"] == 0
+    assert r["tool_choice"] == "required" and r["parallel_tool_calls"] is False and all(t["function"]["strict"] for t in r["tools"]) and len(r["tools"]) == 10

@@ -230,10 +230,10 @@ flowchart LR
 
     ros2 launch bedside_bringup mock.launch.py llm:=gpt
 
-대기 중에 들은 문장, 물건 이름, 책상 위 물건끼리의 자리("물통은 컵의 왼쪽")가 OpenAI로 전송된다. 좌표와 환자 정보는 보내지 않는다.
-"컵 옆에 있는 거 줘", "맨 왼쪽 거 줘"처럼 자리로 말해도 된다 (AMP1 방식: 장면 그래프 + 도구 호출). 끄려면 `common.yaml`의 `llm.openai_scene: false`.
+대기 중에 들은 문장, 물건 이름, 지금 책상에 무엇이 있는지가 OpenAI로 전송된다. 자리와 좌표, 환자 정보는 보내지 않는다.
+"컵 옆에 있는 거 줘", "맨 왼쪽 거 줘"처럼 자리로 말해도 된다 (AMP1 방식: 장면 그래프 + 도구 호출). GPT는 말을 도구로 바꾸기만 하고, 어느 물건인지는 코드가 장면 그래프에서 찾는다. 끄려면 `common.yaml`의 `llm.openai_scene: false`.
 왼쪽·오른쪽·앞·뒤는 환자가 보는 방향이다. 침대 자리가 정해지면 `scene.patient_yaw`를 맞춘다.
-진짜 GPT가 맞게 고르는지와 걸리는 시간은 이것으로 본다 (로봇 없음, 20번쯤 부른다):
+진짜 GPT가 맞게 고르는지와 걸리는 시간은 이것으로 본다 (로봇 없음, 25번쯤 부른다):
 
     venvs/bedside/bin/python tools/scene_llm_check.py
 
