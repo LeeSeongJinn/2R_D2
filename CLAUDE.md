@@ -7,7 +7,7 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 
 ## 현재 상태 (2026-12-26, `main`과 `Pr_All`을 합침)
 새 구조로 음성 → 확인 → 집기 → 건네기 → 되돌리기가 **장비 없이(모의)** 끝까지 이어진다. 시선("저거"), 환자 카드와 간호사 화면, 환자 화면(`screen:=true`, 모의 전용), 사람 감시도 이어져 있다. 진행표는 `docs/superpowers/plans/2026-12-24-notion-features.md`.
-전달은 robot 노드가 로봇 서버(`tools/act/fetch_server.py`)에 맡긴다: 모의 `arm:=fetch`, 실제 `arm:=fetch_real`. 시선 쪽으로 카메라를 돌려 보고 가져오는 것도 로봇 서버가 한다 (모의만 확인, 실물 미확인). `arm:=real`은 바라보기만 있다. LLM은 `llm:=claude` 또는 `gpt`. `gpt`는 말을 도구로 바꾸고 어느 물건인지는 코드가 장면 그래프에서 찾는다 (AMP1 방식, `bedside_core/scene`·`llm/scene_tools.py`). 저장소는 파일 또는 Neo4j(`store:=neo4j`)를 쓴다.
+전달은 robot 노드가 로봇 서버(`tools/act/fetch_server.py`)에 맡긴다: 모의 `arm:=fetch`, 실제 `arm:=fetch_real`. 시선 쪽으로 카메라를 돌려 보고 가져오는 것도 로봇 서버가 한다 (모의만 확인, 실물 미확인). `arm:=real`은 바라보기만 있다. LLM은 `llm:=claude` 또는 `gpt`. `gpt`는 말을 도구로 바꾸고 어느 물건인지는 코드가 장면 그래프에서 찾는다 (AMP1 방식, `bedside_core/scene`·`llm/scene_tools.py`). "지금 테이블 저장해"와 "어제 저녁 테이블로 해 줘"도 된다 (`memory/tables.py`, `scene/restore.py`, 모의만 확인. 병과 컵은 옮기지 않고 사람에게 부탁한다). 저장소는 파일 또는 Neo4j(`store:=neo4j`)를 쓴다.
 로봇 서버에 맡기는 팔은 전달 중 "취소"를 하면 **그 자리에 선다** (제자리에 돌려놓는 것은 가짜 팔뿐).
 **실제 로봇으로 확인한 것은 SmolVLA 티슈 뽑기 1회뿐이다.** 병·컵·충전기·에어팟 집기, 되돌리기, 음성으로 시작하는 전달, 사람 감시는 실물 미확인이다. SmolVLA는 티슈만 배웠다. 눈으로 고르기는 마우스 흉내로만 확인했다.
 이전 코드는 `ros2_ws/src/bedside_robot/handover/`에 그대로 옮겼다 (2026-12-24, 실물 미확인). 새 구조에 합치는 일은 남아 있다 (설계서 10장).

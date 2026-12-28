@@ -3,6 +3,7 @@
 한 프로세스에서 사진을 그리면 신호가 늦어져 감시 끊김으로 멈춘다. 그래서 여기서는 사진이 없는 휴지 뽑기로 돌리고, 병은 bringup 시험에서 서버를 따로 띄워 본다.
 """
 import copy
+import json
 import math
 import sys
 import threading
@@ -267,6 +268,62 @@ def test_undo_reason_and_stop_reach_the_dialog(make):
     undoable(rig, sec=10)
     handle = back(rig, rig.state().undo_id)
     rig.spin(0.3) if hasattr(rig, "spin") else time.sleep(0.3)
+    rig.stop()
+    assert not result(rig, handle, 5).success and rig.wait(lambda: rig.state().state == RobotStatus.STOPPED)
+
+
+def tabling(rig, monkeypatch, out, sec=0.3):
+    """서버의 재고 옮기는 일만 흉내 낸다. 그것은 tools/tests/test_fetch_server.py에서 본다."""
+    def work(*a):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if rig.svc.watch():
+                return "halted", rig.svc.watch()
+            time.sleep(0.01)
+        return out
+    monkeypatch.setattr(rig.svc, "_save_table", work)
+    monkeypatch.setattr(rig.svc, "_restore", work)
+
+
+def table(rig, where, i="", name=""):
+    goal = Deliver.Goal(request_id="r1", object_id=i, label=name, destination=where)
+    return rig.future(rig.client.send_goal_async(goal, lambda m: rig.phases.append(m.feedback.phase)))
+
+
+def test_table_is_saved_and_restored_through_the_robot_node(make, monkeypatch):
+    rig = make()
+    lists = []
+    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from std_msgs.msg import String
+    rig.node.create_subscription(String, "saved_tables", lambda m: lists.append(json.loads(m.data)), QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    monkeypatch.setattr(rig.node, "_card_refusal", lambda label: "금식 중")                 # 환자에게 주는 일이 아니다
+    tabling(rig, monkeypatch, ("saved", "저장했어요. 컵이 있어요"))
+    r = result(rig, table(rig, "save", name="아침"))
+    assert r.success and r.reason == "저장했어요. 컵이 있어요" and "테이블 보기" in rig.phases
+    e = rig.svc.tables.save("아침", [{"label": "cup", "name": "컵", "x": 0.6, "y": 0.0}])
+    rig.svc._tell_tables()
+    assert rig.wait(lambda: lists and lists[-1] and lists[-1][0]["id"] == e["id"]) and lists[-1][0]["items"] == ["컵"] and "0.6" not in json.dumps(lists[-1])
+    assert not table(rig, "restore", "없는 것").accepted
+    tabling(rig, monkeypatch, ("restored", "1번 옮겨서 그때처럼 해 두었어요"))
+    r = result(rig, table(rig, "restore", e["id"]))
+    assert r.success and r.reason.startswith("1번") and "테이블 되돌리기" in rig.phases
+    tabling(rig, monkeypatch, ("refused", "휴지가 안 보여요"))
+    r = result(rig, table(rig, "restore", e["id"]))
+    assert not r.success and r.reason == "휴지가 안 보여요"
+
+
+def test_stop_and_people_hold_a_restore(make, monkeypatch):
+    rig = make()
+    e = rig.svc.tables.save("", [{"label": "cup", "name": "컵", "x": 0.6, "y": 0.0}])
+    rig.svc._tell_tables()
+    assert rig.wait(lambda: rig.node.arm.tables)
+    tabling(rig, monkeypatch, ("restored", "x"), sec=10)
+    with monkeypatch.context() as m:
+        m.setattr(rig.node, "_people_check", lambda targets: "사람이 가까이 있어요")
+        assert not table(rig, "restore", e["id"]).accepted
+    handle = table(rig, "restore", e["id"])
+    assert handle.accepted
+    time.sleep(0.3)
     rig.stop()
     assert not result(rig, handle, 5).success and rig.wait(lambda: rig.state().state == RobotStatus.STOPPED)
 

@@ -175,6 +175,19 @@ def render(t: np.ndarray, bodies: list, size=(848, 480), k=K, light: float = 1.0
     return img, depth, {i: who == i for i in range(len(bodies)) if (who == i).any()}
 
 
+_last = [None, None]                      # 마지막으로 그린 장면의 (열쇠, 그림). 팔과 물건이 그대로면 다시 그리지 않는다
+
+
+def shot(t: np.ndarray, bodies: list) -> tuple:
+    """render와 같은 값. 받은 쪽이 고쳐 써도 되게 복사해 준다."""
+    key = np.asarray(t).tobytes(), repr(bodies)
+    was, got = _last
+    if was != key:
+        got = render(t, bodies)
+        _last[:] = key, got
+    return got[0].copy(), got[1].copy(), {i: m.copy() for i, m in got[2].items()}
+
+
 class FakeWorld(MockJointArm):
     """테이블 위 물건을 실제로 옮기는 가짜 팔. 손가락 사이에 있는 것만 잡히고, 들면 따라 오고, 놓으면 그 자리에 떨어진다."""
 
@@ -342,7 +355,7 @@ class FakeCamera:
 
     def _shot(self) -> tuple:
         t = time.monotonic()
-        img, d, _ = render(self.pose(self.arm.joints()), self.scene())
+        img, d, _ = shot(self.pose(self.arm.joints()), self.scene())
         return img, np.rint(np.where(d < 10, d, 0) * 1000).astype(np.uint16), t        # 센서도 먼 곳은 0
 
     def __call__(self) -> tuple:
@@ -375,7 +388,7 @@ class FakeEyes:
         from eyes import Seen
         out = []
         bodies = self.scene()
-        for i, m in render(self.pose(self.arm.joints()), bodies)[2].items():
+        for i, m in shot(self.pose(self.arm.joints()), bodies)[2].items():
             if not bodies[i].label:
                 continue
             v, u = np.nonzero(m)

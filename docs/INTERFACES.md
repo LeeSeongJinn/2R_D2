@@ -16,6 +16,7 @@
 | `HumanState` | human (고정 카메라) → robot | valid, heads[], bodies[], hands[]. 점 하나가 아니라 멀고 가까움을 모르는 만큼 시선 방향으로 늘어놓은 점들이다. valid=false: 아무도 안 보임, 자리를 못 잼, 영상이 멈춤, 카메라가 움직임 |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
 | `RobotStatus` | robot → manager, backend, voice (움직이는 중인지: "잠깐만"도 정지로) | state, phase, reason, stop_cause, needs_release, refused (마지막 목표를 받지 않은 이유. 액션의 거부에는 이유가 실리지 않는다), holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
+| `std_msgs/String` `saved_tables` | robot → manager | 저장한 테이블들 (JSON, 바뀔 때만, latched): id, t, name, items (물건 이름. 자리는 싣지 않는다) |
 | `NurseCall` | manager → backend | call_id, urgent, reason, said |
 | `PatientPrompt` | manager → backend, voice | question, object_id |
 
@@ -31,7 +32,7 @@
 | 이름 | 형식 | 보내는 쪽 → 받는 쪽 | 내용 |
 |---|---|---|---|
 | `LookAt` | action | manager → robot | 시선이 테이블에 닿는 곳(GAZE) 또는 자리 이름(PLACE) |
-| `Deliver` | action | manager → robot | object_id, label, destination → success, reason, handed (물건이 환자에게 갔는지. 건넨 뒤 멈추면 success는 false, handed는 true이고 섭취량에 넣는다). `object_id`가 비어 있으면 카메라 노드의 목록에 없는 물건이다: `fetch_link.search`의 물건만 받고, 로봇 서버가 홈 자세에서 좌우를 돌아보고 찾는다 (환자에게 먼저 묻는다). 되돌리기는 object_id=`undo_id`, destination=`origin`. "휴지 가까이 놔줘"는 destination=`closer` (건네지 않고 상자를 환자 쪽으로 민다. `arm:=fetch`, `fetch_real`에만 있다). 취소하면: 가짜 팔은 원래 자리에 놓고 돌아간 뒤 끝난다 (놓기부터는 거부). 로봇 서버에 맡기는 팔은 되돌리지 않고 그 자리에 선다 |
+| `Deliver` | action | manager → robot | object_id, label, destination → success, reason, handed (물건이 환자에게 갔는지. 건넨 뒤 멈추면 success는 false, handed는 true이고 섭취량에 넣는다). `object_id`가 비어 있으면 카메라 노드의 목록에 없는 물건이다: `fetch_link.search`의 물건만 받고, 로봇 서버가 홈 자세에서 좌우를 돌아보고 찾는다 (환자에게 먼저 묻는다). 되돌리기는 object_id=`undo_id`, destination=`origin`. "휴지 가까이 놔줘"는 destination=`closer` (건네지 않고 상자를 환자 쪽으로 민다. `arm:=fetch`, `fetch_real`에만 있다). 테이블 저장은 destination=`save`, label=붙일 이름(없으면 빈 글자), 저장한 테이블대로는 destination=`restore`, object_id=저장의 id이고, 이 둘은 성공해도 reason에 환자에게 할 말이 있다. 취소하면: 가짜 팔은 원래 자리에 놓고 돌아간 뒤 끝난다 (놓기부터는 거부). 로봇 서버에 맡기는 팔은 되돌리지 않고 그 자리에 선다 |
 | `ReleaseStop` | srv | backend → robot | 정지 해제. 원인이 남아 있으면(사람이 가까움, 신호 끊김, 정지 확인 실패) 거부하고 이유를 준다. 이전 동작은 이어서 하지 않는다 |
 
 ## 아직 없는 것
@@ -63,6 +64,7 @@
 `tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
 화면에서 온 `POST /fetch`는 서버가 환자 카드를 검사하고 안 되면 403을 준다 (`tools/act/card_gate.py`). `who=robot`이면 robot 노드가 이미 검사했으므로 다시 보지 않는다.
 `POST /undo`는 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. 움직이기 전의 테이블과 한 일은 `logs/<mock|real>/scenes/*.json`, `episodes.jsonl`에 남는다 (사진과 환자 정보는 넣지 않는다). 저장한 장면에는 물건끼리의 자리(`relations`)도 있다. 되돌릴 때 그 사이 다른 물건이 옮겨졌거나 없어졌으면 메시지로 알린다 (움직임은 바뀌지 않는다).
+`POST /table/save {"name", "who": "robot"}`은 홈에서 보이는 물건의 자리를 날짜, 시각과 함께 `logs/<mock|real>/tables/<id>.json`에 남긴다 (사진과 환자 정보는 넣지 않는다). `POST /table/restore {"id", "who": "robot"}`은 그때와 자리가 다른 물건만 하나씩 옮긴다. 옮길 때마다 다시 재고, 하나하나는 `/undo`와 같은 검사를 받는다. 둘 다 robot 노드만 쓴다. `GET /tables`는 저장한 것들의 목록이고, `/state`의 `tables`가 바뀌면 다시 묻는다. 되돌리고 나면 그 앞의 일은 `/undo`로 되돌리지 않는다.
 일을 맡긴 쪽(`who`)이 2초 넘게 `/state`를 묻지 않으면 서버가 스스로 멈춘다. 다른 쪽이 묻는 것은 치지 않는다.
 `POST /done`은 먹여주기(과자)에서 입 앞에 선 뒤 "다 드셨다"는 뜻이다 (`/state`의 `feeding`이 true일 때만). 사람이 비켜나면 물러나 홀더를 제자리에 둔다. 이때 `Deliver`의 취소도 멈춤이 아니라 이것으로 바뀌고, 액션은 끝까지 가서 success로 끝난다. 과자는 정해진 자리에 있어 object_id를 비워 보낸다 (`fetch_link.fixed`).
 

@@ -8,7 +8,9 @@ LLM은 말만 도구로 바꾼다 ("컵 옆에 있는 거 줘" → next_to(side=
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 
+from ..memory.tables import PARTS, When, past
 from ..scene.graph import ENDS, SIDES, at_end, next_to
 from .fake import Intent
 
@@ -17,6 +19,7 @@ SYSTEM = """침상 환자의 말 한 문장을 듣고 로봇이 쓸 도구를 �
 - 다른 물건을 기준으로 말하면("컵 옆에 있는 거", "물통 오른쪽 거") next_to.
 - 책상의 어느 쪽인지로 말하면("맨 왼쪽 거", "오른쪽 끝에 있는 거", "왼쪽 컵", "제일 가까운 거") at_end.
 - 자리로 말한 것이 어느 물건인지는 로봇이 찾는다. 짐작하지 말고 말한 자리만 옮긴다.
+- 지금 테이블의 모습을 저장·기억해 달라면 save_table. 전에 저장한 때의 모습으로 테이블을 되돌려 달라면("어제 저녁처럼 차려 줘") load_table. 때는 말한 것만 옮기고 짐작하지 않는다. 방금 한 일 하나만 되돌리라는 말은 undo.
 - 쓰임에 맞는 물건이 둘 이상이고 고를 수 없으면 ask_which.
 - 로봇이 할 수 있는 일은 가져다주기와 가까이 옮기기뿐이다. 다른 동작(따르기·붓기, 치우기, 버리기, 던지기, 열기)이나 ITEMS에 없는 물건이면 물건 이름이 있어도 cannot_do.
 - "가운데", "왼쪽에서 두 번째"처럼 도구에 없는 자리는 unclear.
@@ -31,7 +34,7 @@ WHY = {"not_seen": "물건이 카메라에 안 보였다", "no_path": "그 자�
 NONE = "none"
 
 
-def _tool(name: str, what: str, **props) -> dict:
+def _tool(name: str, what: str, /, **props) -> dict:
     return {"type": "function", "function": {"name": name, "description": what, "strict": True, "parameters": {
         "type": "object", "properties": props, "required": list(props), "additionalProperties": False}}}
 
@@ -47,6 +50,12 @@ def tools(codes: list) -> list:
             _tool("at_end", "책상의 어느 쪽인지로 말한 물건", action=action, end=end, wanted=wanted),
             _tool("ask_which", "맞는 물건이 둘 이상이라 되묻는다", objects={"type": "array", "items": {"type": "string", "enum": codes}}),
             _tool("point", "이름도 자리도 없이 가리키기만 한 말 (저거)"),
+            _tool("save_table", "지금 테이블의 모습을 저장한다", name={"type": "string", "description": "붙여 달라고 한 이름 (\"손님 올 때로 저장해\"의 \"손님 올 때\"). 없으면 빈 글자"}),
+            _tool("load_table", "저장한 때의 모습으로 테이블을 되돌린다. 말하지 않은 것은 null",
+                  days_ago={"type": ["integer", "null"], "description": "오늘 0, 어제 1, 그저께 2. 날짜(12월 5일)나 요일로 말했으면 null"},
+                  weekday={"type": ["string", "null"], "enum": [*"월화수목금토일", None]}, month={"type": ["integer", "null"]}, day={"type": ["integer", "null"]},
+                  part={"type": ["string", "null"], "enum": [*PARTS, None]}, hour={"type": ["integer", "null"], "description": "말한 숫자 그대로"}, minute={"type": ["integer", "null"]},
+                  name={"type": "string", "description": "저장할 때 붙인 이름으로 말했으면 그 이름. 없으면 빈 글자"}, last={"type": "boolean", "description": "아까, 마지막에 저장한 것"}),
             _tool("undo", "방금 로봇이 한 일을 원래대로 되돌린다"),
             _tool("call_nurse", "간호사나 사람을 찾는 말, 몸이 아프거나 힘들다는 말"),
             _tool("cancel", "하던 일을 그만둔다"),
@@ -98,7 +107,24 @@ class SceneLLM:
         return "", ""
 
 
-def to_intent(name: str, args: dict, items: dict, nodes: list, cfg: dict) -> Intent:
+def to_when(a: dict, today: date) -> When | None:
+    """load_table의 답 → When. 이상한 값이 있으면 None."""
+    num = lambda k, lo, hi: a.get(k) is None or type(a[k]) is int and lo <= a[k] <= hi          # noqa: E731
+    if not (num("days_ago", 0, 3660) and num("month", 1, 12) and num("day", 1, 31) and num("hour", 0, 24) and num("minute", 0, 59) and isinstance(a.get("name", ""), str)):
+        return None
+    if a.get("part") not in (None, *PARTS) or a.get("weekday") not in (None, *"월화수목금토일") or a.get("month") and not a.get("day"):
+        return None
+    day = None
+    if a.get("day"):
+        day = past(a.get("month"), a["day"], today) or date.min
+    elif a.get("weekday"):
+        day = today - timedelta(days=(today.weekday() - "월화수목금토일".index(a["weekday"])) % 7)
+    elif a.get("days_ago") is not None:
+        day = today - timedelta(days=a["days_ago"])
+    return When(day, a.get("part") or "", a.get("hour"), a.get("minute"), a.get("name", ""), a.get("last") is True)
+
+
+def to_intent(name: str, args: dict, items: dict, nodes: list, cfg: dict, today: date | None = None) -> Intent:
     """부른 도구를 다시 검사해 Intent로. many: 자리로 골랐는데 같은 물건이 여럿이라 로봇이 가려서 집을 수 없다 (로봇 서버는 이름으로만 찾는다)."""
     def known(code, empty: bool = False) -> bool:
         return isinstance(code, str) and (code in items or empty and code == NONE)
@@ -116,6 +142,11 @@ def to_intent(name: str, args: dict, items: dict, nodes: list, cfg: dict) -> Int
         if len(got) != 1:
             return Intent("choose", options=got) if got and kind == "deliver" else Intent("unknown")
         return Intent("many" if sum(n.label == got[0] for n in nodes) > 1 else kind, got[0])
+    if name == "save_table":
+        return Intent("save_table", name=args["name"].strip()[:20]) if isinstance(args.get("name"), str) else Intent("unknown")
+    if name == "load_table":
+        w = to_when(args, today or date.today())
+        return Intent("load_table", when=w) if w is not None else Intent("unknown")
     if name == "ask_which":
         asked = args.get("objects")
         got = tuple(dict.fromkeys(x for x in asked if known(x))) if isinstance(asked, list) else ()

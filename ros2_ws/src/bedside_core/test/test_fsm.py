@@ -258,6 +258,86 @@ def test_water_given_before_the_robot_stopped_is_counted():
     d.on_deliver_done(False, "못 집음")
     assert d.store.intakes == []
 
+# ── 테이블 저장과 되돌리기 ──
+def saved(i, t, name="", items=("컵", "휴지")):
+    return {"id": i, "t": t + "+09:00", "name": name, "items": list(items)}
+
+
+EVE1, EVE2, MORN = saved("e1", "2026-12-27T19:10:00"), saved("e2", "2026-12-27T20:30:00"), saved("m", "2026-12-28T08:00:00", "밥 먹을 때")
+
+
+def table_dialog(*tables):
+    d = dialog()
+    d.today = lambda: datetime(2026, 12, 28, 12, 0)
+    d.on_tables(list(tables))
+    return d
+
+
+def test_save_the_table():
+    d = table_dialog()
+    assert d.on_utterance("r", "지금 테이블 저장해") == [Say("테이블을 볼게요"), Deliver("r", "", "", "save")] and d.state == fsm.DELIVERING
+    assert d.on_deliver_done(True, "오늘 오후 12시 테이블로 저장했어요. 컵이 있어요") == [Say("오늘 오후 12시 테이블로 저장했어요. 컵이 있어요")] and d.state == fsm.IDLE
+    assert d.on_utterance("r", "아침 먹을 때로 이 테이블 저장해")[1].destination == "save"
+    assert d.on_deliver_done(False, "모르는 자리") == [Say("모르는 자리")]
+
+
+def test_load_the_only_one_after_yes():
+    d = table_dialog(EVE1, MORN)
+    assert d.on_utterance("r", "어제 저녁 테이블로 해 줘") == [Say("어제 오후 7시 10분에 저장한 테이블로 할까요? 컵, 휴지가 있었어요")] and d.state == fsm.CONFIRMING
+    assert d.on_utterance("r2", "응") == [Say("그때처럼 해 볼게요"), Deliver("r", "e1", "", "restore")]
+    assert d.on_deliver_done(True, "1번 옮겨서 그때처럼 해 두었어요") == [Say("1번 옮겨서 그때처럼 해 두었어요")] and d.state == fsm.IDLE and d.tabling is None
+
+
+@pytest.mark.parametrize("answer, got", [("두 번째", "e1"), ("첫 번째 거", "e2"), ("7시 거", "e1"), ("8시 반", "e2"), ("마지막 거", "e2")])
+def test_which_one_of_many(answer, got):
+    d = table_dialog(EVE1, EVE2, MORN)
+    assert d.on_utterance("r", "어제 저녁 테이블 불러와") == [Say("어제 오후 8시 30분, 어제 오후 7시 10분 중에 어느 것으로 할까요?")]
+    assert "할까요" in d.on_utterance("r2", answer)[0].text
+    assert d.on_utterance("r3", "네")[1] == Deliver("r", got, "", "restore")
+
+
+def test_a_yes_does_not_pick_one_of_many():
+    d = table_dialog(EVE1, EVE2)
+    d.on_utterance("r", "어제 저녁 테이블 불러와")
+    assert not any(isinstance(a, Deliver) for a in d.on_utterance("r2", "응"))
+
+
+def test_no_table_then():
+    assert "저장한 테이블이 없어요" in table_dialog().on_utterance("r", "어제 테이블 불러와")[0].text
+    d = table_dialog(EVE1)
+    assert d.on_utterance("r", "5월 1일 테이블 불러와") == [Say("그때 저장한 테이블이 없어요. 마지막 것은 어제 오후 7시 10분에 저장한 테이블이에요")] and d.state == fsm.IDLE
+
+
+@pytest.mark.parametrize("leave", [lambda d: d.on_utterance("r2", "아니"), lambda d: (d.now.update(t=99.0), d.tick())[1], lambda d: d.on_emergency("STOP", "e", "멈춰")])
+def test_no_answer_no_and_stop_leave_the_table(leave):
+    d = table_dialog(EVE1)
+    d.on_utterance("r", "어제 테이블 불러와")
+    assert not any(isinstance(a, Deliver) for a in leave(d)) and d.tabling is None
+    assert not any(isinstance(a, Deliver) for a in d.on_utterance("r3", "응"))
+
+
+def test_another_request_instead_of_an_answer():
+    d = table_dialog(EVE1)
+    d.on_utterance("r", "어제 테이블 불러와")
+    assert d.on_utterance("r2", "물 줘")[0].text.startswith("물") and d.tabling is None and d.on_utterance("r3", "응")[-1].destination == "delivery"
+
+
+def test_when_it_fails():
+    def failed(reason, holding=False, cancel=False):
+        d = table_dialog(EVE1)
+        d.on_utterance("r", "어제 테이블 불러와")
+        d.on_utterance("r2", "응")
+        d.on_robot_phase("돌아오기", holding)
+        if cancel:
+            assert Cancel() in d.on_utterance("r3", "취소")
+        out = d.on_deliver_done(False, reason)
+        assert d.state == fsm.IDLE and d.tabling is None
+        return out
+    assert failed("휴지가 안 보여요") == [Say("휴지가 안 보여요")]
+    assert isinstance(failed("컵을 놓쳤어요. 직원을 불러 주세요")[1], CallNurse) and isinstance(failed("그 자리에 섬", True, True)[1], CallNurse)
+    assert failed("그 자리에 섬", False, True) == [Say("네, 취소했어요")] and failed("거부됨") == [Say("지금은 되돌릴 수 없어요")]
+
+
 
 def test_zz_spoken_texts_have_no_trigger_words():
     assert SPOKEN

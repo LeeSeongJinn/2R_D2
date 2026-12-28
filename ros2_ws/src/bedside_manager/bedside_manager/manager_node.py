@@ -1,6 +1,7 @@
 """manager 노드. 판단은 bedside_core.dialog에 두고 여기서는 ROS 메시지를 옮긴다. 로봇에 직접 명령하지 않는다."""
 from __future__ import annotations
 
+import json
 import queue
 import threading
 import time
@@ -10,11 +11,11 @@ import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
-from bedside_core.dialog.commands import points_at, wants_closer, wants_undo
+from bedside_core.dialog.commands import points_at, wants_closer, wants_table, wants_undo
 from bedside_core.dialog.emergency_words import compact, wants_help
 from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
@@ -57,6 +58,7 @@ class ManagerNode(Node):
         self.create_subscription(DetectedObjects, "detected_objects", self._on_objects, 10)
         self.create_subscription(DetectedObjects, "desk_objects", lambda m: self.dialog.on_desk({o.label: o.confidence for o in m.objects}), 10)
         self.create_subscription(RobotStatus, "robot_status", self._on_status, 10)
+        self.create_subscription(String, "saved_tables", lambda m: self.dialog.on_tables(json.loads(m.data)), QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_timer(0.2, lambda: self._run(self.dialog.tick()))
         self.request_id = ""
         self.goal_no = 0                # 늦게 온 이전 목표의 결과는 버린다
@@ -69,7 +71,7 @@ class ManagerNode(Node):
         self.request_id = m.request_id
         if self.remote and self.dialog.state == fsm.IDLE and not (wants_help(m.text) or "간호사" in compact(m.text)):
             self.asked += 1             # 새 요청이 오면 앞말의 늦은 해석은 버린다
-            if points_at(m.text) or wants_undo(m.text) or wants_closer(m.text, self.store.items()):        # 규칙으로 아는 말은 LLM에 묻지 않는다
+            if points_at(m.text) or wants_table(m.text) or wants_undo(m.text) or wants_closer(m.text, self.store.items()):        # 규칙으로 아는 말은 LLM에 묻지 않는다
                 self._run(self.dialog.on_utterance(m.request_id, m.text))
                 return
             no, items = self.asked, self.store.items()

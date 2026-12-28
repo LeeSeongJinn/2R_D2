@@ -2,13 +2,15 @@
 import json
 import math
 import threading
+from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import pytest
 
 from bedside_core.llm.fake import Intent
-from bedside_core.llm.scene_tools import SceneLLM, scene_llm
+from bedside_core.llm.scene_tools import SceneLLM, scene_llm, to_intent
+from bedside_core.memory.tables import When
 from bedside_core.safety.patient import Item
 from bedside_core.scene.graph import Node
 
@@ -68,6 +70,26 @@ def test_one_tool_becomes_one_intent(call, intent):
 ])
 def test_a_wrong_answer_does_nothing(calls):
     assert ask(*calls) == Intent("unknown")
+
+
+LOAD = {k: None for k in ("days_ago", "weekday", "month", "day", "part", "hour", "minute")} | {"name": "", "last": False}
+
+
+@pytest.mark.parametrize("change, when", [
+    ({}, When()), ({"days_ago": 1, "part": "저녁", "hour": 7}, When(date(2026, 12, 27), "저녁", 7)), ({"month": 12, "day": 30}, When(date(2025, 12, 30))), ({"weekday": "토"}, When(date(2026, 12, 26))),
+    ({"name": "손님 올 때"}, When(name="손님 올 때")), ({"last": True}, When(last=True)), ({"month": 2, "day": 30}, When(date.min)),
+])
+def test_load_table(change, when):
+    assert to_intent("load_table", {**LOAD, **change}, ITEMS, [], CFG, date(2026, 12, 28)) == Intent("load_table", when=when)
+
+
+@pytest.mark.parametrize("change", [{"days_ago": -1}, {"days_ago": "1"}, {"days_ago": True}, {"hour": 25}, {"month": 13, "day": 1}, {"month": 3}, {"part": "언제"}, {"weekday": "일요일"}, {"name": None}])
+def test_a_wrong_time_does_nothing(change):
+    assert to_intent("load_table", {**LOAD, **change}, ITEMS, [], CFG) == Intent("unknown")
+
+
+def test_save_table():
+    assert ask(("save_table", {"name": " 손님 올 때 "})) == Intent("save_table", name="손님 올 때") and ask(("save_table", {})) == Intent("unknown")
 
 
 def test_failures_are_logged_without_the_content():
@@ -132,4 +154,4 @@ def test_the_real_client_against_a_fake_server():
         srv.shutdown()
     r = got[0]
     assert r["temperature"] == 0
-    assert r["tool_choice"] == "required" and r["parallel_tool_calls"] is False and all(t["function"]["strict"] for t in r["tools"]) and len(r["tools"]) == 10
+    assert r["tool_choice"] == "required" and r["parallel_tool_calls"] is False and all(t["function"]["strict"] for t in r["tools"]) and len(r["tools"]) == 12

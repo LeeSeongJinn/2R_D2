@@ -18,8 +18,40 @@ def points_at(text: str) -> bool:
     return THAT.fullmatch(compact(text)) is not None
 
 
+TABLE = ("테이블", "책상", "탁자", "식탁", "상차림", "물건배치", "물건자리")
+SAVE = re.compile(r"(?:저장|세이브)(?!한|된|했던|했었|해둔|해놓은|해놨던|하지|안)|기억해(?!둔|놓은|줬)|외워(?!둔)")
+SAVED = re.compile(r"저장(?:한|된|했던|했었던|해둔|해놓은|해놨던)|기억해(?:둔|놓은)|외워둔")
+LOAD = ("불러", "재현", "복원", "되돌", "돌려", "로해", "처럼해", "대로해", "만들어", "맞춰", "바꿔", "차려", "보여")
+TIME = re.compile(r"어제|어젯밤|그저께|그제|오늘(?:새벽|아침|점심|낮|저녁|오전|오후)|\d+월\d+일|(?<!\d)\d{1,2}일|(?:\d+|이틀|사흘|하루)일?전|[월화수목금토일]요일|(?:\d+|한|두|세|네|섯|곱|덟|홉|열)시(?!간)")
+HERE = ("이대", "그대", "이거", "이것", "이걸", "")      # "이대로 저장해", "지금 상태로 저장해"는 이름이 아니다
+
+
+def wants_table(text: str) -> str:
+    """"지금 테이블 저장해" → "save", "어제 저녁 테이블로 해 줘" → "load", 아니면 ""."""
+    t = compact(text)
+    if "지마" in t or "취소" in t or "말고" in t:
+        return ""
+    if SAVED.search(t) or any(w in t for w in LOAD) and TIME.search(t) and any(w in t for w in (*TABLE, "되돌", "불러", "처럼", "대로")):
+        return "load" if any(w in t for w in (*LOAD, "해줘", "해놔", "해주세요")) else ""
+    return "save" if SAVE.search(t) and (any(w in t for w in TABLE) or re.match("(?:지금|이대로|이상태|현재)", t)) else ""
+
+
+def table_name(text: str) -> str:
+    """저장할 이름. "아침 먹을 때로 저장해" → "아침 먹을 때". 붙이지 않았으면 ""."""
+    m = re.search(r"^(.*?)(?:이라고|라고|으로|로)\s*(?:저장|세이브|기억해|외워)", text.strip())
+    if not m:
+        return ""
+    words = m[1].split()
+    while words and re.fullmatch(rf"지금|현재|이|상태|(?:{'|'.join(TABLE)})(?:을|를|은|는)?", words[0]):
+        words.pop(0)
+    name = " ".join(words)
+    return "" if compact(name) in HERE else name[:20]
+
+
 def wants_undo(text: str) -> bool:
     t = compact(text)
+    if wants_table(text):
+        return False
     return any(w in t for w in UNDO) and not any(w in t for w in NO) and "지마" not in t
 
 

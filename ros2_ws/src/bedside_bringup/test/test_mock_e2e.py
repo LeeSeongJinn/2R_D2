@@ -228,6 +228,21 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(fe
     assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
 
 
+def test_the_table_is_saved_and_made_the_same_again_by_voice(fetch, tmp_path):
+    """"지금 테이블 저장해" → "저장한 테이블로 해 줘" → 되묻기 → 그대로면 움직이지 않는다. 옮기는 것은 tools/tests/test_fetch_server.py에서 본다."""
+    said = lambda w: lambda: any(w in p.question for p in fetch.prompts)                   # noqa: E731
+    fetch.say("지금 테이블 저장해")
+    assert fetch.wait(said("테이블로 저장했어요"), 40), [p.question for p in fetch.prompts]
+    saved = json.loads(next((tmp_path / "logs/mock/tables").glob("*.json")).read_text(encoding="utf-8"))
+    assert {o["label"] for o in saved["objects"]} == {"bottle", "cup", "charger", "airpods", "tissue_box"}
+    assert fetch.wait(lambda: fetch.states[-1].state == RobotStatus.IDLE)
+    fetch.say("저장한 테이블로 해 줘")
+    assert fetch.wait(said("저장한 테이블로 할까요?")), [p.question for p in fetch.prompts]
+    fetch.say("응")
+    assert fetch.wait(said("이미 그때와 같아요"), 40), [p.question for p in fetch.prompts]
+    assert not fetch.calls
+
+
 @pytest.mark.parametrize("fetch", ["tissue"], indirect=True)
 def test_saying_yes_pulls_a_tissue_the_wrist_camera_does_not_list(fetch):
     """start.sh와 같은 설정: 사람 감시 없이, "드릴까요?" → "응" → 뽑기. 카메라 노드의 목록에는 휴지가 없다."""

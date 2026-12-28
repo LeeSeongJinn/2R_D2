@@ -273,13 +273,13 @@ def test_real_arm_listens_to_the_joint_topic():
 
 # ───────── 되돌리기 ─────────
 
-def do(svc, start):
+def do(svc, start, *who):
     done = threading.Event()
-    keep_polling(svc, done)
+    keep_polling(svc, done, *who)
     try:
         code, body = start()
         assert code == 202, body
-        return wait_idle(svc, 40)
+        return wait_idle(svc, 90)
     finally:
         done.set()
 
@@ -324,6 +324,115 @@ def test_stop_during_undo_keeps_it_on_the_list():
     svc._say = lambda s: (say(s), svc.stop() if "원래 자리로 옮겨요" in s else None)
     st = do(svc, svc.undo)
     assert st["result"] == "recovered" and svc.status.get()["done"]["result"] == "halted" and svc.status.get()["undo"] == u
+
+
+# ───────── 테이블 저장과 되돌리기 ─────────
+
+def table_service(by_hand=("bottle", "cup")):
+    return service(table={**CFG["fetch"]["table"], "by_hand": list(by_hand)})
+
+
+def desk(b):
+    return {k: (b.at.get(k) or v)[:2] for k, v in CFG["fetch"]["mock"]["desk"].items()}
+
+
+def saved(svc, name=""):
+    st = do(svc, lambda: svc.save_table(name, "robot"), "robot")
+    assert st["result"] == "saved", st["message"]
+    return svc.tables.all()[-1]
+
+
+def test_save_table_measures_everything_without_moving():
+    svc, b = table_service()
+    n = b.commands()
+    e = saved(svc, "아침 먹을 때")
+    assert b.commands() == n and e["name"] == "아침 먹을 때" and svc.status.get()["tables"] == f"1:{e['id']}"
+    got = {o["label"]: o for o in e["objects"]}
+    for k, at in desk(b).items():
+        assert [got[k]["spot"]["x"], got[k]["spot"]["y"]] == pytest.approx(at, abs=0.01), k
+    assert "저장했어요" in svc.status.get()["message"] and svc.save_table("", "")[0] == 403 and svc.restore(e["id"], "")[0] == 403 and svc.restore("없음", "robot")[0] == 400
+
+
+def test_restore_moves_only_what_changed_and_asks_people_for_the_rest():
+    svc, b = table_service()
+    e, was = saved(svc), desk(b)
+    b.at.update(charger=[0.45, -0.22, 1.2], cup=[0.55, 0.28])
+    st = do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert st["result"] == "restored" and "컵은 제가 옮기지 않아요. 직접 옮겨 주세요" in st["message"], st["message"]
+    assert desk(b)["charger"] == pytest.approx(was["charger"], abs=0.02) and desk(b)["cup"] == [0.55, 0.28] and desk(b)["airpods"] == was["airpods"]
+    n = b.commands()
+    st = do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert st["result"] == "refused" and b.commands() == n                       # 남은 것은 사람이 옮길 컵뿐이다
+
+
+def test_restore_swaps_two_things():
+    svc, b = table_service()
+    e, was = saved(svc), desk(b)
+    b.at.update(charger=[*was["airpods"], 0.4], airpods=[*was["charger"], 1.0])
+    st = do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert st["result"] == "restored" and "3번 옮겨서" in st["message"], st["message"]
+    for k in was:
+        assert desk(b)[k] == pytest.approx(was[k], abs=0.02), k
+
+
+def test_restore_when_nothing_changed_does_not_move():
+    svc, b = table_service()
+    e, n = saved(svc), b.commands()
+    assert do(svc, lambda: svc.restore(e["id"], "robot"), "robot")["result"] == "already" and b.commands() == n
+
+
+def test_stop_during_restore_stops_there():
+    svc, b = table_service()
+    e = saved(svc)
+    b.at.update(charger=[0.45, -0.22, 1.2], airpods=[0.45, 0.22, 1.0])
+    say = svc._say
+    svc._say = lambda s: (say(s), svc.stop() if "원래 자리로 옮겨요" in s else None)
+    do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert svc.status.get()["done"]["result"] == "halted" and b.at.get("airpods") == [0.45, 0.22, 1.0]
+
+
+def test_an_older_job_is_not_undone_after_a_restore():
+    svc, b = table_service()
+    e = saved(svc)
+    do(svc, lambda: svc.fetch("충전기"))
+    assert svc.status.get()["undo"]
+    b.at["charger"] = [0.45, -0.22, 1.2]             # 다 쓰고 내려놓은 자리
+    assert do(svc, lambda: svc.restore(e["id"], "robot"), "robot")["result"] == "restored" and svc.status.get()["undo"] is None
+
+
+def test_stop_right_after_a_move_is_not_told_as_done():
+    svc, b = table_service()
+    e = saved(svc)
+    b.at.update(charger=[0.45, -0.22, 1.2], airpods=[0.45, 0.22, 1.0])
+    undo = b.undo
+    b.undo = lambda *a, **k: (undo(*a, **k), svc.stop())[0]
+    do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert svc.status.get()["done"]["result"] == "halted" and "원래" not in svc.status.get()["done"]["message"]
+
+
+def fake_moves(b, result):
+    """재는 것은 그대로, 옮기는 것만 정해 둔 결과로."""
+    got = []
+    b.undo = lambda label, goal, *a, **k: (got.append(goal), result)[1]
+    return got
+
+
+def test_a_thing_is_not_carried_home_again_and_again():
+    svc, b = table_service()
+    e = saved(svc)
+    b.at.update(charger=[0.45, -0.22, 1.2])
+    got = fake_moves(b, ("returned", "제자리에 돌려놓았어요"))                     # 놓았다는데 다시 재면 그대로다
+    st = do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert len(got) == 1 and st["result"] == "restored" and "충전기는 옮기지 못했어요" in st["message"]
+
+
+def test_a_dropped_thing_ends_the_restore():
+    svc, b = table_service()
+    e = saved(svc)
+    b.at.update(charger=[0.45, -0.22, 1.2], airpods=[0.45, 0.22, 1.0])
+    got = fake_moves(b, ("missed", "충전기를 놓쳤어요. 직원을 불러 주세요"))
+    st = do(svc, lambda: svc.restore(e["id"], "robot"), "robot")
+    assert len(got) == 1 and st["result"] == "missed" and "직원" in st["message"]
 
 
 def test_scene_that_cannot_be_saved_does_not_block_the_delivery(monkeypatch):

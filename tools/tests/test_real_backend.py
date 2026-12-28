@@ -308,3 +308,21 @@ def test_look_then_fetch_goes_home_through_the_real_driver_code(rig):
     d = r.done(240)
     assert d["result"] == "handed" and not d["turned"], d
     assert np.abs(r.w.joints() - r.cfg["start_joints"]).max() < 0.01 and not r.stop.at
+
+
+def test_saving_a_table_never_moves_the_arm_and_needs_no_approval(rig, monkeypatch):
+    """재기만 하므로 승인 전인 물건도 자리를 남긴다. 옮기는 것은 승인 전이면 거부한다."""
+    r = rig("charger")
+    load = fs.load_config
+
+    def not_yet(*paths):
+        c = load(*paths)
+        for k in ("charger",) if "charger" in c.get("things", {}) else ():
+            c["things"][k]["approved"] = False
+        return c
+    monkeypatch.setattr(fs, "load_config", not_yet)
+    was = list(r.w.joints())
+    got, why = r.b.scan(lambda: "", print, ["charger"])
+    assert not why and got[0]["label"] == "charger" and got[0]["spot"]["x"] == pytest.approx(AT["charger"][0], abs=0.01)
+    assert list(r.w.joints()) == was
+    assert r.b.undo("charger", None, lambda: "", print, lambda s: None, lambda *a: None)[0] == "refused"
