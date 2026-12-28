@@ -6,14 +6,14 @@ from bedside_robot.plug import spiral
 
 
 def _run(t: Task, pick) -> str:
-    end = False
+    end = t.over
     while not end:
         _, _, end = t.act(pick(t))
     return t.why
 
 
 def random(t: Task) -> str:
-    """아무 데나."""
+    """가운데 다음에는 아무 데나."""
     rng = np.random.default_rng(t.h.rng.integers(1 << 31))
 
     def pick(t):
@@ -25,7 +25,7 @@ def random(t: Task) -> str:
 def careful(t: Task) -> str:
     """기존 순서로 찾고, 막히면 0.5mm와 1mm 옆의 네 방향으로 옮겨 본다."""
     g = t.g
-    spots, state = [np.array(s) / g["search"] for s in spiral(g["step"], g["search"])], {"i": 0}
+    spots, state = [np.array(s) / g["search"] for s in spiral(g["step"], g["search"])], {"i": 1}             # 0번(가운데)은 Task가 이미 눌렀다
     fixes = [(0, 0), (.5, 0), (-1, 0), (.5, .5), (0, -1)]      # 지금 자리에서 옮기는 만큼 (mm). 이어서 하면 제자리, 오른쪽, 왼쪽, 위, 아래를 본다
 
     def pick(t):

@@ -30,7 +30,7 @@ def _start(net):
 
 
 def learned(t: Task) -> str:
-    end, o = False, t.see()
+    end, o = t.over, t.see()
     while not end:
         o, _, end = t.act(answer(NET, o))
     return t.why

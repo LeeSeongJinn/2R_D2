@@ -1,7 +1,8 @@
 """강화학습이 푸는 문제: 한 번 눌러 본 뒤 다음에 어디를 누를지 고른다. 로봇을 움직이지 않는다.
 
 기존 plug.py와 같은 것: 3mm 들고 옮겨 천천히 내려가기, 6N에 닿으면 서기, 3mm 넘게 들어가면 구멍에 든 것으로 보고 8N까지 눌러 넣기, 가운데에서 3mm 안만 찾기, 240초.
-다른 것: 다음 자리를 정해진 순서가 아니라 모델이 고른다. 들어가다 막히면 그만두지 않고, 1mm 들어 힘을 뺀 뒤 옆으로 조금(1mm까지) 옮겨 다시 누른다.
+첫 번째는 기존 방식과 똑같이 잰 자리(가운데)를 누른다. 모델은 두 번째부터 고른다.
+다른 것: 다음 자리를 정해진 순서가 아니라 모델이 고른다. 들어가다 막히면 그만두지 않고, 그 깊이에서 옆으로 조금(1mm까지) 옮겨 다시 누른다.
 한계는 모두 여기서 막는다. 모델의 답이 무엇이든 넘을 수 없다.
 """
 from __future__ import annotations
@@ -24,7 +25,8 @@ class Task:
         self.h.reset(seed, dice)
         self.log, self.n, self.inside, self.fixes, self.best, self.ok, self.why = [], 0, False, 0, 0.0, False, ""
         self.xy = np.zeros(2)
-        return self.see()
+        o, _, self.over = self.act((0.0, 0.0))                 # over: 첫 번에 꽂혀서 고를 것이 없다
+        return o
 
     def see(self) -> np.ndarray:
         """모델이 보는 것. 진짜 구멍 자리, 구멍 크기 같은 실물에서 모르는 값은 없다."""
@@ -53,9 +55,8 @@ class Task:
             x, y, z, _ = h.w.at
             to = self.xy + a * SHIFT
             to *= min(1.0, g["search"] / max(1e-9, float(np.hypot(*to))))
-            up = min(z + 0.001, self.top)
-            h.move((x, y, up, 0.0))
-            h.move((*to, up, 0.0), g["push_n"], self.air[:3])
+            if np.hypot(*(to - (x, y))) > 1e-4:                # 들지 않는다: 들면 단자의 마찰이 뒤집혀, 다시 누를 때 한계에 먼저 걸린다
+                h.move((*to, z, 0.0), g["push_n"], self.air[:3])
             self.xy = np.array(h.w.at[:2])                     # 옮기다 닿아 섰으면 거기서 누른다
             done = h.move((*self.xy, 0.0, 0.0), g["push_n"], self.air[:3])
         else:

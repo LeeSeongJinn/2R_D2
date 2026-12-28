@@ -8,13 +8,24 @@ from task import Task
 VALID = 500_000                                                # 중간 채점용 시도 번호. 마지막 채점(score.py, 1,000,000부터)과 겹치지 않는다
 
 
+def begin(t: Task, seed: int) -> tuple:
+    """첫 번에 꽂히지 않는 시도가 나올 때까지 넘긴다. (본 것, 쓴 번호)"""
+    while True:
+        o = t.reset(seed)
+        if not t.over:
+            return o, seed
+        seed = (seed + 1000) % VALID                           # 일꾼마다 서로 다른 번호만 쓴다
+
+
 def worker(pipe, first: int, many: int) -> None:
     files = settings()
     tasks, seeds = [Task(*files) for _ in range(many)], [first + i for i in range(many)]
     while True:
         what, x = pipe.recv()
         if what == "reset":
-            pipe.send([t.reset(s) for t, s in zip(tasks, seeds)])
+            got = [begin(t, s) for t, s in zip(tasks, seeds)]
+            seeds = [s for _, s in got]
+            pipe.send([o for o, _ in got])
         elif what == "step":
             out = []
             for i, (t, a) in enumerate(zip(tasks, x)):
@@ -22,8 +33,7 @@ def worker(pipe, first: int, many: int) -> None:
                 info = {}
                 if end:
                     info = {"terminal_observation": o, "ok": t.ok, "t": t.h.t, "n": t.n, "TimeLimit.truncated": False}
-                    seeds[i] = (seeds[i] + 1000) % VALID       # 일꾼마다 서로 다른 번호만 쓴다
-                    o = t.reset(seeds[i])
+                    o, seeds[i] = begin(t, (seeds[i] + 1000) % VALID)
                 out.append((o, r, end, info))
             pipe.send(out)
         else:
@@ -43,7 +53,7 @@ def _start():
 
 def play(a) -> tuple:
     net, seed = a
-    o, end = T.reset(seed), False
+    o, end = T.reset(seed), T.over
     while not end:
         o, _, end = T.act(answer(net, o))
     return T.ok, T.h.t, T.n

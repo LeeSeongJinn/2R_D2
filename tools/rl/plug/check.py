@@ -32,4 +32,14 @@ h.reset(7)
 a = (rule(h), h.t, h.w.peak)
 h.reset(7)
 assert a == (rule(h), h.t, h.w.peak)
+# 6. 모델이 무슨 답을 하든 찾는 범위를 넘지 않는다
+from task import Task  # noqa: E402
+
+t, rng = Task(*settings()), np.random.default_rng(0)
+for seed in range(6):
+    t.reset(seed)
+    end = t.over
+    while not end and t.n < 15:
+        o, _, end = t.act(rng.normal(0, 5, 2))
+        assert np.hypot(*t.h.w.at[:2]) <= t.g["search"] + 1e-6 and np.isfinite(o).all()
 print("ok")
