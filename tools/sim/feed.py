@@ -143,7 +143,7 @@ def once(kind: str, seed: int, video: str = "", say=lambda s: None) -> dict:
     c = path.settings(ROOT, act)
     pick = lambda v: float(rng.uniform(*v))  # noqa: E731
     area = c["plate"]["area"]                                                            # 접시는 둘 수 있는 구역 안 아무 데나 (찾는 코드는 이 자리를 모른다)
-    c = path.snack_settings({**c, "plate": {**c["plate"], "at": [pick((area["min"][0], area["max"][0])), pick((area["min"][1], area["max"][1]))], "top": fs.TABLE + c["plate"]["height"]}})
+    c = path.snack_settings({**c, "plate": {**c["plate"], "at": [pick((area["min"][0] + 0.03, area["max"][0] - 0.03)), pick((area["min"][1] + 0.03, area["max"][1] - 0.03))], "top": fs.TABLE + c["plate"]["height"]}})   # 과자(±3cm)가 구역 안에 들게
     links, sn, b, seat = c["limits"]["links"], c["snack"], c["plate"], c["seat"]
     mouth = np.array([pick((lo + 0.012, hi - 0.012)) for lo, hi in zip(seat["min"], seat["max"])])  # 잰 값의 오차(1.2cm까지)를 더해도 seat 안에 들도록
     mid = (np.array(seat["min"]) + seat["max"]) / 2

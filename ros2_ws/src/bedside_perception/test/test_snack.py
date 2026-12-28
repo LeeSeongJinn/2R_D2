@@ -13,7 +13,7 @@ PLATE = {"at": [0.50, 0.00], "radius": 0.080, "top": 0.015}
 SNACK = {"width": 0.030, "thick": 0.015, "top": 0.165}
 AREA = {"min": [0.40, -0.12], "max": [0.52, 0.05]}
 FIND = {"area": AREA, "radius": 0.080, "height": 0.015}                  # 여기서 테이블은 z 0
-C = {"edge_px": 8, "plate_area_tol": 0.35, "plate_r_tol_m": 0.015, "rim_m": 0.005, "plate_tol_m": 0.012, "min_plate_points": 300, "rise_m": 0.03, "cell_m": 0.006, "min_points": 40,
+C = {"edge_px": 8, "plate_area_tol": 0.35, "plate_r_tol_m": 0.015, "flat_below_m": 0.012, "rim_m": 0.005, "plate_tol_m": 0.012, "min_plate_points": 300, "rise_m": 0.03, "cell_m": 0.006, "min_points": 40,
      "top_tol_m": 0.02, "top_band_m": 0.012, "min_top_points": 20, "size_tol_m": 0.012, "sure_m": 0.006, "edge_pct": 3, "edge_scale": 1.064,
      "frames": 3, "still_m": 0.004, "still_deg": 10, "timeout_s": 0.5}
 
@@ -128,3 +128,30 @@ def test_refuses_a_plate_that_is_not_the_one(plate, word):
     with pytest.raises(snack.NotSeen, match=word):
         snack.look(d, K, T, FIND, {**SNACK, "length": SNACK["top"] - PLATE["top"]}, C)
 
+
+
+FLAT = {"area": AREA, "radius": 0.090, "height": 0.004}                     # 지름 18cm, 거의 납작 (사용자 2026-12-28)
+REAL = {**SNACK, "width": 0.050, "thick": 0.010, "length": 0.045}
+
+
+@pytest.mark.parametrize("at, yaw", [((0.46, -0.03), 30), ((0.41, -0.11), -60), ((0.51, 0.04), 85)])
+def test_a_flat_plate_is_not_looked_for_but_the_snack_on_it_is_found(at, yaw):
+    """접시가 4mm면 깊이로 테이블과 구별되지 않는다. 구역 안에서 솟은 과자를 바로 찾는다."""
+    T, plate = camera(look=(0.46, -0.035, 0.0)), {**PLATE, "at": [at[0] + 0.02, at[1]], "radius": 0.09, "top": 0.004}
+    d = depth(T, [(at[0], at[1], yaw, 0.025, 0.005, 0.004, 0.049)], plate=plate, noise=0.003)
+    s = snack.look(d, K, T, FLAT, REAL, C)
+    assert math.hypot(s.x - at[0], s.y - at[1]) < 0.004 and min((s.yaw - yaw) % 180, (yaw - s.yaw) % 180) < 8
+    assert abs(s.plate.table) < 0.004 and abs(s.plate.top - 0.004) < 0.004 and (s.plate.x, s.plate.y) == (s.x, s.y)
+
+
+@pytest.mark.parametrize("boxes, word", [
+    ([(0.50, 0.10, 0, 0.025, 0.005, 0.004, 0.049)], "둘 수 있는 곳 밖|안 보여요"),                    # 구역 밖 (왼쪽 10cm)
+    ([(0.44, -0.08, 0, 0.025, 0.005, 0.004, 0.049), (0.50, 0.02, 40, 0.025, 0.005, 0.004, 0.049)], "2개"),
+    ([(0.46, -0.03, 0, 0.04, 0.04, 0.0, 0.10)], "높이가 과자와"),                                      # 컵 같은 것
+    ([], "안 보여요"),
+])
+def test_a_flat_plate_refuses_what_is_not_one_snack(boxes, word):
+    T = camera(look=(0.46, -0.035, 0.0))
+    d = depth(T, boxes, plate={**PLATE, "at": [0.46, -0.03], "radius": 0.09, "top": 0.004}, noise=0.003)
+    with pytest.raises(snack.NotSeen, match=word):
+        snack.look(d, K, T, FLAT, REAL, C)

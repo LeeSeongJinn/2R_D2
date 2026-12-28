@@ -68,6 +68,7 @@ snack:
   rim_m: 0.005                     # 접시 둘레에서 이만큼 안쪽 점만 쓴다 (테두리의 깊이값은 튄다)
   plate_area_tol: 0.35             # 찾은 평평한 면의 넓이가 접시(πr²)와 이 비율 안이어야 접시 (과자에 가린 곳, 화면 밖을 생각해 넉넉히)
   plate_r_tol_m: 0.015             # 찾은 반지름과 feeding.yaml plate.radius의 차이 한계
+  flat_below_m: 0.012              # 접시 높이(feeding.yaml plate.height)가 이보다 낮으면 깊이로 접시를 찾지 않고 구역 안의 과자를 바로 찾는다. 깊이 흔들림(약 3mm)으로는 몇 mm 접시가 테이블과 구별되지 않는다
   plate_tol_m: 0.012               # 잰 접시 면과 feeding.yaml plate.top의 차이 한계. 넘으면 카메라 보정이나 접시가 다르다
   min_plate_points: 300            # 접시 면에서 깊이값이 있는 점 수
   rise_m: 0.03                     # 접시 면보다 이만큼 넘게 솟은 점만 과자 후보
