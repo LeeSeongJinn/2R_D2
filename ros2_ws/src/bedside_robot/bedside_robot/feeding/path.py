@@ -33,8 +33,9 @@ def snack_settings(c: dict, at=None, yaw_deg: float | None = None) -> dict:
     s = {**s, "top": p["top"] + s["length"]}                                # 세운 과자 꼭대기 = 접시 윗면 + 길이
     if yaw_deg is not None:
         s = {**s, "az_deg": float(yaw_deg)}
-    grip = s["top"] - s["grip"]                                             # 쥘 때 손끝 높이
-    stick = s["length"] - s["grip"]                                         # 손끝에서 아래 끝(입에 닿을 끝)까지
+    deeper = s.get("tip_deeper", 0.0)                                       # 닫을 때 실제 손끝이 계산보다 더 들어가는 길이
+    grip = s["top"] - s["grip"] + deeper                                    # 쥘 때 (계산한) 손끝 높이
+    stick = s["length"] - s["grip"] + deeper                                         # 손끝에서 아래 끝(입에 닿을 끝)까지
     return {**c, "snack": s, "stick": stick, "grip_at": [float(at[0]), float(at[1]), grip],
             "lift_z": p["top"] + stick + s["clear"]}                       # 아래 끝이 접시보다 clear만큼 위
 
@@ -180,10 +181,24 @@ def directions(facing, c: dict) -> list:
     return [math.radians(a) for a in out]
 
 
+def advice(mouth, c: dict) -> str:
+    """잘 되는 자리(seat)로 가려면 앉은 사람이 어느 쪽으로 얼마나 옮기면 되는지. 이미 그 안이면 ""."""
+    lo, hi = np.array(c["seat"]["min"]) + 0.02, np.array(c["seat"]["max"]) - 0.02
+    d = np.clip(mouth, lo, hi) - np.asarray(mouth, float)
+    cm = lambda v: f"{max(5, 5 * round(abs(v) * 20))}cm"  # noqa: E731
+    out = [w for v, w in ((d[0], f"{'뒤로' if d[0] > 0 else '앞으로'} {cm(d[0])}"),
+                          (d[1], f"{'오른쪽으로' if d[1] > 0 else '왼쪽으로'} {cm(d[1])}")) if abs(v) >= 0.02]      # 앉은 사람은 로봇을 마주 보므로 +y가 오른쪽
+    if abs(d[2]) >= 0.02:
+        out.append("몸을 세워" if d[2] > 0 else "몸을 낮춰")
+    if not out:
+        return ""
+    return ", ".join(out) + (" 주세요" if abs(d[2]) >= 0.02 else " 옮겨 주세요")
+
+
 def offer(mouth, facing, start, c: dict) -> dict:
     """start(과자를 들고 손을 눕힌 재는 자세) → 입 앞. carry: 올리고 옮기기, near: 곧게 다가가기.
     손끝은 limits.high의 높이 한계보다 below_top 아래에 둔다. 입이 더 높으면 과자 끝이 입보다 낮게 선다 (앞뒤 거리는 gap 그대로). mouth, facing: bedside_perception.mouth.Mouth의 값."""
-    mouth, seat, s = np.asarray(mouth, float), c["seat"], c["stop"]
+    mouth, seat, s = np.asarray(mouth, float), c["find"], c["stop"]
     if mouth.shape != (3,) or not np.isfinite(mouth).all():
         raise NoWay("입 위치를 확인할 수 없어요")
     if (mouth < seat["min"]).any() or (mouth > seat["max"]).any():

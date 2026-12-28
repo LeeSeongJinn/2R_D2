@@ -12,6 +12,7 @@ from .real_arm import RobotError
 REG_FORCE, REG_WIDTH, REG_CTRL = 0, 1, 2
 CTRL_GRIP_W_OFFSET = 16              # 손끝 기준 폭
 REG_STATUS, REG_ACTUAL_WIDTH = 268, 275
+STILL_M = 0.0005                      # 폭이 이 안이면 그대로인 것
 SAFETY_BITS = 0x7C                   # 상태 bit2~6: 안전 스위치 S1·S2 눌림/작동, 안전 오류. 걸리면 명령이 먹지 않는다
 
 
@@ -45,15 +46,22 @@ class Rg2:
             raise RobotError(f"그리퍼 레지스터 {reg} 읽기 실패")
         return int(r.registers[0])
 
-    def _move(self, width_m: float, wait_s: float) -> None:
+    def _move(self, width_m: float, wait_s: float, still_s: float | None = None) -> None:
+        """still_s를 주면 시간 제한 없이, 폭이 still_s 동안 그대로면 끝난 것으로 본다 (살살 쥐면 끝났다는 신호가 늦다)."""
         self._write(REG_FORCE, round(self.g["force_n"] * 10))        # 레지스터 = 0.1N, 0.1mm
         self._write(REG_WIDTH, round(width_m * 10000))
         self._write(REG_CTRL, CTRL_GRIP_W_OFFSET)
         time.sleep(self.g["settle_s"])
         end = time.monotonic() + wait_s
+        last, since = None, time.monotonic()
         while self._read(REG_STATUS) & 0x1:
             w = self.width()
-            if time.monotonic() > end:
+            if last is None or abs(w - last) > STILL_M:
+                last, since = w, time.monotonic()
+            if still_s is not None:
+                if time.monotonic() - since >= still_s:
+                    break
+            elif time.monotonic() > end:
                 self._safe()                             # 안전 스위치가 걸린 것이면 시간 초과가 아니라 그 이유를 말한다
                 raise RobotError(f"그리퍼 동작 시간 초과 ({wait_s:g}초, 폭 {w * 1000:.1f}mm)")
             if self.on_width:
@@ -67,11 +75,11 @@ class Rg2:
             raise RobotError(f"그리퍼 안전 오류(상태 {status}): 눌린 것을 치우고 그리퍼 전원을 다시 넣으세요")
 
     def open(self) -> None:
-        self._move(self.g["width_open"], self.g["cmd_timeout_s"])
+        self._move(self.g["width_open"], self.g["cmd_timeout_s"], self.g.get("close_still_s"))      # 살살 쥐는 힘(5N)이면 여는 것도 느려 3초를 넘긴다 (실물 2026-12-28, 폭 67.6mm에서 시간 초과)
 
     def close(self) -> bool:
         """닫고 '물체를 잡았는지' 반환."""
-        self._move(self.g["width_close"], self.g["close_timeout_s"])
+        self._move(self.g["width_close"], self.g["close_timeout_s"], self.g.get("close_still_s"))
         return self.width() > self.g["holding_min"]
 
     def width(self) -> float:

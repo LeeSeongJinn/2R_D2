@@ -157,7 +157,7 @@ def _standing(pts: np.ndarray, face: float, snack: dict, c: dict, where: str) ->
     lo, sh = (hi3 - lo3) * c["edge_scale"]
     long = axes[0]
     tol = c["size_tol_m"]
-    if lo > snack["width"] + tol or sh > snack["thick"] + tol or lo < snack["width"] - tol:
+    if lo > snack["width"] + tol or sh > snack["thick"] + tol or lo < snack["width"] - c["size_under_m"]:
         raise NotSeen(f"꼭대기 크기가 과자와 달라요 ({lo * 100:.1f}×{sh * 100:.1f}cm, 과자 {snack['width'] * 100:.1f}×{snack['thick'] * 100:.1f}cm)")
     if lo - sh < c["sure_m"]:
         raise NotSeen("과자가 어느 쪽으로 서 있는지 모르겠어요")
@@ -233,6 +233,9 @@ def find_flat(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snac
     face = table + plate["height"]
     m = snack["width"] / 2 + 0.01                                       # 구역 끝에 선 과자도 꼭대기가 잘리지 않게
     inside = pts[(pts[:, 0] >= lo[0] - m) & (pts[:, 0] <= hi[0] + m) & (pts[:, 1] >= lo[1] - m) & (pts[:, 1] <= hi[1] + m)]
+    up = inside[:, 2] > face + c["ghost_z_m"]                            # 과자 위 허공에 가끔 생기는 가짜 깊이 점. 손이나 큰 물건처럼 많으면 빼지 않아 아래에서 거부된다
+    if up.sum() < c["ghost_points"]:
+        inside = inside[~up]
     s = _standing(inside, face, {**snack, "top": face + snack["length"]}, c, "접시를 둘 곳에")
     if not (lo[0] <= s.x <= hi[0] and lo[1] <= s.y <= hi[1]):
         raise NotSeen(f"과자가 둘 수 있는 곳 밖에 있어요 (x {s.x * 100:.0f}, y {s.y * 100:.0f}cm)")

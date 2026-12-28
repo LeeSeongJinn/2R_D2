@@ -622,6 +622,7 @@ class RealBackend:
             return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
         self.mouth = self.mouth or camera.measurer(ROOT, self.arm, self.cam, c["limits"]["links"])
         self.now, self.arm.g.g["force_n"], self.arm.speed = c, c["snack"]["force_n"], c["speed"]
+        self.arm.g.g["close_still_s"] = c["snack"]["close_still_s"]
         find = camera.finder(ROOT, self.arm, self.cam, c["limits"]["links"], c["plate"], c["snack"])     # 깊이로 접시의 과자를 찾는다 (학습한 모델 없음)
         try:                                                 # 얼굴 인식과 과자→입 거리를 그린 사진을 /camera.jpg로 (시선 화면의 로봇 카메라 칸). 저장하지 않는다
             self.view = camera.viewer(ROOT, self.arm, self.cam, c["limits"]["links"], c["stick"], c["stop"]["gap"], getattr(self.view, "faces", None))
@@ -641,10 +642,17 @@ class RealBackend:
             if view:
                 view.say(text)
             say(text)
-        self.feeder = Feeder(self.arm, c, measure, self.heads, find=find)
+        if getattr(self, "follow", None) is None:            # 움직이면서 입을 재는 것. 안 되면 전처럼 6cm마다 서서 잰다
+            try:
+                self.follow = camera.follower(ROOT, self.arm, self.cam, c["limits"]["links"])
+            except Exception as e:
+                print(f"움직이며 얼굴 재기를 켜지 못했어요: {e}", flush=True)
+                self.follow = None
+        self.feeder = Feeder(self.arm, c, measure, self.heads, find=find, scan=True, follow=self.follow)
         try:
             return self.feeder.run(watch, told, state, hold)
         finally:
+            self.arm.g.g.pop("close_still_s", None)          # 다른 물건은 real.yaml의 시간 제한 그대로
             if view:
                 view.stop()
 

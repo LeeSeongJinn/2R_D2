@@ -16,6 +16,7 @@ from bedside_robot.feeding.run import Feeder
 ROOT = Path(__file__).resolve().parents[6]
 C = path.settings(ROOT)
 C["loop"].update(poll_s=0.002, start_wait_s=0.02)
+C["find"].update(wait_s=0.0, tell_s=0.0)
 for s in (C["speed"], C["speed"]["low"]):
     s["tip_max"] = 1e9                                   # 가짜 팔은 빨리 움직인다
 MOUTH = SimpleNamespace(point=np.array([1.155, 0.00, 0.60]), facing=np.array([-1.0, 0.0, 0.0]))       # 책상 앞 끝 너머 정면 (feeding.yaml seat)
@@ -64,16 +65,16 @@ def test_whole_job_hands_the_snack_and_goes_home():
 
 
 def test_home_only_at_the_start_and_the_end():
-    """홈을 오가지 않는다 (2026-12-28 사용자). 재는 자세에서 과자 위로 바로 내려가 쥐고, 들고 올라와 한 번 더 잰다."""
+    """홈을 오가지 않는다 (2026-12-28 사용자). 과자를 먼저 쥐고, 들고 올라와 얼굴을 잰다."""
     seen, legs = [], []
     f, arm = setup(measure=lambda: (seen.append(arm.joints().copy()), MOUTH)[1])
     go = f._go
     f._go = lambda name, *a, **k: (legs.append(name), go(name, *a, **k))
     assert run(f)[0] == "handed"
     order = [n for i, n in enumerate(legs) if i == 0 or legs[i - 1] != n]       # 입 쪽 길은 guard.step마다 끊어 간다
-    assert order[:7] == ["look", "back", "down", "up", "rise", "carry", "near"]
+    assert order[:5] == ["above", "down", "up", "carry", "near"]
     assert "home" not in legs[:-1]
-    assert np.abs(seen[0] - seen[1]).max() < 0.05                                  # 들기 전과 든 뒤 같은 자세에서 잰다
+    assert path.joint_path.frame(seen[0], C["limits"]["links"])[0][2] > 0.5              # 처음 재는 곳은 과자를 들고 올라온 자리
 
 
 def test_opens_only_at_the_mouth_after_a_bite():
@@ -143,14 +144,16 @@ def test_no_command_when_not_home_or_stopped():
 
 
 @pytest.mark.parametrize("measure", ["안 보임", "먼 자리"])
-def test_comes_home_without_the_snack_when_it_cannot_measure(measure):
+def test_puts_the_snack_back_and_comes_home_when_it_cannot_measure(measure):
     def look():
         if measure == "안 보임":
             raise path.NoWay("얼굴이 안 보여요")
         return SimpleNamespace(point=MOUTH.point + [0.4, 0, 0], facing=MOUTH.facing)
     f, arm = setup(measure=look)
     res, msg, *_ = run(f)
-    assert res == "missed" and home(f, arm) and not arm.grips
+    assert res == "missed" and home(f, arm) and arm.grips == ["close", "open"]
+    far = max(path.joint_path.frame(q, C["limits"]["links"])[0][0] for _, pts, _ in arm.log for q in pts)
+    assert far < 0.60                                         # 사람 쪽으로는 가지 않는다
 
 
 def test_no_snack_on_the_plate():
@@ -170,10 +173,8 @@ def moving_heads(f_arm, when):
     return lambda: [list(np.array(HEAD[0]) + ([0, 0, 0.08] if when() else [0, 0, 0]))]
 
 
-def test_head_moved_while_fetching_puts_it_back():
-    box = {}
-    f, arm = setup(heads=lambda: moving_heads(arm, lambda: "close" in box["arm"].grips)())
-    box["arm"] = arm
+def test_two_cameras_that_disagree_put_the_snack_back():
+    f, arm = setup(heads=lambda: [list(np.array(HEAD[0]) + [0, 0.6, 0])])
     res, msg, *_ = run(f)
     assert res == "missed" and "머리" in msg and home(f, arm) and arm.grips == ["close", "open"]
 
@@ -301,3 +302,211 @@ def test_snack_off_the_plate_is_refused():
     f, arm = setup(find=lambda: (C["plate"]["at"][0] + 0.2, 0.0, None))
     res, msg, *_ = run(f)
     assert res == "refused" and "접시" in msg and not arm.log
+
+
+SPOT = (0.45, -0.03, -2.0, {"at": [0.45, -0.03], "radius": 0.09, "top": 0.0})
+
+
+def test_scan_looks_from_above_then_does_the_same_job():
+    """2026-12-28 사용자: 과자 위로 가서 재고, 홈에 들르지 않고 바로 얼굴을 보러 간다."""
+    at, legs = [], []
+    f, arm = setup(find=lambda: (at.append(arm.joints().copy()), SPOT)[1])
+    f.scan, go = True, f._go
+    f._go = lambda name, *a, **k: (legs.append(name), go(name, *a, **k))
+    res, msg, _, _ = run(f)
+    assert res == "handed", msg
+    assert np.allclose(at[0], f.way()[-1], atol=0.01) and legs[:4] == ["scan", "above", "down", "up"] and home(f, arm)
+    q = [p for _, pts, _ in arm.log for p in pts]
+    assert np.where([np.abs(p - f.c["start_joints"]).max() < 0.02 for p in q])[0][1:].min() > len(q) * 0.8      # 홈은 떠난 첫 점과 맨 끝에만
+
+
+@pytest.mark.parametrize("error", [path.NoWay("과자가 안 보여요"), RuntimeError("카메라가 끊겼어요")])
+def test_scan_that_finds_nothing_goes_home_without_going_to_the_person(error):
+    def find():
+        raise error
+    f, arm = setup(find=find)
+    f.scan = True
+    res, msg, _, _ = run(f)
+    assert (res, msg) == ("missed", str(error)) and arm.grips == [] and home(f, arm)
+
+
+def test_scan_does_not_start_before_approval():
+    f, arm = setup(find=lambda: SPOT, mock=False)
+    f.scan = True
+    res, msg, _, _ = run(f)
+    assert res == "refused" and "승인" in msg and not arm.log
+
+
+def test_stop_is_heard_while_the_gripper_closes():
+    f, arm = setup(find=lambda: SPOT)
+    arm.g, stop = SimpleNamespace(on_width=None), []
+    arm.close_gripper = lambda: (stop.append(1), arm.g.on_width(0.05))
+    res, msg, _, _ = run(f, watch=lambda: "사람이 멈춤" if stop else "")
+    assert (res, msg) == ("halted", "사람이 멈춤") and arm.g.on_width is None and arm.stops
+
+
+def at(x, y, z=0.60):
+    a = math.atan2(-y, -x)                                   # 로봇 쪽을 본다
+    return SimpleNamespace(point=np.array([x, y, z]), facing=np.array([math.cos(a), math.sin(a), 0.0]))
+
+
+@pytest.mark.parametrize("x, y", [(1.00, 0.0), (1.08, -0.20), (1.08, 0.25), (1.15, 0.12)])
+def test_goes_to_where_the_person_sits(x, y):
+    """2026-12-28 사용자: 사람이 맞추는 게 아니라 로봇이 찾아와야 한다. 입 앞 거리는 어디서나 같다."""
+    m = at(x, y)
+    f, arm = setup(measure=lambda: m)
+    res, msg, _, _ = run(f)
+    assert res == "handed", msg
+    ends = np.array([p for _, pts, _ in arm.log for p in path.tips(pts, f.c)])
+    near = np.linalg.norm(ends - m.point, axis=1).min()
+    assert f.c["stop"]["gap"] - 0.01 < near < f.c["stop"]["gap"] + 0.06
+
+
+def test_waits_and_tells_where_to_move():
+    """못 가는 자리면 돌아가지 않고 과자를 든 채 서서 알린다. 옮기면 이어 간다."""
+    n = []
+
+    def measure():
+        n.append(1)
+        return at(1.25, 0.0) if len(n) <= 3 else MOUTH
+    f, arm = setup(measure=measure)
+    f.c["find"]["wait_s"] = 5.0
+    res, msg, told, _ = run(f)
+    assert res == "handed", msg
+    assert any("앞으로" in s and "옮겨" in s for s in told) and arm.grips == ["close", "open"]
+
+
+def test_gives_up_when_nobody_comes_and_stops_when_told_while_waiting():
+    def nobody():
+        raise path.NoWay("얼굴이 안 보여요")
+    f, arm = setup(measure=nobody)
+    f.c["find"]["wait_s"] = 0.05
+    assert run(f)[:2] == ("missed", "얼굴이 안 보여요") and home(f, arm)
+    n = []
+    f, arm = setup(measure=lambda: (n.append(1), nobody())[1])
+    f.c["find"]["wait_s"] = 5.0
+    assert run(f, watch=lambda: "사람이 멈춤" if len(n) > 2 else "")[:2] == ("halted", "사람이 멈춤") and arm.stops
+
+
+def test_advice_is_from_the_seated_persons_side():
+    assert path.advice([1.12, 0.0, 0.60], C) == ""
+    assert "앞으로" in path.advice([1.25, 0.0, 0.60], C) and "뒤로" in path.advice([0.90, 0.0, 0.60], C)
+    assert "왼쪽" in path.advice([1.12, 0.30, 0.60], C) and "오른쪽" in path.advice([1.12, -0.30, 0.60], C)
+
+
+class Eyes:
+    """움직이는 동안 잰 입을 지어내는 Follow. at(손끝 x) → 입 자리 또는 None(못 잼)."""
+
+    def __init__(self, arm, at):
+        self.arm, self.at, self.on, self.good = arm, at, False, []
+
+    def start(self):
+        self.on, self.good = True, []
+
+    def stop(self):
+        self.on = False
+
+    def recent(self):
+        p = self.at(path.joint_path.frame(self.arm.q, C["limits"]["links"])[0][0])
+        if p is not None:
+            self.good = [*self.good, (time.monotonic(), np.asarray(p, float))][-3:]
+        return list(self.good)
+
+
+def moves(f):
+    legs, go = [], f._go
+    f._go = lambda name, *a, **k: (legs.append(name), go(name, *a, **k))
+    return legs
+
+
+def smooth(at, measure=lambda: MOUTH, **kw):
+    f, arm = setup(measure=measure, **kw)
+    arm.fast, f.c["loop"]["start_wait_s"] = 40.0, 0.5
+    f.follow = Eyes(arm, at)
+    return f, arm
+
+
+def test_goes_to_the_mouth_without_stopping():
+    """2026-12-28 사용자: 얼굴로 다가올 때 중간중간 멈추지 않게. 입 쪽 길은 carry와 near 한 번씩이고, 서서 재는 것은 처음 한 번뿐."""
+    n = []
+    f, arm = smooth(lambda x: MOUTH.point, measure=lambda: (n.append(1), MOUTH)[1])
+    legs = moves(f)
+    res, msg, _, _ = run(f)
+    assert res == "handed", msg
+    assert legs[:6] == ["above", "down", "up", "carry", "near", "turn"] and len(n) == 1 and arm.stops == 0
+    assert not f.follow.on and home(f, arm)
+
+
+def test_not_seeing_the_face_on_the_way_stops_within_a_step_and_measures_standing():
+    n = []
+    f, arm = smooth(lambda x: None, measure=lambda: (n.append(1), MOUTH)[1])
+    legs = moves(f)
+    res, msg, _, _ = run(f)
+    assert res == "handed", msg
+    assert legs.count("carry") > 3 and len(n) > 4 and arm.stops >= f.c["guard"]["pauses"]
+
+
+def test_person_moving_on_the_way_stops_and_backs_off():
+    moved = SimpleNamespace(point=MOUTH.point + [0, 0.08, 0], facing=MOUTH.facing)
+    f, arm = smooth(lambda x: moved.point if x > 0.65 else MOUTH.point)
+    tip = lambda: path.joint_path.frame(arm.q, C["limits"]["links"])[0][0]
+    f.measure = lambda: moved if tip() > 0.65 else MOUTH
+    res, msg, _, _ = run(f)
+    assert res == "missed" and "움직이셨" in msg and arm.stops and home(f, arm)
+    far = max(path.joint_path.frame(q, C["limits"]["links"])[0][0] for q in [s for s, _, _ in arm.log])
+    assert far < 0.75                                         # 움직인 것을 본 뒤 곧 섰다
+
+
+def test_one_bad_reading_only_pauses_and_goes_on():
+    f, arm = smooth(lambda x: MOUTH.point + [0, 0.10 if 0.60 < x < 0.64 else 0, 0])
+    res, msg, _, _ = run(f)
+    assert res == "handed", msg
+
+
+def test_stop_and_touch_still_halt_on_the_smooth_way():
+    f, arm = smooth(lambda x: MOUTH.point)
+    tip = lambda: path.joint_path.frame(arm.q, C["limits"]["links"])[0]
+    res, msg, _, _ = run(f, watch=lambda: "사람이 멈춤" if tip()[0] > 0.65 else "")
+    assert (res, msg) == ("halted", "사람이 멈춤") and arm.w < 0.05
+    f, arm = smooth(lambda x: MOUTH.point)
+    arm.force = lambda: np.array([0, 0, 12.0 if arm.path is not None and 0.70 < path.joint_path.frame(arm.q, C["limits"]["links"])[0][0] < 0.72 else 0.0])
+    res, msg, _, _ = run(f)
+    assert res == "halted" and "닿은" in msg
+
+
+def test_slow_drift_is_not_a_touch_but_the_limit_is_the_same():
+    """이어서 가도 힘의 기준은 전처럼 6cm마다 새로 잡는다. 한계 10N은 그대로."""
+    from bedside_robot.feeding.run import _Rebase
+    arm = SimpleNamespace(q=0.0, joints=lambda: arm.q, force=lambda: np.array([0, 0, arm.f]), f=0.0, name="x")
+    frame = path.joint_path.frame
+    path.joint_path.frame = lambda q, links: (np.array([q, 0, 0]), None)
+    try:
+        r = _Rebase(arm, None, 0.06)
+        first, most = r.force(), 0.0
+        for i in range(100):
+            arm.q, arm.f = i * 0.005, i * 0.15                # 0.5m에 15N 천천히
+            most = max(most, np.linalg.norm(r.force() - first))
+        assert most < 3.0 and r.name == "x"
+        arm.f += 11.0                                         # 갑자기 11N
+        assert np.linalg.norm(r.force() - first) > 10.0
+    finally:
+        path.joint_path.frame = frame
+
+
+def test_joints_at_the_moment_of_the_picture():
+    from bedside_robot.feeding.follow import joints_when
+    heard = [(10 + i * 0.01, np.full(6, i * 0.001)) for i in range(100)]
+    assert np.allclose(joints_when(heard, 10.255), 0.0255)
+    assert joints_when(heard, 9.9) is None and joints_when(heard, 11.2) is None and joints_when([], 1.0) is None
+
+
+def test_joined_legs_take_a_new_force_base_where_they_used_to_stop():
+    """합친 구간: 들기는 접시에서 뗀 뒤 한 번, 입 쪽을 오가는 길은 6cm마다. 끝나면 남지 않는다."""
+    f, arm = smooth(lambda x: MOUTH.point)
+    seen, move = [], f._move
+    f._move = lambda *a, **k: (seen.append(f.rebase), move(*a, **k))[1]
+    assert run(f)[0] == "handed" and f.rebase is None
+    step = f.c["guard"]["step"]
+    assert seen[0] is None and seen[1] is None                # 과자 위로, 내려가기
+    assert seen[2][1] == 1 and abs(seen[2][0] - 0.045) < 0.01
+    assert seen[3] == seen[4] == (step,) and seen[5] is None and seen.count((step,)) >= 4

@@ -14,7 +14,7 @@ SNACK = {"width": 0.030, "thick": 0.015, "top": 0.165}
 AREA = {"min": [0.40, -0.12], "max": [0.52, 0.05]}
 FIND = {"area": AREA, "radius": 0.080, "height": 0.015}                  # 여기서 테이블은 z 0
 C = {"edge_px": 8, "plate_area_tol": 0.35, "plate_r_tol_m": 0.015, "flat_below_m": 0.012, "rim_m": 0.005, "plate_tol_m": 0.012, "min_plate_points": 300, "rise_m": 0.03, "cell_m": 0.006, "min_points": 40,
-     "top_tol_m": 0.02, "top_band_m": 0.012, "min_top_points": 20, "size_tol_m": 0.012, "sure_m": 0.006, "edge_pct": 3, "edge_scale": 1.064,
+     "top_tol_m": 0.02, "top_band_m": 0.012, "min_top_points": 20, "size_tol_m": 0.012, "size_under_m": 0.020, "ghost_z_m": 0.08, "ghost_points": 300, "sure_m": 0.006, "edge_pct": 3, "edge_scale": 1.064,
      "frames": 3, "still_m": 0.004, "still_deg": 10, "timeout_s": 0.5}
 
 
@@ -154,4 +154,33 @@ def test_a_flat_plate_refuses_what_is_not_one_snack(boxes, word):
     T = camera(look=(0.46, -0.035, 0.0))
     d = depth(T, boxes, plate={**PLATE, "at": [0.46, -0.03], "radius": 0.09, "top": 0.004}, noise=0.003)
     with pytest.raises(snack.NotSeen, match=word):
+        snack.look(d, K, T, FLAT, REAL, C)
+
+
+def _flat_scene(*more, w=0.050):
+    T = camera(look=(0.46, -0.035, 0.0))
+    plate = {**PLATE, "at": [0.46, -0.03], "radius": 0.09, "top": 0.004}
+    return T, depth(T, [(0.44, -0.01, 5, w / 2, 0.005, 0.004, 0.049), *more], plate=plate, noise=0.0015)
+
+
+def test_a_few_ghost_points_in_the_air_are_ignored():
+    """실물 D435: 과자 위 15cm쯤에 점 수십~180개가 떠서 "2개예요"·"높이가 달라요"로 거부됐다 (2026-12-28)."""
+    T, d = _flat_scene((0.41, -0.06, 0, 0.005, 0.005, 0.150, 0.155))
+    p = snack.cloud(d, K, T)
+    assert C["min_points"] <= (p[:, 2] > 0.10).sum() < C["ghost_points"]
+    s = snack.look(d, K, T, FLAT, REAL, C)
+    assert math.hypot(s.x - 0.44, s.y + 0.01) < 0.004
+
+
+def test_a_hand_over_the_plate_is_still_refused():
+    T, d = _flat_scene((0.41, -0.06, 0, 0.03, 0.03, 0.150, 0.170))
+    with pytest.raises(snack.NotSeen):
+        snack.look(d, K, T, FLAT, REAL, C)
+
+
+def test_a_snack_that_looks_narrow_is_found_but_not_a_much_narrower_one():
+    T, d = _flat_scene(w=0.036)
+    assert snack.look(d, K, T, FLAT, REAL, C).long < 0.050 - 0.012
+    T, d = _flat_scene(w=0.024)
+    with pytest.raises(snack.NotSeen, match="크기가 과자와"):
         snack.look(d, K, T, FLAT, REAL, C)

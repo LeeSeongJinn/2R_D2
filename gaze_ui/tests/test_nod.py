@@ -146,9 +146,9 @@ def test_refuses_real_robot_and_mouse(more, env):
 
 
 def test_nod_is_on_without_a_flag_only_for_the_fake_robot():
-    """확인 질문에 카드와 고개짓을 함께 받는 것이 기본이다. 실제 로봇 서버와 함께면 카드만 (고개짓 기준 실물 미확인)."""
+    """고개짓은 가짜 로봇일 때만 기본으로 켜진다. 실제 로봇 서버와 함께면 음성만 (고개짓 기준 실물 미확인)."""
     src = open(os.path.join(WEB, "fetch_app.py"), encoding="utf-8").read()
-    assert "nod = not (a.no_nod or a.robot or a.mouse)" in src and "if nod:" in src
+    assert "nod = not (a.no_nod or a.robot or a.mouse)" in src and 'S["nod"] and not talk' in src and "HeadNod() if nod else None" in src
 
 
 def test_engine_gives_unfiltered_head_angle():

@@ -5,6 +5,7 @@
                                             +-------- 아니오, 무응답 ---+   (로봇에는 아무것도 보내지 않는다)
   맞추기: 시작할 때마다 책상 가운데 점(5번)을 보게 하고, 어긋난 각도(shift)를 그 뒤의 시선에 더한다. 사람이나 자세가 바뀌어도
           9점 보정을 다시 하지 않으려는 것 (gaze_real.recenter와 같은 계산). align=None이면 건너뛴다. 저장하지 않는다.
+  음성 모드(mode="voice"): 맞추기와 시선 없이, 말한 이름의 물건을 고른다(ask_name). 확인부터는 같다. 얼굴 카메라가 없어도 된다.
   아니오: 고를 때 시선에 그다음으로 가까운 물건을 묻는다. 두 번 아니라고 하면 이름을 묻고 다시 고른다.
   따라가기: seen이 있으면 선택·확인 중에도 책상을 계속 다시 본 결과로 물건 자리를 바꾼다 (2026-12-28 사용자: 시작할 때 자리를 기억해 옮기면 못 따라간다).
           같은 이름의 가장 가까운 물건을 같은 것으로 보고 응시를 이어서 센다. 확인 중인 물건이 사라지거나 많이 옮겨지면 확인을 그만두고 다시 고른다.
@@ -36,7 +37,7 @@ LIMIT = 8.0             # 시선이 대상에서 이 각도(도) 안이면 그 �
 SELECT_TIMEOUT = 20.0   # 이만큼 아무것도 안 고르면 책상을 다시 찍는다
 NEXT_LIMIT = 16.0       # "아니오"면 고를 때 시선에서 이 각도(도) 안의 다음 물건을 묻는다. 임시값
 MAX_NO = 2              # 이만큼 "아니오"면 이름을 묻는다 (bedside_core/dialog/fsm.py와 같음)
-CONFIRM_TIMEOUT = 15.0  # 이만큼 답이 없으면 취소 (무응답)
+CONFIRM_TIMEOUT = 20.0  # 이만큼 답이 없으면 취소 (무응답). 음성은 안내(약 6초)가 끝난 뒤부터 들어서 15에서 늘렸다
 ALIGN_WAIT = 3.0        # 맞추기 안내를 듣고 눈을 옮기는 시간. 이동안의 시선은 쓰지 않는다. 아래 ALIGN_* 는 모두 임시값 (실제 얼굴로 확인 전)
 ALIGN_HOLD = 2.0        # 가운데 점을 이만큼 가만히 봐야 맞춘다
 ALIGN_STEADY = 3.0      # 그동안의 시선 90%가 가운데 값에서 이 각도(도) 안이어야 "가만히 본 것"
@@ -135,6 +136,7 @@ class Flow:
         self.hold, self.limit = hold, limit
         self.align_at, self.align, self.shift = align, None, np.zeros(2)
         self.lock = threading.RLock()
+        self.mode = "gaze"                                     # "gaze" 보고 고르기 / "voice" 말로 고르기. 진행 중이 아닐 때만 바꾼다
         self.state, self.message, self.items, self.skipped = IDLE, "시작 버튼을 누르세요", [], []
         self.queue, self.said_no = [], 0                      # "아니오"면 물어볼 다음 물건
         self.target, self.dwell, self.since, self.seq = None, None, clock(), 0
@@ -156,7 +158,7 @@ class Flow:
                 if d.get("state") != "idle":
                     return False, f"로봇이 {ROBOT_WORDS.get(d.get('state'), d.get('state'))} 상태예요"
             now, self.shift = self.clock(), np.zeros(2)       # 지난번 사람의 값은 쓰지 않는다
-            if self.align_at is None:
+            if self.align_at is None or self.mode == "voice":
                 self._select(now)
             else:
                 items, skipped, err = self.look()              # 맞추기 전에 책상을 한 번 봐서 가운데 점이 보이는지 확인
@@ -205,6 +207,8 @@ class Flow:
         """얼굴 카메라 한 장마다 (초당 약 10~30번) 부른다."""
         with self.lock:
             now = self.clock()
+            if self.mode == "voice":                         # 시선을 쓰지 않는다: 얼굴 카메라가 없어도 되고, 눈으로는 고르지 않는다
+                face_ok, gaze = True, {"state": "noface", "angle": None}
             if not face_ok:                                  # 끊긴 카메라의 마지막 시선으로 차오르지 않게
                 gaze = {"state": "noface", "angle": None}
             if self.state in (ALIGN, SELECT, CONFIRM):
@@ -222,7 +226,8 @@ class Flow:
                     self.queue, self.said_no = self._others(got), 0
                     return self._pick(now, got)
                 if now - self.since > SELECT_TIMEOUT:
-                    self.say("다시 볼게요. 필요한 물건을 바라봐 주세요")
+                    if self.mode == "gaze":
+                        self.say("다시 볼게요. 필요한 물건을 바라봐 주세요")
                     return self._select(now)
             elif self.state == CONFIRM:
                 ans = self.confirm.step(now, gaze)
@@ -232,6 +237,10 @@ class Flow:
                     self.history.appendleft({"t": time.strftime("%H:%M:%S"), "item": self.items[self.target]["label"],
                                              "result": "아니오" if ans == "no" else "무응답"})
                     self.said_no += ans == "no"
+                    if self.mode == "voice":
+                        self.said_no = 0
+                        self.say("답이 없어 취소했어요" if ans != "no" else "알겠어요")
+                        return self._select(now)
                     if ans == "no" and self.queue and self.said_no < MAX_NO:
                         return self._pick(now, self.queue.pop(0))
                     self.say("답이 없어 취소했어요" if ans != "no" else "알겠어요. 어느 것인지 이름을 말씀해 주세요" if self.said_no >= MAX_NO else "취소했어요")
@@ -240,6 +249,19 @@ class Flow:
                 self._follow(now)
             elif self.state in (DONE, FAIL, STOPPED) and now - self.since > SHOW_S:
                 self._set(IDLE, "시작 버튼을 누르세요")
+
+    def ask_name(self, names: list, t0: float) -> None:
+        """names(같은 물건의 이름들)를 말했다. t0: 말을 시작한 때 (clock 기준). 음성 모드이거나, 두 번 아니라고 해서 이름을 물은 뒤에만 고른다."""
+        with self.lock:
+            if self.state != SELECT or t0 < self.since or not (self.mode == "voice" or self.said_no >= MAX_NO):
+                return
+            got = [i for i, it in enumerate(self.items) if it["label"] in names]
+            if len(got) != 1:
+                self.since = self.clock()
+                self.message = f"{names[0]} 물건이 " + ("책상에 안 보여요. 다른 것을 말씀해 주세요" if not got else "여러 개 보여요. 하나만 남기고 다시 말씀해 주세요")
+                return self.say(self.message)
+            self.queue, self.said_no = [], 0
+            self._pick(self.clock(), got[0])
 
     def fixed(self, gaze: dict) -> dict:
         """시작할 때 맞춘 만큼 옮긴 시선."""
@@ -252,7 +274,7 @@ class Flow:
             if self.state == SELECT and self.dwell:
                 prog = self.dwell.progress()
             conf = self.confirm.progress() if self.state == CONFIRM else {}
-            return {"state": self.state, "name": NAMES[self.state], "message": self.message, "seq": self.seq,
+            return {"mode": self.mode, "state": self.state, "name": NAMES[self.state], "message": self.message, "seq": self.seq,
                     "items": [{k: it[k] for k in ("label", "poly", "box") if k in it} for it in self.items],
                     "skipped": [{k: it[k] for k in ("label", "poly", "box", "why") if k in it} for it in self.skipped],
                     "target": self.target, "progress": prog, "confirm": conf,
@@ -339,7 +361,7 @@ class Flow:
         self.items, self.skipped, self.target = items, skipped, None
         self.missing, self.looked = [None] * len(items), now
         self.dwell = Dwell([i["angle"] for i in items], self.hold, self.limit, now)
-        self._set(SELECT, "필요한 물건을 바라봐 주세요")
+        self._set(SELECT, "필요한 물건을 말씀해 주세요. 예를 들면, " + items[0]["label"] + " 줘" if self.mode == "voice" else "필요한 물건을 바라봐 주세요")
         self.say(self.message)
 
     def _others(self, i: int) -> list:
