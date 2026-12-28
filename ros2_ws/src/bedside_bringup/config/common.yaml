@@ -76,7 +76,7 @@ fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서�
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5
-  confirm_answer_s: 30   # 10초는 짧아 대답 전에 취소됨 (2026-12-25, 사용자 요청)
+  confirm_answer_s: 86400  # 대답이 없어도 질문을 취소하지 않는다 (2026-12-28 사용자 요청). 늦은 "응"에도 움직이므로 "아니"·"멈춰"로 끝낸다. 전에는 30초
   look_wait_s: 3.0       # 카메라를 돌린 뒤 물건이 보일 때까지
   llm_s: 5
   refused_wait_s: 0.3    # 목표가 거부된 뒤 robot이 상태(0.1초마다)로 이유를 알릴 때까지
