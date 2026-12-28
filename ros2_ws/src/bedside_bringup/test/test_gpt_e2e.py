@@ -55,6 +55,8 @@ def test_the_thing_next_to_the_cup(tmp_path, monkeypatch):
     rclpy.init()
     s = Stack(tmp_path, llm="gpt")
     try:
+        assert s.wait(lambda: s.node.count_subscribers("utterance"), 30)         # langchain을 읽느라 manager가 2초쯤 늦게 켜진다. 그 전에 한 말은 사라진다
+        s.spin(1.0)
         s.say("컵 옆에 있는 거 줘")
         assert s.wait(lambda: any(p.object_id == water["id"] for p in s.prompts)), [p.question for p in s.prompts]
         assert "77" not in [p.object_id for p in s.prompts] and str(x) not in json.dumps(gpt.got[0]["SCENE"])
