@@ -145,6 +145,12 @@ def test_refuses_real_robot_and_mouse(more, env):
     assert r.returncode == 2 and "--nod" in r.stderr
 
 
+def test_nod_is_on_without_a_flag_only_for_the_fake_robot():
+    """확인 질문에 카드와 고개짓을 함께 받는 것이 기본이다. 실제 로봇 서버와 함께면 카드만 (고개짓 기준 실물 미확인)."""
+    src = open(os.path.join(WEB, "fetch_app.py"), encoding="utf-8").read()
+    assert "nod = not (a.no_nod or a.robot or a.mouse)" in src and "if nod:" in src
+
+
 def test_engine_gives_unfiltered_head_angle():
     """얼굴 점을 고개 숙인 만큼 돌려 넣으면 고개 각도가 그만큼 바뀐다 (떨림 필터를 거치지 않은 값)."""
     pytest.importorskip("torch")
