@@ -15,11 +15,12 @@ smolvla:                       # --smolvla를 붙이면 위 model에서 이것�
   sha256: c440c51d4379673359da61606f6dd32c93af052c9dc910bb867a3ba9b5b3ce5b
   task: pull a tissue out of the box     # 배울 때 쓴 글 그대로 (티슈). 옆에서 잡는 물건의 글은 side.yaml things.<물건>.task
   knows: [tissue]              # 이 모델이 배운 물건. 여기 없는 물건은 시켜도 출발하지 않는다. 여러 물건을 배운 모델로 바꿀 때 name·version·sha256과 같이 고친다
-smolvla_pour:                  # pour_trial.py --vla만 쓴다. 로봇 서버와 휴지 집기는 위의 smolvla 그대로. 실물 시험 전, 승인 전
+smolvla_pour:                  # pour_trial.py --vla와 로봇 서버의 물 따르기(fetch.items pour)가 쓴다. 휴지 집기는 위의 smolvla 그대로. 실물 시험 전, 승인 전
   name: cup-pour-smolvla
   version: 1
   port: 8792                   # 휴지 모델(8790)과 다른 포트
-  sha256: ""                   # 학습이 끝나고 채점해 고른 모델의 값을 적는다. 비어 있으면 시작하지 않는다
+  sha256: 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84     # 20000번. 저장한 4개 중 채점이 가장 나음 (2026-12-28 KimSeonWoo 채점). 비어 있으면 시작하지 않는다
+  approved: false              # 로봇 서버(fetch_server.py --real)가 물 따르기에 써도 되는지. pour_trial.py --vla로 실물에서 확인한 뒤 사람이 true로 바꾼다 (모델로 집는 것은 실물 0번)
   tasks: {grasp: pick up the bottle, pour: pour from the bottle into the cup}      # 배울 때 쓴 글 그대로 (tools/config/act.yaml many.things.pour.parts)
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)
@@ -164,6 +165,8 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
     티슈 상자: tissue_box
     과자: snack                 # 먹여주기 (bedside_robot/feeding). 홀더째 입 앞까지 가져갔다가 제자리에 둔다
     막대과자: snack
+    물 따르기: pour             # 병을 집어 컵에 따르고 병을 제자리에 둔다 (smolvla_pour). 병을 가져다주는 것은 위의 bottle
+    물따르기: pour
   camera_lost_s: 1.0           # 집는 동안 손목 카메라 사진이 이보다 오래 안 오면 멈춘다 (임시값)
   link_timeout_s: 2.0          # 움직이는 동안 화면이 /state를 이보다 오래 안 물으면 (연결 끊김) 멈춘다
   undo:                        # 되돌리기 ("되돌려줘", 화면의 버튼)

@@ -8,9 +8,14 @@ from __future__ import annotations
 import threading
 import time
 
-ITEMS = ("휴지", "티슈", "곽티슈", "화장지")            # fetch_server.py act.yaml fetch.items 중 한글 이름
+THINGS = ("휴지", "티슈", "곽티슈", "화장지")            # fetch_server.py act.yaml fetch.items 중 한글 이름
 PHASES = (("working", 4.0, "(모의) 휴지 뽑는 중"), ("handover", 3.0, "(모의) 건네줄 곳에서 기다리는 중"),
           ("returning", 2.0, "(모의) 홈으로 돌아가는 중"))
+POUR = (("working", 3.0, "(모의) 병을 잡는 중"), ("working", 4.0, "(모의) 컵에 물을 따르는 중"), ("working", 2.0, "(모의) 병을 제자리에 두는 중"))
+FEED = (("working", 3.0, "(모의) 과자를 집는 중"), ("handover", 4.0, "(모의) 입 앞에서 기다리는 중"), ("returning", 2.0, "(모의) 홈으로 돌아가는 중"))
+JOBS = {**{name: (PHASES, "handed", "(모의) 건네드렸어요") for name in THINGS},
+        "물 따르기": (POUR, "poured", "(모의) 컵에 물을 따랐어요"), "과자": (FEED, "handed", "(모의) 과자를 드렸어요")}
+ITEMS = tuple(JOBS)
 
 
 class MockRobot:
@@ -43,22 +48,22 @@ class MockRobot:
             return {"ok": False, "accepted": False, "error": f"'{item}'은(는) 아직 가져올 수 없어요 (배운 모델이 없어요)"}
         self.fetches.append(item)
         self.stop_ev.clear()
-        self._set(state="working", item=item, result="", message=PHASES[0][2])
-        threading.Thread(target=self._run, daemon=True).start()
+        self._set(state="working", item=item, result="", message=JOBS[item][0][0][2])
+        threading.Thread(target=self._run, args=JOBS[item], daemon=True).start()
         return {"ok": True, "accepted": True}
 
     def undo(self, i: str = "") -> dict:
-        return {"ok": False, "accepted": False, "error": "되돌릴 것이 없어요"}         # 휴지만 흉내 낸다. 뽑은 휴지는 되돌릴 수 없다
+        return {"ok": False, "accepted": False, "error": "되돌릴 것이 없어요"}         # 뽑은 휴지, 따른 물, 드신 과자는 되돌릴 수 없다
 
-    def _run(self) -> None:
-        for st, s, msg in PHASES:
+    def _run(self, phases, result, done) -> None:
+        for st, s, msg in phases:
             self._set(state=st, message=msg)
             if self.stop_ev.wait(s / self.speed):
                 self._set(state="stopped", result="stopped", message="(모의) 중지 버튼으로 멈췄어요")
                 time.sleep(2.0 / self.speed)
                 self._set(state="idle", result="recovered", message="(모의) 다시 고를 수 있어요")
                 return
-        self._set(state="idle", result="handed", message="(모의) 건네드렸어요")
+        self._set(state="idle", result=result, message=done)
 
     def stop(self) -> dict:
         self.stops += 1

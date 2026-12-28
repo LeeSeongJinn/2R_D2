@@ -14,6 +14,7 @@
 """
 import argparse, json, os, sys, threading, time, webbrowser
 from collections import deque
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -25,6 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(WEB), "gaze"))
 sys.path.insert(0, WEB)
 from common import FACE, MODELS, capture, desk_cam, desk_flip, fix_desk, is_url, open_cam  # noqa: E402
 import gaze_real as gr  # noqa: E402  (Table, EngineEstimator, 보정 파일, 물건 높이)
+import actions  # noqa: E402
 import calib as cb  # noqa: E402
 import desk_seg  # noqa: E402
 import flow as fl  # noqa: E402
@@ -33,10 +35,12 @@ from bedside_core.dialog.emergency_words import classify  # noqa: E402  (경로�
 from ear import Ear  # noqa: E402
 from mock_robot import MockRobot  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
+from topview import top_view  # noqa: E402
 from tts import EdgeVoice  # noqa: E402
 
 STATIC = os.path.join(WEB, "static")
 ITEM_NAMES = os.path.join(WEB, "../../ros2_ws/src/bedside_bringup/config/items.yaml")      # 물건을 말로 부르는 이름 (팀 공용)
+SNACK_SPOT = os.path.join(MODELS, "snack_spot.json")       # 책상 화면에서 정한 과자 자리 (카메라 화소)
 STOP = threading.Event()
 SPEECH = deque(maxlen=20)                  # 브라우저가 읽어 줄 안내 [(번호, 글)]
 app = Flask(__name__, static_folder=None)
@@ -243,6 +247,15 @@ class Tracker(threading.Thread):
 
 
 def _look():
+    """찾은 물건에 할 일(actions.py)을 붙인다. 말로 고를 때는 과자 자리를 안 정했어도 "과자 줘"를 받는다 (자리는 로봇이 스스로 찾는다)."""
+    items, skipped, err = _find()
+    items = [actions.add(i) for i in items]
+    if not err and S["flow"].mode == "voice" and not any(i["label"] == actions.SNACK for i in items):
+        items.append(actions.add({"label": actions.SNACK, "angle": [0.0, 0.0]}))
+    return items, skipped, err
+
+
+def _find():
     """책상을 찍어 세그멘테이션 → 물건마다 책상 위치(cm)와 시선 각도. (물건, 뺀 것, 오류 글). gaze_real.look과 같은 규칙."""
     desk, table, seg = S["desk"], S["table"], S["seg"]
     talk = S["flow"].mode == "voice"                          # 말로 고르면 시선 각도가 필요 없어 책상 점이 없어도 된다
@@ -255,6 +268,8 @@ def _look():
         objs = seg(frame)
     except Exception as e:
         return [], [], f"물건 찾기 오류 ({e!r})"
+    if S.get("snack") and not any(o.label == actions.SNACK for o in objs):      # 모델이 과자를 모르는 동안은 정해 둔 자리를 쓴다
+        objs = [*objs, SimpleNamespace(**actions.spot_box(S["snack"]))]
     if table is None:                                          # 자리가 바뀐 것을 따라가는 데만 쓰는 어림 각도 (화면 12칸에 1도)
         h, w = frame.shape[:2]
         return sorted([{"label": o.label, "name": o.name, "conf": round(o.conf, 2), "box": list(o.box), "poly": o.poly, "on_center": False,
@@ -429,6 +444,31 @@ def cards_switch():
     return jsonify(ok=not why, msg=why), (409 if why else 200)
 
 
+@app.post("/api/snack")
+def snack_spot():
+    """과자 자리를 정한다 (카메라 화소 u, v). 비우면 지운다. 점을 찍듯 사람이 화면에서 누른 자리이고, 로봇은 이 값을 쓰지 않는다."""
+    d, frame = request.get_json(silent=True) or {}, S["desk"].frame
+    at = None
+    if d.get("u") is not None:
+        try:
+            at = [float(d["u"]), float(d["v"])]
+        except (KeyError, TypeError, ValueError):
+            at = [-1.0, -1.0]
+        if frame is None:
+            return jsonify(ok=False, msg="책상 카메라 사진이 없어요"), 400
+        if not (0 <= at[0] < frame.shape[1] and 0 <= at[1] < frame.shape[0]):
+            return jsonify(ok=False, msg="책상 화면 안을 눌러 주세요"), 400
+    with GATE:
+        why = not_now()
+        if not why:
+            def dump(p):
+                with open(p, "w") as f:
+                    json.dump(at, f)
+            write_file(SNACK_SPOT, dump)
+            S["snack"] = at
+    return jsonify(ok=not why, msg=why), (409 if why else 200)
+
+
 @app.post("/api/mode")
 def mode_switch():
     """시선 모드(보고 고르기)와 음성 모드(말로 고르기)를 바꾼다."""
@@ -466,6 +506,19 @@ def said():
     return jsonify(ok=True)
 
 
+def seen_at(table, ang, f):
+    """화면에 그릴 내 시선의 자리 (카메라 화소). 물건이나 카드를 보고 있으면 그 높이에서 만나는 곳을 그린다:
+    책상 면으로만 계산하면 키 큰 병을 볼 때 병 뒤쪽에 찍힌다. 그리기만 하고, 고르는 계산(각도)에는 쓰지 않는다."""
+    near = [(fl.apart(ang, it["angle"]), gr.HEIGHT.get(it["label"], 4)) for it in list(f.items) if "box" in it]
+    near += [(fl.apart(ang, table.angle(*c, gr.CARD_HEIGHT)), gr.CARD_HEIGHT) for c in (table.cards if S["cards"] else [])]
+    off, z = min(near, default=(fl.LIMIT, 0))
+    x, y = table.hit(ang)
+    if off < fl.LIMIT:
+        k = 1 - z / table.eye[2]                              # 눈에서 그 점까지 간 비율
+        x, y = table.eye[0] + (x - table.eye[0]) * k, table.eye[1] + (y - table.eye[1]) * k
+    return table.px(x, y)
+
+
 @app.get("/api/flow")
 def flow_state():
     f, face, desk, table = S["flow"], S["face"], S["desk"], S["table"]
@@ -474,15 +527,16 @@ def flow_state():
     spot = g.get("spot")                           # 마우스 시연이면 마우스 자리 그대로
     c = S["calib"].snapshot()
     if spot is None and g.get("angle") is not None and table is not None and not c["active"] and S["mode"] == "gaze":
-        spot = table.px(*table.hit(f.fixed(g)["angle"]))
+        spot = seen_at(table, f.fixed(g)["angle"], f)
     h, w = desk.frame.shape[:2] if desk.frame is not None else (480, 640)
     robot = S["robot"]
+    top = top_view(table.to_cm, table.grid, (w, h)) if table else None
     info = snap["robot"] if snap["state"] == fl.RUN and snap["robot"] else S.get("robot_info") or {}
     if snap["state"] == fl.RUN:
         info = {**info, "connected": True}
     return jsonify(flow=snap, gaze={"state": g["state"], "spot": spot}, speech=list(SPEECH)[-1] if SPEECH else None, voice=S["voice"].title if S.get("voice") else "browser",
                    cams={"face": face.ok, "desk": desk.ok, "fps": round(face.fps, 1)},
-                   cards=[table.px(*c) for c in table.cards] if table and S["cards"] else [], center=table.px(*table.points[4]) if table else None, desk_size=[w, h],
+                   cards=[table.px(*c) for c in table.cards] if table and S["cards"] else [], center=table.px(*table.points[4]) if table else None, desk_size=[w, h], top=top, snack=S.get("snack"),
                    ear=ear_state(), cards_on=S["cards"] is not None, mode=S["mode"], answers=S["flow"].confirm.title,
                    calib=c, table={"grid": list(table.grid), "eye": list(table.eye_arg)} if table else None,
                    engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title, mouse=S["mouse"],
@@ -662,8 +716,8 @@ def main():
     seg = desk_seg.make(a.seg, os.path.join(MODELS, "web_items.json"), a.seg_conf)
     robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     with open(ITEM_NAMES, encoding="utf-8") as f:
-        names = [v["names"] for v in yaml.safe_load(f).values()]
-    S.update(table=table, nod=nod, voice_in=None if a.no_voice else Voice(quiet), mode="gaze", want_cards=a.cards, names=names)
+        names = [v["names"] + (["물병"] if "물" in v["names"] else []) for v in yaml.safe_load(f).values()]
+    S.update(table=table, nod=nod, voice_in=None if a.no_voice else Voice(quiet), mode="gaze", want_cards=a.cards, names=names, snack=actions.load_spot(SNACK_SPOT))
     why = set_cards(a.cards)
     if why:
         print("카드를 못 켜요:", why, flush=True)

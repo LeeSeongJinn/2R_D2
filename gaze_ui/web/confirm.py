@@ -184,11 +184,18 @@ def loud(conf: float, rms: float) -> bool:
 MISHEARD = "(?:좀)?(?:갖다|가져다)?(?:죠|조|져)"
 
 
+# 물과 과자에만 어울리는 말. 고르기만 하고, 그 뒤에 "네"라고 해야 움직인다
+WANT = "(?:좀)?(?:(?:따라|부어|먹여|마시게해|먹게해)(?:줘|줘요|주세요|줄래|줄래요|조|죠)|(?:마시고|먹고)싶어(?:요)?|마실래(?:요)?|먹을래(?:요)?)"
+THIRSTY = re.compile("(?:나|저)?(?:너무|좀)?(?:목말라|목말라요|목이말라|목이말라요|목마르다)")
+
+
 def asked(text: str, groups: list) -> list:
     """"휴지 줘", "휴지"처럼 물건 이름과 달라는 말뿐이면 그 물건을 부르는 이름들, 아니면 []. groups: 같은 물건의 이름 묶음들 (items.yaml)."""
     t = compact(text)
     for names in groups:
-        if any(re.fullmatch(f"(?:저기|거기|여기)?{re.escape(compact(n))}(?:상자|통|곽)?(?:을|를|이요|요)?(?:{GIVE}|{MISHEARD})?", t) for n in names):
+        if any(re.fullmatch(f"(?:저기|거기|여기)?{re.escape(compact(n))}(?:상자|통|곽)?(?:을|를|이요|요)?(?:{GIVE}|{MISHEARD}|{WANT})?", t) for n in names):
+            return list(names)
+        if "물" in names and THIRSTY.fullmatch(t):
             return list(names)
     return []
 

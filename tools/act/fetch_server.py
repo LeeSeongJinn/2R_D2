@@ -70,7 +70,8 @@ from bedside_robot.give import DOWN, give, reachable  # noqa: E402
 from bedside_robot.side_pick import Spot  # noqa: E402
 from bedside_robot.signals import close_like_ctrl_c  # noqa: E402
 
-TISSUE, SNACK = "tissue", "snack"
+TISSUE, SNACK, POUR = "tissue", "snack", "pour"
+DONE = ("handed", "returned", "already", "looked", "poured")          # 끝까지 된 결과. poured: 물을 컵에 따르고 병을 제자리에 둠
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
@@ -384,9 +385,25 @@ class MockBackend:
         finally:
             self.arm.held = thin
 
+    def _pour(self, watch, say) -> tuple:
+        """만들어 낸 테이블(병과 컵)과 가짜 모델로, 실제 팔과 같은 붓기 코드(pour_trial.Trial)를 돌린다."""
+        import pour_trial as pt
+        from fake_pour_model import FakeModel
+        cfg = pt.config("mock", None, True)
+        st, w = pt.mock_station(cfg)
+        self.world, w.fast, w.log, w.grips = w, 30.0 * self.cfg["fetch"]["mock"]["fast"] / 4.0, self.arm.log, self.arm.grips
+        st.watch = _Watch(watch)
+        trial = pt.Trial(st, lambda text: "", say=say, out=ROOT / "logs/mock")
+        FakeModel(trial).use()
+        trial.model = None                               # 실제 팔과 같게: 병까지 가기만 모델, 든 병을 옮기고 기울이는 것은 잰 자리로
+        say("(모의) 병과 컵을 찾아 물을 따라요")
+        return trial.once()
+
     def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         if task == SNACK:
             return self._snack(watch, say, state, hold)
+        if task == POUR:
+            return self._pour(watch, say)
         if task != TISSUE:
             return self._thing(task, watch, say, state, hold, note)
         c, m = self.cfg, self.cfg["fetch"]["mock"]
@@ -533,6 +550,7 @@ class RealBackend:
         self.arm.ready()
         self.turn = Turned(cfg, self.arm)
         self.avoid, self.bumps, self.st = {}, [], None        # 물건마다 못 집은 자세, 모두가 함께 피할 부딪힌 자리, 지금 물건의 Station
+        self.trial = None                                    # 지금 하는 물 따르기 (pour_trial.Trial). 병을 든 채 멈추면 온 길로 되돌아간다
         self.feeder, self.heads, self.mouth, self.view = None, None, None, None     # view: 먹여주기 화면 (feeding/view.py). feeder: 지금 하는 먹여주기. heads: 고정 카메라가 본 머리 (--human일 때만). mouth: 입 재는 함수
         self.eyes, self.grip_n, self.now = None, real["gripper"]["force_n"], cfg      # now: 지금 쓰는 설정 (물건마다 다르다. 멈춘 뒤 돌아올 때도 쓴다)
         self.cam = rt.topic_camera() or rt.Camera()      # 카메라 토픽이 켜져 있으면 직접 열 수 없다 (Device or resource busy)
@@ -561,7 +579,7 @@ class RealBackend:
     def _plain(self) -> None:
         """앞의 일에서 물건마다 바꾼 설정과 지나온 길을 지운다 (멈춘 뒤 돌아올 때 옛 길을 따라가지 않게)."""
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
-        self.feeder = None
+        self.feeder = self.trial = None
 
     def look(self, point, watch, say) -> tuple:
         self._plain()
@@ -574,9 +592,11 @@ class RealBackend:
     def run(self, task: str, watch, say, state, hold, note=lambda spot, scene: None) -> tuple:
         rt = self.rt
         self.st, self.now, self.arm.g.g["force_n"], self.arm.speed = None, self.cfg, self.grip_n, self.cfg["speed"]
-        self.feeder = None
+        self.feeder = self.trial = None
         if task == SNACK:
             return self._snack(watch, say, state, hold)
+        if task == POUR:
+            return self._pour(watch, say)
         if task != TISSUE:
             return self._thing(task, watch, say, state, hold, note)
         c = copy.deepcopy(self.cfg)
@@ -610,8 +630,38 @@ class RealBackend:
             return ft.fetch(st, watch, say, state, waiting=hold.begin, clear=hold, note=note)
         return ft.either(lambda name: self._station(name, say), label, go)
 
+    def _pour(self, watch, say) -> tuple:
+        """물 따르기 (pour_trial.py --vla와 같은 코드): 병까지는 배운 모델(act.yaml smolvla_pour)이 가고, 집기·컵 옆으로 옮기기·기울이기·제자리에 두기는 잰 자리로 한다.
+        든 병을 모델이 옮기게 하지 않는다: 병을 들면 손목 카메라에 컵이 안 보여 최대 23cm 틀린다 (docs/POUR.md)."""
+        import fetch_thing as ft
+        import pour_trial as pt
+        from eyes import open_eyes, settings
+        if self.cfg["smolvla_pour"].get("approved") is not True:
+            return "refused", "물 따르기는 아직 승인 전이에요 (act.yaml smolvla_pour.approved)"
+        if not hasattr(self.cam, "read"):
+            return "refused", "카메라 토픽이 꺼져 있어요. 카메라 PC에서 CAM_FPS=30 tools/robot/camera_topic.sh를 켜고 이 프로그램을 다시 켜 주세요"
+        tasks = None
+        try:
+            cfg = ft.near_people(pt.config("real", None, True), self.cfg)      # 천천히 (pour_trial.py와 같은 속도)
+            if not self.rt.at_home(self.arm, cfg) or self.arm.width() < cfg["gripper"]["open_min"]:
+                return "refused", "홈 자세가 아니거나 그리퍼가 닫혀 있어요. 로봇 터미널에서 확인해 주세요"
+            tasks = pt.model(cfg)
+        except (ft.top_pick.NotApproved, SystemExit) as e:                      # pt.model은 모델 서버가 없으면 SystemExit을 낸다
+            return "refused", str(e)
+        try:
+            self.eyes = self.eyes or open_eyes(settings()["eyes"])
+            self.now, self.arm.g.g["force_n"], self.arm.speed = cfg, cfg["side"]["pour"]["force_n"], cfg["speed"]
+            st = ft.rp.Station(self.arm, self.cam, self.eyes, cfg, "bottle_open", None, ROOT / "logs/pour", "fetch", tasks.at("grasp"))
+            st.watch = _Watch(watch)
+            self.trial = pt.Trial(st, lambda text: "", say=say)
+            say("병과 컵을 찾고 있어요")
+            return self.trial.once()
+        finally:
+            tasks.close()
+
     def _snack(self, watch, say, state, hold) -> tuple:
-        """먹여주기 (bedside_robot/feeding). 되돌리기 기록은 남기지 않는다: 과자는 사람이 받았거나 그릇에 도로 꽂혀 있다."""
+        """먹여주기 (bedside_robot/feeding). 나중에 모델을 배우면 바꿀 곳은 여기 find(과자 찾기)와 Feeder(집어서 입까지)뿐이다.
+        웹과 서버의 나머지(이름, 환자 카드, 승인, 멈춤)는 그대로 쓴다. 되돌리기 기록은 남기지 않는다: 과자는 사람이 받았거나 그릇에 도로 꽂혀 있다."""
         from bedside_robot.feeding import camera
         from bedside_robot.feeding import path as feed
         from bedside_robot.feeding.run import Feeder
@@ -695,6 +745,17 @@ class RealBackend:
         self.turn.forget()
         if self.feeder and self.feeder.done:             # 과자는 여기서 놓지 않는다: 쥐었던 자리(그릇)까지 온 길로 돌아가 놓는다
             return self.feeder.recover(ask, _Watch(stopped))
+        if self.trial and self.trial.run and self.trial.run.held and not self.trial.run.lost:
+            # 물이 든 병을 쥐고 있다: 그 자리에서 그리퍼를 열지 않는다. 온 길로 되돌아가 병을 제자리에 두고 홈으로
+            if not ask("병을 든 채 멈춰 있습니다. 비상정지 옆에 있고 로봇 근처에 아무도 없습니까? 온 길로 되돌아가 병을 제자리에 놓고 홈으로 갑니다"):
+                return False
+            self.trial.st.watch.stopped = stopped
+            why = self.trial.back()
+            if why:
+                print("병을 제자리에 두지 못함:", why, "— 로봇은 그 자리에 있습니다. 병을 손으로 받친 뒤에만 그리퍼를 여세요", flush=True)
+                self.trial = None                        # 다음부터는 사람이 병을 치운 뒤 아래의 보통 순서로
+                return False
+            self.trial = None
         if self.arm.width() < self.cfg["gripper"]["open_min"] and ask("그리퍼를 열까요? (벌어질 자리에 손이 없을 때만)"):
             self.arm.open_gripper()
         if not self.rt.at_home(self.arm, self.cfg):
@@ -900,7 +961,7 @@ class FetchService:
         if why:
             return "halted", why, None
         res, msg = self.backend.run(task, self.watch, self._say, lambda s: self.status.set(state=s), Hold(self.status, lambda: self.near or self.human.near(), self.done_ev.is_set), first)
-        if res in ("handed", "gone") and self.giving:
+        if res in ("handed", "gone", "poured") and self.giving:
             self.gate.handed(self.giving)
         return res, msg, "patient" if res == "handed" else None
 
@@ -958,7 +1019,7 @@ class FetchService:
         self._tell_undo()
         stopped = self.stop_ev.is_set()
         self.status.set(turned=self.backend.turn.turned, waiting=False, feeding=False, done={"job": self.status.get()["job"], "result": res, "message": msg})
-        if res in ("handed", "returned", "already", "looked"):
+        if res in DONE:
             self.status.set(state="idle", result=res, message=msg)
         elif res in ("refused", "missed"):               # 출발 전에 막힘(명령 없음), 또는 못 집고 빈손으로 홈에 돌아옴 (직원 알림)
             self.status.set(state="idle", result=res, message=msg)
@@ -966,7 +1027,7 @@ class FetchService:
             self.status.set(state="stopped" if stopped else "error", result="stopped" if stopped else "failed", message=msg)
         print(f"결과: {res} · {msg} ({time.monotonic() - t0:.0f}초)", flush=True)
         self._write_log(name, res, msg, time.monotonic() - t0)
-        if res not in ("handed", "returned", "already", "looked", "refused", "missed"):
+        if res not in (*DONE, "refused", "missed"):
             self._recover()
 
     def _recover(self) -> None:

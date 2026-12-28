@@ -46,6 +46,7 @@ ALIGN_TIMEOUT = 20.0    # 이만큼 못 맞추면 그만둔다
 LOST_S = 2.0            # 카메라가 이만큼 끊기면 그만둔다
 ROBOT_LOST_S = 3.0      # 실행 중 로봇 서버 응답이 이만큼 없으면 실패로 표시
 POLL_S = 0.3            # 실행 중 로봇 상태를 묻는 간격 (로봇 서버의 끊김 감시 2초보다 짧게)
+ANSWER_S = 1.8          # 대답(예/아니오)을 화면에 크게 보여 주는 시간
 SHOW_S = 5.0            # 결과를 보여 준 뒤 대기로
 MATCH_DEG = 20.0        # 다시 본 물건이 전 자리에서 이 각도(도) 안이고 이름이 같으면 같은 물건 (임시값)
 GONE_S = 1.5            # 물건이 이만큼 안 보이면 없어진 것 (한두 장 못 찾은 것은 봐준다)
@@ -143,6 +144,7 @@ class Flow:
         self.robot_state, self.robot_seen, self.last_poll, self.sent = {}, clock(), 0.0, 0
         self.lost = {"face": None, "desk": None}
         self.history: deque = deque(maxlen=20)
+        self.answer = None                                     # 마지막 대답 (예/아니오, 때). 화면에 잠깐 크게 띄운다
 
     # ───────── 밖에서 부르는 것 ─────────
 
@@ -188,6 +190,7 @@ class Flow:
                 return False, out.get("error") or "로봇이 받지 않았어요"
             self.history.appendleft({"t": time.strftime("%H:%M:%S"), "item": "되돌리기", "result": "예"})
             self.robot_seen, self.last_poll, self.robot_state = now, 0.0, {"state": "working"}
+            self.target = None
             self._set(RUN, "원래 자리로 돌려놓을게요")
             self.say(self.message)
             return True, ""
@@ -231,6 +234,8 @@ class Flow:
                     return self._select(now)
             elif self.state == CONFIRM:
                 ans = self.confirm.step(now, gaze)
+                if ans:
+                    self.answer = ("예" if ans == "yes" else "아니오", now)
                 if ans == "yes":
                     return self._send(now)
                 if ans == "no" or now - self.since > CONFIRM_TIMEOUT:
@@ -281,6 +286,7 @@ class Flow:
                     "align": self.align.progress() if self.state == ALIGN and self.align else 0.0,
                     "shift": [round(float(v), 1) for v in self.shift],
                     "looking": self.dwell.cur if self.state == SELECT and self.dwell else None,
+                    "answer": self.answer[0] if self.answer and self.clock() - self.answer[1] < ANSWER_S else "",
                     "robot": self.robot_state, "sent": self.sent, "history": list(self.history),
                     "elapsed": round(self.clock() - self.since, 1)}
 
@@ -361,7 +367,7 @@ class Flow:
         self.items, self.skipped, self.target = items, skipped, None
         self.missing, self.looked = [None] * len(items), now
         self.dwell = Dwell([i["angle"] for i in items], self.hold, self.limit, now)
-        self._set(SELECT, "필요한 물건을 말씀해 주세요. 예를 들면, " + items[0]["label"] + " 줘" if self.mode == "voice" else "필요한 물건을 바라봐 주세요")
+        self._set(SELECT, "필요한 물건을 말씀해 주세요. 예를 들면, " + ((items[0].get("do") or {}).get("say") or items[0]["label"]) + " 줘" if self.mode == "voice" else "필요한 물건을 바라봐 주세요")
         self.say(self.message)
 
     def _others(self, i: int) -> list:
@@ -373,20 +379,24 @@ class Flow:
     def _pick(self, now, i: int) -> None:
         self.target, self.asked_at = i, self.items[i]["angle"]
         self.confirm.begin(self.items[i], now)
-        self._set(CONFIRM, f"{self.items[i]['label']}, 이걸 가져다드릴까요? {self.confirm.ask}")
+        self._set(CONFIRM, f"{self._do('ask') or self.items[i]['label'] + ', 이걸 가져다드릴까요?'} {self.confirm.ask}")
         self.say(self.message)
+
+    def _do(self, key: str) -> str:
+        """고른 물건으로 할 일(actions.py)의 말. 가져다주는 물건이면 ""."""
+        return (self.items[self.target].get("do") or {}).get(key, "") if self.target is not None and self.target < len(self.items) else ""
 
     def _send(self, now) -> None:
         """로봇에 보내는 유일한 곳. 확인 입력이 'yes'를 낸 바로 그때만 온다."""
         assert self.state == CONFIRM and self.target is not None
         it = self.items[self.target]
         self.sent += 1
-        out = self.robot.fetch(it["label"])
+        out = self.robot.fetch(self._do("send") or it["label"])
         self.history.appendleft({"t": time.strftime("%H:%M:%S"), "item": it["label"], "result": "예"})
         if not out.get("accepted"):
             return self._end(FAIL, out.get("error") or "로봇이 받지 않았어요")
         self.robot_seen, self.last_poll, self.robot_state = now, 0.0, {"state": "working"}
-        self._set(RUN, f"{it['label']}, 가져올게요")
+        self._set(RUN, self._do("go") or f"{it['label']}, 가져올게요")
         self.say(self.message)
 
     def _follow(self, now) -> None:
@@ -402,12 +412,14 @@ class Flow:
         old, self.robot_state = self.robot_state.get("state"), d
         st, res = d.get("state"), d.get("result")
         if st == "handover" and old != "handover":
-            self.message = "살짝 위로 당기면 놓아요"
+            self.message = self._do("hand") or "살짝 위로 당기면 놓아요"
             self.say(self.message)
         elif st in ("working", "handover", "returning") and d.get("message"):
             self.message = d["message"]
         if st == "idle" and res == "handed":
-            self._end(DONE, "건네드렸어요")
+            self._end(DONE, self._do("done") or "건네드렸어요")
+        elif st == "idle" and res == "poured":
+            self._end(DONE, self._do("done") or d.get("message") or "컵에 물을 따랐어요")
         elif st == "idle" and res in ("returned", "already"):
             self._end(DONE, d.get("message") or "제자리에 돌려놓았어요")
         elif st == "idle" and res in ("refused", "missed"):          # missed: 못 집고 빈손으로 돌아옴 (글에 직원을 부르라고 적혀 있다)
