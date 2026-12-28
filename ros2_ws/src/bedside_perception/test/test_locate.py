@@ -5,8 +5,7 @@ import numpy as np
 import pytest
 
 from bedside_core.config import config_path, load_config
-from bedside_perception.locate import (Cup, NotGraspable, cloud, crowded, find_red_cup, measure_cup, on_table,
-                                       table_height)
+from bedside_perception.locate import NotGraspable, cloud, measure_cup, on_table, table_height
 
 ROOT = Path(__file__).resolve().parents[4]
 CFG = load_config(config_path(ROOT, "perception.yaml"))["cup"]
@@ -69,28 +68,6 @@ def test_table_is_refused_not_guessed(points):
         table_height(points, CFG)
 
 
-def _red_image(cup_xy, depth, pose=T):
-    """깊이 점이 컵 원 안이고 테이블보다 높은 곳을 빨갛게 칠한 BGR 그림."""
-    v, u = np.mgrid[0:SHAPE[0], 0:SHAPE[1]]
-    p = np.stack([(u - K[0, 2]) * depth / K[0, 0], (v - K[1, 2]) * depth / K[1, 1], depth], -1) @ pose[:3, :3].T + pose[:3, 3]
-    red = (np.hypot(p[..., 0] - cup_xy[0], p[..., 1] - cup_xy[1]) < 0.040) & (p[..., 2] > TABLE + 0.004)
-    img = np.full((*SHAPE, 3), 120, np.uint8)
-    img[red] = (20, 20, 220)
-    return img
-
-
-def test_red_cup_is_found_by_colour():
-    pytest.importorskip("cv2")
-    depth = render((0.42, 0.01))
-    cup = find_red_cup(_red_image((0.42, 0.01), depth), depth, K, T, TABLE, CFG)
-    assert cup.name == "red cup" and np.hypot(cup.x - 0.42, cup.y - 0.01) < 0.003
-
-
-def test_no_red_thing_gives_none():
-    pytest.importorskip("cv2")
-    assert find_red_cup(np.full((*SHAPE, 3), 120, np.uint8), render((0.4, 0.0)), K, T, TABLE, CFG) is None
-
-
 def _tilted(tilt_deg=20.0, yaw_deg=30.0):
     """똑바로 아래에서 기울이고 돌린 카메라. 회전 행렬이 대칭이 아니라서 전치를 잘못 쓰면 걸린다."""
     a, b = np.radians(180.0 + tilt_deg), np.radians(yaw_deg)
@@ -130,25 +107,3 @@ def test_stray_points_do_not_move_the_center():
     stray = np.c_[rng.normal(0.47, 0.002, 200), rng.normal(0.0, 0.002, 200), np.full(200, TABLE + 0.088)]
     cup = measure_cup(np.vstack([pts, stray]), TABLE, CFG)
     assert np.hypot(cup.x - 0.40, cup.y) < 0.003
-
-
-@pytest.mark.parametrize("height,blocked", [(TABLE + 0.09, True), (TABLE + 0.02, False)])
-def test_tall_thing_beside_the_cup(height, blocked):
-    cup = Cup("cup", 0.40, 0.0, TABLE + 0.09, TABLE, 0.076)
-    near = np.tile([0.465, 0.0, height], (50, 1))
-    assert crowded(near, cup, CFG) is blocked
-
-
-def test_two_red_things_are_refused():
-    pytest.importorskip("cv2")
-    img = np.full((*SHAPE, 3), 120, np.uint8)
-    img[100:180, 100:180] = img[250:330, 500:580] = (20, 20, 220)
-    with pytest.raises(NotGraspable, match="2개"):
-        find_red_cup(img, render((0.4, 0.0)), K, T, TABLE, CFG)
-
-
-def test_red_cup_cut_off_at_the_edge_is_refused():
-    pytest.importorskip("cv2")
-    depth = render((0.40, 0.11))
-    with pytest.raises(NotGraspable, match="화면 끝"):
-        find_red_cup(_red_image((0.40, 0.11), depth), depth, K, T, TABLE, CFG)

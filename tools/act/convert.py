@@ -8,6 +8,7 @@
 import json
 import os
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,56 @@ def settings() -> dict:
     """tools/config/act.yaml. ACT_CONFIG에 다른 파일을 적으면 그것 (시험용)."""
     import yaml
     return yaml.safe_load(Path(os.environ.get("ACT_CONFIG") or ROOT / "tools/config/act.yaml").read_text(encoding="utf-8"))
+
+
+def until_level(rows: list, events: list, deg: float = 1.0) -> list:
+    """붓기 녹화에서 병을 다시 세운 데까지 (2026-12-28 사용자: 제자리에 놓고 홈으로 가는 것은 배우지 않는다). 붓는 동안 병은 6번 관절만으로 기운다."""
+    t = {e["name"]: e["t"] for e in events}
+    if not {"pour_tilt", "pour_upright"} <= set(t):
+        raise SystemExit("붓기 시각이 없는 녹화입니다")
+    q6 = min(rows, key=lambda r: abs(r["t"] - t["pour_tilt"]))["joint"][5]
+    for i, r in enumerate(rows):
+        if r["t"] > t["pour_upright"] and abs(r["joint"][5] - q6) < deg:
+            return rows[:i + 1]
+    raise SystemExit("병을 다시 세운 순간을 찾지 못했습니다")
+
+
+def parts(rows: list, events: list) -> dict:
+    """붓기 녹화 한 회를 하는 일로 나눈다 (2026-12-28 사용자: 글을 나눠 기능마다 부른다). grasp: 홈에서 병을 들어 올릴 때까지, pour: 든 병을 붓고 다시 세울 때까지. 그 뒤는 쓰지 않는다."""
+    rows = until_level(rows, events)
+    up = max((e["t"] for e in events if e["name"] == "lift_done"), default=None)
+    if up is None:
+        raise SystemExit("병을 들어 올린 시각이 없는 녹화입니다")
+    return {"grasp": [r for r in rows if r["t"] <= up], "pour": [r for r in rows if r["t"] > up]}
+
+
+def split_up(eps: list, val: list, c: dict) -> tuple:
+    """([(물건, 폴더, 글, 구간 이름)], 확인용 번호들). 구간이 있는 물건은 한 회가 여러 개가 된다. 한 회의 구간들은 배우기와 확인하기로 갈라지지 않는다."""
+    out, held = [], []
+    for i, (thing, d, task) in enumerate(eps):
+        for name, said in (c["many"]["things"].get(thing, {}).get("parts") or {"": task}).items():
+            held += [len(out)] if i in val else []
+            out.append((thing, d, said, name))
+    return out, held
+
+
+def steps(c: dict) -> int:
+    """단계마다의 글과 사진 범위를 표로 (many.step_list). 사진은 묶지 않아 가볍다. 학습용으로 바꿀 때도 같은 parts()로 나눈다. 녹화가 늘면 다시 부르면 된다."""
+    out, n = ROOT / c["many"]["step_list"], Counter()
+    lines = []
+    for thing, one in c["many"]["things"].items():
+        if not one.get("parts"):
+            continue
+        for d in episodes(one, thing):
+            rows, events = ([json.loads(x) for x in (d / f).read_text(encoding="utf-8").splitlines()] for f in ("synced.jsonl", "events.jsonl"))
+            for name, got in parts(rows, events).items():
+                lines.append({"episode": d.name, "thing": thing, "step": name, "task": one["parts"][name], "from": got[0]["i"], "to": got[-1]["i"],
+                              "seconds": round(got[-1]["t"] - got[0]["t"], 1)})
+                n[one["parts"][name]] += 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+    print(f"{out}\n" + "\n".join(f"  {t}: {k}회" for t, k in n.items()))
+    return 0
 
 
 def moving_rows(rows: list, c: dict) -> list:
@@ -136,6 +187,7 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
     else:
         eps = [("", d, c["task"]) for d in episodes(c)]
         val = held_out([d for _, d, _ in eps], c)
+    eps, val = split_up(eps, val, c)
     w, h = c["image_wh"]
     vec = {"dtype": "float32", "shape": (7,)}
     ds = LeRobotDataset.create(repo_id="local/many" if many else "local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, image_writer_threads=4, features={
@@ -143,10 +195,12 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
         "observation.state": {**vec, "names": [*NAMES, "width"]} if not view else {"dtype": "float32", "shape": (2,), "names": ["closed", "open"]},
         "action": {**vec, "names": [*(MOVES if view else NAMES), "open"]}})
     src, n0 = [], 0
-    for thing, d, task in eps:
+    for thing, d, task, part in eps:
         rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
         files, n0 = sorted((d / "frames").glob("*.jpg")), n0 + len(rows)
         img = {r["i"]: f for r, f in zip(rows, files)}
+        if part:
+            rows = parts(rows, [json.loads(x) for x in (d / "events.jsonl").read_text(encoding="utf-8").splitlines()])[part]
         rows = moving_rows(rows, c)
         for r, s, a in zip(rows, *(view_vectors(rows) if view else vectors(rows, c))):
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
@@ -157,7 +211,7 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
     made = []
     if fix:
         from offsets import make
-        for i, (_, d, _) in enumerate(eps):
+        for i, (_, d, _, _) in enumerate(eps):
             if i in val:
                 continue
             for ims, s, a in make(d, c, seed=i):
@@ -178,4 +232,6 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
 
 
 if __name__ == "__main__":
+    if "--steps" in sys.argv:
+        sys.exit(steps(settings()))
     sys.exit(main("--view" in sys.argv, "--fix" in sys.argv, "--many" in sys.argv, "--allow-synthetic" in sys.argv))

@@ -17,8 +17,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_voice"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))

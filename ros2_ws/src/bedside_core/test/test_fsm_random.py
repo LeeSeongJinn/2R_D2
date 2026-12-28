@@ -6,7 +6,7 @@ import pytest
 
 from bedside_core.dialog import fsm
 from bedside_core.dialog.commands import wants_undo
-from bedside_core.dialog.emergency_words import classify, compact
+from bedside_core.dialog.emergency_words import classify
 from bedside_core.llm.fake import FakeLLM
 from bedside_core.safety.patient import Card, Item, check_delivery
 

@@ -124,7 +124,7 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     pcfg = copy.deepcopy(pcfg)
     size = pcfg["sizes"][label]
     # 서 있는 모양이 있는 물건만 높이를 깊이로 잴 수 있다. 위에서 잡는 물건은 자로 잰 값을 쓴다
-    measuring = c["size_from_depth"] and "standing" in size
+    measuring = c["size_from_depth"] and "standing" in size and not thing.get("ruler")      # ruler: 투명해서 깊이로 높이를 못 재는 것
     if measuring:
         size["standing"].pop("true_height", None)
     elif "height" in thing and thing.get("posture", "standing") == "standing":      # 자로 잰 높이. 눕혀 잡는 설정의 높이를 선 것에 쓰면 섰는지 못 알아본다
@@ -181,6 +181,31 @@ def again(found: list, depth_m, k, t, label: str, thing: dict, pcfg: dict, c: di
             return s
         why = f"{josa(thing['name'], '이가')} 너무 멀리 옮겨졌어요"
     raise NotYet(why)
+
+
+def upright(depth_m, k, t, old: Spot, r: float, label: str) -> list:
+    """이름 없이 깊이만으로 찾은 것: old 둘레 r 안에 테이블에서 솟아 있는 가장 큰 덩어리를 label이라고 친 것 (eyes.Seen과 같은 모양). 없으면 빈 목록.
+    가까이에서 위에서 보면 인식기가 못 알아보는 물건(뚜껑 연 병)에 쓴다. 크기와 자리는 again()이 똑같이 검사한다."""
+    from eyes import Seen
+    at = np.zeros((*depth_m.shape, 3))
+    at[depth_m > 0] = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
+    on = (depth_m > 0) & (np.hypot(at[..., 0] - old.x, at[..., 1] - old.y) < r) & (at[..., 2] > old.table + 0.02) & (at[..., 2] < old.top + 0.03)
+    n, blobs, stats, _ = cv2.connectedComponentsWithStats(on.astype(np.uint8))
+    if n < 2:
+        return []
+    i = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+    x, y, w, h = stats[i, :4].tolist()
+    return [Seen(label, 1.0, [x, y, x + w, y + h], blobs == i)]
+
+
+def still_there(depth_m, k, t, old: Spot, r: float = 0.045) -> bool:
+    """홈에서 잰 자리에 병이 그대로 서 있는지: 병 윗부분 높이에 있는 점의 80% 이상이 그 자리의 r 안에 있다 (r은 네모난 병의 모서리까지).
+    투명한 병은 볼 때마다 보이는 부분이 달라 점들의 가운데가 16~33mm 흔들렸다. 실물 사진 2장에서 이 비율은 92%, 100%, 4cm 옮기면 74% 이하."""
+    p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
+    p = p[(p[:, 2] > old.table + 0.65 * (old.top - old.table)) & (p[:, 2] < old.top + 0.03)]
+    far = np.hypot(p[:, 0] - old.x, p[:, 1] - old.y)
+    inside = int((far < r).sum())
+    return inside >= 1000 and inside >= 0.8 * int((far < 0.10).sum())
 
 
 def table_of(found: list, depth_m, k, t, label: str, names: dict, pcfg: dict) -> list:
@@ -266,12 +291,17 @@ def paper(found: list, depth_m, k, t, names: dict, pcfg: dict, c: dict) -> np.nd
 
 
 def beside(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> int:
-    """물건 바로 옆에 솟아 있는 점의 수: 손이나 다른 물건. 물건 윤곽 언저리는 깊이가 섞이므로 뺀다.
+    """물건 바로 옆에 솟아 있는 점의 수."""
+    return len(beside_points(mask, depth_m, k, t, s, thing, c, known))
+
+
+def beside_points(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> np.ndarray:
+    """물건 바로 옆에 솟아 있는 점들: 손이나 다른 물건. 물건 윤곽 언저리는 깊이가 섞이므로 뺀다.
     known: 자리를 아는 것들 (body.Post). 그 점은 세지 않는다."""
     p = _points(depth_m, cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) == 0, k, t)
     for o in known:
         p = p[body.distance(p, o) > 0.015]
-    return int(((np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)).sum())
+    return p[(np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
 
 
 def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:

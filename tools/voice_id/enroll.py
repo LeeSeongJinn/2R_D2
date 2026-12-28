@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 from check import COMMANDS, ENROLL, ROOT, Mic, take
 

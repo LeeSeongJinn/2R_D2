@@ -1,4 +1,4 @@
-"""손목 카메라 깊이에서 컵을 잰다: 테이블 높이, 컵 윗면 원(중심·높이·지름), 옆에 높은 물건이 있는지.
+"""손목 카메라 깊이에서 컵을 잰다: 테이블 높이, 컵 윗면 원(중심·높이·지름).
 
 ROS와 장비를 import하지 않는다. 길이는 m, 좌표는 로봇 베이스 기준, T는 base_T_camera(4x4).
 카메라가 멈춘 상태에서 찍은 깊이만 넣는다. 애매하면 재지 않고 NotGraspable(이유)을 낸다.
@@ -7,7 +7,6 @@ legacy/leash_arm/hw/wrist.py에서 옮김 (mm → m).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
@@ -102,29 +101,3 @@ def measure_cup(pts: np.ndarray, table_z: float, cfg: dict, name: str = "cup", c
         if not lo <= v <= hi:
             raise NotGraspable(f"컵 {ko}가 {v * 1000:.0f}mm로 재졌어요. {lo * 1000:.0f}~{hi * 1000:.0f}mm만 잡아요")
     return cup
-
-
-def find_red_cup(color, depth, K, T, table_z, cfg) -> Optional[Cup]:
-    """빨간 컵은 색으로 찾는다 (BGR 그림). 검출 모델이 위에서 본 빨간 컵을 놓친 적이 있다 (2026-12-23 실물)."""
-    import cv2
-    h, s, v = cv2.split(cv2.cvtColor(color, cv2.COLOR_BGR2HSV))
-    lo, hi, smin, vmin = cfg["red_hsv"]
-    m = (((h <= lo) | (h >= hi)) & (s >= smin) & (v >= vmin)).astype(np.uint8)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(m)
-    big = [i for i in range(1, n) if st[i][4] >= cfg["red_min_px"]]
-    if not big:
-        return None
-    if len(big) > 1:
-        raise NotGraspable(f"빨간 물체가 {len(big)}개예요")
-    x, y, bw, bh = (int(q) for q in st[big[0]][:4])
-    if min(x, y, m.shape[1] - x - bw, m.shape[0] - y - bh) < 4:
-        raise NotGraspable("화면 끝에 걸려 있어요")
-    return measure_cup(cloud(np.where(lab == big[0], depth, 0), K, T), table_z, cfg, "red cup")
-
-
-def crowded(scene: np.ndarray, cup: Cup, cfg: dict) -> bool:
-    """컵 둘레(손가락이 내려갈 자리)에 손끝보다 높은 다른 물건이 있는지."""
-    d = np.hypot(scene[:, 0] - cup.x, scene[:, 1] - cup.y)
-    tip = max(cup.top_z - cfg["grasp_dz_m"], cup.table_z + cfg["table_clear_m"])
-    ring = (d > cup.diameter / 2 + 0.012) & (d < cfg["cup_clear_m"]) & (scene[:, 2] > tip - 0.005)
-    return int(ring.sum()) > 15
