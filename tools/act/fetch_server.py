@@ -961,10 +961,16 @@ class FetchService:
             if res == "refused":
                 stuck.add(k)
                 whys[k] = msg
-                o = next((o for o in c["clear"] if o != k and o in here and here[o].name in msg and o in want and goals[o] and o not in parked | set(c["by_hand"])), None) if "가는 길에" in msg and not park and moved + 2 < c["most"] else None
-                step = restore.aside(o, k, want, here, c, area, fixed, load_config(config_path(ROOT, "side.yaml"))["side"]["turn"]) if o else None
-                if step:                                 # 하나를 비켜 두고 다시 해 본다
-                    later[o] = k
+                # 막는 것이 어느 물건인지 msg의 이름으로 맞춘다. 이름이 안 맞으면 (화면 이름과 시험 이름이 다르다) 남은 후보를 차례로 해 본다.
+                left = [o for o in c["clear"] if o != k and o in here and o in want and goals[o] and o not in parked | set(c["by_hand"])]
+                named = [o for o in left if here[o].name in msg or any(f"가는 길에 {n}" in msg for n in c["blocker_names"].get(o, ()))]
+                step = None
+                if "가는 길에" in msg and not park and moved + 2 < c["most"]:
+                    for o in named or left:
+                        step = restore.aside(o, k, want, here, c, area, fixed, load_config(config_path(ROOT, "side.yaml"))["side"]["turn"])
+                        if step:                         # 하나를 비켜 두고 다시 해 본다
+                            later[o] = k
+                            break
             elif res == "already":
                 stuck.add(k)
                 keep.add(k)

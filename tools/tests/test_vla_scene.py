@@ -118,4 +118,9 @@ def test_unapproved_limits_never_reach_the_real_arm(label, monkeypatch):
 def test_the_bottle_keeps_its_own_limits():
     old = rp.side_pick.merge(*FILES[:2])
     new = rp.top_pick.setup(*FILES, "bottle")
-    assert new["limits"] == old["limits"] and new["side"] == old["side"] and new["force"] == old["force"]
+    # 병은 손끝을 병 가운데까지 넣는다 (side.yaml bottle의 only.side.back 0.0, 2026-12-27 사용자 결정). 그 한 값만 다르고 나머지는 같아야 한다
+    assert new["side"]["back"] == 0.0
+    assert {k: v for k, v in new["side"].items() if k != "back"} == {k: v for k, v in old["side"].items() if k != "back"}
+    assert new["force"]["near"] == 40.0                          # 내려갈 때 8N 제한을 없앤다 (side.yaml bottle의 only.force, 2026-12-26 사용자 결정)
+    assert {k: v for k, v in new["force"].items() if k != "near"} == {k: v for k, v in old["force"].items() if k != "near"}
+    assert new["limits"] == old["limits"]

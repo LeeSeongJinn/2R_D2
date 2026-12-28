@@ -85,5 +85,12 @@ def test_a_blocker_is_set_aside_far_from_the_way():
     s = aside("charger", "cup", saved, now, cfg, [(0.46, 0.15), (0.5, 0.0), (0.5, -0.2)])
     assert s.label == "charger" and s.park and s.spots == ((0.5, -0.2), (0.5, 0.0))
     assert aside("charger", "cup", saved, now, cfg, [(0.6, 0.2)]) is None
-    under, clear = (0.45, -0.15), (0.40, 0.05)                 # 오른쪽에서 들어가면 멀어도 손목 밑인 곳과, 가까워도 비는 곳
-    assert aside("charger", "cup", saved, now, cfg, [under, clear], turn=1.0).spots[0] == clear
+    near_wrist, far = (0.46, 0.00), (0.40, -0.25)               # 앞의 곳은 컵에서 손목이 들어오는 선 위에 있다. 선에서 먼 곳을 먼저 고른다
+    assert aside("charger", "cup", saved, now, cfg, [near_wrist, far], turn=1.0).spots[0] == far
+
+
+def test_a_blocker_is_not_parked_next_to_where_it_is():
+    from bedside_core.scene.restore import aside
+    saved, now = things([o("cup", 0.6, 0.2), o("tissue_box", 0.66, 0.0)]), things([o("cup", 0.5, 0.2), o("tissue_box", 0.66, 0.0)])
+    s = aside("tissue_box", "cup", saved, now, {"gap": 0.03, "park_tries": 2, "hand": 0.45, "apart": 0.09}, [(0.70, 0.0), (0.72, 0.30)])
+    assert s is not None and s.spots == ((0.72, 0.30),)              # 0.04m 옆은 여전히 길을 막는다

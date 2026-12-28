@@ -74,7 +74,7 @@ def aside(label: str, mover: str, saved: dict, now: dict, cfg: dict, area=(), fi
         a = math.atan2(t.y, t.x) + turn
         s = min(max((t.x - p[0]) * math.cos(a) + (t.y - p[1]) * math.sin(a), 0.0), cfg["hand"])
         return math.hypot(t.x - s * math.cos(a) - p[0], t.y - s * math.sin(a) - p[1])
-    free = [p for p in area if not _hits(o, *p, [*now.values(), *fixed], cfg["gap"]) and not _hits(o, *p, saved.values(), cfg["gap"])]
+    free = [p for p in area if math.dist(p, (o.x, o.y)) > cfg["apart"] and not _hits(o, *p, [*now.values(), *fixed], cfg["gap"]) and not _hits(o, *p, saved.values(), cfg["gap"])]      # 지금 자리 근처는 비켜 두는 곳이 아니다 (거기서는 여전히 길을 막는다)
     rest = [t for t in [*now.values(), *fixed] if t.label not in (label, mover)]
     free.sort(key=lambda p: -min([off(p, t) for t in ends] + [math.hypot(p[0] - t.x, p[1] - t.y) - t.r for t in rest]))      # 다른 물건 옆이면 내려놓는 손이 걸린다
     spots: list = []
