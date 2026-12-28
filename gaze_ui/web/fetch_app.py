@@ -173,7 +173,36 @@ class DeskLoop(threading.Thread):
             cap.release()
 
 
+LOOKING = threading.Lock()                 # 물건 찾기 모델을 두 곳(시작할 때, Tracker)에서 동시에 부르지 않는다
+TRACK_S = 0.5                              # 고르는 동안 책상을 다시 보는 간격 (초). 모델이 느리면 그만큼 늦어진다
+
+
 def look():
+    with LOOKING:
+        return _look()
+
+
+class Tracker(threading.Thread):
+    """고르거나 확인하는 동안 책상을 계속 다시 본다. flow는 기다리지 않고 최근 것(seen)을 가져간다 (2026-12-28 사용자: 물건을 옮겨도 따라가게)."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.last = None
+
+    def seen(self):
+        return self.last
+
+    def run(self):
+        while not STOP.is_set():
+            f = S.get("flow")
+            if f is not None and f.state in (fl.SELECT, fl.CONFIRM):
+                t = time.monotonic()                       # flow의 시계와 같다. 찍기 시작한 때
+                items, skipped, err = look()
+                self.last = (items, skipped, err, t)
+            time.sleep(TRACK_S)
+
+
+def _look():
     """책상을 찍어 세그멘테이션 → 물건마다 책상 위치(cm)와 시선 각도. (물건, 뺀 것, 오류 글). gaze_real.look과 같은 규칙."""
     desk, table, seg = S["desk"], S["table"], S["seg"]
     if not desk.ok or desk.frame is None or time.time() - desk.t > 1.0:
@@ -377,7 +406,8 @@ def main():
     S["voice"] = EdgeVoice() if a.voice == "edge" else None
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, calib_cmd=calib_cmd,
              face=MouseGaze() if a.mouse else FaceLoop(est, 0.5), desk=DeskLoop(), mouse=a.mouse)
-    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold,
+    S["tracker"] = Tracker()
+    S["flow"] = fl.Flow(robot, look, confirm, say, hold=a.hold, seen=S["tracker"].seen,
                         align=None if a.no_align else table.angle(*table.points[4]))
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
@@ -388,6 +418,7 @@ def main():
         S["expression"] = expression.Runner(a.expression)
     S["face"].start()
     S["desk"].start()
+    S["tracker"].start()
     FlowLoop(daemon=True).start()
     url = f"http://127.0.0.1:{a.port}"
     print("열기:", url, flush=True)
