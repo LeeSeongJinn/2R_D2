@@ -62,6 +62,29 @@ mouth:
   still_m: 0.02                    # 그 장들이 서로 이 안이어야 한다 (설계서 4장)
   timeout_s: 5.0
 
+# 접시와 그 위에 세운 과자 찾기 (snack.py, 먹여주기). 홈 자세의 손목 D435 깊이만 쓴다 (학습한 모델 없음). 모두 임시값: 시뮬만 (2026-12-28). ★확인: 실물 사진
+snack:
+  edge_px: 8                       # 접시 둘레가 화면 끝에서 이만큼 안에 들어야 한다
+  rim_m: 0.005                     # 접시 둘레에서 이만큼 안쪽 점만 쓴다 (테두리의 깊이값은 튄다)
+  plate_area_tol: 0.35             # 찾은 평평한 면의 넓이가 접시(πr²)와 이 비율 안이어야 접시 (과자에 가린 곳, 화면 밖을 생각해 넉넉히)
+  plate_r_tol_m: 0.015             # 찾은 반지름과 feeding.yaml plate.radius의 차이 한계
+  plate_tol_m: 0.012               # 잰 접시 면과 feeding.yaml plate.top의 차이 한계. 넘으면 카메라 보정이나 접시가 다르다
+  min_plate_points: 300            # 접시 면에서 깊이값이 있는 점 수
+  rise_m: 0.03                     # 접시 면보다 이만큼 넘게 솟은 점만 과자 후보
+  cell_m: 0.006                    # 위에서 본 덩어리를 나누는 칸
+  min_points: 40                   # 덩어리 하나로 치는 점 수
+  top_tol_m: 0.02                  # 꼭대기 높이와 feeding.yaml snack.top의 차이 한계
+  top_band_m: 0.012                # 꼭대기에서 이만큼 아래까지를 꼭대기 면으로
+  min_top_points: 20
+  size_tol_m: 0.012                # 꼭대기 크기와 snack.width·thick의 차이 한계
+  edge_pct: 3                      # 꼭대기 길이는 주축에서 이 분위수부터 100-이것까지 (튀는 깊이값을 뺀다)
+  edge_scale: 1.064                # 그 사이가 고르게 퍼진 점의 94%라 1/0.94를 곱한다
+  sure_m: 0.006                    # 긴 쪽과 짧은 쪽이 이보다 차이 나야 방향을 믿는다
+  frames: 3                        # 잇달아 찾는 장수
+  still_m: 0.004                   # 그 장들이 서로 이 안이어야 한다
+  still_deg: 10
+  timeout_s: 5.0
+
 # perception 노드 (손목 D435 → detected_objects). conf는 검증 사진 기준, 나머지는 임시값
 node:
   rate_hz: 2.0

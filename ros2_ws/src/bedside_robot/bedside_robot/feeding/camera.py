@@ -1,4 +1,4 @@
-"""재는 자세에 선 팔의 손목 카메라로 입 자리를 잰다 (bedside_perception/mouth.py). 로봇에 명령하지 않는다. 사진은 저장하지 않는다."""
+"""손목 카메라로 입 자리를 재고(bedside_perception/mouth.py) 접시의 과자를 찾는다(bedside_perception/snack.py). 로봇에 명령하지 않는다. 사진은 저장하지 않는다."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -35,3 +35,40 @@ def measurer(root, arm, cam, links):
         except mouth.NotSeen as e:
             raise NoWay(str(e)) from e
     return measure
+
+
+def finder(root, arm, cam, links, plate: dict, snack: dict):
+    """부르면 홈 자세의 손목 카메라 깊이로 접시를 찾고 그 위에 세운 과자를 찾아 (x, y, 쥘 방향[도], 접시)를 돌려주는 함수 (bedside_perception/snack.py). 못 찾으면 NoWay(이유).
+    학습한 모델을 쓰지 않는다. 과자인지 다른 물건인지는 구별하지 못하고, 높이와 꼭대기 크기로만 거른다."""
+    from bedside_perception import snack as finding
+    c = load_config(config_path(root, "perception.yaml"))["snack"]
+    hand, tcp = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy"), load_config(config_path(root, "real.yaml"))["arm"]["tcp_length"]
+
+    def shot():
+        before = arm.joints()
+        _, mm, _ = cam.read()
+        now = arm.joints()
+        if np.abs(now - before).max() > STILL:
+            raise finding.NotSeen("팔이 움직이는 중이라 찾지 않아요")
+        fx, fy, cx, cy = cam.depth()[1]
+        return finding.look(mm * 0.001, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]]), joint_path.camera(now, links, hand, tcp), plate, snack, c)
+
+    def find():
+        try:
+            s = finding.find(shot, c)
+        except finding.NotSeen as e:
+            raise NoWay(str(e)) from e
+        return s.x, s.y, s.yaw, s.plate.as_dict()
+    return find
+
+
+def viewer(root, arm, cam, links, stick: float, gap: float, faces=None):
+    """먹여주기 동안 손목 카메라 사진에 얼굴 인식과 과자→입 거리를 그리는 FeedView (view.py). 그림만 하고 저장하지 않는다.
+    faces: 앞에서 만든 mouth.Faces를 다시 쓴다 (없으면 만든다. 입 재기와 같은 것을 쓰면 두 스레드가 한 모델을 같이 부르게 되어 따로 둔다)."""
+    from bedside_perception import mouth
+
+    from .view import FeedView
+    c = load_config(config_path(root, "perception.yaml"))["mouth"]
+    hand, tcp = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy"), load_config(config_path(root, "real.yaml"))["arm"]["tcp_length"]
+    faces = faces or mouth.Faces(Path(load_config(config_path(root, "common.yaml"))["human"]["models"]).expanduser())
+    return FeedView(cam, arm.joints, lambda q: joint_path.camera(q, links, hand, tcp), links, faces, c, stick, gap)
