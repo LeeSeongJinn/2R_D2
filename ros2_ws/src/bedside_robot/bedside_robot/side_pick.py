@@ -12,7 +12,7 @@ import copy
 import itertools
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -198,8 +198,14 @@ def guard(now, points, cfg: dict, post=None, held=None) -> str:
 
 
 def held_by(p: Plan, spot: Spot, thing: dict, links) -> np.ndarray:
-    """닫은 뒤 손과 함께 움직이는 물건의 점들."""
-    return body.in_hand(body.shell(post_of(spot, thing), spot.table), p.legs["up"][0], links)
+    """닫은 뒤 손과 함께 움직이는 물건의 점들. 목이 좁은 병(thing.neck)은 몸통 상자 위에 둥근 목을 얹는다."""
+    post, neck = post_of(spot, thing), thing.get("neck")
+    if not neck:
+        pts = body.shell(post, spot.table)
+    else:
+        from_z = spot.table + neck["from"]
+        pts = np.concatenate([body.shell(replace(post, top=from_z), spot.table), body.shell(replace(post, half=neck["half"], half2=0.0, round=True), from_z)])
+    return body.in_hand(pts, p.legs["up"][0], links)
 
 
 def _why_not(p: Plan, post: body.Post, cfg: dict, legs=LEGS) -> str:
@@ -458,6 +464,8 @@ class SideRun(ActRun):
         self.load = None                                                        # 쥔 물건의 점들 (옆의 다른 물건과 부딪히는지 볼 때)
         self.leg, self.held, self.lost, self.why = "", False, False, None      # 지금 있는 구간, 쥐고 있는지, 올리다 놓쳤는지, 멈춘 이유
 
+    short = False                                              # 놓고 나서 홈까지 가지 않고 높은 곳(far의 끝)에서 멈춘다. False로 바꿔 leave()를 다시 부르면 온 길로 홈까지 간다
+
     def pick(self) -> str:
         return self._safely(self._pick)
 
@@ -549,7 +557,7 @@ class SideRun(ActRun):
         self.r.widths.append(w)
         self._event(event, width=round(w * 1000, 1))
         if not lo <= w <= hi:
-            raise Miss(f"{why} (그리퍼 폭 {w * 1000:.0f}mm)")
+            raise Miss(f"{why if w < lo else '비뚤게 잡혔어요'} (그리퍼 폭 {w * 1000:.0f}mm)")
 
     def _pick(self) -> None:
         name = self.thing["name"]
@@ -600,6 +608,9 @@ class SideRun(ActRun):
             self._rest()
         text = {"near": "물러나기", "front": "올라가기", "far": "홈으로"}
         for name in [n for n in reversed(LEGS[:3]) if self.leg and LEGS.index(n) <= LEGS.index(self.leg)]:
+            if self.short and name == "far":
+                self.leg = name
+                return
             back = self._back(name)
             if back:
                 self._go(back, text[name])

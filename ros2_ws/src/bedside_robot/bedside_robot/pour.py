@@ -32,6 +32,7 @@ class Pour:
     mouth: np.ndarray     # 기울였을 때 병 윗면 가운데 (로봇 기준). 컵 가운데에서 pull만큼 당긴 곳
     turn6: float          # 6번 관절을 돌린 각도 (부호 포함)
     low: float            # 기울였을 때 병의 가장 낮은 곳 높이
+    moved: bool = False   # 기울이는 동안 손끝도 교시한 만큼 옮겨 가는지 (pour.start)
 
     def there(self) -> list:
         """now에서 기울인 자세까지 이어진 관절 점들."""
@@ -77,8 +78,8 @@ def _yaw(a: float) -> np.ndarray:
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
 
 
-def _over(now, r, d: float, held, mouth, cup: body.Post, c: dict, links):
-    """손 방향 r로 세운 채 컵 옆에 선 관절과, 6번 관절을 d만큼 돌린 관절. 기울였을 때 병 윗면 가운데가 컵 가운데에서 pull만큼 기우는 반대쪽에,
+def _over(now, r, d: float, held, mouth, cup: body.Post, c: dict, links, to):
+    """손 방향 r로 세운 채 컵 옆에 선 관절과, 6번 관절을 d만큼 돌린 관절. 기울였을 때 병 윗면 가운데가 to(보통 컵 가운데)에서 pull만큼 기우는 반대쪽에,
     병의 가장 낮은 곳이 컵 테두리보다 above 위에 오도록 손끝 자리를 고친다. 손끝 자리만 바꾸면 병의 점들이 그만큼 그대로 옮겨지므로 몇 번이면 맞는다. 닿지 않으면 None.
     기우는 쪽 = 6번을 돌릴 때 윗면 가운데가 옆으로 움직인 방향 (세운 때 → 기울인 때)."""
     p, seed = np.array([cup.x, cup.y, cup.top + c["above"] + 0.10]), np.asarray(now, float)
@@ -94,7 +95,7 @@ def _over(now, r, d: float, held, mouth, cup: body.Post, c: dict, links):
         p0, r0 = joint_path.frame(q, links)
         way = (m - (p0 + r0 @ mouth))[:2]
         way = way / max(float(np.linalg.norm(way)), 1e-9)
-        aim = np.array([cup.x, cup.y]) - pull * way
+        aim = np.asarray(to) - pull * way
         err = np.array([aim[0] - m[0], aim[1] - m[1], cup.top + c["above"] - low])
         if np.abs(err).max() < 5e-4:
             return q, t, m, low
@@ -132,40 +133,66 @@ def travel(path) -> float:
     return float(np.abs(np.diff(q, axis=0)).sum())
 
 
+def _tilt_from(q, t, start, r, d: float, c: dict, links) -> list | None:
+    """기울인 자세 t(q에서 6번만 돌린 것)의 손끝에서 start만큼 떨어진 곳에 세우고 서서, 기울이면서 곧게 t로 옮겨 가는 관절 점들. 닿지 않으면 None."""
+    p1 = joint_path.frame(t, links)[0]                 # 6번 관절 축이 손끝에서 1mm쯤 비껴 있어 q의 손끝과 조금 다르다
+    p0 = p1 + start
+    at = joint_path.line(q, p0, links)
+    if at is None:
+        return None
+    at, n = at[-1], max(1, math.ceil(max(abs(d) / c["step"], float(np.linalg.norm(start)) / 0.01)))
+    out = [at]
+    for i in range(1, n + 1):
+        seed = out[-1] + np.r_[0, 0, 0, 0, 0, d / n]
+        at = joint_path.reach(seed, p0 + (p1 - p0) * i / n, r @ _yaw(d * i / n), links)
+        if at is None:
+            return None
+        out.append(at)
+    return out
+
+
 def plan(now, held, mouth, cup: body.Post, cfg: dict, every: bool = False):
     """검사를 모두 통과한 붓는 길 가운데 가장 나은 것: 여유(room)가 side.pour.room_step 단위로 큰 것, 같으면 관절을 덜 도는 것.
+    기울이기 시작할 자리(start)나 교시한 방향(az)이 있으면 그것을 지키는 길이 먼저다.
     now: 병을 들어 올린 관절, held: 쥔 병의 점들 (body.in_hand), mouth: mouth_in_hand의 (윗면, 방향). 없으면 NoWay(처음 이유).
     every: 통과한 것 전부를 좋은 것부터 [(Pour, 여유, 관절)]로."""
     c, links, lim = cfg["side"]["pour"], cfg["limits"]["links"], cfg["limits"]
     cfg = {**cfg, "others": [o for o in cfg.get("others", ()) if o.name != cup.name] + [cup]}       # 컵은 언제나 피할 물건이다
-    now, r0, whys, good = np.asarray(now, float), joint_path.frame(now, links)[1], [], []
+    now, r0, whys, good, kept = np.asarray(now, float), joint_path.frame(now, links)[1], [], [], {}
     mouth, axis = mouth
+    # 직접교시한 값 (pour_taught.py). 로봇에서 컵을 보는 방향이 앞(x)인 좌표. 없으면 입구는 컵 가운데, 기울이는 동안 손끝은 제자리
+    ahead = math.atan2(cup.y, cup.x)
+    aim = np.array([cup.x, cup.y]) + _yaw(ahead)[:2, :2] @ np.asarray(c.get("aim", (0.0, 0.0)), float)
+    start = _yaw(ahead) @ np.asarray(c.get("start", (0.0, 0.0, 0.0)), float)
+    base = math.remainder(c["az"] + ahead - math.atan2(r0[1, 2], r0[0, 2]), 2 * math.pi) if "az" in c else 0.0
     for side in c["sides"]:
         d = turn_for(now, axis, side, c["angle"], links)
         if d is None:
             whys.append("병을 그만큼 기울일 수 없어요")
             continue
-        for turn in c["turns"]:
-            got = _over(now, _yaw(turn) @ r0, d, held, mouth, cup, c, links)
+        for turn, slide in [(base + t, s) for t in c["turns"] for s in ((True, False) if start.any() else (False,))]:
+            got = _over(now, _yaw(turn) @ r0, d, held, mouth, cup, c, links, aim)
             if got is None:
                 whys.append("팔이 닿지 않아요")
                 continue
             q, t, m, low = got
-            tilt = _tilt(q, d, c)
-            if np.abs(tilt[-1] - t).max() > 1e-9:
+            tilt = _tilt_from(q, t, start, _yaw(turn) @ r0, d, c, links) if slide else _tilt(q, d, c)
+            if tilt is None or np.abs(tilt[-1] - t).max() > (1e-3 if slide else 1e-9):
                 whys.append("팔이 닿지 않아요")
                 continue
+            q = tilt[0]
             carry, why = put_back._carry(now, q, cfg, held)
             why = why or joint_path.check(q, tilt[1:], lim) or guard(q, tilt[1:], cfg, None, held)
             if why:
                 whys.append(why)
                 continue
-            w = Pour(carry if np.abs(carry[0] - now).max() < 1e-9 else [now, *carry], tilt, turn, side, m, d, low)
+            w = Pour(carry if np.abs(carry[0] - now).max() < 1e-9 else [now, *carry], tilt, turn, side, m, d, low, slide)
             path = w.there()
             good.append((w, room(path[0], path[1:], cfg, held), travel(path)))
+            kept[id(w)] = (start.any() and not slide, round(abs(turn - base), 6) if "az" in c else 0.0)
     if not good:
         raise no_way(whys, "컵에 붓기")
-    good.sort(key=lambda g: (-math.floor(g[1] / c["room_step"] + 1e-9), g[2]))
+    good.sort(key=lambda g: (*kept[id(g[0])], -math.floor(g[1] / c["room_step"] + 1e-9), g[2]))
     return good if every else good[0][0]
 
 

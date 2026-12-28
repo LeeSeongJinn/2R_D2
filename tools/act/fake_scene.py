@@ -42,6 +42,11 @@ def bottle(x: float, y: float, yaw: float = 0.0) -> Body:
     return Body("bottle", x, y, yaw, [("box", 0.030, 0.030, 0.0, 0.160, (190, 170, 150)), ("round", 0.026, 0.026, 0.160, 0.195, (245, 245, 245))])
 
 
+def bottle_open(x: float, y: float, yaw: float = 0.0) -> Body:
+    """뚜껑 연 병. 높이 19cm, 입구 지름 5cm (bedside_bringup/urdf/bottle.urdf)."""
+    return Body("bottle", x, y, yaw, [("box", 0.030, 0.030, 0.0, 0.155, (190, 170, 150)), ("round", 0.025, 0.025, 0.155, 0.190, (245, 245, 245))])
+
+
 def bottle_lying(x: float, y: float, yaw: float = 0.0) -> Body:
     """눕힌 병. yaw는 긴 쪽(뚜껑 쪽이 +)의 방향."""
     return Body("bottle", x, y, yaw, [("box", 0.0975, 0.030, 0.0, 0.060, (190, 170, 150))])

@@ -180,10 +180,11 @@ class Station:
                     if len(out) >= self.c["most_frames"]:
                         raise
         if self.c["size_from_depth"] and self.kind is side_pick:       # 잰 높이로 길을 고른다
-            self.thing = sp.sized(self.cfg["things"][self.label], s)
+            self.thing = sp.sized(self.cfg["things"][self.key], s)
         before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
         self.views = [*before, now]
         if self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)]):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
+            print(f"  원인: {self._cause(s, now, before)}", flush=True)
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         self._around([] if self.alone else found, d, pose)
         return s
@@ -203,6 +204,19 @@ class Station:
     def _known(self, every: list, d, pose) -> np.ndarray:
         """무엇인지 아는 픽셀: 찾은 물건들과, 티슈 갑 위로 나온 휴지."""
         return np.any([sp.paper(every, d, self.k, pose, self.names, self.pcfg, self.c), *[np.asarray(f.mask).astype(bool) for f in every]], axis=0)
+
+    def _cause(self, at, now, before, also=()) -> str:
+        """옆에 무엇이 있다고 본 까닭을 숫자로. 판정은 _crowded가 하고 여기서는 알리기만 한다. also: 판정할 때 뺀 것 (body.Post)."""
+        post, got = side_pick.post_of(at, self.thing), []
+        for name, views, known in (("지금 화면", [now], also), ("앞서 본 화면", before, [post, *also])):
+            for m, d, pose in views:
+                p = sp.beside_points(m, d, self.k, pose, at, self.thing, self.c, [*self.fixed, *known])
+                if len(p) > self.c["around_points"]:
+                    x, y, z = np.median(p, 0) * 100
+                    off = np.median(side_pick.body.distance(p, post)) * 100
+                    got.append(f"{name}에 솟은 점 {len(p)}개 (기준 {self.c['around_points']}개), 앞 {x:.0f} 왼쪽 {y:.0f}cm, 탁자 위 {z - at.table * 100:.0f}cm, "
+                               f"{self.thing['name']} 겉면에서 {off:.1f}cm")
+        return " / ".join(got)
 
     def _crowded(self, at, views: list, known=()) -> bool:
         return any(sp.beside(m, d, self.k, pose, at, self.thing, self.c, [*self.fixed, *known]) > self.c["around_points"] for m, d, pose in views)
@@ -281,25 +295,86 @@ class Station:
 
     def again(self, q) -> sp.Spot:
         """가까이 와서 멈춰 선 자리에서 새 사진 몇 장으로 다시 잰 자리. 한두 장에서 놓치거나 튀어도 most_frames장까지 이어서 본다."""
-        pose, since, out = sp.camera_pose(q, self.links, self.hand, self.tcp), time.monotonic() + self.cfg["loop"]["settle_s"], []
+        pose, since, out, there = sp.camera_pose(q, self.links, self.hand, self.tcp), time.monotonic() + self.cfg["loop"]["settle_s"], [], 0
+        deep: list = []
+        self.shaped = False
+        if "shape" in self.thing:
+            got = self._by_shape(pose, since)
+            if got:
+                self.spot, self.shaped = got, True
+                return got
+            since = time.monotonic()
         for left in reversed(range(self.c["most_frames"])):
             img, d, since = self._new(since)
             try:
-                out.append(sp.again(self.eyes.find(img, whole=True), d, self.k, pose, self.label, self.thing, self.pcfg, self.c, self.spot))
+                near = self.thing.get("near_r")          # 인식기가 가까이에서 못 알아보는 물건은 깊이로만 찾는다
+                if near:                                                         # 투명한 입구는 한 장마다 깊이가 비거나 튄다. 홈에서처럼 여러 장의 가운데 값으로
+                    deep = [*deep[1 - self.c["depth_frames"]:], d]
+                    d = sp.middle(deep)
+                found = sp.upright(d, self.k, pose, self.spot, near, self.label) if near else self.eyes.find(img, whole=True)
+                if near:
+                    self.near_shot = img, d                                     # 못 쟀을 때 볼 사진 (pour_trial.py가 남긴다)
+                    there += sp.still_there(d, self.k, pose, self.spot)
+                out.append(sp.again(found, d, self.k, pose, self.label, self.thing, self.pcfg, self.c, self.spot))
                 if len(out) >= self.c["frames"]:
                     self.spot = sp.steady(out[-self.c["frames"]:], self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
                     return self.spot
             except sp.NotYet:
+                # 입구가 투명해 테두리를 못 재는 병은, 그 자리에 그대로 서 있으면 홈에서 잰 자리로 잡는다. 저장 사진 46장에서 집은 자리와 중앙값 3.7mm, 최대 9.2mm.
+                # 손가락과 병 사이는 한쪽 19mm쯤이고, 병이 손가락 사이로 들어오는지는 다가가기 직전에 ahead()가 따로 본다
+                if self.c["most_frames"] - left >= 10 and there >= self.c["frames"]:
+                    print("  가까이에서 테두리를 못 재어, 홈에서 잰 자리로 잡습니다", flush=True)
+                    return self.spot
                 if not left:
                     raise
         raise sp.NotYet(f"{josa(self.thing['name'], '이가')} 잘 안 보여요")
 
+    def _by_shape(self, pose, since: float):
+        """색 사진의 윤곽으로 다시 잰 자리 (투명한 병). 못 재면 None이고, 그러면 깊이로 잰다."""
+        import shape
+        out, s, th = [], self.spot, self.thing
+        for _ in range(self.c["frames"]):
+            img, d, since = self._new(since)
+            self.near_shot = img, d
+            if not out:                                  # 방향부터: 홈에서 깊이로 잰 것은 투명한 병에서 자주 틀린다
+                yaw = shape.turned(img, self.k, pose, s.x, s.y, s.table, s.top, th["half"], th["shape"])
+                if yaw is None:
+                    return None
+                s = replace(s, yaw=yaw)
+            got = shape.find(img, self.k, pose, s.x, s.y, s.yaw, s.table, s.top, th["half"], th["shape"])
+            if got is None or got[2] < th["shape"]["overlap"] or np.hypot(got[0] - s.x, got[1] - s.y) > th["shape"]["far"]:
+                return None
+            out.append(side_pick.Spot(got[0], got[1], s.z, s.yaw, s.top, s.table))
+            since = time.monotonic()
+        try:
+            return sp.steady(out, self.c["same"])
+        except sp.NotYet:
+            return None
+
     def ahead(self, q) -> str:
         """앞에 선 자리에서, 물건이 벌린 손가락 사이로 들어올 자리에 있는지 깊이로 본다. 아니면 그 이유."""
-        _, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
+        img, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
         p, r = joint_path.frame(q, self.links)
         n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing, self.cfg.get("others", ()), self.cfg["side"]["space"])
         lo, hi = self.c["between"]
+        whole = n >= self.c["ahead_points"] and b - a > 1.5 * self.thing.get("half", 0.0)        # 깊이로 병 폭이 거의 다 보이면 깊이를 믿는다
+        shaped, wide = getattr(self, "shaped", False), 0.0
+        if shaped:                                       # 이 방향에서 보여야 할 폭 (모서리가 8mm 둥근 네모). 비뚤게 다가가면 앞 모서리가 뒤 모서리를 가려, 26mm 벗어난 병이 통과했다 (가짜 팔 2026-12-28)
+            a0 = self.spot.yaw - math.atan2(r[1, 0], r[0, 0])
+            wide = 2 * ((self.thing["half"] - 0.008) * (abs(math.cos(a0)) + abs(math.sin(a0))) + 0.008)
+            whole = whole and b - a > wide - 0.008
+        if shaped and not whole:
+            # 투명한 병은 깊이가 한쪽만 보여 가운데를 틀리게 본다 (실물 2026-12-27 17:48, 17mm). 벗어난 병을 가운데라고 볼 수도 있다. 방금 색으로 자리를 잰 병만, 여기서도 색으로 다시 본다. 기준(between)은 같다
+            import shape
+            self.front_shot, s, th = (img, d), self.spot, self.thing
+            pose, seen = sp.camera_pose(q, self.links, self.hand, self.tcp), []
+            for side in (0.0, 0.02, -0.02):              # 한 곳에서만 출발하면 벗어난 만큼을 다 못 따라갈 때가 있다
+                seen.append(shape.find(img, self.k, pose, s.x + side * r[0, 0], s.y + side * r[1, 0], s.yaw, s.table, s.top, th["half"], {**th["shape"], "away": 0.0}))
+            got = max((g for g in seen if g), key=lambda g: g[2], default=None)
+            if got is None or got[2] < th["shape"]["overlap"]:
+                return f"손 앞에 {josa(th['name'], '이가')} 잘 안 보여요"
+            off = float((np.array([got[0], got[1], p[2]]) - p) @ r[:, 0])
+            a, b, n = off - wide / 2, off + wide / 2, self.c["ahead_points"]
         if n < self.c["ahead_points"]:
             return f"손 앞에 {josa(self.thing['name'], '이가')} 안 보여요"
         return "" if lo <= a and b <= hi else f"{josa(self.thing['name'], '이가')} 손 가운데에서 {abs(a + b) / 2 * 1000:.0f}mm 벗어나 있어요"
@@ -429,9 +504,9 @@ class Station:
         out = [replace(spot, x=float(x), y=float(y), yaw=0.0 if self.thing.get("round") else spot.yaw) for x, y in some]
         return [g for g in out if self.sees(g) and not put_back.blocked(g, self.thing, self.cfg)]
 
-    def _next(self, rng) -> tuple:
-        """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay."""
-        spot, slow, why = self.look(), slow_cfg(self.cfg), None
+    def _next(self, rng, spot=None) -> tuple:
+        """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay. spot: 이미 잰 자리."""
+        spot, slow, why = spot or self.look(), slow_cfg(self.cfg), None
         self.rest = self.goals(spot, rng)
         for goal in self.rest[:self.c["auto"]["tries"]]:
             def ready(at, plan) -> str:
