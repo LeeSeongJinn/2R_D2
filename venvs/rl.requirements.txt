@@ -1,0 +1,10 @@
+# 콘센트 꽂기 강화학습 (tools/rl/plug). Python 3.12, CPU만 쓴다. 로봇에는 필요 없다.
+#   python3 -m venv venvs/rl && env -u PYTHONPATH venvs/rl/bin/pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu && env -u PYTHONPATH venvs/rl/bin/pip install -r venvs/rl.requirements.txt
+gymnasium==1.4.0
+matplotlib==3.11.2
+mujoco==3.17.0
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+PyYAML==6.0.1
+stable_baselines3==2.9.2
+torch==2.16.0

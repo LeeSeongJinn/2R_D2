@@ -1,6 +1,7 @@
 """입을 재는 팔 자세. 로봇에 명령하지 않는다.
 
-  python -m bedside_robot.feeding.look      저장소 맨 위에서. seat 한가운데를 보는 자세를 계산해 보여 준다 (feeding.yaml look.joints_deg에 사람이 옮겨 적는다)
+  python -m bedside_robot.feeding.look      저장소 맨 위에서. seat 한가운데를 보는 자세를 계산해 보여 준다 (feeding.yaml look.joints_deg에 사람이 옮겨 적는다).
+                                             지금 쓰는 look.rise(과자 위에서 손을 눕히며 올리기)는 이것으로 찾지 않았다 (2026-12-28, 작업 로그 먹여주기_시선_감시대체)
 """
 from __future__ import annotations
 
@@ -36,20 +37,29 @@ def sees(T, point) -> bool:
 
 
 def way(c: dict) -> list:
-    """홈 → 재는 자세. 적어 둔 자세가 없거나 갈 수 없으면 NoWay."""
-    if c["look"]["joints_deg"] is None:
-        raise path.NoWay("입을 재는 자세가 정해지지 않았어요 (feeding.yaml look.joints_deg)")
-    q = np.radians(np.asarray(c["look"]["joints_deg"], float))
-    why = path.bad(c["start_joints"], {"above": [q]}, c)
+    """홈 → 재는 자세의 관절 점들. 적어 둔 자세가 없거나 갈 수 없으면 NoWay.
+    look.rise: 과자 위(손끝 아래)로 간 뒤 손을 눕히며 az_deg로 돌리고 z까지 똑바로 올린다. 과자를 든 뒤에도 같은 모양으로 올라와 한 번 더 잰다.
+    홈에서 관절을 곧게 섞어 정면 자세로 가면 손끝 높이 한계나 4번 관절에 걸린다 (2026-12-28 계산).
+    look.joints_deg: 홈에서 그 자세로 곧장 (사람이 오른쪽 옆에 앉던 때)."""
+    lk = c["look"]
+    if lk.get("rise"):
+        legs = path.pick(c)
+        points = [*legs["above"], *path.rise(legs["above"][-1], c)]
+    elif lk.get("joints_deg") is not None:
+        points = [np.radians(np.asarray(lk["joints_deg"], float))]
+    else:
+        raise path.NoWay("입을 재는 자세가 정해지지 않았어요 (feeding.yaml look)")
+    why = path.bad(c["start_joints"], {"look": points}, c)
     if why:
         raise path.NoWay(why)
-    return [q]
+    return points
 
 
 def search(c: dict, hand, tcp: float) -> list:
     """seat 한가운데를 보는 자세들 [(보이는 모서리 수, 관절각)]. 많이 보이는 것부터."""
     links, mid, out = c["limits"]["links"], corners(c["seat"]).mean(0), []
-    for az in np.radians(np.arange(-90, -24, 10)):
+    toward = math.degrees(math.atan2(mid[1], mid[0]))                         # 받침에서 seat 가운데 쪽
+    for az in np.radians(np.arange(toward - 40, toward + 41, 10)):
         for far, down in ((f, d) for f in np.arange(FAR[0], FAR[1] + 1e-6, 0.05) for d in np.radians((0, 10, 20, 30))):
             a, b = math.cos(down), math.sin(down)
             r = path.flat(az) @ np.array([[1, 0, 0], [0, a, -b], [0, b, a]])      # 손을 down만큼 숙인다

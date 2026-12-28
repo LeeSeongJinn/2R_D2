@@ -24,7 +24,7 @@ def svc(monkeypatch):
 
     def quick(*a):
         c = real(*a)
-        c["mock"]["finish_s"] = 30.0
+        c["mock"]["bite_s"] = 30.0                               # 시험이 끝낼 때까지 물지 않는다
         return c
     monkeypatch.setattr(feed, "settings", quick)
     s, b = service()
@@ -44,7 +44,8 @@ def until(s, what, limit=20.0):
     raise AssertionError(d)
 
 
-def test_done_brings_the_holder_back(svc):
+def test_done_puts_the_snack_back(svc):
+    """입 앞에서 '됐어'(물지 않음): 과자를 그릇에 도로 꽂고 홈으로."""
     s, b = svc
     assert s.finish()[0] == 409                                   # 먹여주는 중이 아니면 받지 않는다
     assert s.fetch("과자")[0] == 202
@@ -52,22 +53,24 @@ def test_done_brings_the_holder_back(svc):
     assert d["waiting"] and d["state"] == "handover"
     assert s.finish()[0] == 202
     d = wait_idle(s)
-    assert d["result"] == "handed" and not d["feeding"] and not d["undo"]
+    assert d["result"] == "missed" and not d["feeding"] and not d["undo"]
     assert b.arm.grips == ["close", "open"] and np.abs(b.arm.joints() - b.cfg["start_joints"]).max() < 0.02
     assert b.arm.held < 0.01                                      # 다음에 티슈를 집을 때의 폭으로 되돌렸다
-    assert s.gate.given == ["snack"]
 
 
-def test_mock_finishes_by_itself(monkeypatch):
+def test_bite_releases_and_goes_home(monkeypatch):
+    """물고 당기면 그리퍼를 열고 홈으로. 그릇에 들르지 않는다."""
     real = feed.settings
-    monkeypatch.setattr(feed, "settings", lambda *a: (c := real(*a), c["mock"].update(finish_s=0.1))[0])
-    s, _ = service()
+    monkeypatch.setattr(feed, "settings", lambda *a: (c := real(*a), c["mock"].update(bite_s=0.1))[0])
+    s, b = service()
     over = threading.Event()
     keep_polling(s, over)
     s.fetch("막대과자")
     d = wait_idle(s, 20.0)
     over.set()
     assert d["result"] == "handed"
+    assert b.arm.grips == ["close", "open"] and np.abs(b.arm.joints() - b.cfg["start_joints"]).max() < 0.02
+    assert s.gate.given == ["snack"]
 
 
 def test_old_done_does_not_end_the_next_job(svc):
@@ -87,7 +90,7 @@ def test_stop_while_waiting(svc):
     until(s, lambda d: d["feeding"])
     s.stop()
     d = until(s, lambda d: d["done"])
-    assert d["done"]["result"] == "gone" and "open" not in b.arm.grips      # 든 채로 그 자리에 선다
+    assert d["done"]["result"] == "halted" and "open" not in b.arm.grips    # 든 채로 그 자리에 선다
     wait_idle(s)
 
 

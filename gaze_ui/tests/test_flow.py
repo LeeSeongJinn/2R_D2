@@ -370,3 +370,69 @@ def test_align_works_at_10_frames_per_second_but_not_at_3():
             clock.t += 1 / fps
             f.tick({"state": "ok", "angle": off(CENTER, [4.0, 1.0])}, True, True)
         assert (f.state == fl.SELECT) is ok and robot.calls == []
+
+
+# ───────── 물건을 옮겨도 따라가기 (2026-12-28 사용자) ─────────
+
+def tracked():
+    """seen으로 다시 본 책상을 넣는 흐름. now는 그 장면을 찍은 때를 정한다."""
+    clock, robot = Clock(), CountingRobot()
+    desk = {"items": [{"label": "휴지", "angle": TISSUE, "poly": [], "box": [0, 0, 1, 1]},
+                      {"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}]}
+    latest = []
+
+    def put(items):
+        desk["items"] = items
+        latest[:] = [(list(items), [], "", clock.t)]
+    f = fl.Flow(robot, lambda: (list(desk["items"]), [], ""), GazeCards(fl.Dwell, [YES, NO], fl.CONFIRM_HOLD, fl.LIMIT), clock=clock,
+                seen=lambda: latest[0] if latest else None)
+    return f, robot, clock, put
+
+
+MOVED = [-10.0, -20.0]                                 # 휴지를 옮긴 자리 (시선으로 20도)
+
+
+def test_a_moved_item_is_chosen_where_it_is_now():
+    f, robot, clock, put = tracked()
+    f.start()
+    clock.t += 0.1
+    put([{"label": "휴지", "angle": MOVED, "poly": [], "box": [0, 0, 1, 1]}, {"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}])
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    assert f.state == fl.SELECT                                   # 옛 자리를 봐도 고르지 않는다
+    look_at(f, clock, MOVED, fl.HOLD + 0.2)
+    assert f.state == fl.CONFIRM and f.items[f.target]["label"] == "휴지" and f.items[f.target]["angle"] == MOVED
+
+
+def test_looking_carries_on_while_the_item_moves_a_little():
+    f, robot, clock, put = tracked()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD * 0.7)
+    near = [TISSUE[0] + 2.0, TISSUE[1]]
+    put([{"label": "휴지", "angle": near, "poly": [], "box": [0, 0, 1, 1]}, {"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}])
+    look_at(f, clock, near, fl.HOLD * 0.4)
+    assert f.state == fl.CONFIRM                                  # 처음부터 다시 세지 않는다
+
+
+def test_confirm_is_dropped_when_the_item_is_taken_away_or_moved():
+    for after in ([{"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}],
+                  [{"label": "휴지", "angle": [TISSUE[0] + 12.0, TISSUE[1]], "poly": [], "box": [0, 0, 1, 1]}]):
+        f, robot, clock, put = tracked()
+        f.start()
+        look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+        assert f.state == fl.CONFIRM
+        put(after)
+        look_at(f, clock, YES, fl.GONE_S + 0.3)
+        put(after)
+        look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+        assert robot.calls == [] and f.state in (fl.SELECT, fl.CONFIRM) and (f.state == fl.SELECT or f.items[f.target]["label"] != "휴지" or f.items[f.target]["angle"] != TISSUE)
+
+
+def test_one_missed_picture_does_not_drop_the_item():
+    f, robot, clock, put = tracked()
+    f.start()
+    look_at(f, clock, TISSUE, fl.HOLD + 0.2)
+    put([{"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}])       # 한 장 못 찾음
+    look_at(f, clock, YES, 0.3)
+    put([{"label": "휴지", "angle": TISSUE, "poly": [], "box": [0, 0, 1, 1]}, {"label": "컵", "angle": CUP, "poly": [], "box": [0, 0, 1, 1]}])
+    look_at(f, clock, YES, fl.CONFIRM_HOLD + 0.2)
+    assert robot.calls == [("fetch", "휴지")]
