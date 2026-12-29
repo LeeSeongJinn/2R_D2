@@ -255,6 +255,19 @@ def test_force_from_moving_alone_is_not_a_touch(extra, times, code, capsys):
     assert ("닿은 것이 아닙니다" in capsys.readouterr().out) == (extra > pp.TOUCH_N)
 
 
+def test_the_optional_last_press_is_slower_and_lets_go_at_once():
+    run, held = pp.mock_top(need=90.0), []
+
+    def ask(text):
+        run.arm.arm.fast = 2 if "N까지 누" in text else 10
+        held.append(float(run.arm.arm.force()[2]))
+        return True
+    assert pp.top(run, ask, lambda t: "", steps=(*pp.STEPS, pp.HARD), keep=False) == 0
+    assert 30.0 < run.r.peak_n < 32.0 and max(held) < 10.0
+    down = [np.linalg.norm(joint_path.pose(pts[-1], run.c["limits"]["links"])[0] - joint_path.pose(q0, run.c["limits"]["links"])[0]) / sec for q0, pts, sec in run.arm.log]
+    assert min(down) <= pp.GENTLE * 1.05
+
+
 def test_pressing_from_above_is_slow_near_the_charger():
     run = pp.mock_top()
     pp.top(run, YES, lambda t: "", keep=False)

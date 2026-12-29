@@ -13,6 +13,7 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --top        잡지 않고, 닫은 손가락으로 충전기 윗면을 위에서 누른다. 팔은 충전기 바로 위 (재고 10cm 올라온 자리).
                                                               천천히 내려가 닿으면 서고, 20 → 25N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
                                                               이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N은 두 번 다 로봇의 충돌 감지에 걸렸고 (한 번은 바로 힘을 뺐는데도) 더 들어가지도 않았다 (실물 2026-12-29). 누를 때마다 바로 힘을 뺀다
+  tools/robot/arm_run.sh tools/act/plug_push.py --top --to30  25N 다음에 30N까지 한 번 더 (절반 속도). 전에 두 번 다 안전 정지에 걸렸다. 사용자가 고른 시험 때만
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (5N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   tools/robot/arm_run.sh tools/act/plug_push.py --place [--upright]   바로 전 --top/--touch를 시작한 자리(충전기 위)로 돌아간다. 높은 곳에서 옆으로만. 멀티탭이 그대로일 때만.
@@ -43,6 +44,8 @@ from bedside_robot import side_pick  # noqa: E402
 PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
 STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH, TRAVEL = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180, {"joint": 0.3, "tip": 0.06}     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이, 홈을 오갈 때의 속도 (rad/s, m/s)
+
+HARD, GENTLE = 30.0, 0.0015      # --to30: 25N 다음에 한 번 더 누르는 힘과 그때의 속도. 힘은 0.1초마다 새로 와서 3mm/s면 3~4N씩 뛴다. 천천히 눌러 넘치는 것을 줄인다
 
 
 class Meter:
@@ -254,7 +257,7 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
     for n in steps:
         if not ask(f"손가락이 충전기 윗면 가운데에 있고, 아직 덜 들어갔습니까? {n:.0f}N까지 누릅니다 (다 들어갔거나 치우쳤으면 q)"):
             break
-        why = run.push(0.019, n, zero)
+        why = run.push(0.019, n, zero, GENTLE if n > STEPS[-1] else TIP)
         got = read(run.arm.rows, zero)
         deep = (start - run.arm.rows[-1][1]) * 1000
         legs.append({"limit_n": n, "why": why, "touched": run.touched, "from_touch_mm": round(deep, 1), **got, "rows": list(run.arm.rows)})
@@ -540,6 +543,7 @@ def main() -> int:
     ap.add_argument("--mock", action="store_true")
     ap.add_argument("--again", action="store_true")
     ap.add_argument("--top", action="store_true")
+    ap.add_argument("--to30", action="store_true")
     ap.add_argument("--touch", action="store_true")
     ap.add_argument("--up", action="store_true")
     ap.add_argument("--place", action="store_true")
@@ -583,7 +587,7 @@ def main() -> int:
             return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask)
         if a.top:
             old = [d for d in notes() if d.get("way") == "touch"]
-            return top(run, rt.ask, answer, full=old[-1]["flat_z"] if old else None) or back(run, rt.ask)
+            return top(run, rt.ask, answer, steps=(*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None) or back(run, rt.ask)
         if a.again and again(run, rt.ask):
             return 1
         return trial(run, far, a.limit, rt.ask, answer)
