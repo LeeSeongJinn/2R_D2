@@ -255,6 +255,52 @@ def test_force_from_moving_alone_is_not_a_touch(extra, times, code, capsys):
     assert ("닿은 것이 아닙니다" in capsys.readouterr().out) == (extra > pp.TOUCH_N)
 
 
+def rocked(run, ask=YES, full=True):
+    kept = []
+    pp.save, old = kept.append, pp.save
+    try:
+        code = pp.top(run, ask, lambda t: "", full=run.arm.arm.full if full else None, rock=True)
+    finally:
+        pp.save = old
+    return code, kept[0]["legs"] if kept else []
+
+
+def test_pressing_both_sides_in_turn_frees_a_jammed_plug():
+    run = pp.mock_top(jam=0.003)
+    links, seen, real = run.c["limits"]["links"], [], run.arm.arm.force
+    at, r = joint_path.frame(run.arm.joints(), links)
+    run.arm.arm.force = lambda: seen.append((joint_path.pose(run.arm.arm.joints(), links)[0] - at, real()[2])) or np.array([0, 0, seen[-1][1]])
+    code, legs = rocked(run)
+    assert code == 0 and run.arm.arm.top == pytest.approx(run.arm.arm.full) and [d.get("side") for d in legs] == [None, None, 1, -1, 1, -1]
+    along, across = np.array([d @ r[:, 1] for d, _ in seen]), np.array([d @ r[:, 0] for d, _ in seen])
+    assert max(along) == pytest.approx(pp.ASIDE, abs=3e-4) and min(along) == pytest.approx(-pp.ASIDE, abs=3e-4) and np.abs(across).max() < 3e-4      # 핀이 늘어선 긴 쪽으로만
+    assert max(f for _, f in seen) < 30.0
+    moved = [(a[0], b[0], fa) for (a, fa), (b, fb) in zip(seen, seen[1:]) if np.abs((b - a)[:2]).max() > 1e-4]
+    assert moved and all(f == 0.0 for _, _, f in moved)      # 누른 채로 옆으로 끌지 않는다
+
+
+def test_pressing_both_sides_gives_up_when_nothing_moves(capsys):
+    run, asked = pp.mock_top(jam=0.003, bite=0.0), []
+    code, legs = rocked(run, lambda t: asked.append(t) or True)
+    assert code == 0 and sum("번째 바퀴" in t for t in asked) == 2 and len(legs) == 6
+    assert "더 들어가지 않아" in capsys.readouterr().out
+
+
+def test_pressing_both_sides_asks_first_and_stops_when_the_plug_is_gone(capsys):
+    run = pp.mock_top(jam=0.003)
+    code, legs = rocked(run, lambda t: "번째 바퀴" not in t)
+    assert code == 0 and len(legs) == 2
+    run = pp.mock_top(jam=0.003)
+
+    def ask(text):
+        if "번째 바퀴" in text:
+            run.arm.arm.top = run.arm.arm.full = -1.0        # 충전기가 넘어졌다
+        return True
+    full = run.arm.arm.full
+    code = pp.top(run, ask, lambda t: "", keep=False, full=full, rock=True)
+    assert code == 1 and "윗면에 닿지 않아요" in capsys.readouterr().out and z2(run) > full - 0.006
+
+
 def test_the_optional_last_press_is_slower_and_lets_go_at_once():
     run, held = pp.mock_top(need=90.0), []
 

@@ -14,6 +14,8 @@
                                                               천천히 내려가 닿으면 서고, 20 → 25N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
                                                               이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N은 두 번 다 로봇의 충돌 감지에 걸렸고 (한 번은 바로 힘을 뺐는데도) 더 들어가지도 않았다 (실물 2026-12-29). 누를 때마다 바로 힘을 뺀다
   tools/robot/arm_run.sh tools/act/plug_push.py --top --to30  25N 다음에 30N까지 한 번 더 (절반 속도). 전에 두 번 다 안전 정지에 걸렸다. 사용자가 고른 시험 때만
+  tools/robot/arm_run.sh tools/act/plug_push.py --top --sides 25N까지 눌러도 덜 들어갔으면, 윗면의 긴 쪽으로 5mm씩 옮겨 가며 양쪽을 25N으로 번갈아 누른다 (핀이 긴 쪽으로 늘어서 있다).
+                                                              한 바퀴마다 묻는다. 끝까지 들어갔거나, 더 안 들어가거나, 충전기가 기울면 그만둔다
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (5N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   tools/robot/arm_run.sh tools/act/plug_push.py --place [--upright]   바로 전 --top/--touch를 시작한 자리(충전기 위)로 돌아간다. 높은 곳에서 옆으로만. 멀티탭이 그대로일 때만.
@@ -46,6 +48,8 @@ OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(
 STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH, TRAVEL = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180, {"joint": 0.3, "tip": 0.06}     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이, 홈을 오갈 때의 속도 (rad/s, m/s)
 
 HARD, GENTLE = 30.0, 0.0015      # --to30: 25N 다음에 한 번 더 누르는 힘과 그때의 속도. 힘은 0.1초마다 새로 와서 3mm/s면 3~4N씩 뛴다. 천천히 눌러 넘치는 것을 줄인다
+
+ASIDE, HOP, ROUNDS, GAIN, LEANS = 0.005, 0.005, 6, 0.3, (1.5, 3.0)      # --sides: 가운데에서 옮기는 거리, 옮길 때 드는 높이 (m), 가장 많은 바퀴, 두 바퀴 동안 이만큼(mm) 안 들어가면 그만, 양쪽 높이가 이만큼(mm) 다르면 알리고, 그만두는 값
 
 
 class Meter:
@@ -124,6 +128,20 @@ class Push(ActRun):
             self.force0 = np.asarray(zero, float)
             self.pressed = True
             self._go(self.way(max(0.0, n - 5.0) / SPRING), "힘 빼기")
+        return self._do(todo)
+
+    def hop(self, zero, n: float, to) -> str:
+        """누르던 힘 n을 빼며 HOP만큼 떨어져, 윗면에 닿지 않고 옆자리 to (x, y)로 옮긴다. 손끝 방향은 그대로."""
+        def todo():
+            old, links = self.c, self.c["limits"]["links"]
+            self.force0, self.pressed = np.asarray(zero, float), True
+            self._go(self.way(n / SPRING + HOP), "떨어지기")
+            self.c = {**old, "speed": {**old["speed"], "low": {**old["speed"]["low"], "tip": FAST}}}
+            try:
+                q = np.asarray(self.arm.joints(), float)
+                self._go(joint_path.line(q, [*to, joint_path.pose(q, links)[0][2]], links, 0.002), "옆으로")
+            finally:
+                self.c = old
         return self._do(todo)
 
     def leave(self, zero, high: float) -> str:
@@ -212,7 +230,58 @@ def compare(full: float, d: dict) -> str:
     return seen + (": 끝까지 들어갔던 것으로 보입니다" if abs(left) <= 1.0 else ": 덜 들어갔던 것으로 보입니다" if left > 0 else ": 더 낮을 수는 없으니 자리가 달라졌는지 보세요")
 
 
-def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None, full: float | None = None) -> int:
+def sides(run: Push, ask, zero, legs: list, start: float, full: float | None) -> str:
+    """윗면의 긴 쪽(손가락이 벌어지는 방향과 직각)으로 옮겨 가며 양쪽을 STEPS의 끝 힘으로 번갈아 누른다. 멈춰야 하면 이유, 아니면 "".
+    한 번에 누르는 힘은 가운데를 누를 때와 같다. 앞의 기록은 가운데를 누른 것이어야 한다."""
+    limit, links = STEPS[-1], run.c["limits"]["links"]
+    p, r = joint_path.frame(run.arm.joints(), links)
+    mid, along = p[:2].copy(), r[:2, 1] / np.linalg.norm(r[:2, 1])
+    last = level(legs[-1]["rows"][-1][1], legs[-1]["rows"][-1][2:5], zero)
+    lows, n = [last], run.settled(zero)
+    for k in range(ROUNDS):
+        if not ask(f"충전기가 똑바로 서 있고, 아직 덜 들어갔고, 손이 없습니까? 긴 쪽 양 끝을 {limit:.0f}N까지 한 번씩 누릅니다 ({k + 1}번째 바퀴, 많아야 {ROUNDS}번)"):
+            return ""
+        tops = []
+        for s in (1, -1):
+            why = run.hop(zero, n, mid + along * s * ASIDE)
+            if why:
+                return why
+            high = joint_path.pose(run.arm.joints(), links)[0][2]
+            floor = full - 0.004 if full is not None else last - 0.007                    # 충전기 옆으로 빗나가면 여기까지만 내려간다
+            why = run.push(max(high - floor, 0.001), limit, zero)
+            end = run.arm.rows[-1]
+            tops.append(level(end[1], end[2:5], zero))
+            legs.append({"limit_n": limit, "side": s, "why": why, "touched": run.touched, "from_touch_mm": round((start - end[1]) * 1000, 1), **read(run.arm.rows, zero), "rows": list(run.arm.rows)})
+            if why:
+                return why
+            if not run.touched:
+                return "윗면에 닿지 않아요. 충전기가 기울었거나 자리가 어긋났어요"
+            n = float(np.linalg.norm(np.asarray(end[2:5]) - zero))
+            why = run.rest(zero, n)
+            if why:
+                return why
+            n = min(n, 5.0)
+            print(f"  {'한쪽' if s > 0 else '반대쪽'}: 윗면 {tops[-1] * 1000:.1f}mm, 가장 큰 힘 {legs[-1]['peak_n']}N", flush=True)
+        lean = abs(tops[0] - tops[1]) * 1000
+        if lean > LEANS[1]:
+            print(f"양쪽 높이가 {lean:.1f}mm 다릅니다. 충전기가 기울었을 수 있어 그만둡니다")
+            return ""
+        if lean > LEANS[0]:
+            print(f"  ⚠ 양쪽 높이가 {lean:.1f}mm 다릅니다. 충전기가 기울었는지 눈으로 보고 답해 주세요")
+        last = max(tops)
+        lows.append(last)
+        if full is not None:
+            print(f"  끝까지 {(last - full) * 1000:.1f}mm 남음", flush=True)
+            if last - full <= 0.001:
+                print("  끝까지 들어간 높이입니다. 더 누르지 않습니다")
+                return ""
+        if len(lows) > 2 and (lows[-3] - last) * 1000 < GAIN:
+            print("  두 바퀴 동안 더 들어가지 않아 그만둡니다")
+            return ""
+    return ""
+
+
+def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None, full: float | None = None, rock: bool = False) -> int:
     """닫은 손가락으로 위에서 누른다. steps가 비었으면 닿기만 한다. before: 비교할 앞의 기록. full: 끝까지 꽂혔을 때의 윗면 높이. 거기 오면 더 누르지 않는다."""
     why, high = ready(run, REACH, 0.0), joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]          # 올라올 때는 내려온 길로 출발한 높이까지만 간다
     if why:
@@ -274,9 +343,13 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
             print(f"  끝까지 {left:.1f}mm 남음" if left > 1.0 else "  끝까지 들어간 높이입니다. 더 누르지 않습니다")
             if left <= 1.0:
                 break
+    if rock and not why and len(legs) == len(steps) and legs[-1]["touched"] and (full is None or level(end[1], end[2:5], zero) - full > 0.001):
+        why = sides(run, ask, zero, legs, start, full)
+        if why:
+            print(f"멈춤: {why}. 로봇은 그 자리에 있습니다")
     said = tell("눈으로 본 것을 적어 주세요 (예: 끝까지 들어감 / 안 들어감 / 기울었음): ")
     if keep:
-        save({"at": time.strftime("%F %T"), "way": "top" if steps else "touch", "zero": zero.tolist(), "touch_z": start, "flat_z": round(flat, 5), "legs": legs, "person": said})
+        save({"at": time.strftime("%F %T"), "way": "sides" if rock else "top" if steps else "touch", "zero": zero.tolist(), "touch_z": start, "flat_z": round(flat, 5), "legs": legs, "person": said})
     if why:
         print("왜 멈췄는지 보기 전에는 다시 움직이지 마세요")
         return 1
@@ -494,19 +567,28 @@ def mock_run(rub: float = 9.0, left: float = 0.010):
     return Push(cfg, arm)
 
 
-def mock_top(need: float = 18.0, left: float = 0.012, rub: float = 5.0):
-    """충전기 10cm 위의 가짜 팔. need: 덮개가 열리는 힘, left: 그 뒤에 더 들어갈 깊이, rub: 들어가는 동안의 힘."""
+def mock_top(need: float = 18.0, left: float = 0.012, rub: float = 5.0, jam: float | None = None, bite: float = 0.0008):
+    """충전기 10cm 위의 가짜 팔. need: 덮개가 열리는 힘, left: 그 뒤에 더 들어갈 깊이, rub: 들어가는 동안의 힘.
+    jam: 다 들어가기 이만큼 전에 걸린다. 그 뒤로는 앞과 다른 쪽을 20N 넘게 누를 때마다 bite만큼만 들어간다 (그렇다고 가정한 것이지 실물이 그런지는 모른다)."""
     from bedside_robot.act_mock import MockJointArm
     cfg, arm, _ = mock_run_parts()
 
     class Pressed(MockJointArm):
-        top, full, open = 0.0, 0.0, False
+        top, full, open, side, mid = 0.0, 0.0, False, 0, None
 
         def force(self):
-            p = joint_path.pose(self.joints(), cfg["limits"]["links"])[0][2]
+            at, r = joint_path.frame(self.joints(), cfg["limits"]["links"])
+            p, off = at[2], float((at - self.mid) @ r[:, 1]) if self.mid is not None else 0.0
+            if abs(off) > 0.0205 + 0.0105:                    # 윗면을 벗어났다
+                return np.zeros(3)
+            if jam is not None and self.top <= self.full + jam + 1e-9:
+                f, side = max(0.0, self.top - p) * 13000.0, int(np.sign(off)) if abs(off) > 0.003 else 0
+                if f > 20.0 and side and side != self.side:
+                    self.side, self.top = side, max(self.full, self.top - bite)
+                return np.array([0.0, 0.0, max(0.0, self.top - p) * 13000.0])
             f, most = max(0.0, self.top - p) * 13000.0, rub if self.open else need       # 1mm에 13N: 실물 2026-12-29
             if f > most and self.top > self.full:
-                self.open, self.top = True, max(self.full, p + rub / 13000.0)
+                self.open, self.top = True, max(self.full + (jam or 0.0), p + rub / 13000.0)
                 f = max(0.0, self.top - p) * 13000.0
             return np.array([0.0, 0.0, f])
 
@@ -517,7 +599,8 @@ def mock_top(need: float = 18.0, left: float = 0.012, rub: float = 5.0):
             super().start_path(points, seconds)
             self.path = joint_path.split(self.path[0], points, 0.0002)       # 한 칸이 크면 한 번에 몇 N씩 뛴다
     a = Pressed(arm.q, fast=10)
-    z = joint_path.pose(a.q, cfg["limits"]["links"])[0][2]
+    a.mid = joint_path.pose(a.q, cfg["limits"]["links"])[0]
+    z = a.mid[2]
     a.top, a.full = z - 0.080, z - 0.080 - left
     return Push(cfg, a)
 
@@ -544,6 +627,7 @@ def main() -> int:
     ap.add_argument("--again", action="store_true")
     ap.add_argument("--top", action="store_true")
     ap.add_argument("--to30", action="store_true")
+    ap.add_argument("--sides", action="store_true")
     ap.add_argument("--touch", action="store_true")
     ap.add_argument("--up", action="store_true")
     ap.add_argument("--place", action="store_true")
@@ -553,6 +637,9 @@ def main() -> int:
     ap.add_argument("--mm", type=float, default=19.0, help="가장 많이 내려갈 거리. 핀 길이 19mm까지")
     a = ap.parse_args()
     far = min(max(a.mm, 1.0), 19.0) / 1000
+    if a.mock and a.top and a.sides:
+        m = mock_top(jam=0.003)
+        return top(m, lambda t: print(t, "→ 예") or True, lambda t: "모의", keep=False, full=m.arm.arm.full, rock=True)
     if a.mock and a.top:
         return top(mock_top(), lambda t: print(t, "→ 예") or True, lambda t: "모의", keep=False)
     if a.mock:
@@ -583,11 +670,11 @@ def main() -> int:
         if a.up:
             return up(run, next((d for d in reversed(notes()) if "touch_z" in d), None), rt.ask)
         if a.touch:
-            old = [d for d in notes() if d.get("way") == "top" and d["legs"]]
+            old = [d for d in notes() if d.get("way") in ("top", "sides") and d["legs"]]
             return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask)
         if a.top:
             old = [d for d in notes() if d.get("way") == "touch"]
-            return top(run, rt.ask, answer, steps=(*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None) or back(run, rt.ask)
+            return top(run, rt.ask, answer, steps=(*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None, rock=a.sides) or back(run, rt.ask)
         if a.again and again(run, rt.ask):
             return 1
         return trial(run, far, a.limit, rt.ask, answer)
