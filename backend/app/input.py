@@ -21,6 +21,11 @@ def allowed(level: str, items: dict) -> list:
     return [] if not level else list(SAFE) if level == "safe" else [*SAFE, "yes", *items]
 
 
+def eyes_level(level: str, pick, items: dict, by_eyes: bool, eye_pick: bool) -> str:
+    """받을 범위. 눈으로 고른 물건을 받기로 했으면 (--eyes), 누르기가 safe여도 그 물건만은 받는다. "예"는 열지 않는다."""
+    return "all" if by_eyes and eye_pick and isinstance(pick, str) and pick in items else level
+
+
 def eyes_pick(mock_input: bool, touch: str, gaze: dict) -> bool:
     """눈으로 고른 물건과 "예"를 받을까. 아니면 연습이다 (화면에서 고르는 것만 보인다).
     실제 로봇에서는 얼마나 맞는지 재서 통과한 뒤 backend.yaml의 gaze.enabled를 켜야 한다."""
@@ -51,9 +56,14 @@ def phrase(pick, items: dict) -> str:
     return f"{items[pick][0]} 줘" if pick in items else ""
 
 
-def same_page(origin_header, content_type, origin: str) -> bool:
+def own_origins(host: str, port: int) -> tuple:
+    """우리 화면의 주소들. 이 PC 안에서만 열었으면 localhost로 열어도 같은 화면이다 (2026-12-29: localhost로 연 화면의 고르기와 [멈춤]이 모두 거절됐다)."""
+    return tuple(f"http://{h}:{port}" for h in ((host, "localhost") if host == "127.0.0.1" else (host,)))
+
+
+def same_page(origin_header, content_type, origins: tuple) -> bool:
     """다른 웹 페이지가 몰래 보내지 못하게: 우리 화면의 Origin과 JSON만 받는다."""
-    return origin_header == origin and (content_type or "").split(";")[0].strip() == "application/json"
+    return origin_header in origins and (content_type or "").split(";")[0].strip() == "application/json"
 
 
 def deliver(pick, items: dict, send, stop, screen: str | None = None, level: str = "all", item: str = "", on=None) -> int:

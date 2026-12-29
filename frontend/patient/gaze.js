@@ -56,8 +56,8 @@ const Gaze = (() => {
     const target = !g ? null : view === "items" ? g.target : view === "answer" ? g.card : null;
     let picked = null;
     if (!active) dwell.reset();
-    else if (g && (g.spot || g.blink)) picked = dwell.update(target, HOLD[dwell.cand] ?? HOLD_ITEM, g.blink, now);
-    else dwell.lost(now);
+    else if (g && (g.spot || g.blink)) picked = dwell.update(target, HOLD[dwell.cand] ?? HOLD_ITEM, g.blink, now, view === "items");
+    else dwell.update(null, HOLD_ITEM, true, now);          // 시선을 잠깐 놓친 것은 깜빡임처럼 봐준다. 1초가 넘으면 처음부터
     const hold = HOLD[dwell.cand] ?? HOLD_ITEM;
     document.querySelectorAll("[data-pick], [data-eye]").forEach(t => {
       const looking = dwell.cand !== null && (t.dataset.pick ?? t.dataset.eye) === dwell.cand;

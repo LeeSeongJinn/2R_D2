@@ -91,3 +91,32 @@ test("멈춤은 1초", () => {
   assert.deepStrictEqual(look(d, c, "stop", 1200, 1000), ["stop"]);
   assert.deepStrictEqual(look(d, c, "stop", 5000, 1000), []);
 });
+
+// 50ms마다 [대상, 밀리초] 차례대로 본다. 고른 [대상, 때]
+function watch(d, looks, from = 1000) {
+  let now = from;
+  const got = [];
+  for (const [target, ms] of looks) for (const end = now + ms; now < end; now += 50) {
+    const p = d.update(target, 3000, false, now, true);
+    if (p) got.push([p, now - from]);
+  }
+  return got;
+}
+const start = () => { const d = new Dwell(); watch(d, [[null, 600]], 0); return d; };
+
+test("시선이 튀어도 대부분 보고 있으면 고른다", () => {
+  const got = watch(start(), Array.from({ length: 10 }, () => [["tissue", 1000], ["cup", 500]]).flat());
+  assert.equal(got[0][0], "tissue");
+  assert.ok(got[0][1] <= 7000, String(got[0]));
+});
+
+test("두 물건을 번갈아 보면 고르지 않는다", () => {
+  assert.deepEqual(watch(start(), Array.from({ length: 20 }, () => [["tissue", 1000], ["cup", 1000]]).flat()), []);
+});
+
+test("옮겨 본 물건은 앞의 것이 다 빠진 뒤부터 센다", () => {
+  const got = watch(start(), [["tissue", 2000], ["cup", 8000]]);
+  assert.equal(got.length, 1);
+  assert.equal(got[0][0], "cup");
+  assert.ok(got[0][1] >= 2000 + 3000, String(got[0]));
+});

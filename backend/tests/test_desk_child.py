@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.desk_child import Worker, latest_table, nearest, stricter, to_pixels  # noqa: E402
+from backend.app.desk_child import Worker, latest_table, nearest, stricter, to_pixels, use_cards  # noqa: E402
 
 CUP = {"label": "컵", "name": "cup", "box": [64, 48, 128, 96], "angle": [-15, -40]}
 TISSUE = {"label": "곽티슈", "name": "tissue_box", "box": [320, 240, 480, 360], "angle": [10, -45]}
@@ -20,6 +20,11 @@ def line(angle=(-15, -40), state="ok", now=10.0, **kw):
     v = {"face_ok": True, "gaze": {"state": state, "angle": list(angle), "t": 9.9}, "desk_ok": True, "size": (640, 480), "ready": True,
          "items": [CUP, TISSUE], "items_at": 9.5, "cards": CARDS, "spot": (96, 72), **kw}
     return Worker(apart, 8.0).line(now, **v)
+
+
+def test_yes_and_no_points_are_off_on_the_screen_that_does_not_ask():
+    """켜 두면 점 옆의 컵과 병이 빠진다 (2026-12-29 실물)."""
+    assert use_cards({}, 20, 8) and not use_cards({"GAZE_CARDS": "0"}, 20, 8) and not use_cards({}, 7, 8)
 
 
 def test_nearest_needs_the_limit():

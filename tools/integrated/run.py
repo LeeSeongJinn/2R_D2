@@ -1,10 +1,10 @@
 """휴지, 컵, 물, 충전기를 말이나 글로 시키면 그것만 가져다주고, 탁자를 저장했다가 되돌린다. 켜는 파일은 이것 하나다.
 
-    tools/robot/arm_run.sh tools/integrated/run.py --voice       # ⚠ 움직임: 전부 말로 (등록한 목소리만). "컵 갖다줘", "충전기 꽂아 줘", "저장해", "아까처럼 해 줘", "멈춰"
+    tools/robot/arm_run.sh tools/integrated/run.py --voice       # ⚠ 움직임: 전부 말로 (누구 말이든. 묻고 "응"이면 간다). "컵 갖다줘", "충전기 꽂아 줘", "저장해", "아까처럼 해 줘", "멈춰"
     tools/robot/arm_run.sh tools/integrated/run.py               # ⚠ 움직임: 글로 친다
     tools/robot/arm_run.sh tools/integrated/run.py 컵            # ⚠ 움직임: 몇 초 뒤 그것만 하고 끝난다
     뒤에 --check                                                 # 안 움직임 (홈에서만): 할 수 있는 자리인지 본다
-    뒤에 --heard                                                 # --voice에서 버린 말과 이유, 목소리 점수도 보여 준다
+    뒤에 --heard                                                 # --voice에서 들은 말과 버린 이유도 보여 준다
     뒤에 --whole                                                 # 다가가기부터 들기까지 모델이 (실물에서 휴지 3.4cm 빗나감, 2026-12-29)
     뒤에 --step                                                  # 모델이 움직이기 전마다 Enter
 
@@ -30,7 +30,7 @@ from integrated.plugging import Plugger  # noqa: E402
 from integrated.session import Session  # noqa: E402
 from integrated.settings import C  # noqa: E402
 from integrated.stations import Station, Trial  # noqa: E402
-from integrated.table import JOBS, Table  # noqa: E402
+from integrated.table import JOBS, Table, fixtures  # noqa: E402
 
 ROOT, rt = rp.ROOT, rp.rt
 
@@ -39,7 +39,7 @@ def options():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("jobs", nargs="*", help="휴지, 컵, 물, 충전기 가운데 할 것. 비우면 켜 둔 채 하나씩 묻는다")
     ap.add_argument("--voice", action="store_true", help="전부 말로 (글로 쳐도 된다)")
-    ap.add_argument("--heard", action="store_true", help="--voice에서 버린 말과 이유, 목소리 점수도 보여 준다 (말이 안 먹힐 때)")
+    ap.add_argument("--heard", action="store_true", help="--voice에서 들은 말과 버린 이유도 보여 준다 (말이 안 먹힐 때)")
     ap.add_argument("--check", action="store_true", help="움직이지 않고 재기만 (홈에서)")
     ap.add_argument("--whole", action="store_true", help="처음부터 끝까지 모델이 (병 기울이기만 코드)")
     ap.add_argument("--step", action="store_true", help="모델이 움직이기 전마다 Enter")
@@ -131,9 +131,11 @@ def main() -> int:
             return Station(arm, cam, eyes, cfgs[label], label, None, ROOT / "logs/integrated", "fetch", tasks.at(task))
         bottle, cup = make("bottle_open", "grasp"), make("cup", "cup")
         charger = Station(arm, cam, eyes, cfgs["charger"], "charger", None, ROOT / "logs/integrated", "fetch")      # 모델 없이
-        cup.watch = charger.watch = watch = bottle.watch                          # 정지(Ctrl+C, 창의 키, 말)는 하나로 모은다
+        cup.watch = charger.watch = watch = bottle.watch                          # 정지(Ctrl+C, 화면, 말)는 하나로 모은다
+        watch.window = False                                      # 카메라 창은 띄우지 않는다 (2026-12-29 사용자). 환자 화면이 있다
         for st in (bottle, cup, charger):
             st.rescue, st.whole, st.search, st.tell = not a.whole, a.whole, not a.check, say
+            st.fixed = [*st.fixed, *fixtures()]
             st.c = {**st.c, "paper": {**st.c["paper"], "up": C["see"]["paper_up"]}}
         table = Table(bottle, cup, charger)
         table.trial = Trial(bottle, ask, say)

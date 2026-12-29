@@ -20,6 +20,11 @@ JOBS = ("휴지", "컵", "물", "충전기")
 SEE = C["see"]
 
 
+def fixtures() -> list:
+    """책상에 늘 붙어 있는 것들 (body.Post, config.yaml fixtures)."""
+    return [body.Post(o["name"], *o["at"], o["half"][0], o["yaw"], o["top"], o["half"][1]) for o in C["fixtures"] or []]
+
+
 class Table:
     """홈에서 잰 물건들. 물건 하나를 끝낼 때마다 새로 잰다."""
 
@@ -37,7 +42,7 @@ class Table:
         got = self._sense()
         self.box, self.mug, self.at, self.plug = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle", "charger"))
         self.got, self.boxes = got, []
-        self.others = [*got["bottle"], *got["cup"], *got["charger"]]               # 휴지를 뽑을 때 피해 갈 것
+        self.others = [*got["bottle"], *got["cup"], *got["charger"], *self.fixed]  # 휴지를 뽑을 때 피해 갈 것
         paper = self.paper() if len(got["tissue_box"]) == 1 else None
         boxes = [body.Post("휴지 갑", o.x, o.y, o.half, o.yaw, o.top + (self.bottle.c["paper"]["up"] if paper is None else 0.0), o.half2, o.round) for o in got["tissue_box"]] + (paper or [])
         self.boxes = boxes
@@ -90,7 +95,7 @@ class Table:
         st, got = self.bottle, {k: [] for k in SEE["rough"]}
         img, d, _ = st._new(time.monotonic())
         pose = sp.camera_pose(st.arm.joints(), st.links, st.hand, st.tcp)
-        for f in (f for f in st.eyes.find(img) if f.label in got):
+        for f in (f for f in st.eyes.find(img) if f.label in got and not sp.standing_at(f.mask, d, st.k, pose, self.fixed)):
             try:
                 posts = sp.around(sp.table_of([f], d, st.k, pose, "", st.names, st.pcfg), "", st.names, st.all_things)
             except sp.NotYet:
@@ -156,7 +161,7 @@ class Table:
     def alone(self, policy, job: str):
         """그 일(job)에 쓰는 물건만 남긴 사진을 모델에 주는 policy."""
         mine = {"휴지": lambda: self.boxes, "컵": lambda: self.got["cup"], "물": lambda: [*self.got["bottle"], *self.got["cup"]]}[job]
-        hide = {"휴지": lambda: self.others, "컵": lambda: [*self.got["bottle"], *self.got["charger"], *self.boxes], "물": lambda: [*self.boxes, *self.got["charger"]]}[job]
+        hide = {"휴지": lambda: [o for o in self.others if o not in self.fixed], "컵": lambda: [*self.got["bottle"], *self.got["charger"], *self.boxes], "물": lambda: [*self.boxes, *self.got["charger"]]}[job]
         return Alone(policy, self.bottle, hide, mine)
 
     def told(self) -> str:
