@@ -27,6 +27,9 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 run bedside_bringup fake_inputs                # 터미널 2 (source 먼저): 물 줘, 응, 멈춰, 아파, 되돌려줘
                                                         # 시선: "보기 water"를 치고 2초 뒤 "저거 줘"
 
+## 목소리 확인 (등록한 사람의 말만 받기)
+준비, 등록, 켜기, 자주 거부될 때는 [VOICE_ID.md](VOICE_ID.md).
+
 ## 음성 요청을 로봇 서버까지 (모의)
 음성으로 온 전달을 시선 화면과 같은 로봇 서버(`tools/act/fetch_server.py`)가 집어서 건네게 한다. 터미널 세 개:
 
@@ -104,7 +107,9 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     venvs/bedside/bin/python tools/patient_card.py --by 이름 --patient demo-01 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""
 
 - 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다
-- 간호사 호출("간호사 불러", "아파")은 `nurse_call` 토픽으로 나가지만 **받아서 알려 주는 화면이 없다**
+- 간호사 호출("간호사 불러", "아파")은 **호출 알림 화면**에서 받는다: 환자 화면 주소 뒤에 `/nurse` (실물 `http://192.168.1.5:8000/nurse`, 모의 `http://127.0.0.1:8000/nurse`). 열고 [알림 시작]을 눌러야 소리가 난다. 확인할 때까지 3초마다 울린다
+- [알림 시작]을 누른 화면이 없으면 환자 화면은 "호출을 보냈어요" 대신 "침대 호출벨을 눌러 주세요"라고 한다. **말("간호사를 부를게요")은 그대로다**
+- 환자 화면 서버(`bed-screen`)가 꺼져 있으면 알림도 없다. 병상의 호출 버튼을 대신하지 않는다
 - 정지 해제: 환자 화면의 멈춤 화면에서 "정지 해제" (화면에 닿는 누구나 누를 수 있다). 또는 `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
 
 ## 시선 ("저거 줘")

@@ -188,12 +188,15 @@ class FetchArm:
         while True:
             d = self.state()
             if d.get("done", {}).get("job") == job:      # 끝나자마자 화면이 다음 일을 시켰을 수도 있어 job보다 먼저 본다
+                held = d["done"].get("holding", d.get("holding"))      # 끝난 때 쥐고 있는지. 모르면(예전 서버) 알던 대로 둔다
+                if held is not None and bool(held) != bool(told and told[1]):
+                    note(told[0] if told else "", bool(held))
                 break
             if d and d["job"] != job and self.at > asked:
                 raise RobotError("맡긴 일의 결과를 받지 못했어요. 로봇 터미널에서 확인해 주세요")      # 서버가 다시 켜졌거나 결과를 놓쳤다
             if d.get("job") == job:
                 step = "waiting" if d["state"] == "handover" and d.get("waiting") else d["state"]
-                now = (self.c["phases"].get(step, step), d["state"] == "handover")
+                now = (self.c["phases"].get(step, step), d["state"] == "handover" or bool(d.get("holding", told and told[1])))
                 if now != told:
                     note(*now)
                     told = now

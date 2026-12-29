@@ -23,7 +23,9 @@ const STOP_FAILED = "멈춤이 전달되지 않았어요. “멈춰”라고 말
 const tile = (pickId, cls, inner) => picks.includes(pickId)
   ? `<button type="button" class="tile ${cls}" data-pick="${esc(pickId)}">${inner}</button>` : `<div class="tile ${cls}">${inner}</div>`;
 const only = (pickId, html) => (picks.includes(pickId) ? html : "");      // 그림으로도 둘 뜻이 없는 것(취소, 멈춤)
-const nurse = called => tile("nurse", called ? "nurse called" : "nurse", `${I.bell}<b>${called ? "호출을<br>보냈어요" : "간호사<br>부르기"}</b>`);
+// 받는 알림 화면이 없으면 "보냈어요"라고 하지 않는다
+let watching = false;
+const nurse = called => tile("nurse", called ? "nurse called" : "nurse", `${I.bell}<b>${!called ? "간호사<br>부르기" : watching ? "호출을<br>보냈어요" : "침대 호출벨을<br>눌러 주세요"}</b>`);
 const stopTile = () => only("stop", tile("stop", "stop", `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg><b>멈춤</b>`));
 const cancelTile = () => only("cancel", answer("cancel", "취소", '<path d="M9 14l-4-4 4-4M5 10h9a5 5 0 010 10h-3"/>', "#475569"));
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
@@ -91,6 +93,7 @@ function placeBoxes(boxes) {
 
 function render(v) {
   canInput = v.input;
+  watching = !!v.nurse_watching;
   picks = v.picks || [];
   shown = v.item || "";
   gazeOn = v.gaze_on !== false;

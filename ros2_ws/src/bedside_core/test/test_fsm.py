@@ -892,3 +892,29 @@ def test_feeding_words_do_not_stop_the_robot():
     d, waiting, out = feeding()
     said = [*says(out), *says(d.on_robot_phase(waiting, True)), *says(d.on_utterance("r3", "맛있다")), *says(d.on_utterance("r4", "됐어")), *says(d.on_utterance("r5", "됐어"))]
     assert said and all(classify(t, moving=True) is None and not fsm.is_yes(t) for t in said)
+
+
+@pytest.mark.parametrize("holding,nurse", [(False, 0), (True, 1)])
+def test_cancelled_put_back_that_stays_with_the_thing_calls_the_nurse(holding, nurse):
+    """되돌리기를 취소하면 쥔 채 서도 "취소했어요"만 말했다 (2026-12-27)."""
+    d = dialog(())
+    d.on_undoable("u1", "컵")
+    d.on_utterance("r1", "원래대로 돌려놔")
+    d.on_utterance("r2", "응")
+    d.on_robot_phase("가져오기", holding)
+    d.on_utterance("r3", "취소")
+    out = d.on_deliver_done(False, fsm.STAYED)
+    assert len(of(out, CallNurse)) == nurse and d.state == "IDLE"
+
+
+@pytest.mark.parametrize("reason,nurse", [("취소", 0), ("거부됨", 0), ("음성 정지", 1), ("정지가 확인되지 않습니다. 비상정지 버튼을 누르세요", 1)])
+def test_cancelled_put_back_that_broke_down_calls_the_nurse(reason, nurse):
+    """취소 중에 로봇이 고장으로 서도 "취소했어요"만 말했다 (2026-12-27)."""
+    d = dialog(())
+    d.on_undoable("u1", "컵")
+    d.on_utterance("r1", "원래대로 돌려놔")
+    d.on_utterance("r2", "응")
+    d.on_utterance("r3", "취소")
+    out = d.on_deliver_done(False, reason)
+    assert len(of(out, CallNurse)) == nurse
+    assert not any(classify(a.text) for a in of(out, Say))

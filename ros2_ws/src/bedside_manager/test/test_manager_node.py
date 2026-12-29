@@ -251,3 +251,12 @@ def test_a_late_manager_still_gets_gaze_off(tmp_path):
         r.close()
         backend.destroy_node()
         rclpy.shutdown()
+
+
+@pytest.mark.parametrize("text", ["강호사 불러", "간호원 불러 줘"])
+def test_a_misheard_nurse_call_does_not_wait_for_the_llm(rig, text):
+    """"간호사"가 아니게 적힌 호출은 LLM을 기다렸고, 그사이 다른 말이 오면 버려졌다 (2026-12-27)."""
+    rig.node.remote = SlowLLM()
+    t = time.monotonic()
+    rig.say(text)
+    assert rig.wait(lambda: rig.calls) and time.monotonic() - t < 0.4

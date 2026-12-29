@@ -22,7 +22,8 @@ HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 �
                         "undo": 되돌릴 수 있는 마지막 일 {"id", "name", "n": 몇 번까지} 또는 null,
                         "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지,
                         "feeding": 입 앞에 선 때부터 그 일이 끝날 때까지 (이때는 취소가 멈춤이 아니라 "다 드셨다")}
-  GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
+                         "done"의 "holding": 그 일이 끝난 때 그리퍼에 물건이 있었는지
+  GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들), "holding"(그리퍼를 닫은 뒤 아직 안 열었는지)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
       일을 맡긴 쪽(who)이 link_timeout_s 넘게 안 물으면 멈춘다. 다른 쪽이 묻는 것은 치지 않는다
   POST /fetch {"item": "휴지", "who": ""} → 202 시작 / 403 환자 상태 때문에 안 됨 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
   POST /undo {"id": "", "who": ""} → 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. id를 주면 그것이 마지막 일일 때만.
@@ -149,14 +150,14 @@ def where(arm, links) -> dict:
     else:
         last = arm._last
         if last is None or time.monotonic() - last[0] > 0.5:
-            return {"tip": None, "ahead": [], "arm": []}
+            return {"tip": None, "ahead": [], "arm": [], "holding": arm.holding}
         now = last[1]
     goal = list(arm.goal)
     left = goal[int(np.abs(np.array(goal) - now).max(1).argmin()):] if goal else []
     bones = [np.round(joint_path.bones(q, links), 3).tolist() for q in [now, *left]]
     some = bones[1:-1][::max(1, len(bones) // 8)]                # 이어지는 자세는 비슷하므로 몇 개만
     front = [arm.front] if getattr(arm, "front", None) else []           # 밀고 있는 상자의 맨 앞
-    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]] + front, "arm": bones[:1] + some + bones[1:][-1:]}
+    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]] + front, "arm": bones[:1] + some + bones[1:][-1:], "holding": arm.holding}
 
 
 class Hold:
@@ -439,6 +440,7 @@ class MockBackend:
         self.world = None
         self.turn.forget()
         self.arm.q, self.arm.w, self.arm.push = np.array(self.cfg["start_joints"], float), 0.1, np.zeros(3)
+        self.arm.holding = False
         return True
 
 
@@ -1018,7 +1020,7 @@ class FetchService:
                 print(f"기록하지 못함: {e}", flush=True)
         self._tell_undo()
         stopped = self.stop_ev.is_set()
-        self.status.set(turned=self.backend.turn.turned, waiting=False, feeding=False, done={"job": self.status.get()["job"], "result": res, "message": msg})
+        self.status.set(turned=self.backend.turn.turned, waiting=False, feeding=False, done={"job": self.status.get()["job"], "result": res, "message": msg, "holding": bool(self.backend.where().get("holding"))})
         if res in DONE:
             self.status.set(state="idle", result=res, message=msg)
         elif res in ("refused", "missed"):               # 출발 전에 막힘(명령 없음), 또는 못 집고 빈손으로 홈에 돌아옴 (직원 알림)
@@ -1050,6 +1052,7 @@ class FetchService:
             if self.trace[before:]:                      # 돌아가다 멈춰도 힘을 볼 수 있게 따로 남긴다
                 self._write_log("홈으로", "recovered" if ok else "halted", "멈춘 뒤 홈으로", time.monotonic() - t0, self.trace[before:])
             if ok:
+                self.backend.arm.holding = False         # 다시 받을 준비가 됐다는 것은 그리퍼가 비어 열려 있다는 뜻
                 self.status.set(state="idle", result="recovered", message="다시 고를 수 있어요")
                 return
 

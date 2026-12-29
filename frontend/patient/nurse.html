@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>간호사 호출 알림</title>
+<style>
+  body { margin: 0; padding: 16px; font-family: "Noto Sans KR", sans-serif; background: #f0f9ff; color: #0c2f47; word-break: keep-all; }
+  body.ringing { background: #fde4e2; }
+  h1 { font-size: 24px; margin: 0 0 12px; }
+  button { font: inherit; font-size: 18px; font-weight: 700; padding: 12px 18px; border-radius: 12px; border: 2px solid #c9dcea; background: #fff; color: #0c2f47; cursor: pointer; }
+  #start { width: 100%; background: #0369a1; border-color: #0369a1; color: #fff; }
+  #state { padding: 12px; border-radius: 12px; margin: 12px 0; background: #fff; border: 2px solid #c9dcea; font-weight: 700; }
+  #state.bad { border-color: #c02020; color: #c02020; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 12px; background: #fff; border: 3px solid #c9dcea; border-radius: 14px; padding: 14px; margin-bottom: 10px; }
+  li.urgent { border-color: #c02020; color: #c02020; }
+  li b { flex: 1; font-size: 22px; }
+</style>
+</head>
+<body>
+<h1>간호사 호출 알림</h1>
+<button type="button" id="start">알림 시작 (소리 켜기)</button>
+<div id="state" aria-live="polite">연결하는 중이에요</div>
+<ul id="calls"></ul>
+<script>
+// 이 화면을 열고 [알림 시작]을 눌러 둔 동안만 환자 화면이 "호출을 보냈어요"라고 한다.
+const $ = id => document.getElementById(id);
+let audio = null, last = 0, shown = "", ackFailed = false;
+
+$("start").onclick = () => {
+  audio = new AudioContext();
+  audio.resume();
+  $("start").hidden = true;
+  beep(false);
+};
+
+function beep(urgent) {
+  if (!audio) return;
+  for (let i = 0; i < (urgent ? 3 : 1); i++) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35;
+    o.frequency.value = urgent ? 1200 : 800;
+    g.gain.value = 0.3;
+    o.connect(g).connect(audio.destination);
+    o.start(t);
+    o.stop(t + 0.25);
+  }
+}
+
+function draw(d) {
+  const key = d.calls.map(c => c.id).join();
+  if (key !== shown) list(d.calls), shown = key;                  // 매번 다시 그리면 누르는 사이에 버튼이 바뀌어 [확인]이 안 눌린다
+  document.body.classList.toggle("ringing", d.calls.length > 0);
+  $("state").className = d.alive && !ackFailed ? "" : "bad";
+  $("state").textContent = !d.alive ? "로봇 쪽 연결이 끊겼어요. 환자에게 가 보세요"
+    : ackFailed ? "[확인]이 전해지지 않았어요. 주소를 확인해 주세요"
+    : !audio ? "[알림 시작]을 눌러야 알림이 켜져요" : d.calls.length ? `호출 ${d.calls.length}건` : "기다리는 중";
+  if (d.calls.length || !d.alive) ring(!d.alive || d.calls.some(c => c.urgent));
+}
+
+function ring(urgent) {                                          // 확인하거나 다시 이어질 때까지 3초마다
+  if (performance.now() - last <= 3000) return;
+  last = performance.now();
+  beep(urgent);
+}
+
+async function ack(id) {
+  try {
+    const r = await fetch("/calls/ack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ call_id: id }) });
+    ackFailed = !r.ok && r.status !== 404;                       // 404: 다른 화면에서 이미 확인함
+  } catch {
+    ackFailed = true;
+  }
+}
+
+function list(calls) {
+  $("calls").replaceChildren(...calls.map(c => {
+    const li = document.createElement("li"), b = document.createElement("b"), ok = document.createElement("button");
+    li.className = c.urgent ? "urgent" : "";
+    b.textContent = `${c.at} ${c.reason || "환자 호출"}`;
+    ok.textContent = "확인";
+    ok.onclick = () => ack(c.id);
+    li.append(b, ok);
+    return li;
+  }));
+}
+
+async function poll() {
+  try {
+    const r = await fetch(`/api/calls?sound=${audio && audio.state === "running" ? 1 : 0}`, { cache: "no-store", signal: AbortSignal.timeout(1500) });
+    if (!r.ok) throw new Error(r.status);
+    draw(await r.json());
+  } catch {
+    $("state").className = "bad";
+    $("state").textContent = "화면 서버와 끊겼어요. 환자에게 가 보세요";
+    ring(true);
+  }
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

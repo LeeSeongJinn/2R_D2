@@ -16,7 +16,7 @@
 | `HumanState` | human (고정 카메라) → robot | valid, heads[], bodies[], hands[]. 점 하나가 아니라 멀고 가까움을 모르는 만큼 시선 방향으로 늘어놓은 점들이다. valid=false: 아무도 안 보임, 자리를 못 잼, 영상이 멈춤, 카메라가 움직임 |
 | `DetectedObjects` | perception → manager, robot | objects[] (id, label, position, size, yaw, confidence) |
 | `RobotStatus` | robot → manager, backend, voice (움직이는 중인지: "잠깐만"도 정지로) | state, phase, reason, stop_cause, needs_release, refused (마지막 목표를 받지 않은 이유. 액션의 거부에는 이유가 실리지 않는다), holding_object_id, undo_id, undo_name (되돌릴 수 있는 마지막 일) |
-| `NurseCall` | manager → backend | call_id, urgent, reason, said |
+| `NurseCall` | manager → backend | call_id, urgent, reason, said (backend는 said를 쓰지 않는다. 알림 화면 `/nurse`가 `GET /api/calls`, `POST /calls/ack`) |
 | `PatientPrompt` | manager → backend, voice | question, object_id |
 
 `DetectedObject`: `position`은 물체를 감싸는 상자의 한가운데(윗면 = z + size.z/2), `size`는 긴 쪽·짧은 쪽·높이, `yaw`는 긴 쪽이 베이스 x축에서 돌아간 각도 [0, pi). 컵과 세운 물통은 yaw 0이고, 세운 물통의 긴 쪽·짧은 쪽은 뚜껑 지름이다(몸통은 약 62mm로 더 굵다).
@@ -68,4 +68,4 @@
 `POST /done`은 먹여주기(과자)에서 입 앞에 선 뒤 "다 드셨다"는 뜻이다 (`/state`의 `feeding`이 true일 때만). 사람이 비켜나면 물러나 홀더를 제자리에 둔다. 이때 `Deliver`의 취소도 멈춤이 아니라 이것으로 바뀌고, 액션은 끝까지 가서 success로 끝난다. 과자는 정해진 자리에 있어 object_id를 비워 보낸다 (`fetch_link.fixed`).
 
 `POST /look {"point", "who": "robot"}`은 시선이 닿은 점으로 손목 카메라를 돌려 두고, `POST /home`은 온 길로 되돌린다 (robot 노드만, `/state`의 `turned`). 돌려 둔 채 `/fetch`·`/undo`가 오면 홈에 먼저 돌아온다. 돌린 뒤 팔이 옮겨졌으면 움직이지 않는다.
-`GET /state?who=robot&near=0|1&where=1`: 손끝(`tip`)과 남은 길(`ahead`, 로봇 베이스 기준 m), 팔 뼈대(`arm`: 지금과 앞으로의 자세마다 어깨→손끝 점 6개)와 굵기의 절반(`thick`)을 함께 준다. `near=1`이면 물건을 놓은 뒤에도 물러나지 않고 기다린다.
+`GET /state?who=robot&near=0|1&where=1`: 손끝(`tip`)과 남은 길(`ahead`, 로봇 베이스 기준 m), 팔 뼈대(`arm`: 지금과 앞으로의 자세마다 어깨→손끝 점 6개)와 굵기의 절반(`thick`)을 함께 준다. `near=1`이면 물건을 놓은 뒤에도 물러나지 않고 기다린다. `holding`은 그리퍼를 닫은 뒤 아직 열지 않았다는 뜻이고(빈 손가락으로 미는 동안은 false), 끝난 일의 `done`에도 들어 있다. robot 노드는 이것으로 `holding_object_id`를 정하고, 서버가 복구돼 false이면 다음 요청을 받는다.

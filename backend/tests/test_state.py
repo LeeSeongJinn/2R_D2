@@ -135,3 +135,51 @@ def test_waiting_screen_has_the_camera_and_boxes(result):
     s.on_frame(b"jpg")
     v = s.view()
     assert v["camera"] is True and [b["id"] for b in v["boxes"]] == ["water"]
+
+
+def test_nurse_calls_are_listed_until_acknowledged():
+    s, t, task = make()
+    s.on_call("a1", "환자 요청", False)
+    s.on_call("e1", "긴급 호출", True)
+    s.on_call("e1", "긴급 호출", True)                     # 긴급은 Emergency와 NurseCall로 두 번 온다
+    calls = s.nurse_poll(False)["calls"]
+    assert [(c["id"], c["urgent"]) for c in calls] == [("e1", True), ("a1", False)]       # 긴급이 먼저
+    assert s.ack("e1") and not s.ack("없는 것")
+    assert [c["id"] for c in s.nurse_poll(False)["calls"]] == ["a1"]
+    s.on_call("e1", "긴급 호출", True)                     # 확인한 것이 늦게 다시 와도 되살아나지 않는다
+    assert [c["id"] for c in s.nurse_poll(False)["calls"]] == ["a1"]
+
+
+def test_patient_screen_knows_whether_anyone_is_watching_for_calls():
+    """받는 사람이 없는데 '호출을 보냈어요'라고 했다 (2026-12-27)."""
+    s, t, task = make()
+    task()
+    assert s.view()["nurse_watching"] is False
+    s.nurse_poll(False)                                    # 소리를 켜지 않은 화면은 보는 것으로 치지 않는다
+    assert s.view()["nurse_watching"] is False
+    s.nurse_poll(True)
+    assert s.view()["nurse_watching"] is True
+    t[0] += 11
+    task()
+    assert s.view()["nurse_watching"] is False
+
+
+def test_nurse_page_hears_that_the_robot_side_is_gone():
+    s, t, task = make()
+    task()
+    assert s.nurse_poll(True)["alive"] is True
+    t[0] += 5
+    assert s.nurse_poll(True)["alive"] is False
+
+
+def test_a_replayed_old_call_keeps_its_time_and_does_not_mark_the_patient_screen():
+    """backend를 다시 켜면 manager가 들고 있던 호출이 다시 온다."""
+    import time as wall
+    s, t, task = make()
+    task()
+    old = wall.time() - 3600
+    s.on_call("a1", "환자 요청", False, old)
+    assert s.view()["called"] is False
+    assert s.nurse_poll(False)["calls"][0]["at"] == wall.strftime("%H:%M:%S", wall.localtime(old))
+    s.on_call("a2", "환자 요청", False, wall.time())
+    assert s.view()["called"] is True

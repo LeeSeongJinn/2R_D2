@@ -14,6 +14,8 @@ from .real_arm import RobotError
 
 
 class ActArm:
+    holding = False                      # 그리퍼를 닫은 뒤 아직 열지 않았다 (로봇 서버가 알린다)
+
     def __init__(self, arm, gripper, speed: dict):
         """arm: RealArm (정지와 멈춤 확인을 쓴다), gripper: Rg2."""
         self.arm, self.g, self.speed, self.dr, self.start_by = arm, gripper, speed, arm.dr, 0.0
@@ -82,7 +84,9 @@ class ActArm:
 
     def close_gripper(self) -> None:
         self.ready()
+        self.holding = True              # 닫다가 실패해도 쥐었을 수 있다고 본다
         self.g.close()
 
     def open_gripper(self) -> None:
         self.g.open()
+        self.holding = False

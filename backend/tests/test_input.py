@@ -337,3 +337,16 @@ def test_gaze_toggle_refuses(serve):
     assert gaze_mode(url, b'{"on": false}', origin="http://evil.example") == 403
     assert gaze_mode(url, b'{"on": "no"}') == 400
     assert not hasattr(sender, "gazes")
+
+
+def test_nurse_page_lists_and_acknowledges_calls_even_without_input(serve):
+    state = State(CFG, ITEMS)
+    url = serve(None, state=state)                         # 보기만 하는 backend도 호출은 받는다
+    state.on_call("a1", "환자 요청", False)
+    with urllib.request.urlopen(f"{url}/nurse", timeout=2) as r:
+        assert "호출" in r.read().decode()
+    with urllib.request.urlopen(f"{url}/api/calls?sound=1", timeout=2) as r:
+        assert [c["id"] for c in json.load(r)["calls"]] == ["a1"]
+    assert post(url, b'{"call_id":"a1"}', "http://evil.test", "/calls/ack") == 403
+    assert post(url, b'{"call_id":"a1"}', path="/calls/ack") == 200
+    assert post(url, b'{"call_id":"a1"}', path="/calls/ack") == 404

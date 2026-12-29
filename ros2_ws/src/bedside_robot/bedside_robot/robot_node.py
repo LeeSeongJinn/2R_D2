@@ -224,7 +224,10 @@ class RobotNode(Node):
         if self.busy:
             return "다른 동작 중"
         if self.holding:
-            return "물건을 쥐고 있음"
+            # 서버가 터미널에서 복구돼 그리퍼가 비었다고 분명히 알릴 때만 지운다
+            if not (getattr(self.arm, "fetches", False) and not self.arm.fault and self.arm.state().get("holding") is False):
+                return "물건을 쥐고 있음"
+            self.holding = ""
         return ""
 
     def _card_refusal(self, label: str) -> str:
@@ -418,7 +421,7 @@ class RobotNode(Node):
         def note(phase: str, holding: bool) -> None:
             with self.lock:
                 self.phase = phase
-                self.holding = (goal.object_id or goal.label) if holding else self.holding
+                self.holding = (goal.object_id or goal.label) if holding else ""
             handle.publish_feedback(Deliver.Feedback(phase=phase))
         back = goal.destination == self.cfg["fetch_link"]["origin"]
         do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note, goal.destination))

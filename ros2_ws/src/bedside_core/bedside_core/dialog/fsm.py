@@ -266,7 +266,7 @@ class Dialog:
                 self._mark("grasp", "cancelled")
                 if not self.holding:
                     return [Say("네, 취소했어요")]
-                return [Say("취소했어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, "취소: 로봇이 물건을 쥔 채 섰어요", self.said)]
+                return self._stayed_with_it()
             self._mark("grasp", "failed", reason)      # 돌려놓지 못함: 쥔 채 멈췄을 수 있다
             return [CallNurse(uuid.uuid4().hex, False, reason, ""), Say("제자리에 두지 못했어요. 간호사를 부를게요")]
         if handed:
@@ -276,6 +276,9 @@ class Dialog:
         if item and item.intake == "food" and reason and reason != "거부됨" and not classify(reason):       # 자리를 옮기거나 고개를 들면 되는 일이 많아 이유를 말해 준다
             return [Say(f"{reason}. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"먹여주기 실패: {reason}", self.said)]
         return [Say(("가까이 옮기지" if self.where == CLOSER else "가져다 드리지") + " 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
+
+    def _stayed_with_it(self) -> list:
+        return [Say("취소했어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, "취소: 로봇이 물건을 쥔 채 섰어요", self.said)]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
         out: list = []
@@ -390,7 +393,11 @@ class Dialog:
             return [Say("제자리에 돌려놓았어요")]
         if self.cancelling:
             self.cancelling = False
-            return [Say("네, 취소했어요")]
+            if reason == STAYED and self.holding:
+                return self._stayed_with_it()
+            if reason in ("취소", "거부됨", STAYED):
+                return [Say("네, 취소했어요")]
+            return [Say("돌려놓지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"되돌리기 실패: {reason}", self.said)]
         why = reason if reason and reason != "거부됨" and not classify(reason) else "지금은 돌려놓을 수 없어요"      # 스피커로 나갈 말이라 정지어가 든 이유는 말하지 않는다
         if "직원" in reason:                                       # 로봇이 사람을 불러 달라고 한 것만. 출발하지 않은 것은 이유만 말한다
             return [Say("돌려놓지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"되돌리기 실패: {reason}", self.said)]
