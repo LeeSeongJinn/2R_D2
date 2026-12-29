@@ -93,7 +93,8 @@ class LearnedPlug(PlugRun):
             z, f, was = here()[1], self._wrench(0.1) - air, inside
             deep = face - z
             self.log.append(np.r_[xy / g["search"], deep / g["pin"], f[:2] @ turn / 10, f[2] / 10, f[3:5] @ turn / 0.3, f[5] / 0.3, float(was), 1.0])
-            if done or z - full <= g["short"]:
+            self.left = max(0.0, z - full)
+            if done or z - full <= g["short"] or self._rests(deep):
                 return base(xy)
             inside = deep > g["catch"]
             gain, best = max(0.0, deep - best) if inside else 0.0, max(best, deep)

@@ -70,11 +70,17 @@ def plan(thing: dict, cfg: dict) -> tuple:
 
 class PlugRun(TopRun):
     """pick() → plug(). plug가 구멍을 못 찾으면 Miss이고 어댑터는 손에 있다: back()으로 거치대에 도로 둔다."""
+    above = None                                                       # 손끝 높이. 있으면 덜 들어가고 막혀도 rest만큼 들어갔으면 놓고, 홈으로 가지 않고 이 높이에 선다 (위에서 마저 누르는 것은 부른 쪽이 한다)
+    left = 0.0                                                         # 놓을 때 덜 들어간 깊이
 
     def __init__(self, cfg: dict, arm, routes: tuple, thing: dict, watch=lambda: "", say=lambda s: None):
         self.over, self.put = routes[1], routes[2]
         super().__init__(cfg, arm, routes[0], spot_of(thing, HOLDER), thing, watch, say)
         self.tries, self.seek_s = 0, 0.0                               # 눌러 본 자리 수, 찾아서 넣는 데 든 시간
+
+    def _rests(self, deep: float) -> bool:
+        """덮개에 막혔지만, 놓아도 서 있을 만큼 들어갔다."""
+        return self.above is not None and deep >= self.thing["plug"]["rest"]
 
     def plug(self) -> str:
         return self._safely(self._plug)
@@ -120,8 +126,13 @@ class PlugRun(TopRun):
             self._give_up(goal)
         if not done and not self._down(at, full, g["push_n"], "눌러 넣기"):
             z = float(self._tip(self.arm.joints())[0][2])
-            if z - full > g["short"]:
-                raise Halt(f"{self.thing['name']}가 {(z - full) * 1000:.0f}mm 덜 들어가고 막혔어요")
+            self.left = max(0.0, z - full)
+            if z - full > g["short"] and not self._rests(face - z):
+                if self.above is None:
+                    raise Halt(f"{self.thing['name']}가 {(z - full) * 1000:.0f}mm 덜 들어가고 막혔어요")
+                self._lift(at, clear)
+                self._up_over(goal)
+                raise Miss(f"핀이 {(face - z) * 1000:.0f}mm만 들어가고 막혔어요 (놓으려면 {g['rest'] * 1000:.0f}mm)")
         return at
 
     def _lift(self, xy, z: float) -> None:
@@ -131,9 +142,12 @@ class PlugRun(TopRun):
 
     def _give_up(self, goal: Spot) -> None:
         """못 꽂았다. 멀티탭 위로 올라가 Miss: back()으로 거치대에 도로 둘 수 있다."""
+        self._up_over(goal)
+        raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요")
+
+    def _up_over(self, goal: Spot) -> None:
         self._slide((goal.x, goal.y), float(joint_path.pose(self.over[-1], self.c["limits"]["links"])[0][2]), "올라가기")
         self._go([self.over[-1]], "멀티탭 위")
-        raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요")
 
     def _plug(self) -> None:
         g, goal = self.thing["plug"], spot_of(self.thing, SOCKET)
@@ -157,6 +171,10 @@ class PlugRun(TopRun):
             raise Halt("그리퍼가 다 열리지 않았어요")
         self.held, self.load = False, None
         self.post = None                                               # 핀을 넣은 자리가 잰 자리와 조금 다르다. 올라갈 때의 틈은 보지 않는다
+        if self.above is not None:
+            self._slide(at, self.above, "충전기 위로 올라가기")
+            self.leg = ""
+            return
         self._slide(at, float(joint_path.pose(self.put.legs["near"][0], self.c["limits"]["links"])[0][2]), "올라가기")
         ups = home_paths(np.asarray(self.arm.joints(), float), self.c)
         if isinstance(ups, str):

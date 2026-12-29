@@ -386,6 +386,41 @@ def test_saying_no_after_the_pick_puts_it_back():
     assert res == "missed" and home(run, arm) and arm.bodies[0].y == pytest.approx(0.17, abs=0.003)
 
 
+# 꽂고 놓은 뒤 위에서 누르기 (--press) -------------------------------------------
+
+def covered(way="rule", jam=0.0056, ask=YES):
+    cfg, arm, thing = pt.table(hole=(0.0, 0.0) if way == "rl" else (0.0016, -0.0009))
+    arm.jam = jam
+    run = pt.hover(pt.make(cfg, arm, way))
+    return (*pt.trial(run, way, ask), run, arm)
+
+
+@pytest.mark.parametrize("way", ["rule", "rl"])
+def test_a_covered_socket_lets_go_and_waits_above_ready_to_press(way):
+    res, msg, run, arm = covered(way)
+    z = run._tip(arm.joints())[0][2]
+    assert res == "ok" and "위에서 눌러야" in msg and arm.grips[-1] == "open" and arm.bodies[0].y == pytest.approx(-0.10, abs=0.004)
+    assert run.left == pytest.approx(0.0056, abs=0.002) and z == pytest.approx(run.above, abs=0.002) and z >= pp.HIGH
+    p = pp.Push(run.c, arm)
+    assert pp.ready(p, pp.REACH, 0.0) == "" and not isinstance(pp.homeward(arm.joints(), run.c), str)
+
+
+def test_too_shallow_to_stand_is_not_let_go():
+    res, msg, run, arm = covered(jam=0.013)
+    assert res == "missed" and "막혔어요" in msg and home(run, arm) and arm.bodies[0].y == pytest.approx(0.17, abs=0.003)
+
+
+def test_without_press_a_covered_socket_still_stops_there():
+    cfg, arm, _ = pt.table()
+    arm.jam = 0.0056
+    res, msg = pt.trial(pt.make(cfg, arm, "rule"), "rule", YES)
+    assert res == "halted" and "덜 들어가고" in msg and arm.grips[-1] != "open"
+
+
+def test_the_last_press_goes_no_further_than_agreed():
+    assert max(pt.PRESS) == 40.0 and list(pt.PRESS) == sorted(pt.PRESS)
+
+
 def test_unmeasured_places_and_unapproved_things_do_not_move():
     cfg, arm, thing = pt.table()
     thing["plug"]["socket"] = None

@@ -8,6 +8,8 @@
   tools/robot/arm_run.sh tools/act/plug_trial.py --hold     거치대에서 집어 들었다가 도로 놓기. 먼저 이것부터
   tools/robot/arm_run.sh tools/act/plug_trial.py --see --hold [--check]   거치대 자리를 재어 두지 않고 카메라로 찾아서 집어 들었다가 도로 놓기 (plug_see.py). 홈에서 한 번, 위에 가서 다시 한 번 잰다.
                                                             멀티탭 자리는 몰라도 된다. 꽂기는 아직 --see로 못 한다. --check를 붙이면 재고 길만 검사한다
+  tools/robot/arm_run.sh tools/act/plug_trial.py --press    집어서 가운데 구멍에 덮개에 막힐 때까지 넣고(8N까지) 놓은 뒤, 손가락을 닫고 위에서 눌러 끝까지 넣고 홈으로. 단계마다 묻는다.
+                                                            누르기는 plug_push.py --top 그대로 (30 → 35 → 38 → 40N, 하나씩 묻는다). 펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켠 동안만. --rl과 같이 쓸 수 있다
   tools/robot/arm_run.sh tools/act/plug_trial.py            기존 방식으로 꽂기 (정해진 순서로 찾는다)
   tools/robot/arm_run.sh tools/act/plug_trial.py --rl       강화학습 모델로 꽂기. 토크 확인(tools/probe/wrench_sign.py) 뒤에만. 모델은 사용 승인 전이라 이 시험에서만 쓴다
   python tools/act/plug_trial.py --report                   쌓인 결과를 방법별로 비교
@@ -28,10 +30,12 @@ ROOT = Path(__file__).resolve().parents[2]
 for p in ("tools/act", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_perception", "ros2_ws/src/bedside_vla"):
     sys.path.insert(0, str(ROOT / p))
 import plug_see  # noqa: E402
+from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot import plug, side_pick, top_pick  # noqa: E402
 from bedside_robot.give import slow_cfg  # noqa: E402
 from bedside_robot.plug_learned import Brain, LearnedPlug  # noqa: E402
 
+PRESS, HOVER = (30.0, 35.0, 38.0, 40.0), 0.105                  # --press: 위에서 누르는 순서 (실물 1회: 38~39N에서 끝까지. 40N은 사용자와 팀이 정한 한계), 놓은 뒤 손끝이 꽂힌 자리보다 이만큼 위에서 닫는다 (닫으면 손끝이 약 23mm 내려간다)
 LOG, MODEL = ROOT / "logs/plug_trials.jsonl", ROOT / "tools/rl/plug/plug_ppo_v1.npz"
 NAMES = {"hold": "집었다 놓기", "rule": "기존 방식", "rl": "강화학습"}
 
@@ -43,6 +47,34 @@ def make(cfg: dict, arm, way: str, watch=lambda: "", say=lambda s: None):
         raise side_pick.NoWay(plug.missing(thing))
     a = (slow, arm, plug.plan(thing, slow), thing, watch, say)
     return LearnedPlug(Brain(MODEL), *a) if way == "rl" else plug.PlugRun(*a)
+
+
+def hover(run):
+    """--press로 바꾼다: 덮개에 막히면 놓고 충전기 위에 선다. 거기서 누르러 내려갈 길까지 미리 본다. 움직이지 않는다. 안 되면 NoWay."""
+    import plug_push as pp
+    links, goal = run.c["limits"]["links"], plug.spot_of(run.thing, plug.SOCKET)
+    run.above = max(goal.z + HOVER, pp.HIGH + 0.003)            # 이보다 낮으면 누른 뒤 홈으로 가지 않는다
+    q = np.asarray(run.put.legs["near"][0], float)
+    for z in (run.above, run.above - pp.REACH):
+        pts = joint_path.line(q, [goal.x, goal.y, z], links, 0.002)
+        why = "팔이 닿지 않아요" if not pts else joint_path.check(q, pts, run.c["limits"])
+        if why:
+            raise side_pick.NoWay(f"위에서 누를 길이 없어요: {why}")
+        q = np.asarray(pts[-1], float)
+    return run
+
+
+def last_full():
+    """손으로 끝까지 꽂아 잰 윗면 높이 (plug_push.py --touch). 없으면 None."""
+    import plug_push as pp
+    return next((d["flat_z"] for d in reversed(pp.notes()) if d.get("way") == "touch"), None)
+
+
+def press(run, ask, tell, full, watch=lambda: "", say=lambda s: None, keep: bool = True) -> int:
+    """놓고 충전기 위에 선 자리에서, 손가락을 닫고 위에서 눌러 끝까지 넣은 뒤 홈으로 (plug_push.py). full: 손으로 끝까지 꽂아 닫은 손끝으로 잰 윗면 높이."""
+    import plug_push as pp
+    p = pp.Push(run.c, run.arm, watch, say)
+    return pp.top(p, ask, tell, steps=PRESS, keep=keep, full=full) or pp.back(p, ask)
 
 
 def seen_run(cfg: dict, arm, eye, watch=lambda: "", say=lambda s: None):
@@ -65,6 +97,8 @@ def trial(run, way: str, ask) -> tuple:
             return "halted", f"도로 두다가 멈춤: {back}"
         return ("missed", f"집지 못함: {why}") if why else ("ok" if way == "hold" else "missed", "거치대에 도로 두고 홈으로 왔어요")
     why = run.plug()
+    if not why and run.above is not None:
+        return "ok", f"{run.tries}번 눌러 {run.seek_s:.0f}초에 넣고 놓았어요. {run.left * 1000:.1f}mm 덜 들어감. 이제 위에서 눌러야 해요"
     if not why:
         return "ok", f"{run.tries}번 눌러 {run.seek_s:.0f}초에 꽂고 홈으로 왔어요"
     if not isinstance(run.why, side_pick.Miss):
@@ -78,7 +112,7 @@ def trial(run, way: str, ask) -> tuple:
 def save(run, way: str, res: str, msg: str, said: str) -> None:
     LOG.parent.mkdir(exist_ok=True)
     p = run.thing["plug"]
-    row = {"at": time.strftime("%F %T"), "way": way, "result": res, "message": msg, "person": said, "tries": getattr(run, "tries", 0), "seek_s": round(getattr(run, "seek_s", 0.0), 1),
+    row = {"at": time.strftime("%F %T"), "way": way, "result": res, "message": msg, "person": said, "tries": getattr(run, "tries", 0), "seek_s": round(getattr(run, "seek_s", 0.0), 1), "left_mm": round(getattr(run, "left", 0.0) * 1000, 1),
            "spot": [round(float(v), 4) for v in (run.spot.x, run.spot.y, run.spot.z, run.spot.yaw)], "peak_n": round(run.r.peak_n, 1),
            "push_n": p["push_n"], "socket": p["socket"], "model": getattr(run, "brain", None) and [run.brain.name, run.brain.sha],
            "presses": [np.round(v, 3).tolist() for v in getattr(run, "log", [])], "trace": run.r.trace}
@@ -128,9 +162,11 @@ def fake_eye(cfg: dict, arm, thing: dict):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--mock", "--hold", "--see", "--rl", "--report"):
+    for k in ("--check", "--mock", "--hold", "--see", "--press", "--rl", "--report"):
         ap.add_argument(k, action="store_true")
     a = ap.parse_args()
+    if a.press and (a.hold or a.see):
+        ap.error("--press는 --hold, --see와 같이 쓰지 않습니다")
     if a.hold and a.rl:
         ap.error("--hold와 --rl은 같이 쓰지 않습니다")
     if a.see and not a.hold:
@@ -142,8 +178,16 @@ def main() -> int:
     if a.mock:
         cfg, arm, thing = table()
         run = seen_run(cfg, arm, fake_eye(cfg, arm, thing), say=print) if a.see else make(cfg, arm, way, say=print)
-        res = trial(run, way, lambda t: print(t, "→ 예") or True)
+        yes = lambda t: print(t, "→ 예") or True  # noqa: E731
+        if a.press:
+            hover(run)
+            arm.jam = 0.0056
+        res = trial(run, way, yes)
         print(*res)
+        if a.press and res[0] == "ok":                         # 누르기의 가짜 팔은 따로 있다
+            import plug_push as pp
+            m = pp.mock_top(need=37.0)
+            return pp.top(m, yes, lambda t: "모의", steps=PRESS, keep=False, full=m.arm.arm.full) or pp.back(m, yes)
         return 0 if res[0] == "ok" else 1
     import real_trial as rt
     from plug_push import answer
@@ -173,14 +217,22 @@ def main() -> int:
             run = make(cfg, arm, way, watch, lambda s: print("  " + s, flush=True))
         elif a.check:
             run = seen_run(cfg, arm, eye, watch, lambda s: print("  " + s, flush=True))
+        if a.press and not a.see:
+            hover(run)
     except (side_pick.NoWay, plug_see.Unsure) as e:
         print("출발하지 않음:", e)
+        return 1
+    full = last_full() if a.press else None
+    if a.press and full is None:
+        print("출발하지 않음: 끝까지 꽂았을 때의 높이가 없어요 (plug_push.py --touch)")
         return 1
     if a.check:
         print("자리와 길 검사 통과. 로봇은 움직이지 않았습니다")
         return 0
     if not rt.ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 책상에는 고정대에 세운 충전기와 빈 멀티탭만 있고, 다른 PC의 로봇 서버를 껐습니까? 자리를 재고 바로 출발합니다" if a.see else
                   "비상정지 옆에 있고, 테이블 근처에 아무도 없고, 멀티탭 플러그가 벽에서 빠져 있고, 충전기가 거치대에 있고, 멀티탭이 비어 있고, 다른 PC의 로봇 서버를 껐습니까?"):
+        return 0
+    if a.press and not rt.ask("펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰고, 멀티탭이 테이프로 붙어 있고, 끝나면 그 영역을 끌 것입니까? 마지막에 위에서 40N까지 누릅니다"):
         return 0
     if a.see:
         try:                                                   # 손을 뺀 뒤에 잰다
@@ -190,8 +242,13 @@ def main() -> int:
             return 1
     with watch:
         res, msg = trial(run, way, rt.ask)
-    print({"ok": "됨", "missed": "안 됨", "halted": "멈춤"}[res] + ":", msg, flush=True)
-    save(run, way, res, msg, answer("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): "))
+        print({"ok": "됨", "missed": "안 됨", "halted": "멈춤"}[res] + ":", msg, flush=True)
+        save(run, way, res, msg, answer("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): "))
+        if a.press and res == "ok":
+            if not rt.ask("충전기가 구멍에 곧게 서 있고, 벌린 손가락에서 떨어져 있고, 근처에 손이 없습니까? 이제 손가락을 닫고 위에서 누릅니다 (기울었으면 q)"):
+                print("누르지 않았습니다. 로봇은 충전기 위에 서 있습니다. 홈으로 보내려면 tools/act/go_home.py")
+                return 1
+            return press(run, rt.ask, answer, full, watch, lambda s: print("  " + s, flush=True))
     if res == "halted":
         print("로봇은 그 자리에 서 있습니다. 왜 멈췄는지 보기 전에는 다시 움직이지 마세요")
     return 0 if res == "ok" else 1

@@ -300,6 +300,7 @@ class PlugWorld(FakeWorld):
     def __init__(self, start, links, bodies: list, thing: dict, hole=(0.0, 0.0), rub: float = 4.0, **kw):
         super().__init__(start, links, bodies, **kw)
         x, y, self.full, _ = thing["plug"]["socket"]
+        self.jam = 0.0                                       # 다 들어가기 이만큼 전에 막힌다 (안전 덮개)
         self.hole, self.rub, self.pin, self.inside, self.block, self.low = np.array([x + hole[0], y + hole[1]]), rub, thing["plug"]["pin"], False, False, 0.0
 
     def _push_back(self, p) -> float:
@@ -309,7 +310,7 @@ class PlugWorld(FakeWorld):
             self.inside = False
             return 0.0
         self.inside = self.inside or off < 0.0008
-        return 30000.0 * deep if not self.inside else self.rub * float(np.clip((deep - 0.003) / 0.005, 0, 1)) + 30000.0 * max(0.0, deep - self.pin - 0.0002)
+        return 30000.0 * deep if not self.inside else self.rub * float(np.clip((deep - 0.003) / 0.005, 0, 1)) + 30000.0 * max(0.0, deep - self.pin + self.jam - 0.0002)
 
     def _update(self) -> None:
         with self.turn:
