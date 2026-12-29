@@ -162,7 +162,7 @@ def test_pressing_from_above_never_passes_the_last_step():
     seen, real = [], run.arm.arm.force
     run.arm.arm.force = lambda: seen.append(real()) or seen[-1]
     assert pp.top(run, YES, lambda t: "", keep=False) == 0
-    assert max(pp.STEPS) == 40.0 and 40.0 < max(f[2] for f in seen) < 47.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
+    assert max(pp.STEPS) == 25.0 and 25.0 < max(f[2] for f in seen) < 29.0      # 30N 넘게 누르면 로봇이 충돌로 보고 선다 (실물 2026-12-29) and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
 
 
 def test_pressing_from_above_is_slow_near_the_charger():

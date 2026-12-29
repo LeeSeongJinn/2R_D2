@@ -11,8 +11,8 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --limit 15    팀이 정한 뒤에만. 15N보다 크게는 못 준다
   tools/robot/arm_run.sh tools/act/plug_push.py --again      방금 재고 10cm 올라온 자리에서 다시 잰다: 곧게 10cm 내려간 뒤 똑같이 (--limit와 같이 쓴다)
   tools/robot/arm_run.sh tools/act/plug_push.py --top        잡지 않고, 닫은 손가락으로 충전기 윗면을 위에서 누른다. 팔은 충전기 바로 위 (재고 10cm 올라온 자리).
-                                                              천천히 내려가 닿으면 서고, 20 → 25 → 30 → 35 → 40N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
-                                                              40N은 이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정)
+                                                              천천히 내려가 닿으면 서고, 20 → 25N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
+                                                              이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N 넘게 누르고 있으면 로봇의 충돌 감지에 걸린다 (실물 확인)
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (3N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   python tools/act/plug_push.py --mock [--top]                        가짜 팔 (장비를 안 움직임)
@@ -36,7 +36,7 @@ from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
 
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING = (20.0, 25.0, 30.0, 35.0, 40.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29)
+STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING = (20.0, 25.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29)
 
 
 class Meter:
