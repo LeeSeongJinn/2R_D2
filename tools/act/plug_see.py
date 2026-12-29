@@ -132,8 +132,9 @@ def find(img, depth_m, k, pose, thing: dict, table: float) -> Seen:
         out.append(Seen(float(at[0]), float(at[1]), float(at[2] % np.pi), top, fit, float(np.percentile(pts[..., 2][low], 98)) if low.sum() > 30 else table, _hull(at, top, ring, body, k, pose)))
     if len(out) != 1:
         raise Unsure(why if not out and why else "고정대에 세운 충전기를 찾지 못했어요" if not out else f"충전기 같은 것이 {len(out)}개 보여요. 하나만 두세요")
-    if out[0].around > out[0].top - thing["bite"] - s["under"]:
-        raise Unsure(f"충전기 옆의 물건이 너무 높아요 ({out[0].around * 1000:.0f}mm). 손가락이 {(out[0].top - thing['bite']) * 1000:.0f}mm까지 내려갑니다")
+    low = out[0].top - thing["bite"] - s["longer"]                              # 닫은 손끝의 높이
+    if out[0].around > low - s["under"]:
+        raise Unsure(f"충전기 옆의 물건이 너무 높아요 ({out[0].around * 1000:.0f}mm). 손가락이 {low * 1000:.0f}mm까지 내려갑니다")
     return out[0]
 
 

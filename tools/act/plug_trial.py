@@ -105,7 +105,7 @@ def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: fl
         v["tip_max"] = 1e9                                     # 가짜 팔은 실제보다 빨리 움직인다
     cfg["loop"].update(settle_s=0.0, poll_s=0.002, start_wait_s=0.01)
     thing = cfg["things"]["adapter"]
-    thing["plug"].update(holder=[0.43, 0.17, 0.052, 1.57], socket=[0.43, -0.10, 0.052, 1.57], strip=[0.43, -0.10, 0.10, 0.03, 0.0])
+    thing["plug"].update(holder=[0.43, 0.17, 0.070 - thing["bite"], 1.57], socket=[0.43, -0.10, 0.070 - thing["bite"], 1.57], strip=[0.43, -0.10, 0.10, 0.03, 0.0])
     s, x = plug.spot_of(thing, at), thing["plug"]["socket"]
     bodies = [sc.adapter(s.x, s.y, s.yaw, s.table), sc.strip(x[0], x[1], 0.0, x[2] + thing["bite"] - thing["plug"]["proud"])]
     return cfg, sc.PlugWorld(cfg["start_joints"], cfg["limits"]["links"], bodies, thing, hole, rub, fast=fast), thing

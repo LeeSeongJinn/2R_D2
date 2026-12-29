@@ -17,7 +17,7 @@ CFG = fs.thing_config("adapter", moves=False)
 LINKS = CFG["limits"]["links"]
 
 
-def with_places(holder=(0.43, 0.17, 0.052, 1.57), socket=(0.43, -0.10, 0.052, 1.57)):
+def with_places(holder=(0.43, 0.17, 0.065, 1.57), socket=(0.43, -0.10, 0.065, 1.57)):
     c = copy.deepcopy(CFG)
     c["things"]["adapter"]["plug"].update(holder=list(holder), socket=list(socket), strip=[0.43, -0.10, 0.1, 0.03, 0.0])
     return c
@@ -45,10 +45,13 @@ def test_leaning_or_moving_is_refused():
 
 
 def test_check_tells_whether_the_arm_can_do_it():
-    assert "재지 않았" in pp.check(CFG)
+    empty = with_places()
+    empty["things"]["adapter"]["plug"]["socket"] = None
+    assert "재지 않았" in pp.check(empty)
+    assert pp.check(CFG) == ""                                 # 2026-12-29에 잰 자리
     assert pp.check(with_places()) == ""
-    assert pp.check(with_places(socket=(0.80, -0.10, 0.052, 1.57))) != ""
-    assert "가까워요" in pp.check(with_places(socket=(0.43, 0.12, 0.052, 1.57)))
+    assert pp.check(with_places(socket=(0.80, -0.10, 0.065, 1.57))) != ""
+    assert "가까워요" in pp.check(with_places(socket=(0.43, 0.12, 0.065, 1.57)))
 
 
 def test_the_tool_cannot_move_the_robot():
