@@ -1,13 +1,21 @@
 """'이걸 가져다드릴까요?'에 대한 답을 받는 입력. 로봇을 움직이지 않는다.
 
-예/아니오 카드 응시(GazeCards)와 고개 끄덕임·젓기(HeadNod)를 함께 받는다(Either): 둘 중 먼저 들어온 답 (2026-12-28 사용자).
+고개 끄덕임·젓기(HeadNod)와 음성(Voice)을 함께 받는다(Either): 둘 중 먼저 들어온 답 (2026-12-28 사용자: 카드는 쓰지 않는다. GazeCards는 --cards일 때만).
 고개짓은 실제 얼굴 확인 전이라 가짜 로봇일 때만 켜진다 (fetch_app.py, --no-nod로 끔). 다른 입력은 Confirm과 같은
 모양(begin, step)의 클래스를 만들어 flow.Flow(confirm=...)에 넘긴다. 흐름(flow.py)은 이 파일 밖의 입력을 보지 않는다.
 """
 from __future__ import annotations
 
 import math
+import re
+import sys
 from collections import deque
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_core"))
+from bedside_core.dialog.commands import GIVE  # noqa: E402
+from bedside_core.dialog.commands import NO as NO_WORDS  # noqa: E402
+from bedside_core.dialog.emergency_words import compact  # noqa: E402
 
 YES, NO = "yes", "no"
 
@@ -39,7 +47,7 @@ class Confirm:
 
 
 class GazeCards(Confirm):
-    """책상의 예 카드(1번 점)나 아니오 카드(3번 점)를 hold초 보면 답. 고른 물건도 후보에 넣어, 물건을 계속 보는 것이 '예'가 되지 않게 한다."""
+    """책상의 예 카드(1번 점)나 아니오 카드(이 웹은 2번 점)를 hold초 보면 답. 고른 물건도 후보에 넣어, 물건을 계속 보는 것이 '예'가 되지 않게 한다."""
     title = "예/아니오 카드 응시"
 
     def __init__(self, dwell_cls, cards: list, hold: float, limit: float):
@@ -152,6 +160,71 @@ class HeadNod(Confirm):
 
     def progress(self) -> dict:
         return {YES: round(min(self.pitch.n / NODS, 1.0), 3), NO: round(min(self.yaw.n / SHAKES, 1.0), 3)}
+
+
+# 말 전체가 승낙일 때만 '예'. "어"는 말버릇과 헷갈려 받지 않는다
+YES_SAID = re.compile("(?:예|네|넵|넹|응|그래|그래요|맞아|맞아요|맞습니다|좋아|좋아요|부탁해|부탁해요|부탁합니다|이거|(?:가져다|갖다)?(?:줘|줘요|주세요))+")
+NO_SAID = (*NO_WORDS, "아뇨", "필요없", "안할", "안줘")
+YES_CONF, YES_RMS = 0.4, 0.005      # '예'는 팔을 움직이므로 확신도와 소리 크기를 본다. 임시값 (크기는 voice.yaml command_rms와 같음)
+
+
+def answer(text: str) -> str | None:
+    """대답 한 마디 → 'yes' / 'no' / None. 둘 다 들어 있으면 아니오."""
+    t = compact(text)
+    if any(w in t for w in NO_SAID) or t in ("노", "안"):
+        return NO
+    return YES if YES_SAID.fullmatch(t) else None
+
+
+def loud(conf: float, rms: float) -> bool:
+    return conf >= YES_CONF and rms >= YES_RMS
+
+
+# 글자 변환이 "줘"를 이렇게 적는다 (합성 음성 "휴지 줘" → "휴지조"·"휴지죠", 2026-12-28). 물건을 고르는 데만 쓴다: 그 뒤에 다시 묻는다
+MISHEARD = "(?:좀)?(?:갖다|가져다)?(?:죠|조|져)"
+
+
+# 물과 과자에만 어울리는 말. 고르기만 하고, 그 뒤에 "네"라고 해야 움직인다
+WANT = "(?:좀)?(?:(?:따라|부어|먹여|마시게해|먹게해)(?:줘|줘요|주세요|줄래|줄래요|조|죠)|(?:마시고|먹고)싶어(?:요)?|마실래(?:요)?|먹을래(?:요)?)"
+THIRSTY = re.compile("(?:나|저)?(?:너무|좀)?(?:목말라|목말라요|목이말라|목이말라요|목마르다)")
+
+
+def asked(text: str, groups: list) -> list:
+    """"휴지 줘", "휴지"처럼 물건 이름과 달라는 말뿐이면 그 물건을 부르는 이름들, 아니면 []. groups: 같은 물건의 이름 묶음들 (items.yaml)."""
+    t = compact(text)
+    for names in groups:
+        if any(re.fullmatch(f"(?:저기|거기|여기)?{re.escape(compact(n))}(?:상자|통|곽)?(?:을|를|이요|요)?(?:{GIVE}|{MISHEARD}|{WANT})?", t) for n in names):
+            return list(names)
+        if "물" in names and THIRSTY.fullmatch(t):
+            return list(names)
+    return []
+
+
+class Voice(Confirm):
+    """"네" / "아니"라고 말하면 답. hear()는 듣는 스레드가, step()은 흐름이 부른다."""
+    title = "음성"
+    ask = "네, 또는 아니라고 말씀해 주세요"
+
+    def __init__(self, quiet):
+        """quiet(): 로봇의 안내가 끝난 때 (monotonic), 말하는 중이면 None. 그 뒤에 시작한 말만 답이다: 스피커 소리를 답으로 듣지 않게."""
+        self.quiet, self.since, self.got = quiet, None, None
+
+    def begin(self, item: dict, now: float) -> None:
+        self.got, self.since = None, now
+
+    def hear(self, text: str, conf: float, rms: float, t0: float) -> None:
+        end = self.quiet()
+        if self.since is None or end is None or t0 < max(self.since, end):
+            return
+        a = answer(text)
+        if a == NO or (a == YES and self.got is None and loud(conf, rms)):
+            self.got = a
+
+    def step(self, now: float, gaze: dict) -> str | None:
+        got, self.got = self.got, None
+        if got:
+            self.since = None                                  # 답은 한 번. 다음 질문(begin)부터 다시 듣는다
+        return got
 
 
 class Either(Confirm):

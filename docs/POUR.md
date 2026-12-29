@@ -4,6 +4,34 @@
 **실물 로봇에서는 아직 한 번도 하지 않았다.** 여기서 되는 것은 실물에서 된다는 증거가 아니다 (docs/SIM.md).
 계획과 단계는 [superpowers/plans/2026-12-27-pour.md](superpowers/plans/2026-12-27-pour.md), 작업 기록은 `work_logs/2026-12-27_1600_LeeSeongJinn_병붓기_학습계획.md`.
 
+## 로봇 서버와 시선 웹에서 쓰기 (2026-12-28)
+
+웹(`gaze_ui/run_fetch.sh`)에서 "물 줘"라고 하거나 물병을 보고 "네"라고 하면, 웹이 로봇 서버에 `물 따르기`를 보낸다 (`act.yaml` fetch.items → `pour`).
+
+| 구간 | 누가 하나 |
+|---|---|
+| 병까지 가기 | 배운 모델 `cup-pour-smolvla` v1 ("pick up the bottle", 포트 8792) |
+| 집기, 컵 옆으로 옮기기, 125도 기울이기, 제자리에 두기 | 깊이로 잰 자리에 맞춘 규칙 (`pour_trial.py`와 같은 코드) |
+
+- **든 병을 옮기고 기울이는 것은 모델에 맡기지 않는다.** 채점(안 배운 녹화 5회)에서 끝자리가 가운데 값 3.8cm, 최대 23cm 틀렸다. 병을 들면 손목 카메라에 컵이 거의 안 보이기 때문이다. 병까지 가기는 가운데 값 6mm
+- 실물 기록(`logs/pour/trials.jsonl`, 이 PC): **모델 없이** 규칙으로 부은 것 68번 (시도 114번 중 출발 안 함 32, 못 집음 8, 멈춤 6). 빈 병. **모델로 간 것과 물이 든 병은 실물 0번**
+- 실제 팔은 `act.yaml` `smolvla_pour.approved`가 true일 때만 출발한다. 지금은 false. 아래 순서로 확인한 뒤 사람이 바꾼다
+- 금식이면 거부한다 (물과 같은 환자 카드 검사). 따른 것은 물 200ml를 드린 것으로 센다
+- 병을 든 채 멈추면 그 자리에서 그리퍼를 열지 않는다. 로봇 터미널에서 직원이 Enter를 누르면 온 길로 되돌아가 병을 제자리에 둔다
+
+실물에서 처음 확인하는 순서 (비상정지 옆에서, 빈 병으로):
+
+```bash
+# 1. 모델 서버 (이 PC에만 있는 모델 폴더. 다른 PC는 MLflow에서 cup-pour-smolvla v1을 받는다)
+cd ~/2R_D2_main && env -u PYTHONPATH ~/leash_arm/venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --port 8792 --model ~/leash_arm/ros2_ws/src/bedside_robot/handover/data/act/runs/cup_pour_v1/checkpoints/020000/pretrained_model
+# 2. 안 움직임: 병과 컵을 재고 모델의 첫 답까지 본다
+tools/robot/arm_run.sh tools/act/pour_trial.py --vla --check
+# 3. ⚠ 움직임: 구간마다 Enter
+tools/robot/arm_run.sh tools/act/pour_trial.py --vla
+```
+
+3이 잘되면 `smolvla_pour.approved`를 true로 바꾸고 로봇 서버(`fetch_server.py --real`)와 웹(`--robot`)으로 시험한다.
+
 ## 한 번의 순서
 
 | 순서 | 하는 일 | 코드 |

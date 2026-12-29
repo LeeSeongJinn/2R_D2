@@ -1,6 +1,7 @@
 """손목 카메라로 입 자리를 재고(bedside_perception/mouth.py) 접시의 과자를 찾는다(bedside_perception/snack.py). 로봇에 명령하지 않는다. 사진은 저장하지 않는다."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import numpy as np
@@ -62,6 +63,17 @@ def finder(root, arm, cam, links, plate: dict, snack: dict):
     return find
 
 
+def follower(root, arm, cam, links):
+    """움직이는 동안 입을 계속 재는 Follow (follow.py). 얼굴 모델을 따로 하나 만든다 (한 모델을 두 스레드가 같이 부르면 안 된다)."""
+    from bedside_perception import mouth
+
+    from .follow import Follow
+    c = load_config(config_path(root, "perception.yaml"))["mouth"]
+    hand, tcp = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy"), load_config(config_path(root, "real.yaml"))["arm"]["tcp_length"]
+    faces = mouth.Faces(Path(load_config(config_path(root, "common.yaml"))["human"]["models"]).expanduser())
+    return Follow(cam, arm.heard, lambda q: joint_path.camera(q, links, hand, tcp), faces, c)
+
+
 def viewer(root, arm, cam, links, stick: float, gap: float, faces=None):
     """먹여주기 동안 손목 카메라 사진에 얼굴 인식과 과자→입 거리를 그리는 FeedView (view.py). 그림만 하고 저장하지 않는다.
     faces: 앞에서 만든 mouth.Faces를 다시 쓴다 (없으면 만든다. 입 재기와 같은 것을 쓰면 두 스레드가 한 모델을 같이 부르게 되어 따로 둔다)."""
@@ -71,4 +83,14 @@ def viewer(root, arm, cam, links, stick: float, gap: float, faces=None):
     c = load_config(config_path(root, "perception.yaml"))["mouth"]
     hand, tcp = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy"), load_config(config_path(root, "real.yaml"))["arm"]["tcp_length"]
     faces = faces or mouth.Faces(Path(load_config(config_path(root, "common.yaml"))["human"]["models"]).expanduser())
-    return FeedView(cam, arm.joints, lambda q: joint_path.camera(q, links, hand, tcp), links, faces, c, stick, gap)
+
+    def joints():
+        """그림은 다른 스레드가 그린다. 그때 두산 함수(arm.joints)를 부르면 일하는 스레드가 'Executor is already spinning'으로 죽는다 (실물 2026-12-28).
+        그래서 토픽으로 받아 둔 마지막 관절값만 쓴다. 없거나 오래됐으면 그 장은 그리지 않는다."""
+        if not hasattr(arm, "_last"):                        # 가짜 팔
+            return arm.joints()
+        last = arm._last
+        if last is None or time.monotonic() - last[0] > 0.5:
+            raise RuntimeError("관절값이 오지 않아요")
+        return last[1]
+    return FeedView(cam, joints, lambda q: joint_path.camera(q, links, hand, tcp), links, faces, c, stick, gap)

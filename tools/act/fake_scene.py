@@ -76,7 +76,7 @@ def airpods(x: float, y: float, yaw: float = 0.0) -> Body:
 
 def adapter(x: float, y: float, yaw: float, bottom: float) -> Body:
     """핀을 아래로 세운 충전기 어댑터. 검출기는 이것도 charger라고 한다. bottom: 핀 끝의 높이 (로봇 기준)."""
-    return Body("charger", x, y, yaw, [("box", 0.0275, 0.020, 0.019, 0.075, (235, 235, 235)), ("box", 0.012, 0.003, 0.0, 0.019, (90, 90, 90))], bottom - TABLE)
+    return Body("charger", x, y, yaw, [("box", 0.0205, 0.013, 0.019, 0.075, (235, 235, 235)), ("box", 0.012, 0.003, 0.0, 0.019, (90, 90, 90))], bottom - TABLE)
 
 
 def strip(x: float, y: float, yaw: float, top: float) -> Body:
@@ -327,6 +327,10 @@ class PlugWorld(FakeWorld):
 
     def moving(self) -> bool:
         return super().moving() or self.block
+
+    def wrench(self):
+        """힘과 토크 6개. 토크는 흉내 내지 않는다 (0)."""
+        return np.r_[self.force(), np.zeros(3)]
 
     def stop(self) -> None:
         super().stop()

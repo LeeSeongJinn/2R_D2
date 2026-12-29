@@ -1,7 +1,7 @@
 """접시에 세운 막대 과자를 손목 D435의 깊이만으로 찾는다 (먹여주기). 학습한 모델을 쓰지 않는다. ROS를 import하지 않는다.
 
 먼저 접시를 둘 수 있는 구역(feeding.yaml plate.area)에서 테이블보다 조금 솟은 넓고 평평한 둥근 면을 찾아 접시로 본다 (find_plate).
-그 접시 위에는 과자 하나만 선다고 본다.
+그 접시 위에는 과자 하나만 선다고 본다. 접시가 거의 납작해 깊이로 테이블과 구별되지 않으면 구역 안의 과자를 바로 찾는다 (find_flat).
 접시 둘레 안에서 접시 면보다 rise_m 넘게 솟은 점들의 덩어리가 과자다. 꼭대기 면의 모양으로 자리와 쥘 방향을 잰다.
 과자인지 다른 물건인지는 구별하지 못한다. 대신 높이와 꼭대기 크기가 과자와 다르거나, 덩어리가 없거나 둘 이상이면 찾지 않는다 (NotSeen).
 길이는 m, 각도는 도, 좌표는 로봇 베이스 기준, T는 base_T_camera(4x4).
@@ -128,24 +128,20 @@ def measure(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack:
     face = float(np.median(low[:, 2]))
     if abs(face - plate["top"]) > c["plate_tol_m"]:                # 카메라 보정이 틀렸거나 접시가 다르다
         raise NotSeen(f"접시 높이가 설정과 달라요 ({face * 100:.1f}cm, 설정 {plate['top'] * 100:.1f}cm)")
+    return _standing(pts, face, snack, c, "접시 위에")
+
+
+def _standing(pts: np.ndarray, face: float, snack: dict, c: dict, where: str) -> Snack:
+    """face(받친 면 높이)보다 rise_m 넘게 솟은 점들 중 덩어리 하나를 과자로 잰다. 없거나 둘 이상이면 NotSeen."""
     high = pts[pts[:, 2] > face + c["rise_m"]]
     if len(high) < c["min_points"]:
-        raise NotSeen("접시 위에 선 과자가 안 보여요")
-
-    cell, r = c["cell_m"], plate["radius"]                         # 위에서 본 칸으로 덩어리를 나눈다
-    ij = np.floor((high[:, :2] - at + r) / cell).astype(int)
-    n = int(math.ceil(2 * r / cell)) + 1
-    grid = np.zeros((n, n), np.uint8)
-    grid[ij[:, 0], ij[:, 1]] = 1
-    count, label = cv2.connectedComponents(grid, connectivity=8)
-    which = label[ij[:, 0], ij[:, 1]]
-    sizes = np.bincount(which, minlength=count)
-    big = [k for k in range(1, count) if sizes[k] >= c["min_points"]]
+        raise NotSeen(f"{where} 선 과자가 안 보여요")
+    big = [idx for idx in _components(high[:, :2], high[:, :2].min(0), c["cell_m"]) if len(idx) >= c["min_points"]]
     if len(big) > 1:
-        raise NotSeen(f"접시 위에 선 것이 {len(big)}개예요. 과자 하나만 세워 주세요")
+        raise NotSeen(f"{where} 선 것이 {len(big)}개예요. 과자 하나만 세워 주세요")
     if not big:
-        raise NotSeen("접시 위에 선 과자가 안 보여요")
-    part = high[which == big[0]]
+        raise NotSeen(f"{where} 선 과자가 안 보여요")
+    part = high[big[0]]
 
     top = float(np.percentile(part[:, 2], 98))
     if abs(top - snack["top"]) > c["top_tol_m"]:
@@ -161,7 +157,7 @@ def measure(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack:
     lo, sh = (hi3 - lo3) * c["edge_scale"]
     long = axes[0]
     tol = c["size_tol_m"]
-    if lo > snack["width"] + tol or sh > snack["thick"] + tol or lo < snack["width"] - tol:
+    if lo > snack["width"] + tol or sh > snack["thick"] + tol or lo < snack["width"] - c["size_under_m"]:
         raise NotSeen(f"꼭대기 크기가 과자와 달라요 ({lo * 100:.1f}×{sh * 100:.1f}cm, 과자 {snack['width'] * 100:.1f}×{snack['thick'] * 100:.1f}cm)")
     if lo - sh < c["sure_m"]:
         raise NotSeen("과자가 어느 쪽으로 서 있는지 모르겠어요")
@@ -208,8 +204,49 @@ def find(shot, c: dict) -> Snack:
     raise NotSeen(why)
 
 
+def area_in_view(area: dict, z: float, K: np.ndarray, T: np.ndarray, size, edge_px: int) -> bool:
+    """구역의 네 모서리(높이 z)가 모두 화면 안에 드는지."""
+    lo, hi = area["min"], area["max"]
+    p = (np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])]) - T[:3, 3]) @ T[:3, :3]
+    if (p[:, 2] <= 0.05).any():
+        return False
+    uv = (p @ K.T)[:, :2] / p[:, 2:3]
+    return bool((uv >= edge_px).all() and (uv[:, 0] <= size[0] - edge_px).all() and (uv[:, 1] <= size[1] - edge_px).all())
+
+
+def find_flat(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack: dict, c: dict) -> Snack:
+    """높이가 거의 없는 접시: 깊이로는 접시가 테이블과 구별되지 않아, 구역(plate.area) 안에서 테이블 위로 솟은 과자를 바로 찾는다.
+    접시 자리는 모르므로 돌려주는 Plate는 과자 자리를 가운데로 둔다 (그리퍼가 피할 높이는 테이블 + height라 거의 없다)."""
+    lo, hi = np.asarray(plate["area"]["min"], float), np.asarray(plate["area"]["max"], float)
+    h, w = depth.shape
+    pts = cloud(depth, K, T)
+    pad = plate["radius"] + 0.03
+    near = pts[(pts[:, 0] > lo[0] - pad) & (pts[:, 0] < hi[0] + pad) & (pts[:, 1] > lo[1] - pad) & (pts[:, 1] < hi[1] + pad)]
+    if len(near) < c["min_plate_points"]:
+        raise NotSeen("접시를 둘 곳이 잘 안 보여요")
+    z = near[:, 2]
+    n, edges = np.histogram(z, bins=np.arange(z.min(), z.max() + 0.002, 0.002))
+    k = int(np.argmax(n))
+    table = float(np.median(z[(z >= edges[k]) & (z <= edges[k + 1])]))
+    if not area_in_view(plate["area"], table, K, T, (w, h), c["edge_px"]):
+        raise NotSeen("접시를 둘 곳이 화면에 다 들어오지 않아요")
+    face = table + plate["height"]
+    m = snack["width"] / 2 + 0.01                                       # 구역 끝에 선 과자도 꼭대기가 잘리지 않게
+    inside = pts[(pts[:, 0] >= lo[0] - m) & (pts[:, 0] <= hi[0] + m) & (pts[:, 1] >= lo[1] - m) & (pts[:, 1] <= hi[1] + m)]
+    up = inside[:, 2] > face + c["ghost_z_m"]                            # 과자 위 허공에 가끔 생기는 가짜 깊이 점. 손이나 큰 물건처럼 많으면 빼지 않아 아래에서 거부된다
+    if up.sum() < c["ghost_points"]:
+        inside = inside[~up]
+    s = _standing(inside, face, {**snack, "top": face + snack["length"]}, c, "접시를 둘 곳에")
+    if not (lo[0] <= s.x <= hi[0] and lo[1] <= s.y <= hi[1]):
+        raise NotSeen(f"과자가 둘 수 있는 곳 밖에 있어요 (x {s.x * 100:.0f}, y {s.y * 100:.0f}cm)")
+    return Snack(s.x, s.y, s.yaw, s.top, s.long, s.short, Plate(s.x, s.y, plate["radius"], face, table))
+
+
 def look(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack: dict, c: dict) -> Snack:
-    """깊이 한 장 → 접시를 찾고 그 위의 과자를 찾는다. snack의 꼭대기 높이는 찾은 접시 윗면 + length."""
+    """깊이 한 장 → 접시를 찾고 그 위의 과자를 찾는다. snack의 꼭대기 높이는 찾은 접시 윗면 + length.
+    접시가 flat_below_m보다 낮으면 접시는 찾지 않고 구역 안의 과자를 바로 찾는다 (find_flat)."""
+    if plate["height"] < c["flat_below_m"]:
+        return find_flat(depth, K, T, plate, snack, c)
     p = find_plate(depth, K, T, plate, c)
     s = measure(depth, K, T, p.as_dict(), {**snack, "top": p.top + snack["length"]}, c)
     return Snack(s.x, s.y, s.yaw, s.top, s.long, s.short, p)

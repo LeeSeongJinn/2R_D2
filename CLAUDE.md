@@ -9,7 +9,7 @@ Claude Code는 이 파일을 매번 먼저 읽는다.
 새 구조로 음성 → 확인 → 집기 → 건네기 → 되돌리기가 **장비 없이(모의)** 끝까지 이어진다. 시선("저거"), 환자 카드와 간호사 화면, 환자 화면(`screen:=true`, 모의 전용), 사람 감시도 이어져 있다. 진행표는 `docs/superpowers/plans/2026-12-24-notion-features.md`.
 전달은 robot 노드가 로봇 서버(`tools/act/fetch_server.py`)에 맡긴다: 모의 `arm:=fetch`, 실제 `arm:=fetch_real`. 시선 쪽으로 카메라를 돌려 보고 가져오는 것도 로봇 서버가 한다 (모의만 확인, 실물 미확인). `arm:=real`은 바라보기만 있다. LLM은 `llm:=claude` 또는 `gpt`. 저장소는 파일 또는 Neo4j(`store:=neo4j`)를 쓴다.
 로봇 서버에 맡기는 팔은 전달 중 "취소"를 하면 **그 자리에 선다** (제자리에 돌려놓는 것은 가짜 팔뿐).
-**실제 로봇으로 확인한 것은 SmolVLA 티슈 뽑기 1회뿐이다.** 병·컵·충전기·에어팟 집기, 되돌리기, 음성으로 시작하는 전달, 사람 감시는 실물 미확인이다. SmolVLA는 티슈만 배웠다. 눈으로 고르기는 마우스 흉내로만 확인했다.
+**실제 로봇으로 확인한 것은 SmolVLA 티슈 뽑기 1회뿐이다.** 병·컵·충전기·에어팟 집기, 되돌리기, 음성으로 시작하는 전달, 사람 감시는 실물 미확인이다. 로봇 서버의 SmolVLA(tissue-smolvla)는 티슈만 배웠다. 병을 집는 모델(cup-pour-smolvla v1)은 물 따르기에서 병까지 가는 데만 쓰고, 실물 확인과 승인 전이다 (docs/POUR.md). 눈으로 고르기는 마우스 흉내로만 확인했다.
 이전 코드는 `ros2_ws/src/bedside_robot/handover/`에 그대로 옮겼다 (2026-12-24, 실물 미확인). 새 구조에 합치는 일은 남아 있다 (설계서 10장).
 
 ## 문서
@@ -63,7 +63,7 @@ backend/  frontend/  tools/  docs/  venvs/  work_logs/
      DSR_ROBOT2의 movej/movel/amovel/move_home, 그리퍼 open/close, set_tool_digital_output
      `tools/pick_by_voice.py`(`--mic`·`--look`·`--dry-run` 제외), `tools/serve_robot.py`(`--dry-run` 제외),
      `tools/probe/`의 `ctrlc_test.py`·`place_test.py`·`stop_latency.py`, 로봇 설정을 바꾸는 `tools/set_tool_tcp.py`
-   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/grasp/cup_side.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), `tools/act/record_pick.py`(`--check`·`--mock` 제외), `tools/act/fetch_server.py --real`, real launch, `arm:=real`, `arm:=fetch_real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
+   - 새 코드: `tools/grasp/pick.py`(`--dry-run` 제외), `tools/grasp/cup_side.py`(`--dry-run` 제외), `tools/act/real_trial.py`(`--check` 제외), `tools/act/record_pick.py`(`--check`·`--mock` 제외), `tools/act/plug_push.py`·`plug_trial.py`(`--check`·`--mock`·`--report` 제외), `tools/act/fetch_server.py --real`, real launch, `arm:=real`, `arm:=fetch_real`, `ros2 action send_goal`(LookAt, Deliver), `ReleaseStop` 호출, VLA 연결 실행
    - `--dry-run`, `--mock`, `pytest`는 직접 실행해도 된다 (장비를 안 움직임).
 2. **읽기 전용 확인은 직접 해도 된다.** ping, `ros2 node/topic/service list`, `rs-enumerate-devices`,
    현재 위치·힘·상태 읽기(get_current_posx, get_tool_force, check_motion), Modbus 레지스터 **읽기**, 카메라 프레임 저장.

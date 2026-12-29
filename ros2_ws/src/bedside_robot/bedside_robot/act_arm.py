@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 
 import numpy as np
 
@@ -18,6 +19,7 @@ class ActArm:
         self.arm, self.g, self.speed, self.dr, self.start_by = arm, gripper, speed, arm.dr, 0.0
         self.goal: list = []                   # 마지막으로 지나가라고 한 관절 점들
         self.trace: list = []                  # 구간마다 잰 힘과 속도, 그 한계 (ActRun이 넣고, 일을 맡은 쪽이 비운다)
+        self.heard = deque(maxlen=200)         # 토픽으로 받은 (잰 시각, 관절값) 2초쯤. 움직이며 찍은 사진의 카메라 자리를 구할 때 (feeding/follow.py)
         self._last = None                      # 토픽으로 받은 마지막 (잰 시각, 관절값)
 
     def joints(self):
@@ -33,6 +35,7 @@ class ActArm:
         p = dict(zip(m.name, m.position, strict=False))
         age = time.time() - (m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
         self._last = (time.monotonic() - age, np.array([p[f"joint_{i}"] for i in range(1, 7)], float))
+        self.heard.append(self._last)
 
     def joints_at(self) -> tuple:
         """(잰 시각, 관절값). 토픽을 받지 않으면 지금 읽은 값."""
@@ -45,6 +48,10 @@ class ActArm:
 
     def force(self):
         return np.asarray(self.dr.get_tool_force(), float)[:3]
+
+    def wrench(self):
+        """힘 3개(N)와 토크 3개(N·m), 베이스 방향. ★확인: 토크의 부호와 기준점 (손끝이라고 본다). 꽂기 모델만 쓴다."""
+        return np.asarray(self.dr.get_tool_force(), float)[:6]
 
     def ready(self) -> None:
         """충돌 감지 등으로 로봇이 스스로 멈춘 상태면 명령하지 않는다 (두산: 1 = 대기, 2 = 이동 중)."""

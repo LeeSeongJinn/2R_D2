@@ -1,0 +1,220 @@
+"""꽂기 시험 프로그램들: plug_push.py(힘 재기), plug_trial.py(꽂기만), plug_learned.py(강화학습 모델), wrench_sign.py. 가짜 팔만 쓴다. 장비를 안 움직인다."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+for _p in ("tools/act", "tools/probe"):
+    sys.path.insert(0, str(ROOT / _p))
+import plug_push as pp  # noqa: E402
+import plug_trial as pt  # noqa: E402
+import wrench_sign as ws  # noqa: E402
+from bedside_core.safety import joint_path  # noqa: E402
+from bedside_robot.act_arm import ActArm  # noqa: E402
+
+YES, SIM = (lambda t: True), ROOT / "venvs/sim/bin/python"
+
+
+def z(arm):
+    return joint_path.pose(arm.joints(), arm.links)[0][2]
+
+
+# 힘 재기 -------------------------------------------------------------------
+
+def test_push_measures_the_force_and_only_goes_straight_down():
+    run = pp.mock_run(rub=5.0)
+    start = joint_path.pose(run.arm.joints(), run.arm.links)[0]
+    assert run.grab() == "" and run.push(0.019, 8.0) == "" and run.touched
+    got = pp.read(run.arm.rows)
+    assert got["deep_mm"] == pytest.approx(10.0, abs=0.6) and got["slide_n"] == pytest.approx(5.0, abs=0.6)
+    for _, pts, _ in run.arm.log:
+        for q in pts:
+            p, lean = joint_path.pose(q, run.arm.links)
+            assert np.hypot(*(p - start)[:2]) < 2e-4 and p[2] <= start[2] + 1e-4 and lean < 0.01
+
+
+def test_push_is_slow_and_never_opens_the_hand_by_itself():
+    run = pp.mock_run(rub=5.0)
+    run.grab()
+    run.push(0.019, 8.0)
+    q0, pts, sec = run.arm.log[-1]
+    assert (joint_path.pose(q0, run.arm.links)[0][2] - joint_path.pose(pts[-1], run.arm.links)[0][2]) / sec <= pp.TIP * 1.05
+    assert run.arm.grips == ["close"]
+
+
+def test_a_stiff_socket_stops_at_the_limit_before_it_is_in():
+    run = pp.mock_run(rub=12.0)
+    run.grab()
+    assert run.push(0.019, 8.0) == "" and run.touched and pp.read(run.arm.rows)["deep_mm"] < 9.0
+
+
+def test_with_no_resistance_it_stops_at_the_distance():
+    run = pp.mock_run(rub=0.0)
+    run.grab()
+    a = z(run.arm)
+    assert run.push(0.004, 8.0) == "" and not run.touched and a - z(run.arm) == pytest.approx(0.004, abs=3e-4)
+
+
+def test_the_force_limit_goes_back_after_the_push_and_the_arm_can_leave():
+    run = pp.mock_run()
+    old = dict(run.c["force"])
+    run.grab()
+    run.push(0.019, 15.0)
+    a = z(run.arm)
+    assert run.c["force"] == old and run.free() == "" and z(run.arm) - a == pytest.approx(pp.UP, abs=0.002) and run.arm.width() > 0.09
+
+
+def test_more_than_the_agreed_force_cannot_be_asked_for():
+    for bad in ("16", "40", "nan", "0"):
+        with pytest.raises(pp.argparse.ArgumentTypeError):
+            pp.number(bad)
+    assert pp.number("15") == 15.0
+
+
+@pytest.mark.parametrize("what", ("no", "lean", "empty"))
+def test_it_does_not_push_when_something_is_off(what):
+    run, ask = pp.mock_run(), YES
+    if what == "no":
+        ask = lambda t: False
+    elif what == "lean":
+        run.arm.arm.q = run.arm.joints() + [0, 0, 0, 0, 0.1, 0]
+    else:
+        run.arm.arm.slip = "empty"
+    pp.trial(run, 0.019, 8.0, ask, lambda t: "", keep=False)
+    assert run.arm.log == []
+
+
+def test_ctrl_c_stops_the_push():
+    run = pp.mock_run()
+    run.grab()
+    run.watch = lambda: "사람이 멈춤"
+    assert run.push(0.019, 8.0) == "사람이 멈춤" and not run.arm.moving() and "open" not in run.arm.grips
+
+
+# 꽂기만 --------------------------------------------------------------------
+
+def go(way, ask=YES, **kw):
+    cfg, arm, thing = pt.table(**kw)
+    run = pt.make(cfg, arm, way)
+    return (*pt.trial(run, way, ask), run, arm, thing)
+
+
+def home(run, arm):
+    return np.abs(arm.joints() - run.c["start_joints"]).max() < 0.01 and arm.grips[-1] == "open"
+
+
+def test_hold_puts_it_back():
+    res, _, run, arm, _ = go("hold")
+    assert res == "ok" and home(run, arm) and arm.bodies[0].y == pytest.approx(0.17, abs=0.003) and run.tries == 0
+
+
+def test_the_old_way_plugs_it_in():
+    res, _, run, arm, _ = go("rule")
+    assert res == "ok" and home(run, arm) and arm.bodies[0].y == pytest.approx(-0.10, abs=0.004) and run.tries > 1 and run.seek_s > 0
+
+
+def test_saying_no_after_the_pick_puts_it_back():
+    res, _, run, arm, _ = go("rule", ask=lambda t: False)
+    assert res == "missed" and home(run, arm) and arm.bodies[0].y == pytest.approx(0.17, abs=0.003)
+
+
+def test_unmeasured_places_and_unapproved_things_do_not_move():
+    cfg, arm, thing = pt.table()
+    thing["plug"]["socket"] = None
+    with pytest.raises(pt.side_pick.NoWay, match="재지 않았"):
+        pt.make(cfg, arm, "rule")
+    from bedside_robot.top_pick import NotApproved
+    from fetch_server import thing_config
+    with pytest.raises(NotApproved):
+        thing_config("adapter", moves=True)
+
+
+def test_a_hard_press_can_still_be_lifted_off():
+    """빗나간 자리에서 세게 눌린 채 서면 남은 힘이 이동 한계(15N)를 넘는다. 전에는 들지 못하고 그 자리에 섰다."""
+    cfg, arm, _ = pt.table(rub=10.0, fast=400)                # 이 가짜 팔은 빗나가면 rub + 10N 넘게 눌린 채 막힌다
+    cfg["things"]["adapter"]["plug"]["push_n"] = 12
+    run = pt.make(cfg, arm, "rule")
+    lift, left = run._lift, []
+
+    def slowly(*a):                                           # 드는 동안은 진짜 팔처럼 천천히. 빠르면 힘을 보기 전에 다 떨어진다
+        left.append(float(arm.force()[2]))
+        arm.fast = 2
+        lift(*a)
+        arm.fast = 400
+    run._lift = slowly
+    res = pt.trial(run, "rule", YES)
+    assert res[0] == "ok" and max(left) > cfg["give"]["force_n"], (res, left)
+
+
+# 강화학습 모델 --------------------------------------------------------------
+
+def test_the_model_file_is_the_registered_one():
+    b = pt.Brain(pt.MODEL)
+    assert b.name == "plug-ppo v1" and b.sha.startswith("7e4e187096af") and (b.keep, b.most, b.fixes, b.shift) == (6, 40, 5, 0.001)
+
+
+def test_the_model_plugs_it_in_when_the_place_is_right():
+    res, _, run, arm, _ = go("rl", hole=(0.0, 0.0))
+    assert res == "ok" and home(run, arm) and len(run.log) == run.tries == 1
+
+
+def test_the_model_never_leaves_the_search_circle_and_gives_up():
+    res, msg, run, arm, thing = go("rl", hole=(0.02, 0.0), fast=200)
+    assert res == "missed" and "못 찾" in msg and home(run, arm) and run.tries == 40
+    assert max(np.hypot(*v[:2]) for v in run.log) <= 1.0 + 1e-6
+    s = thing["plug"]["socket"]
+    low = [p for _, pts, _ in arm.log for p in (joint_path.pose(q, arm.links)[0] for q in pts) if p[2] < s[2] + 0.021 and abs(p[1] - s[1]) < 0.05]
+    assert max(np.hypot(p[0] - s[0], p[1] - s[1]) for p in low) < thing["plug"]["search"] + 3e-4
+
+
+def test_a_broken_force_reading_or_answer_stops_the_arm():
+    cfg, arm, _ = pt.table()
+    run = pt.make(cfg, arm, "rl")
+    arm.wrench = lambda: np.full(6, np.nan)
+    assert pt.trial(run, "rl", YES)[0] == "halted" and "open" not in arm.grips
+    run.brain.net[-1][1][:] = np.nan
+    with pytest.raises(Exception, match="숫자"):
+        run.brain([np.zeros(11)], False, 0)
+
+
+@pytest.mark.skipif(not SIM.exists(), reason="venvs/sim이 없음")
+def test_the_robot_code_does_what_was_learned_in_the_sim():
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"OMP_NUM_THREADS": "1"}
+    r = subprocess.run([SIM, ROOT / "tools/rl/plug/robot_check.py", "--n", "24", "--workers", "4"], check=False, env=env, capture_output=True, text=True, timeout=200)
+    assert "둘이 똑같은 시도: 24 / 24" in r.stdout, r.stdout + r.stderr[-1500:]
+
+
+def test_the_arm_gives_force_and_torque():
+    class Dr:
+        def get_tool_force(self):
+            return [1.0, 2.0, 3.0, 0.1, 0.2, 0.3]
+    arm = ActArm.__new__(ActArm)
+    arm.dr = Dr()
+    assert arm.wrench().tolist() == [1.0, 2.0, 3.0, 0.1, 0.2, 0.3] and arm.force().tolist() == [1.0, 2.0, 3.0]
+
+
+# 토크 확인 -------------------------------------------------------------------
+
+def pushed(height, sign=1.0, at=0.0, n=5.0):
+    """기준점에서 at만큼 아래가 손끝일 때, 손끝에서 height 위를 앞으로 n만큼 민 것."""
+    f = np.array([n, 0.0, 0.0])
+    return np.r_[f, sign * np.cross([0, 0, height - at], f)]
+
+
+def test_torque_sign_and_place():
+    assert ws.judge(pushed(0.0), pushed(0.1))[0]
+    ok, text = ws.judge(pushed(0.0, -1), pushed(0.1, -1))
+    assert not ok and "반대" in text
+    ok, text = ws.judge(pushed(0.0, at=0.213), pushed(0.1, at=0.213))
+    assert not ok and "21cm 위" in text
+    assert "약하게" in ws.judge(pushed(0.0, n=1.0), pushed(0.1))[1]
+    assert "힘의 부호" in ws.judge(pushed(0.0, n=-5.0), pushed(0.1))[1]
+
+
+def test_report_compares_the_two_ways():
+    rows = [{"way": w, "result": r, "tries": n, "seek_s": 10.0 * n, "peak_n": 9.0} for w, r, n in (("rule", "ok", 3), ("rule", "missed", 29), ("rl", "ok", 2), ("rl", "missed", 0))]
+    assert pt.report(rows).splitlines()[0].startswith("기존 방식: 성공 1 / 2") and "강화학습: 성공 1 / 1" in pt.report(rows)

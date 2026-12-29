@@ -1,7 +1,7 @@
 """이 스크립트는 로봇을 움직이지 않는다. 손목 D435의 깊이로 접시와 그 위에 세운 과자를 찾아 보여 주기만 한다 (먹여주기, bedside_perception/snack.py).
 
   python tools/probe/snack_look.py --robot          로봇 드라이버가 켜져 있을 때 (관절값 토픽만 받는다). 팔은 사람이 펜던트로 홈에 둔다
-  python tools/probe/snack_look.py --robot --show   카메라 창에 찾은 점들을 그린다 (창에서 q로 끝)
+  python tools/probe/snack_look.py --robot --show   카메라 창에 과자를 둘 수 있는 구역(초록)과 찾은 자리를 그린다 (창에서 q로 끝)
   --save DIR   깊이 그림(.npy)과 그때의 카메라 자세를 저장한다 (과자 찾기 기준값을 맞출 때. 사람 얼굴이 안 찍히게 접시만 보이도록 둔다)
 venvs/human/bin/python으로 실행한다. 카메라 토픽이 켜져 있으면 그것을 받고, 아니면 USB 카메라를 직접 연다.
 로봇 기준 과자 자리가 필요해서 --robot 없이는 카메라 기준으로 찾을 수 없다. 끝내기: Ctrl+C
@@ -25,9 +25,31 @@ from mouth_look import open_camera  # noqa: E402
 STILL = 0.001        # 사진을 받는 동안 관절이 이보다 돌면 움직이는 중 [rad]
 
 
-def window(img, K, T, plate, got) -> None:
+def draw_area(img, K, T, area, table, base=None) -> None:
+    """과자 가운데를 둘 수 있는 구역(feeding.yaml plate.area)을 테이블 면에 초록으로. base: 찾은 과자의 바닥 자리 (흰 십자). 이 점이 초록 안이어야 한다."""
+    (x0, y0), (x1, y1) = area["min"], area["max"]
+    def px(points):
+        p = (np.array([[x, y, table] for x, y in points]) - T[:3, 3]) @ T[:3, :3]
+        return ((p @ K.T)[:, :2] / p[:, 2:3]).round().astype(np.int32) if (p[:, 2] > 0.05).all() else None
+    box = px([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+    if box is None:
+        return
+    fill = img.copy()
+    cv2.fillPoly(fill, [box], (0, 200, 0))
+    cv2.addWeighted(fill, 0.25, img, 0.75, 0, img)
+    cv2.polylines(img, [box], True, (0, 255, 0), 2)
+    for (x, y), at in zip([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], box):
+        cv2.putText(img, f"{x * 100:.0f},{y * 100:.0f}", (int(at[0]) + 4, int(at[1]) - 4), 0, 0.45, (0, 255, 0), 1)
+    at = None if base is None else px([base])
+    if at is not None:
+        cv2.drawMarker(img, (int(at[0][0]), int(at[0][1])), (255, 255, 255), cv2.MARKER_CROSS, 16, 2)
+
+
+def window(img, K, T, plate, got, area=None, table=0.0) -> None:
     """창 글꼴에 한글이 없어 영어로 쓴다."""
     img, color = img.copy(), (0, 200, 0) if isinstance(got, snack.Snack) else (0, 0, 255)
+    if area is not None:
+        draw_area(img, K, T, area, table, (got.x, got.y) if isinstance(got, snack.Snack) else None)
     rim = None if plate is None else (snack._rim(plate, 48) - T[:3, 3]) @ T[:3, :3]
     if rim is not None and (rim[:, 2] > 0).all():
         uv = (rim @ K.T)[:, :2] / rim[:, 2:3]
@@ -89,7 +111,9 @@ def main() -> int:
             raise
         finally:
             if a.show:
-                window(img, K, T if "T" in locals() else np.eye(4), got.plate.as_dict() if isinstance(got, snack.Snack) else None, got)
+                seen = isinstance(got, snack.Snack)
+                window(img, K, T if "T" in locals() else np.eye(4), got.plate.as_dict() if seen else None, got,
+                       plate["area"] if "T" in locals() else None, got.plate.table if seen else plate["top"] - plate["height"])
 
     print(f"접시 찾는 구역 {plate['area']}, 반지름 {plate['radius'] * 100:.0f}cm, 높이 {plate['height'] * 100:.1f}cm, 과자 길이 {sn['length'] * 100:.1f}cm (feeding.yaml)", flush=True)
     n = 0
