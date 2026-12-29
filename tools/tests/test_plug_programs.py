@@ -161,7 +161,11 @@ def test_pressing_from_above_never_passes_the_last_step():
     run = pp.mock_top(need=90.0)
     seen, real = [], run.arm.arm.force
     run.arm.arm.force = lambda: seen.append(real()) or seen[-1]
-    assert pp.top(run, YES, lambda t: "", keep=False) == 0
+
+    def ask(text):
+        run.arm.arm.fast = 2 if "N까지 누" in text else 10      # 누르는 동안은 진짜 팔에 가깝게. 빠르면 서는 동안 훨씬 더 눌린다
+        return True
+    assert pp.top(run, ask, lambda t: "", keep=False) == 0
     assert max(pp.STEPS) == 25.0 and 25.0 < max(f[2] for f in seen) < 29.0      # 30N 넘게 누르면 로봇이 충돌로 보고 선다 (실물 2026-12-29) and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
 
 

@@ -350,6 +350,10 @@ def mock_top(need: float = 18.0, left: float = 0.012, rub: float = 5.0):
 
         def wrench(self):
             return np.r_[self.force(), np.zeros(3)]
+
+        def start_path(self, points, seconds):
+            super().start_path(points, seconds)
+            self.path = joint_path.split(self.path[0], points, 0.0002)       # 한 칸이 크면 한 번에 몇 N씩 뛴다
     a = Pressed(arm.q, fast=10)
     z = joint_path.pose(a.q, cfg["limits"]["links"])[0][2]
     a.top, a.full = z - 0.080, z - 0.080 - left
