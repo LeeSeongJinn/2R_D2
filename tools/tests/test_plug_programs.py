@@ -107,9 +107,21 @@ def test_pressing_from_above_goes_up_step_by_step_and_leaves():
     assert pp.top(run, lambda t: asked.append(t) or ("덜 들어갔" not in t or run.arm.arm.top > run.arm.arm.full), lambda t: "", keep=False) == 0
     assert run.arm.arm.top == pytest.approx(run.arm.arm.full) and run.arm.grips == ["close"]
     assert [t for t in asked if "20N까지" in t] and not [t for t in asked if "25N까지 누" in t and run.arm.arm.top > run.arm.arm.full]
-    assert z2(run) - run.arm.arm.full == pytest.approx(pp.UP, abs=0.003)
+    assert z2(run) == pytest.approx(x[2], abs=1e-3)           # 10cm보다 가까이서 출발했으니 출발한 높이까지만
     for _, pts, _ in run.arm.log:
         assert max(np.hypot(*(joint_path.pose(q, run.c["limits"]["links"])[0] - x)[:2]) for q in pts) < 3e-4
+
+
+def test_touching_tells_whether_the_last_press_went_all_the_way(monkeypatch, capsys):
+    for need, word in ((18.0, "끝까지 들어갔던"), (60.0, "덜 들어갔던")):
+        kept, run = [], pp.mock_top(need=need)
+        monkeypatch.setattr(pp, "save", kept.append)
+        assert pp.top(run, YES, lambda t: "") == 0
+        run = pp.mock_top()
+        run.arm.arm.top = run.arm.arm.full                    # 사람이 손으로 끝까지 꽂았다
+        capsys.readouterr()
+        assert pp.top(run, YES, lambda t: "", steps=(), before=kept[-1]) == 0
+        assert word in capsys.readouterr().out and kept[-1]["way"] == "touch" and kept[-1]["legs"] == []
 
 
 def z2(run):
