@@ -137,12 +137,12 @@ def find(img, depth_m, k, pose, thing: dict, table: float) -> Seen:
     return out[0]
 
 
-def middle(seen: list, thing: dict) -> Seen:
-    """여러 장의 가운데 값. 서로 다르면 Unsure."""
+def middle(seen: list, thing: dict, rough: bool = False) -> Seen:
+    """여러 장의 가운데 값. 서로 다르면 Unsure. rough: 홈에서 대략 잴 때. 방향은 가까이에서 다시 재므로 더 흔들려도 된다."""
     s = thing["plug"]["see"]
     a = np.array([[o.x, o.y, o.top] for o in seen])
     turn = np.unwrap([2 * o.yaw for o in seen]) / 2                              # 180도 돌려도 같다
-    if np.ptp(a[:, :2], axis=0).max() > s["same"] or np.ptp(turn) > s["same_turn"]:
+    if np.ptp(a[:, :2], axis=0).max() > s["same"] or np.ptp(turn) > s["rough_turn" if rough else "same_turn"]:
         raise Unsure(f"잴 때마다 달라요 (자리 {np.ptp(a[:, :2], axis=0).max() * 1000:.1f}mm, 방향 {math.degrees(np.ptp(turn)):.0f}도)")
     x, y, top = np.median(a, 0).tolist()
     best = max(seen, key=lambda o: o.fit)
@@ -156,8 +156,8 @@ class Eye:
         self.cam, self.k, self.cfg, self.hand, self.tcp, self.keep = cam, k, cfg, hand, tcp, keep
         self.thing, self.last, self.img = cfg["things"]["adapter"], None, None
 
-    def measure(self, q) -> Seen:
-        """새 사진 frames장으로 잰다. 로봇이 서 있어야 한다."""
+    def measure(self, q, rough: bool = False) -> Seen:
+        """새 사진 frames장으로 잰다. 로봇이 서 있어야 한다. rough: middle 참고."""
         s = self.thing["plug"]["see"]
         pose, since, end = camera_pose(q, self.cfg["limits"]["links"], self.hand, self.tcp), time.monotonic() + self.cfg["loop"]["settle_s"], time.monotonic() + s["wait_s"]
         shots = []
@@ -179,8 +179,8 @@ class Eye:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)                     # 모든 장에서 못 잰 점
             deep = np.nan_to_num(np.nanmedian(deep, 0)) * 0.001
-        out = [find(img, deep, self.k(), pose, self.thing, s["table"]) for img, _ in shots[::max(1, len(shots) // 3)]]
-        self.last = middle(out, self.thing)
+        out = [find(img, deep, self.k(), pose, self.thing, s["table"]) for img, _ in shots[::max(1, len(shots) // 5)]]
+        self.last = middle(out, self.thing, rough)
         self._save(self.last)
         return self.last
 
@@ -230,7 +230,7 @@ def main() -> int:
     eye = real_eye(cfg)
     try:
         for _ in range(5):
-            print(told(eye.measure(joints.read())), flush=True)
+            print(told(eye.measure(joints.read(), rough=True)), flush=True)
         return 0
     except Unsure as e:
         print("재지 못함:", e)

@@ -48,7 +48,7 @@ def make(cfg: dict, arm, way: str, watch=lambda: "", say=lambda s: None):
 def seen_run(cfg: dict, arm, eye, watch=lambda: "", say=lambda s: None):
     """카메라로 찾은 충전기를 집는 길. 위에 가서 다시 재고 맞춘다. 움직이지 않는다. 못 찾으면 plug_see.Unsure, 길이 없으면 NoWay."""
     thing, slow = cfg["things"]["adapter"], slow_cfg(cfg)
-    seen = eye.measure(arm.joints())
+    seen = eye.measure(arm.joints(), rough=True)
     say(plug_see.told(seen))
     spot = eye.spot(seen)
     return top_pick.TopRun(slow, arm, top_pick.plan(spot, thing, slow, turns=(0.0,)), spot, thing, watch, say, aim=eye.again(spot))

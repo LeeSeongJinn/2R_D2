@@ -33,7 +33,7 @@ def test_the_place_and_direction_are_measured_from_home(x, y, deg):
     assert math.hypot(o.x - x, o.y - y) < 0.006 and abs(turn) < 10 and abs(o.top - 0.103) < 0.004
 
 
-@pytest.mark.parametrize("x, y, deg", [(0.43, 0.17, 0), (0.36, 0.14, 30), (0.50, 0.05, 75), (0.55, 0.15, 160)])
+@pytest.mark.parametrize("x, y, deg", [(0.43, 0.17, 0), (0.36, 0.14, 30), (0.50, 0.05, 75), (0.55, 0.15, 160), (0.626, -0.061, 4)])
 def test_it_is_picked_and_put_back_where_it_was(x, y, deg):
     cfg, arm, eye = rig(x, y, math.radians(deg))
     run, b = plug_trial.seen_run(cfg, arm, eye), arm.bodies[0]
@@ -54,6 +54,24 @@ def test_a_holder_moved_after_the_first_look(by, res):
     got, msg = plug_trial.trial(run, "hold", yes)
     assert got == res, msg
     assert bool(run.r.closed_at) == (res == "ok")
+
+
+@pytest.mark.parametrize("off", [-18, 18])
+def test_a_wrong_direction_from_home_is_corrected_before_gripping(off, monkeypatch):
+    """실물 2026-12-29: 멀리 두면 홈에서 잰 방향이 18도까지 튄다. 가까이에서 다시 잰 방향으로 집는다."""
+    cfg, arm, eye = rig(0.626, -0.061, math.radians(4))
+    true, bad = eye.measure, []
+
+    def once(q, rough=False):
+        o = true(q, rough)
+        if rough:
+            o.yaw = (o.yaw + math.radians(off)) % math.pi
+            bad.append(1)
+        return o
+    monkeypatch.setattr(eye, "measure", once)
+    run = plug_trial.seen_run(cfg, arm, eye)
+    assert plug_trial.trial(run, "hold", yes)[0] == "ok" and len(bad) == 1
+    assert abs((math.degrees(run.spot.yaw) - 4 + 90) % 180 - 90) < 4
 
 
 def _white(b):
@@ -93,3 +111,7 @@ def test_frames_that_disagree_are_not_used():
         plug_see.middle([a, far], eye.thing)
     turned = plug_see.Seen(a.x, a.y, (a.yaw + math.pi - 0.02) % math.pi, a.top, a.fit, a.around, a.outline)      # 0도와 179도는 같은 방향이다
     plug_see.middle([a, turned], eye.thing)
+    odd = plug_see.Seen(a.x, a.y, a.yaw + math.radians(12), a.top, a.fit, a.around, a.outline)
+    plug_see.middle([a, a, odd], eye.thing, rough=True)
+    with pytest.raises(plug_see.Unsure):                       # 집기 직전에는 받지 않는다
+        plug_see.middle([a, a, odd], eye.thing)
