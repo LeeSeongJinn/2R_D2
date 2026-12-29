@@ -83,6 +83,16 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
 `시선 켬`이고 카메라 영상이 들어오면 대기·완료 화면은 물건 타일 대신 로봇 카메라를 보여 주고, 거기 보이는 물건을 고른다. 영상이 없으면 타일이 나온다. 모의에는 영상이 없어 타일이 나온다.
 
+### 환자 고르기
+
+위의 [환자 고르기]에서 고르면 **그 사람의 목소리만** 명령으로 받고, 환자 카드도 그 사람 것으로 바뀐다. "멈춰"·"아파"와 도와달라는 말은 누가 말해도 받는다. 입력을 켠 화면에서, 로봇이 쉴 때만 바꿀 수 있다. 눈으로는 못 고른다.
+
+- 고를 사람은 `common.yaml`의 `patients`. `name`은 목소리를 등록한 이름과 같아야 한다 (`tools/voice_id/enroll.py --name`).
+- 카드는 환자마다 따로 적는다. 없거나 12시간이 지나면 전달을 거부한다: `venvs/bedside/bin/python tools/patient_card.py --for demo-01 --by 이름 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""`
+- 고른 것은 `data/patient/who.json`에 남아 다시 켜도 그대로다. 지우면 아무도 안 고른 것이 된다 (등록한 누구의 말이든 받고, 카드는 `data/patient/card.yaml`).
+- `store:=neo4j`면 같은 id의 DB 카드를 쓴다. 화면에서 고른 것이 `patient_id:=`보다 앞선다.
+- 통합 프로그램(`tools/integrated`)은 목소리만 따라간다. 환자 카드는 보지 않는다.
+
 ### 눈으로 고르기 모드
 
 책상의 **실제 물건**을 바라보면 고른다. 왼쪽에 책상 카메라, 오른쪽에 로봇 카메라(보기만)가 뜬다. 시선 가상환경(`~/gaze_gpu_env`), 얼굴 웹캠, 책상 카메라(C270)가 있어야 한다. 설계: `docs/superpowers/specs/2026-12-29-eye-mode-desk-design.md`

@@ -17,4 +17,11 @@ def prepare_mock(root) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(yaml.safe_dump(card, allow_unicode=True), encoding="utf-8")
     (root / f["intakes"]).unlink(missing_ok=True)
+    (root / f["who"]).unlink(missing_ok=True)              # 처음에는 아무도 안 고른 것으로
+    for p in cfg["patients"]:
+        folder = root / f["by_patient"].format(id=p["id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        mine = {**card, **cfg["mock"]["patients"][p["id"]], "patient": p["id"]}
+        (folder / "card.yaml").write_text(yaml.safe_dump(mine, allow_unicode=True), encoding="utf-8")
+        (folder / "intakes.jsonl").unlink(missing_ok=True)
     return out

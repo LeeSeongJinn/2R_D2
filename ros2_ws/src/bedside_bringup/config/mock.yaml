@@ -13,10 +13,17 @@ files:                       # 시험용 카드와 기록. 실제 카드(data/)�
   intakes: logs/mock/intakes.jsonl
   history: logs/mock/card_history.jsonl
   calls: logs/mock/calls.jsonl
+  who: logs/mock/who.json
+  by_patient: "logs/mock/{id}"
 mock:
   phase_s: 0.5
   start: [0.3, 0.0, 0.4]     # 가짜 팔의 처음 위치
   card_template: ros2_ws/src/bedside_bringup/config/mock/card.yaml
+  patients:                  # card_template에서 다른 것. tools/seed/demo_patients.cypher와 같은 값
+    demo-01: {fluid_limit_ml: 400}
+    demo-02: {npo: true}
+    demo-03: {fluid_limit_ml: 1000, allergies: [milk, sugar]}
+    demo-04: {swallow: impaired, head_up: false}
   objects:
     - {id: "1", label: water, position: [0.5, -0.2, 0.1]}
     - {id: "2", label: tissue, position: [0.5, 0.2, 0.1]}

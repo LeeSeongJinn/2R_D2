@@ -95,6 +95,14 @@ class State:
             fresh = self.image_at is not None and self.clock() - self.image_at <= self.cfg["fresh_s"]
             return self.image if fresh else None
 
+    def resting(self) -> bool:
+        """로봇이 쉬고 있나 (환자를 바꿔도 되는 때). manager와 robot이 둘 다 꺼져 있어도 된다. 하나만 끊겼으면 모르는 것이라 안 된다."""
+        with self.lock:
+            now = self.clock()
+            alive = [at is not None and now - at <= self.cfg["fresh_s"] for at in (self.task_at, self.robot_at)]
+            busy = bool(self.robot["phase"]) or self.task["result"] == "running"
+        return not any(alive) or all(alive) and not busy and self.view()["screen"] in ("idle", "done", "refused", "failed")
+
     def view(self) -> dict:
         with self.lock:
             now, c = self.clock(), self.cfg

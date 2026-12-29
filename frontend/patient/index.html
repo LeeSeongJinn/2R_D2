@@ -7,8 +7,9 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-s="offline">
-<header><time id="clock"></time><span class="badge" id="mock" hidden>모의</span><span class="chips"><button type="button" class="chip" id="eyeCalib" hidden>시선 맞추기</button><button type="button" class="chip" id="cGaze" aria-pressed="true" hidden></button><span class="chip" id="cMic"></span><span class="chip" id="cRobot"></span></span></header>
+<header><time id="clock"></time><span class="badge" id="mock" hidden>모의</span><span class="chips"><button type="button" class="chip" id="cWho" aria-expanded="false" aria-controls="who" hidden></button><button type="button" class="chip" id="eyeCalib" hidden>시선 맞추기</button><button type="button" class="chip" id="cGaze" aria-pressed="true" hidden></button><span class="chip" id="cMic"></span><span class="chip" id="cRobot"></span></span></header>
 <div class="title" aria-live="polite"><h1 id="title">연결하는 중이에요</h1><p id="sub"></p></div>
+<div id="who" role="group" aria-label="환자 고르기" hidden></div>
 <main id="main"></main>
 <div id="gazehint" hidden>다른 곳을 한 번 봤다가 다시 봐 주세요</div>
 <div id="gazedot" hidden></div>

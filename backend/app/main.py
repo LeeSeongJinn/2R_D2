@@ -28,11 +28,12 @@ BODY_MAX, CALIB_MAX = 200, 600
 NO_CACHE = {"Cache-Control": "no-cache"}
 
 
-def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all", eye_pick: bool = False):
+def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all", eye_pick: bool = False, patients=None):
     """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다.
     level: 누를 수 있는 범위 safe | all (input.py).
     tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다. 눈으로 고르기 모드인 화면이 있는 동안만 켠다 (웹캠도 그때만).
-    eye_pick: 눈으로 고른 물건과 "예"를 받는다. False면 연습."""
+    eye_pick: 눈으로 고른 물건과 "예"를 받는다. False면 연습.
+    patients: 환자 고르기 (patients.Patients). 없으면 화면에 없다."""
     from fastapi import FastAPI
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -46,7 +47,8 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
     @app.get("/api/state")
     def get_state():
         return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "", "eye_pick": eye_pick and sender is not None,
-                "gaze_on": gaze_on, "gaze_toggle": sender is not None}
+                "gaze_on": gaze_on, "gaze_toggle": sender is not None,
+                "patient": patients.view() if patients else None, "patient_free": sender is not None and state.resting()}
 
     async def read_json(request: Request, most: int = BODY_MAX):
         """같은 화면의 작은 JSON만 받는다. (본문, None) 또는 (None, 거절 응답)."""
@@ -141,6 +143,16 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
                                             screen=now["screen"], level=level, item=now["item"], on=data.get("item")))
 
+    @app.post("/patient")
+    async def choose_patient(request: Request):
+        """환자 고르기. 팔을 움직이지 않으므로 safe에서도 된다. 로봇이 쉴 때만."""
+        if sender is None or patients is None:
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        return Response(status_code=patients.choose(data.get("id"), state.resting()))
+
     @app.post("/gaze-mode")
     async def gaze_mode(request: Request):
         """음성+시선 ↔ 음성만. 팔을 움직이지 않으므로 safe에서도 된다. 끄면 눈으로 고르기도 끝나고 웹캠을 놓는다."""
@@ -202,7 +214,9 @@ def main() -> None:
 
     from backend.app.ros_bridge import Bridge
     from bedside_core.config import config_path, load_config
+    from backend.app.patients import Patients
     from bedside_core.store import make_store
+    from bedside_core.store.who import make_who
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default="file")
     ap.add_argument("--patient", default="")
@@ -216,8 +230,12 @@ def main() -> None:
         pin_mock_env(os.environ)          # rclpy.init 전에 해야 한다
     cfg = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
     cfg["host"] = a.host or cfg["host"]
-    core = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
-    store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록만 읽는다
+    mock = os.environ.get("ROS_DOMAIN_ID") == "77"
+    core = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml" if mock else "real.yaml"))
+    store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록과, 고른 환자에게 카드가 있는지만 읽는다
+    voice = yaml.safe_load((ROOT / "ros2_ws/src/bedside_voice/config/voice.yaml").read_text(encoding="utf-8"))["voice_id"]
+    who = make_who(core, ROOT)
+    patients = Patients(who, store, ROOT / voice["voiceprint"], core["card_max_age_h"]) if who else None
     state = State(cfg, {k: v.names for k, v in store.items().items()})
     rclpy.init()
     node = Bridge(state, cfg.get("camera_topic", ""))
@@ -234,10 +252,9 @@ def main() -> None:
         perception = yaml.safe_load((ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml").read_text(encoding="utf-8"))
         gaze["labels"] = perception["node"]["labels"]
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
-    mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)
     try:
-        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all", eyes_pick(a.input, a.touch, gaze)), host=cfg["host"], port=cfg["port"], log_level="warning",
+        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all", eyes_pick(a.input, a.touch, gaze), patients), host=cfg["host"], port=cfg["port"], log_level="warning",
                     timeout_graceful_shutdown=1)     # 열려 있는 시선 연결 때문에 안 꺼지지 않게
     finally:
         if tracker:

@@ -123,21 +123,24 @@
   .tile.pickbox b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -50%); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .2vh 1vw; font-size: min(3.6vh, 2.4vw); line-height: 1.4; }
   .tile.pickbox.looking { background: #0369a133; transform: none; border-color: #38bdf8; }
   .pickview img[hidden] ~ .pickbox { display: none; }                  /* 영상이 끊기면 상자도 내린다 */
-  /* 시선을 켰을 때: 원래 화면의 물건 칸 자리만 바뀐다. 제목과 안내를 한 줄에 두어 카메라 자리를 넓힌다 */
+  /* 시선을 켰을 때: 원래 화면의 물건 칸 자리만 바뀐다. 책상 영상은 높이가 크기를 정하므로 제목과 음성 줄을 얇게 한다 */
+  body.eyes { gap: 1.4vh; padding: 1.4vh 2.2vw; }
+  body.eyes #say { padding: .6vh 1.6vw .8vh 1vw; font-size: min(3.4vh, 2.6vw); } body.eyes .micbtn { width: 6vh; height: 6vh; } body.eyes .micbtn .ic { width: 3.4vh; height: 3.4vh; }
+  body.eyes #steps li { font-size: 2.8vh; border-top-width: .7vh; padding-top: .4vh; } body.eyes footer { gap: 1vh; }
   body.eyes .title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 2vw; }
-  body.eyes[data-s] .title h1 { font-size: min(6vh, 4vw); } body.eyes[data-s] .title p { font-size: min(4vh, 2.8vw); margin-top: 0; }
+  body.eyes[data-s] .title h1 { font-size: min(5vh, 3.4vw); } body.eyes[data-s] .title p { font-size: min(3.6vh, 2.5vw); margin-top: 0; }
   body.eyes main { gap: 1.2vw; }
   body.eyes .live { border-color: var(--line); } body.eyes .live img { background: none; }
-  .deskcam { flex: 1.45; container-type: size; }
+  .deskcam { flex: 1.9; container-type: size; }
   .deskcam .frame { position: relative; width: min(100cqw, 100cqh * var(--aspect, 1.3333)); aspect-ratio: var(--aspect, 1.3333); }
   .eyeside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
-  .robotcam { flex: 1.6; } .deskcam p { position: absolute; } .deskcam p, .robotcam p { color: var(--soft); font-size: 2.8vh; font-weight: 700; }
-  .eyerow { flex: 1; min-height: 0; display: flex; gap: 1vw; }
-  .eyebtns { flex: .36; min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+  .robotcam { flex: 1.9; } .deskcam p { position: absolute; } .deskcam p, .robotcam p { color: var(--soft); font-size: 2.8vh; font-weight: 700; }
+  .eyerow { flex: .8; min-height: 0; display: flex; gap: 1vw; }
+  .eyebtns { flex: .8; min-height: 0; display: flex; } .eyebtns .tile.stop { flex-direction: row; gap: 1vw; }
   body.eyes :is(.eyerow, .eyebtns) .tile { flex: 1; transform: none; gap: 1vh; }
   .eyerow .tile.word { display: grid; grid-template-rows: 1fr; place-items: center; }
-  .eyerow .tile b, .eyebtns .tile b { padding: 0; font-size: min(4.4vh, 2.4vw); } .eyebtns .tile.nurse b { font-size: min(3.2vh, 1.8vw); }
-  .eyebtns .tile.stop svg, .eyebtns .tile.nurse .ic { width: 7vh; height: 7vh; }
+  .eyerow .tile b, .eyebtns .tile b { padding: 0; font-size: min(4.4vh, 2.4vw); }
+  .eyebtns .tile.stop svg { width: 6vh; height: 6vh; }
   .eyebox { position: absolute; border: .4vh solid #ffffffcc; border-radius: 1.6vh; }
   .eyebox b, .eyecard b { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -.6vh); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .3vh 1vw; font-size: 3vh; }
   .eyebox.unknown { border-style: dashed; opacity: .5; }
@@ -154,3 +157,9 @@
   .tile.eyes .ic { width: 12vh; height: 12vh; stroke-width: 1.6; }
   .tile.eyes b { padding: 0; font-size: min(4.4vh, 3vw); }
   #calib button:disabled { opacity: .4; }
+  /* 환자 고르기: 위의 칩 아래에 펼쳐진다 */
+  #who { position: fixed; top: 10.5vh; right: 2.2vw; z-index: 15; display: flex; flex-wrap: wrap; gap: 1vw; max-width: 90vw; padding: 2vh 1.4vw; background: var(--card); border: 2px solid var(--line); border-radius: 3vh; box-shadow: 0 2vh 6vh #0c4a6e40; }
+  #who button { font: inherit; color: inherit; cursor: pointer; min-width: 11vw; padding: 2vh 1.4vw; background: var(--bg); border: .5vh solid var(--line); border-radius: 2vh; display: grid; gap: .6vh; text-align: center; }
+  #who b { font-size: 4.6vh; } #who small { font-size: 2.2vh; color: var(--soft); font-weight: 600; }
+  #who button[aria-pressed="true"] { border-color: var(--primary); background: #dbeffc; } #who button:disabled { opacity: .45; cursor: default; }
+  #who p { flex-basis: 100%; font-size: 2.6vh; font-weight: 700; color: var(--soft); } #who p:empty { display: none; }

@@ -55,7 +55,7 @@ function body(v) {
   return nurse(v.called);                        // 거부, 실패
 }
 
-// 시선을 켰을 때 물건 칸 자리에 놓는 것 (시계, 제목, 음성 줄은 그대로다. 2026-12-29 사용자): 책상 카메라(고르는 곳), 로봇 카메라(보기만), 버튼. ""이면 원래 칸을 쓴다
+// 시선을 켰을 때 물건 칸 자리에 놓는 것 (시계, 제목, 음성 줄은 그대로다. 2026-12-29 사용자): 왼쪽에 책상 카메라(고르는 곳)를 크게, 오른쪽에 로봇 카메라(보기만)를 작게, 그 아래 버튼. ""이면 원래 칸을 쓴다
 const DESKVIEW = `<div class="live deskcam"><p>책상 카메라를 켜고 있어요</p><div class="frame"><img data-feed="desk" alt="책상 카메라 화면" hidden></div></div>`;
 const ROBOTVIEW = `<div class="live robotcam"><p>로봇 카메라 없음</p><img alt="로봇 카메라 화면" hidden></div>`;
 const word = (id, text) => only(id, tile(id, id === "yes" ? "yes word" : "no word", `<b>${text}</b>`));
@@ -64,7 +64,7 @@ function eyeBody(v) {
   if (!["idle", "done", "choose", "confirm", "busy", "moving"].includes(v.screen)) return "";
   const asks = v.screen === "confirm" ? word("yes", "예") + word("no", "아니오") : "";
   const cancel = ["choose", "confirm", "busy"].includes(v.screen) ? word("cancel", "취소") : "";
-  return DESKVIEW + `<div class="eyeside">${ROBOTVIEW}${asks || cancel ? `<div class="eyerow">${asks}${cancel}</div>` : ""}</div><div class="eyebtns">${stopTile()}${nurse(v.called)}</div>`;
+  return DESKVIEW + `<div class="eyeside">${ROBOTVIEW}${asks || cancel ? `<div class="eyerow">${asks}${cancel}</div>` : ""}<div class="eyebtns">${stopTile()}</div></div>`;        // 간호사 버튼은 두지 않는다 (2026-12-29 사용자). 말로는 부를 수 있다
 }
 const EYE_PROBLEM = { "끊김": "시선 프로그램을 켜고 있어요", "책상 카메라 없음": "책상 카메라가 안 보여요", "얼굴 카메라 없음": "얼굴 카메라가 안 보여요",
   "얼굴 안 보임": "얼굴이 안 보여요", "보정 필요": "시선을 먼저 맞춰 주세요" };
@@ -162,6 +162,33 @@ function placeEyes(v) {
   }
 }
 
+// 환자 고르기: 고른 사람의 목소리와 환자 카드로 바뀐다. data-pick이 아니라서 눈으로는 고를 수 없다
+let whoOpen = false, whoDrawn = "", whoSaid = "";
+function drawWho(v) {
+  const p = v.patient;
+  $("cWho").hidden = !p || !v.input && !p.id;
+  if (!p) return ($("who").hidden = true);
+  $("cWho").textContent = p.name ? `환자: ${p.name}` : "환자 고르기";
+  $("cWho").classList.toggle("off", !!p.problem);
+  if (!v.input) whoOpen = false;
+  $("cWho").setAttribute("aria-expanded", whoOpen);
+  $("who").hidden = !whoOpen;
+  const html = p.people.map(q => `<button type="button" data-who="${esc(q.id)}" aria-pressed="${q.id === p.id}"${v.patient_free ? "" : " disabled"}><b>${esc(q.name)}</b><small>${q.voice ? "목소리 등록됨" : "목소리 없음"}</small></button>`).join("")
+    + `<p>${esc(whoSaid || (v.patient_free ? "" : "로봇이 쉴 때 바꿀 수 있어요"))}</p>`;
+  if (html !== whoDrawn) $("who").innerHTML = whoDrawn = html;
+}
+async function choose(id) {
+  whoSaid = "";
+  try {
+    const r = await fetch("/patient", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+    if (r.ok) whoOpen = false;
+    else whoSaid = r.status === 409 ? "로봇이 쉴 때 바꿀 수 있어요" : "바꾸지 못했어요. 다시 눌러 주세요";
+  } catch {
+    whoSaid = "바꾸지 못했어요. 다시 눌러 주세요";
+  }
+  if (last) drawWho(last);
+}
+
 function render(v) {
   last = v;
   canInput = v.input;
@@ -173,6 +200,7 @@ function render(v) {
   $("cGaze").innerHTML = `<span class="sw" aria-hidden="true"></span>시선 ${lit ? "켬" : "끔"}`;
   $("cGaze").setAttribute("aria-pressed", lit);
   if (eyes && !gazeOn && performance.now() - eyesAt > 2000) setTimeout(setEyes, 0, false);      // 시선을 끄면 모드에서도 나온다. 막 켰을 때는 켜기 전에 읽은 상태가 늦게 올 수 있다
+  drawWho(v);
   Gaze.screen(v.screen);
   const free = v.screen === "idle" || v.screen === "done" || !!eyeTest;
   canCalibrate = !!v.gaze_url && free;
@@ -190,6 +218,8 @@ function render(v) {
     : v.screen === "confirm" && !picks.includes("yes") ? "드시려면 “응”이라고 말하세요" : v.sub;
   $("sub").textContent = v.screen === "idle" && noEyes || (!gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요" : sub);
   if (say) $("sub").textContent = eyeTest ? "" : say;
+  if (v.patient?.problem && v.screen === "idle") $("sub").textContent = v.patient.problem;
+  if (eyeHtml && v.called) $("sub").textContent = "간호사 호출을 보냈어요";
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   [["cMic", v.voice && !lost, I.mic, "음성"], ["cRobot", v.robot && !lost, I.bot, "로봇"]].forEach(([id, on, icon, name]) => {
     $(id).innerHTML = `${icon}${name}${on ? "" : " 끊김"}`;
@@ -225,6 +255,8 @@ $("cGaze").addEventListener("click", () => {
   setEyes(false);
   if (canInput) { gazeOn = false; gazeMode(false); }      // "저거"의 시선도 같이 끈다
 });
+$("cWho").addEventListener("click", () => { if (!last?.input) return; whoOpen = !whoOpen; whoSaid = ""; drawWho(last); });
+$("who").addEventListener("click", e => { const b = e.target.closest("[data-who]"); if (b && !b.disabled) choose(b.dataset.who); });
 $("eyeCalib").addEventListener("click", () => canCalibrate && Calib.open());
 Gaze.onPick(id => {
   if (eyeTest) return eyeTest.picked(id);

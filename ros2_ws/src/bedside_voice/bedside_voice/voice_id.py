@@ -46,19 +46,25 @@ class Embedder:
 
 
 class VoiceID:
-    def __init__(self, embed, prob_factory, prints: list, min_score: float, short_min_score: float):
-        """prob_factory: 새로 시작한 말소리 감지기. 듣는 쪽 감지기와 상태를 같이 쓰지 않는다. prints: 견본들 (긴 말, 짧은 명령)."""
+    def __init__(self, embed, prob_factory, prints: list, min_score: float, short_min_score: float, names: list | None = None):
+        """prob_factory: 새로 시작한 말소리 감지기. 듣는 쪽 감지기와 상태를 같이 쓰지 않는다. prints: 견본들 (긴 말, 짧은 명령). names: 견본마다의 주인."""
         self.embed, self.prob_factory, self.prints = embed, prob_factory, [unit(v) for v in prints]
         self.min_score, self.short_min_score = min_score, short_min_score
+        self.names = names or ["나"] * len(prints)
 
-    def check(self, audio: np.ndarray, short: bool):
-        """(받을지, 점수). 말소리가 없거나 너무 짧아 잴 수 없으면 (False, None)."""
+    def check(self, audio: np.ndarray, short: bool, only: str = ""):
+        """(받을지, 점수). 말소리가 없거나 너무 짧아 잴 수 없으면 (False, None).
+        only: 이 사람의 말만 받는다. 기준을 넘고, 등록한 사람 중 이 사람과 가장 비슷해야 한다. 점수는 이 사람과의 것."""
         cut, seconds = speech_only(audio, self.prob_factory())
         embedding = self.embed(cut) if seconds else None
         if embedding is None:
             return False, None
-        score = round(max(float(np.dot(v, unit(embedding))) for v in self.prints), 3)
-        return score >= (self.short_min_score if short else self.min_score), score
+        scores = [float(np.dot(v, unit(embedding))) for v in self.prints]
+        mine = [s for s, n in zip(scores, self.names) if n == only] if only else scores
+        if not mine:                                      # 등록하지 않은 사람
+            return False, None
+        score = round(max(mine), 3)
+        return max(mine) == max(scores) and score >= (self.short_min_score if short else self.min_score), score
 
 
 def save(path, prints: list, model: str, names: list | None = None) -> None:
@@ -109,7 +115,8 @@ def load_voice_id(cfg: dict, warn=print):
     try:
         model = Path(cfg["model"])
         with np.load(cfg["voiceprint"]) as saved:
-            prints, made_with = list(saved["prints"]), str(saved["model"])
+            made_with = str(saved["model"])
+        rows, _ = _rows(cfg["voiceprint"])
         if made_with != model.name:
             raise ValueError(f"견본을 만든 모델({made_with})이 설정의 모델과 다릅니다. 다시 등록해 주세요")
         embed, vad = Embedder(model), SileroVAD()
@@ -117,7 +124,7 @@ def load_voice_id(cfg: dict, warn=print):
         def fresh():
             vad.reset()
             return vad
-        return VoiceID(embed, fresh, prints, cfg["min_score"], cfg["short_min_score"])
+        return VoiceID(embed, fresh, [p for _, p in rows], cfg["min_score"], cfg["short_min_score"], [n for n, _ in rows])
     except Exception as e:
         warn(f"화자 확인을 쓸 수 없어 누구 목소리든 받습니다: {type(e).__name__}: {e}")
         return None

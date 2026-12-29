@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import queue
 import re
 import threading
@@ -23,6 +24,7 @@ from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify
 from bedside_core.dialog.commands import NO, points_at
 from bedside_core.dialog.fsm import is_yes
 from bedside_core.env import load_env
+from bedside_core.store.who import open_who
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
 
 from .mic import MicHealth
@@ -89,6 +91,7 @@ class VoiceNode(Node):
         self.gate, self.detect = Gate(cfg["wake"]), detect
         self.chime = chime or (lambda: None)
         self.voice_id = voice_id
+        self.patient = lambda: ""               # 화면에서 고른 환자의 이름. ""이면 안 고름, None이면 알 수 없음 (bedside_core/store/who.py)
         self.quiet = False                      # True면 들은 말은 정지·긴급만 화면에 적는다. 받은 명령은 all_vla.py가 적는다
         self.only_registered = False            # True면 목소리를 확인하지 못한 말도 버린다 (all_vla.py --voice). 정지어·긴급어는 그래도 누구 말이든 받는다
         self.called_until = float("-inf")       # 호출어만 부른 뒤 다음 한 마디를 기다리는 시각
@@ -270,16 +273,23 @@ class VoiceNode(Node):
         self.show(f"{heard} → 보냄")
 
     def _mine(self, audio, text: str, heard: str) -> bool:
-        """등록한 사람의 말인지. 확인이 고장 나면 받는다 (듣기가 멈추면 "멈춰"도 못 듣는다)."""
+        """등록한 사람(환자를 골랐으면 그 사람)의 말인지. 아무도 안 골랐을 때는 확인이 고장 나면 받는다. "멈춰"와 도와달라는 말은 여기 오지 않는다."""
+        who = self.patient()
+        if who is None:
+            self.show(f"{heard} → 버림: 지금 환자를 알 수 없음. 화면에서 다시 골라 주세요")
+            return False
         if not self.voice_id:
+            if who and self.cfg["voice_id"]["enabled"]:       # 누구 목소리인지 모른 채 고른 환자의 말로 받지 않는다
+                self.show(f"{heard} → 버림: {who} 님의 목소리를 확인할 수 없음 (등록이나 모델이 없음)")
+                return False
             return True
         said = compact(text)                    # 낮은 기준은 물은 뒤의 짧은 승낙·거절에만. "저거 줘" 같은 명령은 아니다
         short = (self.asking and len(said) <= self.cfg["voice_id"]["short_chars"]
                  and (is_yes(text) or any(w in said for w in NO) or self.only_registered and said in SHORT_YES))
         try:
-            ok, score = self.voice_id.check(audio, short)
+            ok, score = self.voice_id.check(audio, short, only=who) if who else self.voice_id.check(audio, short)
         except Exception as e:
-            if self.only_registered:
+            if self.only_registered or who:
                 self.show(f"{heard} → 버림: 목소리를 확인하지 못함 ({type(e).__name__})")
                 return False
             self.get_logger().error(f"화자 확인 실패. 이번 말은 그냥 받습니다: {type(e).__name__}")
@@ -287,7 +297,7 @@ class VoiceNode(Node):
         if ok:                                  # 통과한 점수도 보여야 기준값을 맞출 수 있다
             self.show(f"목소리 확인 통과 (점수 {score}, {'짧은 대답 기준' if short else '명령 기준'})")
         else:
-            self.show(f"{heard} → 버림: 등록한 목소리가 아님 (점수 {'없음' if score is None else score})")
+            self.show(f"{heard} → 버림: {who + " 님의" if who else "등록한"} 목소리가 아님 (점수 {'없음' if score is None else score})")
         return ok
 
     def _chime(self) -> None:
@@ -374,6 +384,9 @@ def main() -> None:
     node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]),
                      (lambda: None) if no_wake else lambda: tts.chime(cfg["tts"]), voice_id)      # 호출어가 없으면 잡담마다 "띵" 하지 않게
     node.only_registered, node.quiet = only, quiet
+    who = open_who(Path("."), mock=os.environ.get("ROS_DOMAIN_ID") == "77")
+    if who:
+        node.patient = who.name
     node.show(f"화자 확인: {'등록한 목소리만 받음' if voice_id else '꺼짐 (누구 목소리든 받음)'}")
     threading.Thread(target=tts.warm, args=([cfg["wake"]["retry"], *cfg["tts"]["warm"]], cfg["tts"]), daemon=True).start()
     chunks: queue.Queue = queue.Queue()

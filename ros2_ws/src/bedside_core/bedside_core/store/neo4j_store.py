@@ -114,20 +114,25 @@ def _within(seconds: float, fn, close):
 
 
 class Neo4jStore:
-    def __init__(self, graph, records, patient_id: str, timeout_s: float, refresh_s: float):
-        """graph.read(patient_id) -> (환자 행, 물건 행). records: used_ml(), add_intake()."""
-        self.graph, self.records, self.patient_id = graph, records, patient_id
+    def __init__(self, graph, records, patient_id: str, timeout_s: float, refresh_s: float, who=None):
+        """graph.read(patient_id) -> (환자 행, 물건 행). records: used_ml(), add_intake(). who: 화면에서 고른 환자. 안 골랐으면 patient_id."""
+        self.graph, self.records, self.default_id, self.who = graph, records, patient_id, who
         self.timeout_s, self.refresh_s = timeout_s, refresh_s
         self.record_failed = False
-        self._card = (0.0, None)                    # (조회를 시작한 시각, 값)
+        self._card = (0.0, None, None)              # (조회를 시작한 시각, 환자, 값). 환자를 바꾸면 새로 읽을 때까지 없는 것이다
         self._items: dict = {}
-        self._used = (0.0, None, None)              # (조회를 시작한 시각, 날짜, 합)
+        self._used = (0.0, None, None, None)        # (조회를 시작한 시각, 환자, 날짜, 합)
         self._writes: queue.Queue = queue.Queue()
         self._lock = threading.Lock()
         self._unwritten = 0
         self._closed = threading.Event()
         self._wake = threading.Event()
         self._tried = [threading.Event(), threading.Event()]
+
+    @property
+    def patient_id(self) -> Optional[str]:
+        """지금 환자. 알 수 없으면 None."""
+        return self.who.id(self.default_id) if self.who else self.default_id
 
     def start(self) -> None:
         """첫 조회를 timeout_s까지만 기다린다."""
@@ -143,25 +148,29 @@ class Neo4jStore:
 
     # ── FileStore와 같은 메서드 ──
     def card(self) -> Optional[Card]:
-        at, card = self._card
-        return card if time.monotonic() - at <= self.timeout_s else None
+        at, whose, card = self._card
+        return card if whose is not None and whose == self.patient_id and time.monotonic() - at <= self.timeout_s else None
 
     def items(self) -> dict:
         """이름을 알아들어야 하므로 마지막으로 읽은 것을 둔다. 끊기면 card()가 None이라 전달은 거부된다."""
         return dict(self._items)
 
     def used_ml(self, now: datetime) -> Optional[float]:
+        now_id = self.patient_id
         with self._lock:
-            at, day, total = self._used
-            if self._unwritten or day != now.date() or time.monotonic() - at > self.timeout_s:
+            at, whose, day, total = self._used
+            if self._unwritten or whose is None or whose != now_id or day != now.date() or time.monotonic() - at > self.timeout_s:
                 return None
             return total
 
     def record_intake(self, label: str, ml: float, now: datetime) -> None:
+        whose = self.patient_id
+        if whose is None:
+            raise OSError("지금 환자를 알 수 없어 섭취를 적지 못했어요")
         with self._lock:
             self._unwritten += 1                    # 다시 읽을 때까지 합을 모른다
-            self._used = (0.0, None, None)
-        self._writes.put((uuid.uuid4().hex, label, ml, now))
+            self._used = (0.0, None, None, None)
+        self._writes.put((uuid.uuid4().hex, whose, label, ml, now))
         self._wake.set()
 
     # ── 배경 스레드 ──
@@ -170,14 +179,15 @@ class Neo4jStore:
         while not self._closed.is_set():
             at = time.monotonic()
             try:
-                cards, products = self.graph.read(self.patient_id)
+                whose = self.patient_id
+                cards, products = self.graph.read(whose or "")
                 self._items = parse_items(products)
-                self._card = (at, parse_card(cards, self.patient_id))
+                self._card = (at, whose, parse_card(cards, whose) if whose else None)
                 ok = True
             except Exception as e:
                 if ok:                              # 끊길 때 한 번만 알린다. 오류 내용은 적지 않는다
                     log.warning("Neo4j를 읽지 못했어요: %s", type(e).__name__)
-                ok, self._card = False, (0.0, None)
+                ok, self._card = False, (0.0, None, None)
             self._tried[0].set()
             self._closed.wait(self.refresh_s)
 
@@ -189,8 +199,8 @@ class Neo4jStore:
                 while True:
                     if pending is None:
                         pending = self._writes.get_nowait()
-                    rid, label, ml, ts = pending
-                    self.records.add_intake(rid, self.patient_id, label, ml, ts)    # 같은 id는 한 번만
+                    rid, whose, label, ml, ts = pending
+                    self.records.add_intake(rid, whose, label, ml, ts)    # 같은 id는 한 번만
                     pending = None
                     with self._lock:
                         self._unwritten -= 1
@@ -201,18 +211,18 @@ class Neo4jStore:
                     log.warning("섭취 기록을 쓰지 못했어요: %s", type(e).__name__)
                 self.record_failed = True           # 이 실행 동안 마실 것을 거부한다. 쓰기는 다시 시도
             try:
-                at, day = time.monotonic(), date.today()
-                total = self.records.used_ml(self.patient_id, day)
+                at, whose, day = time.monotonic(), self.patient_id, date.today()
+                total = self.records.used_ml(whose, day) if whose else None
                 with self._lock:
                     if not self._unwritten:
-                        self._used = (at, day, total)
+                        self._used = (at, whose, day, total)
                 ok = True
             except Exception as e:
                 if ok:
                     log.warning("PostgreSQL을 읽지 못했어요: %s", type(e).__name__)
                 ok = False
                 with self._lock:
-                    self._used = (0.0, None, None)
+                    self._used = (0.0, None, None, None)
             self._tried[1].set()
             self._wake.wait(self.refresh_s)
 
@@ -304,7 +314,7 @@ class PgRecords:
                   "ON CONFLICT (id) DO NOTHING", (rid, patient_id, item_id, ml, ts))
 
 
-def connect(db: dict) -> Neo4jStore:
+def connect(db: dict, who=None) -> Neo4jStore:
     """db: common.yaml의 db 항목. 주소와 비밀번호는 환경변수(.env)가 앞선다."""
     password = os.environ.get("NEO4J_PASSWORD")
     if not password:
@@ -316,6 +326,6 @@ def connect(db: dict) -> Neo4jStore:
                         port=int(os.environ.get("POSTGRES_PORT", pg["port"])), dbname=pg["dbname"],
                         user=os.environ.get("POSTGRES_USER", pg["user"]),
                         password=os.environ.get("POSTGRES_PASSWORD") or password)
-    store = Neo4jStore(graph, records, db["patient_id"], db["timeout_s"], db["refresh_s"])
+    store = Neo4jStore(graph, records, db["patient_id"], db["timeout_s"], db["refresh_s"], who)
     store.start()
     return store
