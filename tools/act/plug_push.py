@@ -11,7 +11,8 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --limit 15    팀이 정한 뒤에만. 15N보다 크게는 못 준다
   tools/robot/arm_run.sh tools/act/plug_push.py --again      방금 재고 10cm 올라온 자리에서 다시 잰다: 곧게 10cm 내려간 뒤 똑같이 (--limit와 같이 쓴다)
   tools/robot/arm_run.sh tools/act/plug_push.py --top        잡지 않고, 닫은 손가락으로 충전기 윗면을 위에서 누른다. 팔은 충전기 바로 위 (재고 10cm 올라온 자리).
-                                                              천천히 내려가 닿으면 서고, 15 → 20 → 25N 순서로 한 번씩 물어보고 누른다 (2026-12-29 사용자 결정, --top만)
+                                                              천천히 내려가 닿으면 서고, 20 → 25 → 30 → 35 → 40N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
+                                                              40N은 이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정)
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (3N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   python tools/act/plug_push.py --mock [--top]                        가짜 팔 (장비를 안 움직임)
@@ -35,7 +36,7 @@ from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
 
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING = (15.0, 20.0, 25.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29)
+STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING = (20.0, 25.0, 30.0, 35.0, 40.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29)
 
 
 class Meter:
@@ -188,8 +189,8 @@ def compare(full: float, d: dict) -> str:
     return seen + (": 끝까지 들어갔던 것으로 보입니다" if abs(left) <= 1.0 else ": 덜 들어갔던 것으로 보입니다" if left > 0 else ": 더 낮을 수는 없으니 자리가 달라졌는지 보세요")
 
 
-def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None) -> int:
-    """닫은 손가락으로 위에서 누른다. steps가 비었으면 닿기만 한다. before: 비교할 앞의 기록."""
+def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None, full: float | None = None) -> int:
+    """닫은 손가락으로 위에서 누른다. steps가 비었으면 닿기만 한다. before: 비교할 앞의 기록. full: 끝까지 꽂혔을 때의 윗면 높이. 거기 오면 더 누르지 않는다."""
     why, high = ready(run, REACH, 0.0), joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]          # 올라올 때는 내려온 길로 출발한 높이까지만 간다
     if why:
         print("누르지 않음:", why)
@@ -216,6 +217,8 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
     print(f"닿았습니다 (손끝 높이 {start * 1000:.0f}mm, 충전기 윗면 {flat * 1000:.1f}mm)")
     if before:
         print(compare(flat, before))
+    if full is not None and steps:
+        print(f"끝까지 {(flat - full) * 1000:.1f}mm 남았습니다 (손으로 끝까지 꽂아 잰 높이 {full * 1000:.1f}mm. 멀티탭을 옮겼으면 맞지 않습니다)")
     for n in steps:
         if not ask(f"손가락이 충전기 윗면 가운데에 있고, 아직 덜 들어갔습니까? {n:.0f}N까지 누릅니다 (다 들어갔거나 치우쳤으면 q)"):
             break
@@ -226,6 +229,11 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
         print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else f"{n:.0f}N: 닿은 자리에서 {deep:.1f}mm 내려감, 가장 큰 힘 {got['peak_n']}N", flush=True)
         if why or not run.touched:
             break
+        if full is not None:
+            left = (level(run.arm.rows[-1][1], run.arm.rows[-1][2:5], zero) - full) * 1000
+            print(f"  끝까지 {left:.1f}mm 남음" if left > 1.0 else "  끝까지 들어간 높이입니다. 더 누르지 않습니다")
+            if left <= 1.0:
+                break
     said = tell("눈으로 본 것을 적어 주세요 (예: 끝까지 들어감 / 안 들어감 / 기울었음): ")
     if keep:
         save({"at": time.strftime("%F %T"), "way": "top" if steps else "touch", "zero": zero.tolist(), "touch_z": start, "flat_z": round(flat, 5), "legs": legs, "person": said})
@@ -399,7 +407,8 @@ def main() -> int:
             old = [d for d in notes() if d.get("way") == "top" and d["legs"]]
             return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None)
         if a.top:
-            return top(run, rt.ask, answer)
+            old = [d for d in notes() if d.get("way") == "touch"]
+            return top(run, rt.ask, answer, full=old[-1]["flat_z"] if old else None)
         if a.again and again(run, rt.ask):
             return 1
         return trial(run, far, a.limit, rt.ask, answer)

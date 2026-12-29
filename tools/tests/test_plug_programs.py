@@ -106,14 +106,14 @@ def test_pressing_from_above_goes_up_step_by_step_and_leaves():
     x = joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0]
     assert pp.top(run, lambda t: asked.append(t) or ("덜 들어갔" not in t or run.arm.arm.top > run.arm.arm.full), lambda t: "", keep=False) == 0
     assert run.arm.arm.top == pytest.approx(run.arm.arm.full) and run.arm.grips == ["close"]
-    assert [t for t in asked if "20N까지" in t] and not [t for t in asked if "25N까지 누" in t and run.arm.arm.top > run.arm.arm.full]
+    assert [int(t.split("N까지 누")[0][-2:]) for t in asked if "N까지 누" in t] == [20, 25]
     assert z2(run) == pytest.approx(x[2], abs=1e-3)           # 10cm보다 가까이서 출발했으니 출발한 높이까지만
     for _, pts, _ in run.arm.log:
         assert max(np.hypot(*(joint_path.pose(q, run.c["limits"]["links"])[0] - x)[:2]) for q in pts) < 3e-4
 
 
 def test_touching_tells_whether_the_last_press_went_all_the_way(monkeypatch, capsys):
-    for need, word in ((18.0, "끝까지 들어갔던"), (60.0, "덜 들어갔던")):
+    for need, word in ((18.0, "끝까지 들어갔던"), (90.0, "덜 들어갔던")):
         kept, run = [], pp.mock_top(need=need)
         monkeypatch.setattr(pp, "save", kept.append)
         assert pp.top(run, YES, lambda t: "") == 0
@@ -147,16 +147,22 @@ def test_keys_typed_while_moving_are_not_an_answer():
     assert "답 False" in p.communicate(timeout=20)[0]
 
 
+def test_it_stops_pressing_when_it_is_all_the_way_in(capsys):
+    run, asked = pp.mock_top(need=22.0), []
+    assert pp.top(run, lambda t: asked.append(t) or True, lambda t: "", keep=False, full=run.arm.arm.full) == 0
+    assert [int(t.split("N까지 누")[0][-2:]) for t in asked if "N까지 누" in t] == [20, 25] and "더 누르지 않" in capsys.readouterr().out
+
+
 def z2(run):
     return joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]
 
 
 def test_pressing_from_above_never_passes_the_last_step():
-    run = pp.mock_top(need=60.0)
+    run = pp.mock_top(need=90.0)
     seen, real = [], run.arm.arm.force
     run.arm.arm.force = lambda: seen.append(real()) or seen[-1]
     assert pp.top(run, YES, lambda t: "", keep=False) == 0
-    assert 25.0 < max(f[2] for f in seen) < 32.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
+    assert max(pp.STEPS) == 40.0 and 40.0 < max(f[2] for f in seen) < 47.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
 
 
 def test_pressing_from_above_is_slow_near_the_charger():
