@@ -16,6 +16,13 @@ import wrench_sign as ws  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_arm import ActArm  # noqa: E402
 
+@pytest.fixture(autouse=True)
+def no_real_files(monkeypatch, tmp_path):
+    """시험이 실물 기록을 덮어쓰지 않게."""
+    monkeypatch.setattr(pp, "PLACE", tmp_path / "place.json")
+    monkeypatch.setattr(pp, "OUT", tmp_path / "plug_push")
+
+
 YES, SIM = (lambda t: True), ROOT / "venvs/sim/bin/python"
 
 
@@ -131,6 +138,22 @@ def test_an_arm_left_on_the_charger_can_be_lifted(monkeypatch):
     low, n = z2(run), len(run.arm.log)
     assert pp.up(run, None, YES) == 1 and pp.up(run, {**kept[-1], "touch_z": low + 0.01}, YES) == 1 and len(run.arm.log) == n
     assert pp.up(run, kept[-1], YES) == 0 and z2(run) - low == pytest.approx(pp.UP, abs=1e-3)
+
+
+def test_going_back_to_the_starting_place(monkeypatch, tmp_path):
+    monkeypatch.setattr(pp, "PLACE", tmp_path / "place.json")
+    run = pp.mock_top()
+    links, high = run.c["limits"]["links"], run.way(0.06)[-1]
+    p, r = joint_path.frame(high, links)
+    off = joint_path.reach(high, p + [-0.04, -0.05, 0.02], r @ joint_path._turn(np.array([0.09, 0, 0])), links)
+    run.arm.arm.q = np.array(off)
+    assert pp.place(run, high, lambda t: False) == 0 and run.arm.log == []
+    assert pp.place(run, high, YES) == 0 and np.abs(run.arm.joints() - high).max() < 0.002
+    assert min(joint_path.pose(q, links)[0][2] for _, pts, _ in run.arm.log for q in pts) > pp.HIGH
+    n = len(run.arm.log)
+    assert pp.place(run, run.way(-0.10)[-1], YES) == 1 and len(run.arm.log) == n          # 낮은 곳으로는 가지 않는다
+    far = high + [0.7, 0, 0, 0, 0, 0]
+    assert pp.place(run, far, YES) == 1 and len(run.arm.log) == n
 
 
 def test_keys_typed_while_moving_are_not_an_answer():

@@ -15,6 +15,7 @@
                                                               이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N 넘게 누르고 있으면 로봇의 충돌 감지에 걸린다 (실물 확인)
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (3N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
+  tools/robot/arm_run.sh tools/act/plug_push.py --place      바로 전 --top/--touch를 시작한 자리(충전기 위)로 돌아간다. 높은 곳에서 옆으로만. 멀티탭이 그대로일 때만
   python tools/act/plug_push.py --mock [--top]                        가짜 팔 (장비를 안 움직임)
 누르기 전과 놓기 전에 묻는다. 한계는 멈추라고 하는 힘이다. 서는 동안 조금 더 눌려 순간 힘은 그보다 크다.
 움직이는 동안 멈추기: 비상정지, Ctrl+C. 멀티탭 근처에 손을 두지 않는다.
@@ -35,8 +36,9 @@ for p in ("tools/act", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", 
 from bedside_core.safety import joint_path  # noqa: E402
 from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
 
+PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING = (20.0, 25.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29)
+STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH = (20.0, 25.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이
 
 
 class Meter:
@@ -202,6 +204,8 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
         if why:
             print("멈춤:", why)
             return 1
+    if keep:
+        PLACE.write_text(json.dumps({"at": time.strftime("%F %T"), "joints": np.asarray(run.arm.joints(), float).tolist()}), encoding="utf-8")
     if not ask("닫은 손가락 끝이 충전기 윗면 가운데 위에 있고, 멀티탭 플러그가 벽에서 빠져 있고, 비상정지 옆에 있고, 근처에 손이 없습니까? 닿을 때까지 천천히 내려갑니다 (30초쯤)"):
         return 0
     zero, legs = np.asarray(run.arm.force(), float), []
@@ -262,6 +266,34 @@ def up(run: Push, last: dict | None, ask) -> int:
         return 0
     why = run.leave(last["zero"], z + UP)
     print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else "올라왔습니다")
+    return 1 if why else 0
+
+
+def place(run: Push, goal, ask) -> int:
+    """시작했던 관절 자세로 돌아간다. 지금도 거기도 충전기보다 충분히 높을 때만 (내려가며 가지 않는다)."""
+    links, q, goal = run.c["limits"]["links"], np.asarray(run.arm.joints(), float), np.asarray(goal, float)
+    a, b = joint_path.pose(q, links)[0], joint_path.pose(goal, links)[0]
+    pts = list(joint_path.split(q, [goal], 0.05)[1:])
+    low = min(joint_path.pose(p, links)[0][2] for p in joint_path.split(q, [goal], 0.005))
+    why = f"너무 낮아요 ({low * 1000:.0f}mm). 펜던트로 곧게 {HIGH * 1000:.0f}mm 위까지 올려 주세요" if low < HIGH else ""
+    why = why or ("너무 멀어요 (15cm까지)" if np.linalg.norm(b - a) > 0.15 or np.abs(goal - q).max() > 0.6 else "") or joint_path.check(q, pts, run.c["limits"])
+    if why:
+        print("움직이지 않음:", why)
+        return 1
+    print(f"지금 ({a[0] * 1000:.0f}, {a[1] * 1000:.0f}, {a[2] * 1000:.0f}) → ({b[0] * 1000:.0f}, {b[1] * 1000:.0f}, {b[2] * 1000:.0f})mm, {np.linalg.norm(b - a) * 1000:.0f}mm 이동, 가장 낮은 곳 {low * 1000:.0f}mm")
+    if not ask("비상정지 옆에 있고, 팔 근처에 사람과 물건이 없습니까? 천천히 옮깁니다"):
+        return 0
+
+    def todo():
+        old = run.c
+        run.force0 = np.asarray(run.arm.force(), float)
+        run.c = {**old, "force": dict.fromkeys(old["force"], 8.0), "speed": {**old["speed"], "joint": 0.1, "low": {**old["speed"]["low"], "tip": 0.02}}}
+        try:
+            run._go(pts, "시작한 자리로")
+        finally:
+            run.c = old
+    why = run._do(todo)
+    print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else "왔습니다. 손가락이 충전기 바로 위인지 눈으로 보세요")
     return 1 if why else 0
 
 
@@ -383,6 +415,7 @@ def main() -> int:
     ap.add_argument("--top", action="store_true")
     ap.add_argument("--touch", action="store_true")
     ap.add_argument("--up", action="store_true")
+    ap.add_argument("--place", action="store_true")
     ap.add_argument("--limit", type=number, default=8.0, help="멈추라고 하는 힘 (N)")
     ap.add_argument("--mm", type=float, default=19.0, help="가장 많이 내려갈 거리. 핀 길이 19mm까지")
     a = ap.parse_args()
@@ -405,6 +438,8 @@ def main() -> int:
         print(why or "누를 수 있는 자세입니다. 로봇은 움직이지 않았습니다")
         return 1 if why else 0
     with watch:
+        if a.place:
+            return place(run, json.loads(PLACE.read_text(encoding="utf-8"))["joints"], rt.ask)
         if a.up:
             return up(run, next((d for d in reversed(notes()) if "touch_z" in d), None), rt.ask)
         if a.touch:
