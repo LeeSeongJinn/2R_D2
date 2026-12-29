@@ -28,6 +28,10 @@ voice:                          # 음성 (voice.py)
   lost_s: 1.5                   # 생존 신호가 이만큼 끊기면 "멈춰"를 못 듣는 것이다 (common.yaml heartbeat_lost_s 1.0보다 조금 길게, 임시값)
   ready_s: 120                  # 음성 모델이 켜지기를 기다리는 시간
   answer_s: 30                  # 물은 뒤 대답을 기다리는 시간 (voice.yaml wake.answer_s와 같게)
+card:                           # 환자 카드 (card.py). 카드 규칙은 common.yaml과 bedside_core/safety/patient.py
+  store: neo4j                  # neo4j: DB의 카드와 마신 양 (주소와 비밀번호는 .env) | file: 이 PC의 data/patient/. 읽지 못하면 가져다주지 않는다
+  wait_s: 2.0                   # 못 읽었을 때 거절하기 전에 다시 읽어 보는 시간 (임시값. 와이파이에서 첫 조회 1.9초)
+  write_s: 3.0                  # 마신 양이 적힌 것을 확인하는 시간 (임시값)
 llm:                            # 저장·되돌리기 말 (understand.py)
   model: gpt-4o
   timeout_s: 8.0

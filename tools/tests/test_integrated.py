@@ -433,3 +433,91 @@ def test_a_cry_for_help_never_moves_the_arm():
     told = []
     s = N(tell=told.append)
     assert session.Session.once(s, "도와줘 컵 줘", True) is True and told
+
+
+# --- 환자 카드 (integrated/card.py) ---
+@pytest.fixture
+def ward(tmp_path, monkeypatch):
+    """승우(demo-02)는 금식, 선우(demo-01)는 한도 400ml. 파일 카드로."""
+    from bedside_core.config import config_path, load_config
+    from bedside_core.store import make_store
+    from integrated import card
+    import yaml
+    monkeypatch.setattr(card, "WAIT_S", 0.0)
+    cfg = load_config(config_path(jobs.ROOT, "common.yaml"), config_path(jobs.ROOT, "real.yaml"))
+    items = tmp_path / cfg["files"]["items"]
+    items.parent.mkdir(parents=True)
+    items.write_text((jobs.ROOT / cfg["files"]["items"]).read_text(encoding="utf-8"), encoding="utf-8")
+    for pid, npo in (("demo-01", False), ("demo-02", True)):
+        p = tmp_path / f"data/patient/{pid}/card.yaml"
+        p.parent.mkdir(parents=True)
+        p.write_text(yaml.safe_dump({"patient": pid, "npo": npo, "swallow": "normal", "head_up": True, "fluid_limit_ml": 400, "allergies": [], "forbidden": [],
+                                     "updated_at": __import__("datetime").datetime(2026, 12, 29)}), encoding="utf-8")
+    store = make_store(cfg, tmp_path)
+    gate = card.Card(store, cfg["card_max_age_h"], cfg["card_recheck_s"], card.LABELS)
+    did, told = [], []
+
+    def job(name, result):
+        return lambda: did.append(name) or result
+
+    class W:
+        why = ""
+        __enter__ = lambda self: self  # noqa: E731
+        __exit__ = lambda self, *a: None  # noqa: E731
+    do = N(pull=job("휴지", ("done", "")), mug=job("컵", ("done", "")), water=job("물", ("poured", "따르고 컵을 건넸어요")), home=lambda: "", _use=lambda *a: None)
+    desk_ = N(survey=lambda *a, **k: [], told=lambda: "", box=None)
+    arm = N(width=lambda: 0.1)
+    s = session.Session(arm, {"gripper": {"open_min": 0.08}}, {}, desk_, do, W(), told.append, lambda t: "", 20, card=gate)
+    s.tell = told.append
+    return N(s=s, who=store.who, store=store, did=did, told=told, do=do, day=__import__("datetime").datetime.now)
+
+
+def test_a_fasting_patient_gets_tissue_but_no_water(ward):
+    ward.who.choose("demo-02")
+    assert ward.s.once("물 휴지", False) is True and ward.did == ["휴지"]
+    assert any("승우 님, 지금은 금식 중이에요. 물은 가져다드릴 수 없어요" in t for t in ward.told)
+    ward.did.clear()
+    assert ward.s.fetch(["물"]) is True and ward.did == [] and not ward.s.ok      # run.py 물 (바로 실행)도 같은 길
+
+
+def test_water_counts_until_the_limit(ward):
+    ward.who.choose("demo-01")
+    for _ in range(3):
+        ward.s.once("물", False)
+    assert ward.did == ["물", "물"] and ward.store.used_ml(ward.day()) == 400 and any("하루 한도" in t for t in ward.told)
+
+
+def test_the_limit_is_checked_again_between_two_drinks(ward):
+    """한 번에 시킨 것도 하나마다 본다: 200ml를 마신 뒤 물과 컵을 함께 시키면 물만."""
+    ward.who.choose("demo-01")
+    ward.s.once("물", False)
+    ward.did.clear()
+    ward.s.once("물 컵", False)
+    assert ward.did == ["물"] and not ward.s.ok
+
+
+def test_no_card_or_a_broken_choice_moves_nothing(ward):
+    ward.who.choose("demo-03")                                    # 카드가 없는 환자
+    ward.s.once("휴지", False)
+    ward.who.path.write_text("깨짐", encoding="utf-8")
+    ward.s.once("휴지", False)
+    assert ward.did == [] and sum("확인할 수 없어요" in t for t in ward.told) == 2
+
+
+def test_only_what_was_handed_is_counted(ward):
+    from integrated.card import given
+    ward.who.choose("demo-01")
+    ward.do.water = lambda: ("poured", "따랐지만 컵은 건네지 못함: 길이 없음")
+    ward.s.once("물", False)
+    assert ward.store.used_ml(ward.day()) == 0
+    assert given("halted", "멈춤 (단계: back, 놓음)") and not given("halted", "멈춤 (단계: there)") and not given("missed", "")
+    ward.do.water = lambda: ward.who.choose("demo-02") or ("poured", "따르고 컵을 건넸어요")      # 가는 사이에 화면에서 환자를 바꿨다
+    ward.s.once("물", False)
+    assert any("마신 양을 적지 못했어요" in t for t in ward.told) and ward.store.used_ml(ward.day()) == 0
+
+
+def test_refusals_can_be_spoken():
+    """로봇은 정지어가 든 글을 소리 내지 않는다 (voice.speak)."""
+    from bedside_core.dialog.emergency_words import classify
+    for why in ("지금은 금식 중이에요", "삼키기 어려운 상태예요", "환자 정보를 확인할 수 없어요", "오늘 400ml를 드셔서 하루 한도 400ml를 넘게 돼요"):
+        assert classify(f"승우 님, {why}. 물은 가져다드릴 수 없어요", True) is None

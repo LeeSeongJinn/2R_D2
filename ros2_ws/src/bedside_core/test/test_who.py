@@ -58,6 +58,20 @@ def test_broken_choice_refuses_instead_of_guessing(files, text):
         store.record_intake("water", 200, NOW)
 
 
+def test_age_is_not_checked_when_the_limit_is_off(files):
+    """card_max_age_h: null (2026-12-29 사용자 결정). 나이만 안 보고, 나머지 검사는 그대로다."""
+    from datetime import timedelta
+    from bedside_core.safety.patient import Item, check_delivery
+    who, store, root = files
+    water, late = Item("water", ("물",), "drink", 200, ()), NOW + timedelta(days=30)
+    old = store.card()
+    assert check_delivery(old, water, 0, late, None).allowed and not check_delivery(old, water, 0, late, 12).allowed
+    assert not check_delivery(old, water, 0, NOW - timedelta(hours=1), None).allowed      # 앞날에 적힌 카드
+    assert not check_delivery(None, water, 0, late, None).allowed
+    who.choose("demo-01")
+    assert "금식" in check_delivery(store.card(), water, 0, late, None).reason
+
+
 def test_unknown_patient_is_not_written(files):
     with pytest.raises(KeyError):
         files[0].choose("demo-09")

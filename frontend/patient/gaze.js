@@ -5,6 +5,14 @@ const HOLD = { yes: 2000, no: 2000 }, HOLD_ITEM = 3000, STALE_MS = 1000, HINT_MS
 // 고를 것이 같은 자리에 그대로 있는 화면끼리는 보던 것을 잇는다
 const SAME_VIEW = { idle: "items", done: "items", choose: "items", confirm: "answer" };
 
+// 찾았지만 고를 수 없는 것이 있으면 그 까닭. 없으면 ""
+function whyNot(skipped) {
+  const out = (skipped || []).filter(s => s.why === "책상 밖"), near = (skipped || []).filter(s => s.why !== "책상 밖");
+  const names = list => [...new Set(list.map(s => s.label))].join(", ");
+  if (out.length) return `${names(out)}: 찍어 둔 점 밖이에요`;
+  return near.length ? `${names(near)}: 예·아니오 점과 가까워요` : "";
+}
+
 // 마우스 흉내: 책상 영상의 (x, y)에 있는 물건이나 점
 function under(x, y, boxes, cards) {
   const card = cards.findIndex(([u, v]) => Math.hypot(u - x, v - y) < CARD_NEAR);
@@ -72,6 +80,8 @@ const Gaze = (() => {
   return {
     mouse, problem,
     boxes: () => (fresh() && msg.desk ? msg.boxes : []),
+    whyNot: () => (fresh() && msg.desk ? whyNot(msg.skipped) : ""),
+    outside: () => fresh() && msg.desk && (msg.skipped || []).some(s => s.why === "책상 밖"),
     cards: () => (fresh() && msg.desk ? msg.cards : []),
     aspect: () => msg?.aspect || 4 / 3,
     // 돌려주는 값: 지금 켜져 있나 (시선 프로그램이 없는 PC에서는 켜지지 않는다)
@@ -84,4 +94,4 @@ const Gaze = (() => {
     },
   };
 })();
-if (typeof module !== "undefined") module.exports = { under };
+if (typeof module !== "undefined") module.exports = { under, whyNot };

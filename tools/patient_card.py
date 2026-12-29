@@ -1,4 +1,4 @@
-"""환자 상태 카드를 적는다. 로봇을 움직이지 않는다. 카드가 없거나 12시간이 지나면 로봇은 전달을 모두 거부한다.
+"""환자 상태 카드를 적는다. 로봇을 움직이지 않는다. 카드가 없으면 로봇은 전달을 모두 거부한다. 오래된 카드도 거부하려면 common.yaml의 card_max_age_h.
 
 manager·robot 노드를 켜는 PC의 저장소 최상위에서 실행한다. 환자는 가명만 적는다.
   venvs/bedside/bin/python tools/patient_card.py                       # 지금 카드 보기

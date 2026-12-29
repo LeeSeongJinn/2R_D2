@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import integrated  # noqa: E402,F401  (tools/act를 찾게)
 import pour_trial as pt  # noqa: E402
 import record_pick as rp  # noqa: E402
+from integrated.card import open_card  # noqa: E402
 from integrated.jobs import Jobs, chosen  # noqa: E402
 from integrated.session import Session  # noqa: E402
 from integrated.settings import C  # noqa: E402
@@ -80,6 +81,10 @@ def main() -> int:
     act, cfgs = configs(a)
     rt.warn_zones()
     voice = arm = cam = eyes = tasks = None
+    card = None if a.check else open_card(ROOT)                   # 로봇에 연결하기 전에. DB 비밀번호가 없으면 여기서 끝난다
+    if card:
+        stop = card.refuse("물")
+        print(f"환자: {card.name() or '고르지 않음 (설정값의 환자)'}. 지금 물은 {'거절: ' + stop if stop else '줄 수 있음'} (환자 화면에서 바꾸면 바로 따라 바뀝니다)", flush=True)
 
     def say(text: str) -> None:
         print("  " + text, flush=True)
@@ -130,12 +135,12 @@ def main() -> int:
                 time.sleep(act["go_wait_s"])
             except KeyboardInterrupt:
                 return 0
-            s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip)
+            s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, card=card)
             return 0 if s.fetch(a.names) and s.ok else 1
         from bedside_core.env import load_env
         from bedside_core.memory import tables
         load_env(ROOT / ".env")
-        s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"))
+        s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"), card=card)
         signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
         if rt.at_home(arm, act):
             print("지금 자리를 기억합니다 (안 움직임)", flush=True)

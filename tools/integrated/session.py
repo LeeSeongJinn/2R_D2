@@ -7,6 +7,7 @@ import record_pick as rp
 from bedside_core.memory import tables
 
 from . import memory, understand, voice as ears
+from .card import given
 from .jobs import chosen, run_all
 from .settings import C
 from .table import JOBS
@@ -14,14 +15,16 @@ from .table import JOBS
 rt, THIN = rp.rt, C["hand"]["thin"]
 SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
 TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
+TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은"}
 STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
 
 
 class Session:
-    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None):
-        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables)."""
+    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None, *, card):
+        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables). card: 고른 환자의 카드 (card.Card)."""
         self.arm, self.act, self.cfgs, self.table, self.jobs, self.watch = arm, act, cfgs, table, jobs, watch
         self.say, self.ask, self.grip, self.voice, self.store = say, ask, grip, voice, store
+        self.card = card
         self.ok = False                                           # 마지막으로 가져다준 일이 다 됐는지
 
     def tell(self, text: str) -> None:
@@ -52,22 +55,49 @@ class Session:
             return False
         return True
 
+    def allowed(self, names) -> list:
+        """고른 환자에게 줘도 되는 것만. 안 되는 것은 이유를 말한다."""
+        out, who = [], self.card.name()
+        for n in names:
+            why = self.card.refuse(n)
+            if why:
+                self.tell(f"{who + ' 님, ' if who else ''}{why}. {TOPIC[n]} 가져다드릴 수 없어요")
+            else:
+                out.append(n)
+        return out
+
+    def _checked(self, name: str, todo):
+        """todo 바로 앞에서 카드를 다시 보고, 건넨 마실 것은 마신 양에 적는다."""
+        def run() -> tuple:
+            whose, why = self.card.patient(), self.card.refuse(name)
+            if why:
+                return "refused", why
+            got = todo()
+            lost = self.card.record(name, whose) if given(*got) else ""
+            if lost:
+                self.tell(f"마신 양을 적지 못했어요. 직접 적어 주세요 ({lost})")
+            return got
+        return run
+
     def fetch(self, names) -> bool:
         """고른 것을 차례로 가져다준다. 로봇이 멈춰 섰으면 False."""
         self.ok = False
+        asked, names = names, self.allowed(names)
+        if not names:
+            return True
         with self.watch:
             if not self._start():
                 return True
             if not self._open():
                 return False
             j = self.jobs
-            out = run_all(names, self.table, {"휴지": j.pull, "컵": j.mug, "물": j.water}, self.say, self.ask, j.home)
+            out = run_all(names, self.table, {n: self._checked(n, f) for n, f in (("휴지", j.pull), ("컵", j.mug), ("물", j.water))}, self.say, self.ask, j.home)
             bad = any(r == "halted" for r, _ in out.values())
             why = "" if bad else j.home()
         if bad or why:
             print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
             return False
-        self.ok = len(out) == len(names) and all(r in ("done", "poured") for r, _ in out.values())
+        self.ok = len(out) == len(asked) and all(r in ("done", "poured") for r, _ in out.values())
         if self.voice:
             self.voice.speak("다 했어요" if self.ok else "가져오지 못했어요. 화면에 이유가 있어요")
         return True
@@ -144,6 +174,9 @@ class Session:
         if spoken:
             print(f"  들음: {text}", flush=True)
         if names:
+            names = self.allowed(names)                           # 가져다드린다고 말하기 전에
+            if not names:
+                return True
             if spoken and not self.voice.soon(f"{', '.join(names)} 가져다드릴게요", ears.SAY_S):
                 self.say(f"{self.voice.why()}. 시작하지 않았습니다")
                 return True

@@ -130,7 +130,9 @@ class Calib:
         if self.result["good"]:
             self.keep()
         else:
-            self.message = f"평균 {mean:.1f}도 어긋나요. 고개를 고정하고 다시 보정하는 게 좋아요"
+            worst = sorted(range(9), key=lambda i: -errs[i])[:2]
+            self.message = (f"평균 {mean:.1f}도 어긋나서 저장하지 않았어요 ({GOOD_DEG:.0f}도 안이어야 해요). 많이 틀린 점: "
+                            + ", ".join(f"{i + 1}번 {PLACE[i]} {errs[i]:.0f}도" for i in worst) + ". 자로 잰 거리를 확인하고 다시 해 주세요")
             self.say("오차가 커요. 직원이 확인해 주세요")
 
     def keep(self) -> tuple:

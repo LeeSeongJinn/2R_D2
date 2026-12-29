@@ -37,11 +37,16 @@ def _no(reason: str) -> Verdict:
     return Verdict(False, reason)
 
 
+def too_old(card: Card, now: datetime, max_age_h: Optional[float]) -> bool:
+    return max_age_h is not None and now - card.updated_at > timedelta(hours=max_age_h)
+
+
 def check_delivery(card: Optional[Card], item: Item, used_ml: Optional[float], now: datetime,
-                   max_age_h: float = 12) -> Verdict:
+                   max_age_h: Optional[float] = 12) -> Verdict:
+    """max_age_h: 이보다 오래된 카드는 거부. None이면 카드의 나이를 보지 않는다 (적은 시각이 없거나 앞날이면 그래도 거부)."""
     if card is None:
         return _no("환자 정보를 확인할 수 없어요")
-    if card.updated_at is None or not timedelta(minutes=-5) <= now - card.updated_at <= timedelta(hours=max_age_h):
+    if card.updated_at is None or now - card.updated_at < timedelta(minutes=-5) or too_old(card, now, max_age_h):
         return _no("환자 정보가 오래됐어요")
     if item.intake != "none" and item.ingredients is None:
         return _no("물건의 성분이 확인되지 않았어요")

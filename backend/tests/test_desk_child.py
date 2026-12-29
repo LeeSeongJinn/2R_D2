@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.desk_child import Worker, nearest, to_pixels  # noqa: E402
+from backend.app.desk_child import Worker, latest_table, nearest, to_pixels  # noqa: E402
 
 CUP = {"label": "컵", "name": "cup", "box": [64, 48, 128, 96], "angle": [-15, -40]}
 TISSUE = {"label": "곽티슈", "name": "tissue_box", "box": [320, 240, 480, 360], "angle": [10, -45]}
@@ -47,6 +47,13 @@ def test_old_items_are_dropped():
     assert v["boxes"] == [] and v["target"] is None
 
 
+def test_found_but_not_usable_is_told():
+    """2026-12-29: 책상 점이 옛것이라 곽티슈를 찾고도 뺐는데 화면은 "보이는 물건이 없어요"라고만 했다."""
+    out = [{**TISSUE, "why": "책상 밖"}]
+    assert line(items=[], skipped=out)["skipped"] == [{"label": "곽티슈", "why": "책상 밖"}]
+    assert line(items=[], skipped=out, items_at=6.0)["skipped"] == [] and line(items=[], skipped=out, desk_ok=False)["skipped"] == []
+
+
 def test_no_calibration_stale_gaze_and_blink_pick_nothing():
     assert line(ready=False)["target"] is None
     old = line(now=11.0, items_at=10.9)
@@ -59,6 +66,11 @@ def test_cards_too_close_are_not_used():
     near = [((60, 30), [0, -30]), ((90, 30), [5, -30])]
     v = line(angle=(0, -30), cards=near)
     assert v["cards"] == [] and v["card"] is None
+
+
+def test_points_that_were_not_saved_are_used_again():
+    assert latest_table("옛 점", ("새 점", None)) == "새 점"
+    assert latest_table("옛 점", None) == "옛 점" and latest_table(None, None) is None
 
 
 def test_to_pixels():

@@ -88,17 +88,17 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 위의 [환자 고르기]에서 고르면 **그 사람의 목소리만** 명령으로 받고, 환자 카드도 그 사람 것으로 바뀐다. "멈춰"·"아파"와 도와달라는 말은 누가 말해도 받는다. 입력을 켠 화면에서, 로봇이 쉴 때만 바꿀 수 있다. 눈으로는 못 고른다.
 
 - 고를 사람은 `common.yaml`의 `patients`. `name`은 목소리를 등록한 이름과 같아야 한다 (`tools/voice_id/enroll.py --name`).
-- 카드는 환자마다 따로 적는다. 없거나 12시간이 지나면 전달을 거부한다: `venvs/bedside/bin/python tools/patient_card.py --for demo-01 --by 이름 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""`
+- 카드는 환자마다 따로 적는다. 없으면 전달을 거부한다. 오래된 카드도 그대로 쓰므로 (2026-12-29, `card_max_age_h: null`) 상태가 바뀌면 바로 고친다: `venvs/bedside/bin/python tools/patient_card.py --for demo-01 --by 이름 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""`
 - 고른 것은 `data/patient/who.json`에 남아 다시 켜도 그대로다. 지우면 아무도 안 고른 것이 된다 (등록한 누구의 말이든 받고, 카드는 `data/patient/card.yaml`).
 - `store:=neo4j`면 같은 id의 DB 카드를 쓴다. 화면에서 고른 것이 `patient_id:=`보다 앞선다.
-- 통합 프로그램(`tools/integrated`)은 목소리만 따라간다. 환자 카드는 보지 않는다.
+- 통합 프로그램(`tools/integrated`)도 출발 전에 고른 환자의 DB 카드를 본다 (2026-12-29, 실물 미확인). DB를 못 읽으면 거부한다. `tools/integrated/README.md`
 
 ### 눈으로 고르기 모드
 
 책상의 **실제 물건**을 바라보면 고른다. 왼쪽에 책상 카메라, 오른쪽에 로봇 카메라(보기만)가 뜬다. 시선 가상환경(`~/gaze_gpu_env`), 얼굴 웹캠, 책상 카메라(C270)가 있어야 한다. 설계: `docs/superpowers/specs/2026-12-29-eye-mode-desk-design.md`
 
 1. 메인 화면의 파란 [눈으로 고르기] 칸을 누른다. 위의 `시선 끔`을 눌러도 같다. 얼굴·책상 카메라가 켜진다 (끄면 꺼진다).
-2. 사람이나 자세, 카메라 위치가 바뀌었으면 위의 [시선 맞추기]를 누른다 (저절로 뜨지 않는다). 책상 점을 1 → 3 → 9 → 7번 순서로 누르고(환자가 앉은 자리에서 본 방향), 거리 4개를 자로 잰 값으로 고친 뒤 [시선 맞추기 시작]. 말하는 점을 눈으로만 본다 (약 50초).
+2. 사람이나 자세, 카메라 위치가 바뀌었으면 위의 [시선 맞추기]를 누른다 (저절로 뜨지 않는다). 새 창이 아니라 같은 화면의 책상 사진 자리에서 한다. 물건이 "찍어 둔 점 밖"이면 [점 다시 찍기]. 흐린 점은 예시 자리다. 책상 점을 1 → 3 → 9 → 7번 순서로 누르고(환자가 앉은 자리에서 본 방향), 거리 4개를 자로 잰 값으로 고친 뒤 [시선 맞추기 시작]. 말하는 점을 눈으로만 본다 (약 50초). 끝나면 점마다 오차가 나오고, 평균 6도 안이어야 저절로 저장된다.
 3. 물건을 3초 본다. 확인 질문에는 말하거나, 누르거나, 책상의 1번 점(예)·2번 점(아니오)을 2초 본다. 멈춤은 "멈춰"라고 말하거나 누른다 (눈으로는 못 한다).
 
 모의(`screen:=true`)에서는 고르면 바로 보낸다. 실제 로봇 화면에서는 **연습**으로 열린다: 고르는 것은 보이지만 물건과 "예"를 보내지 않는다 (아니오는 보낸다). 아래로 재서 **20번 중 18번 이상 맞은 뒤** `backend.yaml`의 `gaze.enabled`를 true로 하고, 사람이 비상정지 옆에서 `--touch all`로 켜면 실제로 가져온다.
@@ -118,7 +118,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
     ros2 launch bedside_bringup mock.launch.py store:=neo4j patient_id:=demo-02  # 금식: "물 줘" → 거부 (간호사 호출은 "간호사 불러"라고 할 때)
 
 주소는 `bedside_bringup/config/common.yaml`의 `db`, 바꾸려면 `.env`의 `NEO4J_URI`, `POSTGRES_HOST`.
-시연 데이터는 12시간이 지나면 거부되므로 `tools/seed/demo_patients.cypher`를 다시 넣는다.
+시연 데이터는 `tools/seed/demo_patients.cypher`. 오래된 카드도 거부하지 않는다 (`card_max_age_h: null`).
 
 ## Claude로 해석하기
 `.env`의 `ANTHROPIC_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`). 모델은 `common.yaml`의 `llm.claude_model`.
@@ -134,7 +134,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
     venvs/bedside/bin/python tools/patient_card.py --by 이름 --patient demo-01 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""
 
-- 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다
+- 카드가 없거나 필요한 칸이 '모름'이면 로봇이 거부한다
 - 간호사 호출("간호사 불러", "아파")은 `nurse_call` 토픽으로 나가지만 **받아서 알려 주는 화면이 없다**
 - 정지 해제: 환자 화면의 멈춤 화면에서 "정지 해제" (화면에 닿는 누구나 누를 수 있다). 또는 `ros2 service call /release_stop bedside_interfaces/srv/ReleaseStop "{released_by: 이름}"` (사람이 비상정지 옆에서)
 
@@ -336,4 +336,4 @@ docker compose down       # 끄기 (데이터는 남는다. -v를 붙이면 지�
 | MLflow | 5500 |
 | MinIO | 9000 (S3), 9001 (화면) |
 
-시연용 환자 데이터: `tools/seed/demo_patients.cypher` (가짜 데이터, 12시간 지나면 거부되므로 다시 넣는다).
+시연용 환자 데이터: `tools/seed/demo_patients.cypher` (가짜 데이터).

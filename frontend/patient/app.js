@@ -34,10 +34,13 @@ const cancelTile = () => only("cancel", answer("cancel", "취소", '<path d="M9 
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
   `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
-const THING_KEY = { water: "물통", tissue: "휴지", charger: "충전기" };
+const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기" };
 
+// 고른 환자가 지금 받을 수 없는 물건은 흐리게, 이유와 함께. 누르면 manager가 이유를 말하며 거절한다
+const thing = (t, why) => tile(t.id, why ? "cannot" : "", `${figure(t.id)}${why ? `<i class="why">${esc(why)}</i>` : ""}<b>${esc(t.name)}</b>`);
 const PICKVIEW = `<div class="live pickview"><div class="frame"><img alt="로봇 카메라 화면" hidden></div></div>`;
-const onCamera = v => (v.screen === "idle" || v.screen === "done") && !!v.camera && !!v.gaze_toggle && v.gaze_on !== false;
+// 시선 프로그램이 있는 PC에서는 첫 화면이 늘 물건 칸이고, 카메라는 눈으로 고르기에서 본다 (2026-12-29 사용자)
+const onCamera = v => !v.gaze_url && (v.screen === "idle" || v.screen === "done") && !!v.camera && !!v.gaze_toggle && v.gaze_on !== false;
 
 function body(v) {
   // manager·robot 소식이 끊기면 로봇이 움직이는지 알 수 없으므로 멈춤을 남긴다. backend에 못 닿으면 보낼 곳이 없어 두지 않는다
@@ -45,7 +48,7 @@ function body(v) {
   if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + cancelTile() + nurse(v.called);
   // 시선을 켜면 물건 타일 대신 로봇 카메라에서 고른다. 영상이 없으면 타일 (빈 화면이면 고를 것이 없다)
   if (onCamera(v)) return PICKVIEW + eyesTile() + nurse(v.called);
-  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => tile(t.id, "", `${figure(t.id)}<b>${esc(t.name)}</b>`)).join("") + eyesTile() + nurse(v.called);
+  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.id])).join("") + eyesTile() + nurse(v.called);
   // 취소는 팔이 물건을 가져가기 전에만 (움직이는 중의 팔은 취소해도 제자리로 못 돌아가고 선다. 그때는 멈춤)
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
@@ -71,6 +74,7 @@ const EYE_PROBLEM = { "끊김": "시선 프로그램을 켜고 있어요", "책�
 // 제목 아래에 쓰는 말 (재기에서는 제목 자리). ""이면 원래 말을 쓴다
 function eyeSay(v) {
   const problem = Gaze.problem(), boxes = Gaze.boxes().filter(b => b.id);
+  if (!eyeTest && v.screen === "idle" && Gaze.outside()) return Gaze.whyNot();      // 얼굴이 안 보여도 점이 옛것이라는 말이 먼저다
   if (problem && (eyeTest || v.screen === "idle")) return EYE_PROBLEM[problem];
   if (eyeTest) {
     if (Calib.active) return "";
@@ -81,7 +85,7 @@ function eyeSay(v) {
   }
   if (v.screen === "confirm") return Gaze.cards().length && v.eye_pick ? "책상의 1번 점: 예 · 2번 점: 아니오" : "";
   if (v.screen !== "idle") return "";
-  if (!boxes.length) return "보이는 물건이 없어요";
+  if (!boxes.length) return Gaze.whyNot() || "보이는 물건이 없어요";
   return v.eye_pick ? "책상의 물건을 3초 보거나 말씀하세요" : practiced ? `연습: ${practiced} 고름` : "연습이에요. 골라도 로봇은 움직이지 않아요";
 }
 const gazeMode = on => fetch("/gaze-mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).then(r => r.ok, () => false);
@@ -221,10 +225,21 @@ function render(v) {
   if (v.patient?.problem && v.screen === "idle") $("sub").textContent = v.patient.problem;
   if (eyeHtml && v.called) $("sub").textContent = "간호사 호출을 보냈어요";
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
+  // 사람이 고쳐야 하는 것은 눈에 띄게. 시선 쪽이면 바로 맞추기로 간다
+  const refit = !!eyeHtml && v.screen === "idle" && canCalibrate && (Gaze.outside() || Gaze.problem() === "보정 필요");
+  $("fix").hidden = !refit;
+  $("fix").textContent = Gaze.outside() ? "점 다시 찍기" : "시선 맞추기";
+  $("sub").classList.toggle("warn", refit || !!v.patient?.problem && v.screen === "idle" || $("sub").textContent === STOP_FAILED);
   [["cMic", v.voice && !lost, I.mic, "음성"], ["cRobot", v.robot && !lost, I.bot, "로봇"]].forEach(([id, on, icon, name]) => {
     $(id).innerHTML = `${icon}${name}${on ? "" : " 끊김"}`;
     $(id).classList.toggle("off", !on);
   });
+  if (Calib.active) {                             // 맞추는 동안 제목 자리에. 줄 수가 같아야 책상 사진이 움직이지 않는다
+    $("title").textContent = "시선 맞추기";
+    $("sub").textContent = "네 점 → 거리 → 눈으로 보기";
+    $("sub").classList.remove("warn");
+    $("fix").hidden = $("eyeCalib").hidden = true;
+  }
   if (v.screen !== "stopped") closeRelease();
   const html = eyeHtml || body(v) + (v.screen === "stopped" && v.release ? releaseTile() : "");
   if (html !== drawn) $("main").innerHTML = drawn = html;      // 같으면 다시 그리지 않는다 (움직임·초점 유지)
@@ -257,15 +272,13 @@ $("cGaze").addEventListener("click", () => {
 });
 $("cWho").addEventListener("click", () => { if (!last?.input) return; whoOpen = !whoOpen; whoSaid = ""; drawWho(last); });
 $("who").addEventListener("click", e => { const b = e.target.closest("[data-who]"); if (b && !b.disabled) choose(b.dataset.who); });
-$("eyeCalib").addEventListener("click", () => canCalibrate && Calib.open());
+$("fix").addEventListener("click", () => canCalibrate && (Calib.open(Gaze.outside()), render(last)));
+$("eyeCalib").addEventListener("click", () => canCalibrate && (Calib.open(), render(last)));
 Gaze.onPick(id => {
   if (eyeTest) return eyeTest.picked(id);
   if (last?.eye_pick || ["stop", "no", "nurse", "cancel"].includes(id)) return pick(id, "eyes");
   practiced = Gaze.boxes().find(b => b.id === id)?.name || practiced;        // 연습: 보내지 않는다 (backend도 거절한다)
 });
-const tick = () => ($("clock").textContent = new Date().toTimeString().slice(0, 5));
-tick();
-setInterval(tick, 5000);
 
 async function poll() {
   try {

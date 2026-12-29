@@ -1,5 +1,5 @@
 // 시연용 가짜 데이터. 실제 환자 정보를 넣지 않는다. 구조는 docs/DB.md.
-// 실행할 때 $now(로컬 시각 문자열)를 준다. updated_at이 12시간보다 오래되면 거부되므로 시연 전에 다시 넣는다.
+// 실행할 때 $now(로컬 시각 문자열)를 준다. card_max_age_h(common.yaml)를 정했으면 그보다 오래된 카드는 거부되므로 다시 넣는다.
 // vision/scene_graph가 지우는 라벨(Item, State 등)은 쓰지 않는다. MERGE라서 다시 실행해도 중복되지 않는다.
 
 // 전달하는 물건
@@ -9,8 +9,7 @@ UNWIND [
   {id: 'milk',    names: ['우유'],                      intake: 'drink', ml: 200, ingredients: ['milk']},
   {id: 'tissue',  names: ['곽티슈', '휴지', '티슈'],     intake: 'none',  ml: 0,   ingredients: []},
   {id: 'charger', names: ['충전기', '충전선'],           intake: 'none',  ml: 0,   ingredients: []},
-  {id: 'cup',     names: ['컵', '물컵', '종이컵'],       intake: 'drink', ml: 200, ingredients: []},
-  {id: 'airpods', names: ['에어팟', '이어폰'],           intake: 'none',  ml: 0,   ingredients: []}
+  {id: 'cup',     names: ['컵', '물컵', '종이컵'],       intake: 'drink', ml: 200, ingredients: []}
 ] AS p
 MERGE (x:Product {id: p.id})
 SET x.names = p.names, x.intake = p.intake, x.ml = p.ml, x.info_checked = true

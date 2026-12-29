@@ -41,14 +41,15 @@ class Worker:
     def __init__(self, apart, card_apart):
         self.apart, self.card_apart = apart, card_apart
 
-    def line(self, now, face_ok, gaze, desk_ok, size, ready, items, items_at, cards, spot) -> dict:
-        """gaze: FaceLoop.gaze. items: [{"label","name","box","angle"}] (화소). cards: [(화소, 각도)] 예, 아니오. spot: 시선이 닿는 화소."""
+    def line(self, now, face_ok, gaze, desk_ok, size, ready, items, items_at, cards, spot, skipped=()) -> dict:
+        """gaze: FaceLoop.gaze. items: [{"label","name","box","angle"}] (화소). cards: [(화소, 각도)] 예, 아니오. spot: 시선이 닿는 화소.
+        skipped: 찾았지만 고를 수 없는 것 [{"label","why"}] (책상 점 밖, 예·아니오 점 옆)."""
         w, h = size
         fresh = face_ok and now - gaze["t"] < FACE_FRESH_S
         blink = fresh and gaze["state"] == "blink"
         angle = gaze.get("angle") if fresh and ready and not blink else None
         if not desk_ok or now - items_at > ITEMS_FRESH_S:
-            items = []
+            items, skipped = [], []
         if len(cards) != 2 or self.apart(cards[0][1], cards[1][1]) <= self.card_apart:      # 너무 가까우면 예와 아니오를 헷갈린다
             cards = []
         boxes = [{"n": n, "label": i["label"], "name": i["name"], "x": i["box"][0] / w, "y": i["box"][1] / h,
@@ -56,10 +57,17 @@ class Worker:
         seen = angle if desk_ok else None
         return {"type": "gaze", "t": now, "cam": bool(face_ok), "face": bool(fresh and gaze["state"] != "noface"), "blink": bool(blink),
                 "desk": bool(desk_ok), "aspect": round(w / h, 4), "ready": bool(ready), "boxes": boxes,
+                "skipped": [{"label": i["label"], "why": i["why"]} for i in skipped],
                 "spot": [spot[0] / w, spot[1] / h] if seen is not None and spot else None,
                 "cards": [[p[0] / w, p[1] / h] for p, _ in cards],
                 "target": nearest(seen, [(n, i["angle"]) for n, i in enumerate(items)], self.apart),
                 "card": nearest(seen, list(zip(("yes", "no"), [a for _, a in cards])), self.apart)}
+
+
+def latest_table(saved, made):
+    """다시 맞출 때 쓸 점. 방금 맞췄지만 오차가 커서 저장하지 않은 것(calib.made)이 있으면 그 점이다.
+    저장된 것을 쓰면 새로 찍은 점이 말없이 옛것으로 돌아간다 (2026-12-29)."""
+    return made[0] if made else saved
 
 
 def to_pixels(corners, size):
@@ -118,11 +126,12 @@ class Desk:
             at, table = time.time(), self.S["table"]
             if table is not None and not self.S["calib"].active:
                 try:
-                    items, _, err = self.web._find()
+                    items, skipped, err = self.web._find()
                 except Exception as e:                     # 한 장 실패로 멈추지 않는다
-                    items, err = [], repr(e)
+                    items, skipped, err = [], [], repr(e)
                 if self.S["table"] is table:               # 찾는 사이에 점이 바뀌었으면 버린다
                     self.S["flow"].items = [] if err else items
+                    self.S["flow"].skipped = [] if err else skipped
                     self.items_at = at
             time.sleep(LOOK_S)
 
@@ -137,12 +146,13 @@ class Desk:
         ready = bool(table and S["calibrated"] and not busy)
         cards = [(table.px(*c), table.angle(*c, self.gr.CARD_HEIGHT)) for c in table.cards] if table and S["cards"] else []
         spot = self.web.seen_at(table, g["angle"], S["flow"]) if ready and g.get("angle") else None
-        return self.worker.line(now, face.ok, g, desk.ok and now - desk.t < DESK_FRESH_S, self.size(), ready, items, self.items_at, cards, spot)
+        return self.worker.line(now, face.ok, g, desk.ok and now - desk.t < DESK_FRESH_S, self.size(), ready, items, self.items_at, cards, spot, list(S["flow"].skipped))
 
     def _clicked(self, c):
         """(Table, 오류, 주의). 점을 보내지 않았으면 저장된 점."""
         if c.get("corners") is None:
-            return self.S["table"], "" if self.S["table"] else "책상 점을 먼저 찍어 주세요", ""
+            table = latest_table(self.S["table"], self.S["calib"].made)
+            return table, "" if table else "책상 점을 먼저 찍어 주세요", ""
         if not self.S["desk"].ok:
             return None, "책상 카메라 사진이 없어요", ""
         v, err, warn = self.web.cb.check_points(to_pixels(c["corners"], self.size()), c.get("grid"), c.get("eye"), self.size())
@@ -159,9 +169,9 @@ class Desk:
             fresh = src.ok and (cmd == "frame" or time.time() - src.t < DESK_FRESH_S)
             return {"ok": True, "jpeg": base64.b64encode(src.jpg).decode()} if fresh and src.jpg else {"ok": False, "msg": "카메라 화면이 없어요"}
         if cmd == "status":
-            t, k = S["table"], S["calib"].snapshot()
+            t, k = latest_table(S["table"], S["calib"].made), S["calib"].snapshot()
             speech = self.web.SPEECH[-1] if self.web.SPEECH else None
-            return {"ok": True, "calibrated": bool(t and S["calibrated"]), "grid": list(t.grid) if t else None, "eye": list(t.eye_arg) if t else None,
+            return {"ok": True, "calibrated": bool(S["table"] and S["calibrated"]), "grid": list(t.grid) if t else None, "eye": list(t.eye_arg) if t else None,
                     "points": self._ratios(t.px(*p) for p in t.points) if t else [], "speech": speech,
                     "calib": {**k, "dot": self._ratios([k["dot"]])[0] if k["dot"] else None}}
         if cmd == "cancel":
