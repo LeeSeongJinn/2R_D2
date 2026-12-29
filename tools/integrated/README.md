@@ -8,6 +8,7 @@
 ```
 tools/integrated/start.sh              # 드라이버, 카메라, 모델, 통합 프로그램을 한 번에. 전부 말로
 tools/integrated/start.sh --text       # 글로
+tools/integrated/start.sh --steps      # 하나씩 켜고 확인하며 Enter로 넘어간다 (처음 켤 때 권함. 글로 하려면 --steps --text)
 tools/integrated/start.sh --check      # 모두 켜고 재기만 (팔은 안 움직임)
 tools/integrated/start.sh --status     # 무엇이 켜져 있는지만
 tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
@@ -61,7 +62,7 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 
 ## 무엇이 무엇을 정하나
 - 다가가기: 배운 모델(SmolVLA) 하나(cup-pour-smolvla v1)에 휴지, 컵, 물을 할 일 글만 바꿔 시킨다 (2026-12-29 사용자 결정. 전에는 휴지만 tissue-smolvla v1. 이 모델로 휴지를 뽑는 것은 실물 미확인). 마지막 맞추기, 잡기, 기울이기, 건네기: 카메라로 잰 자리와 코드
-- 충전기: 배운 모델이 없어 처음부터 잰 자리와 코드로 위에서 집는다. 멀티탭에 꽂는 일은 하지 않는다. 2026-12-29 사용자 승인 (`top.yaml` `things.charger.approved`, false면 이유를 말하고 출발하지 않는다). 실물 미확인. 되돌리기는 하지 않는다 (피해 가기만). 네 물건을 함께 놓을 때 충전기 자리: 갑(앞 45 왼쪽 20), 컵(앞 45 오른쪽 20), 병(앞 62 가운데)이면 로봇 앞 38~44cm, 좌우 5cm 안 (길 계산만, 2026-12-29)
+- 충전기: 배운 모델이 없어 처음부터 잰 자리와 코드로 위에서 집는다. 멀티탭에 꽂는 것은 위의 "충전기 꽂기". 2026-12-29 사용자 승인 (`top.yaml` `things.charger.approved`, false면 이유를 말하고 출발하지 않는다). 실물 미확인. 되돌리기는 하지 않는다 (피해 가기만). 네 물건을 함께 놓을 때 충전기 자리: 갑(앞 45 왼쪽 20), 컵(앞 45 오른쪽 20), 병(앞 62 가운데)이면 로봇 앞 38~44cm, 좌우 5cm 안 (길 계산만, 2026-12-29)
 - 되돌리기: 모델과 LLM 없이 잰 자리로. LLM은 "언제 저장한 것으로"만 고른다
 - 부딪힘 검사와 정지는 언제나 코드가 한다
 
