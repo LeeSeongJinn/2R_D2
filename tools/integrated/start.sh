@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버 두 개, 환자 화면(말로든 글로든), 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
+# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버, 환자 화면(말로든 글로든), 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
 #   tools/integrated/start.sh              모두 켜고 전부 말로 (run.py --voice)
 #   tools/integrated/start.sh --text       모두 켜고 글로
 #   tools/integrated/start.sh --check      모두 켜고 재기만 (안 움직임). 그 밖의 옵션은 run.py로 간다: --heard, 컵 …
@@ -10,8 +10,7 @@
 # ros2 launch로 묶지 않은 까닭: Ctrl+C가 드라이버에도 한꺼번에 가서, 움직이는 팔을 세우기 전에 드라이버가 꺼질 수 있다.
 cd "$(dirname "$0")/../.." || exit 1
 runs="$PWD/ros2_ws/src/bedside_robot/handover/data/act/runs"
-tissue="${TISSUE_MODEL:-$runs/smolvla1/checkpoints/010000/pretrained_model}"       # tissue-smolvla v1 (8790)
-cup="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"           # cup-pour-smolvla v1 (8792). 다른 PC는 MLflow에서 받아 경로를 지정한다
+model="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"         # cup-pour-smolvla v1 (8792). 휴지, 컵, 물을 모두 이것으로 (2026-12-29). 다른 PC는 MLflow에서 받아 경로를 지정한다
 logs="$PWD/logs/integrated"; pids="$logs/pids"; mkdir -p "$logs"
 
 port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
@@ -23,7 +22,7 @@ screen() { pgrep -f '[b]ackend/app/main\.py .*__ns:=/integrated_' > /dev/null; }
 state() { if "${@:2}"; then echo "  켜짐  $1"; else echo "  꺼짐  $1"; fi; }
 
 case "${1:-}" in
-  --status) state "로봇 드라이버" driver; state "손목 카메라" camera; state "휴지 모델 (8790)" port 8790; state "컵·병 모델 (8792)" port 8792; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
+  --status) state "로봇 드라이버" driver; state "손목 카메라" camera; state "모델 (8792)" port 8792; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
   --stop)
     program && { echo "통합 프로그램이 켜져 있습니다. 먼저 그 터미널에서 q로 끝내세요"; exit 1; }
     [ -s "$pids" ] || { echo "이것으로 켠 것이 없습니다"; exit 0; }
@@ -55,18 +54,16 @@ ready() {      # ready <이름> <기록 파일> <최대 초> <확인 명령...>
   done
   echo "  준비됨: $1"
 }
-for m in "$tissue" "$cup"; do [ -f "$m/model.safetensors" ] || { echo "모델이 없습니다: $m (TISSUE_MODEL, CUP_MODEL로 폴더를 지정하세요)"; exit 1; }; done
+[ -f "$model/model.safetensors" ] || { echo "모델이 없습니다: $model (CUP_MODEL로 폴더를 지정하세요)"; exit 1; }
 serve=(env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py)
 driver || begin "로봇 드라이버" driver tools/robot/arm_driver.sh
 camera || begin "손목 카메라" camera env CAM_FPS=30 tools/robot/camera_topic.sh
-port 8790 || begin "휴지 모델" tissue "${serve[@]}" --port 8790 --model "$tissue"
-port 8792 || begin "컵·병 모델" cup "${serve[@]}" --port 8792 --model "$cup"
+port 8792 || begin "모델" model "${serve[@]}" --port 8792 --model "$model"
 
 env_ros() { bash -c 'source tools/robot/camera_env.sh > /dev/null 2>&1; '"$1"; }
 stop_service() { env_ros 'timeout 8 ros2 service list --no-daemon 2>/dev/null | grep -q "^/dsr01/.*move_stop$"'; }
 picture() { env_ros 'timeout 6 ros2 topic echo --once --field width /wrist_camera/color/camera_info > /dev/null 2>&1'; }
-ready "휴지 모델" tissue 90 port 8790
-ready "컵·병 모델" cup 90 port 8792
+ready "모델" model 90 port 8792
 ready "손목 카메라" camera 40 picture
 ready "로봇 드라이버" driver 60 stop_service
 [ "${1:-}" = --prepare ] && { echo "다 켜졌습니다. 이어서: tools/integrated/start.sh"; exit 0; }

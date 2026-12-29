@@ -403,6 +403,26 @@ def test_run_py_blocks_the_charger_exactly_while_it_is_unapproved(monkeypatch):
         assert bool(run.configs(N(check=check, step=False))[1]["charger"].get("blocked")) is (ok is not True)
 
 
+def test_one_model_is_asked_for_all_three_in_the_words_it_learned(monkeypatch):
+    """휴지, 컵, 물을 모델 하나에. 글이 배울 때와 한 글자라도 다르면 엉뚱한 답이 온다."""
+    from integrated import run
+    sent, made = [], []
+
+    class Client:
+        m = {}
+
+        def ask(self, *a):
+            sent.append(self.m["task"])
+    monkeypatch.setattr(run.pt, "model", lambda cfg: made.append(cfg) or run.pt.Tasks(Client(), cfg["smolvla_pour"]["tasks"]))
+    act, cfgs = run.configs(N(check=True, step=False))
+    tasks = run.one_model(act, cfgs)
+    for name in ("tissue", "cup", "grasp", "tissue"):
+        tasks.at(name).ask(None, None, None)
+    learned = jobs.rp.load_config(jobs.ROOT / "tools/config/act.yaml")["many"]["things"]
+    words = [learned["tissue"]["task"], learned["cup"]["task"], learned["pour"]["parts"]["grasp"]]
+    assert sent == [*words, words[0]] and len(made) == 1
+
+
 def test_the_charger_is_kept_out_of_the_pictures_for_the_models(rig):
     r = rig(CHARGER)
     r.table.survey(["물"], ways=False)

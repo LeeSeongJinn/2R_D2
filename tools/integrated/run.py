@@ -55,7 +55,7 @@ def configs(a) -> tuple:
     from fetch_server import thing_config, zones
     files = [rp.load_config(rp.config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
     act = zones(copy.deepcopy(files[0]), "real")
-    act["model"], act["speed"] = rt.pick_model(act, True), rt.pick_speed(act["speed"], True)
+    act["speed"] = rt.pick_speed(act["speed"], True)
     cfgs = {"cup": zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")}
     cfgs["cup"]["speed"] = rt.pick_speed(cfgs["cup"]["speed"], True)
     cfgs["bottle_open"] = pt.config("check" if a.check else "real", None, not a.step)
@@ -74,6 +74,13 @@ def configs(a) -> tuple:
     return act, cfgs
 
 
+def one_model(act: dict, cfgs: dict):
+    """휴지, 컵, 물을 모두 배운 모델 하나 (act.yaml smolvla_pour). 할 일 글만 바꿔 묻는다 (2026-12-29 사용자 결정, 전에는 휴지만 tissue-smolvla)."""
+    tasks = pt.model(cfgs["bottle_open"])
+    tasks.tasks = {**tasks.tasks, "cup": cfgs["cup"]["things"]["cup"]["task"], "tissue": act["smolvla"]["task"]}
+    return tasks
+
+
 def look(arm, act, table, names) -> int:
     """--check: 재기만 한다."""
     if not rt.at_home(arm, act):
@@ -90,7 +97,6 @@ def look(arm, act, table, names) -> int:
 
 def main() -> int:
     a = options()
-    from bedside_vla.client import PolicyClient, PolicyError
     act, cfgs = configs(a)
     rt.warn_zones()
     voice = screen = arm = cam = eyes = tasks = None
@@ -112,12 +118,7 @@ def main() -> int:
             from integrated.voice import Voice
             print("음성을 켭니다 (마이크가 켜집니다. 들은 말은 저장하지 않습니다)", flush=True)
             voice = Voice(ROOT, a.heard)
-        try:                                                      # 모델이 없으면 로봇에 연결하기 전에 끝난다
-            tissue = PolicyClient(act["model"], act["limits"]["links"])
-        except PolicyError as e:
-            raise SystemExit(f"휴지 모델 서버(포트 {act['model']['port']}): {e}") from e
-        tasks = pt.model(cfgs["bottle_open"])
-        tasks.tasks = {**tasks.tasks, "cup": cfgs["cup"]["things"]["cup"]["task"]}
+        tasks = one_model(act, cfgs)                              # 모델이 없으면 로봇에 연결하기 전에 끝난다
         cam = rt.topic_camera()
         if cam is None:
             raise SystemExit("카메라 토픽이 없습니다. 다른 터미널에서 먼저: CAM_FPS=30 tools/robot/camera_topic.sh")
@@ -142,7 +143,7 @@ def main() -> int:
             return look(arm, act, table, a.names or JOBS)
         if voice or screen:
             (voice or screen).watch, watch.ear = watch, (voice or screen).why
-        jobs = Jobs(arm, cam, det, act, cfgs, table.alone(tissue, "휴지"), table, watch, say, ask, grip, rt.box_finder(cam, act), rt.aimer(cam, act))
+        jobs = Jobs(arm, cam, det, act, cfgs, table.alone(tasks.at("tissue"), "휴지"), table, watch, say, ask, grip, rt.box_finder(cam, act), rt.aimer(cam, act))
         jobs.whole, jobs.hands, jobs.search = a.whole, True, True
 
         print("⚠ 고르면 팔이 움직입니다. 비상정지 옆에 서고, 팔 근처를 비우고, 병은 빈 병. 멈추기: 비상정지, Ctrl+C", flush=True)

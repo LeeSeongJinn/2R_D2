@@ -6,7 +6,7 @@
 ⚠ 팔이 움직인다. 사람이 비상정지 옆에서 직접 켠다. 병은 빈 병, 팔 근처에 사람이 없을 때만 (사람 감시가 없다).
 
 ```
-tools/integrated/start.sh              # 드라이버, 카메라, 모델 두 개, 통합 프로그램을 한 번에. 전부 말로
+tools/integrated/start.sh              # 드라이버, 카메라, 모델, 통합 프로그램을 한 번에. 전부 말로
 tools/integrated/start.sh --text       # 글로
 tools/integrated/start.sh --check      # 모두 켜고 재기만 (팔은 안 움직임)
 tools/integrated/start.sh --status     # 무엇이 켜져 있는지만
@@ -14,7 +14,7 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 ```
 
 이미 켜져 있는 것은 그대로 쓴다. 통합 프로그램을 `q`로 끝내도 나머지는 켜 둔다. 기록은 `logs/integrated/`에 남는다.
-다른 PC에서는 모델을 MLflow에서 받아 `TISSUE_MODEL=<폴더> CUP_MODEL=<폴더>`를 앞에 붙인다 (tissue-smolvla v1, cup-pour-smolvla v1).
+다른 PC에서는 모델을 MLflow에서 받아 `CUP_MODEL=<폴더>`를 앞에 붙인다 (cup-pour-smolvla v1).
 통합 프로그램만 따로 켜기: `tools/robot/arm_run.sh tools/integrated/run.py --voice`
 
 저장·되돌리기 말을 LLM이 알아들으려면 저장소 최상위 `.env`에 `OPENAI_API_KEY=`를 적는다 (git에 올리지 않는다). 없어도 `저장`, `되돌리기`라고 똑같이 쓰면 된다.
@@ -60,7 +60,7 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 팔·카메라·재기의 바탕은 `tools/act/`(`record_pick.py`, `real_trial.py`, `pour_trial.py`, `fetch_thing.py`)와 `ros2_ws/src/bedside_robot/`에 있고, 여기서는 그것을 불러 쓴다.
 
 ## 무엇이 무엇을 정하나
-- 다가가기: 배운 모델(SmolVLA). 마지막 맞추기, 잡기, 기울이기, 건네기: 카메라로 잰 자리와 코드
+- 다가가기: 배운 모델(SmolVLA) 하나(cup-pour-smolvla v1)에 휴지, 컵, 물을 할 일 글만 바꿔 시킨다 (2026-12-29 사용자 결정. 전에는 휴지만 tissue-smolvla v1. 이 모델로 휴지를 뽑는 것은 실물 미확인). 마지막 맞추기, 잡기, 기울이기, 건네기: 카메라로 잰 자리와 코드
 - 충전기: 배운 모델이 없어 처음부터 잰 자리와 코드로 위에서 집는다. 멀티탭에 꽂는 일은 하지 않는다. 2026-12-29 사용자 승인 (`top.yaml` `things.charger.approved`, false면 이유를 말하고 출발하지 않는다). 실물 미확인. 되돌리기는 하지 않는다 (피해 가기만). 네 물건을 함께 놓을 때 충전기 자리: 갑(앞 45 왼쪽 20), 컵(앞 45 오른쪽 20), 병(앞 62 가운데)이면 로봇 앞 38~44cm, 좌우 5cm 안 (길 계산만, 2026-12-29)
 - 되돌리기: 모델과 LLM 없이 잰 자리로. LLM은 "언제 저장한 것으로"만 고른다
 - 부딪힘 검사와 정지는 언제나 코드가 한다
