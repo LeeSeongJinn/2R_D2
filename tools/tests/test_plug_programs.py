@@ -554,6 +554,28 @@ def test_torque_sign_and_place():
     assert "힘의 부호" in ws.judge(pushed(0.0, n=-5.0), pushed(0.1))[1]
 
 
+def test_torque_we_cannot_trust_is_left_out():
+    """실물 2026-12-29: 손끝과 10cm 위를 밀어도 토크가 같게 나왔다."""
+    cfg, arm, thing = pt.table()
+    arm.wrench = lambda: np.array([1.0, 2.0, 3.0, 0.4, 0.5, 0.6])
+    run = pt.make(cfg, arm, "rl")
+    run.end = float("inf")
+    assert thing["plug"]["torque"] is False and run._wrench().tolist() == [1, 2, 3, 0, 0, 0]
+    thing["plug"]["torque"] = True
+    assert run._wrench()[3:] == pytest.approx([0.4, 0.5, 0.6])
+
+
+def test_starting_off_the_hole_on_purpose_stays_inside_the_search():
+    cfg, _, thing = pt.table()
+    x, y = thing["plug"]["socket"][:2]
+    pt.shift(cfg, (1.5, -1.0))
+    assert thing["plug"]["socket"][:2] == pytest.approx([x + 0.0015, y - 0.001]) and pt.OFF < thing["plug"]["search"]
+    with pytest.raises(ValueError):
+        pt.shift(cfg, (2.0, 2.0))
+    rows = [{"way": "rl", "result": "ok", "tries": 2, "seek_s": 9.0, "peak_n": 9.0, "off_mm": o} for o in (None, [1.5, 1.0])]
+    assert len(pt.report(rows).splitlines()) == 2
+
+
 def test_report_compares_the_two_ways():
     rows = [{"way": w, "result": r, "tries": n, "seek_s": 10.0 * n, "peak_n": 9.0} for w, r, n in (("rule", "ok", 3), ("rule", "missed", 29), ("rl", "ok", 2), ("rl", "missed", 0))]
     assert pt.report(rows).splitlines()[0].startswith("기존 방식: 성공 1 / 2") and "강화학습: 성공 1 / 1" in pt.report(rows)

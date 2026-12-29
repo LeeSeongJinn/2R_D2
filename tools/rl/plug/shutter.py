@@ -31,8 +31,9 @@ def cover(world) -> None:
     world.step = covered
 
 
-def _start(grip: float) -> None:
-    global H, B
+def _start(grip: float, torque: str) -> None:
+    global H, B, TORQUE
+    TORQUE = torque
     c, robot = settings()
     c["pins"]["grip"] = grip
     H, B = Hand(c, robot), Brain(FILE)
@@ -42,7 +43,7 @@ def _start(grip: float) -> None:
 def one(job: tuple) -> tuple:
     way, seed = job
     H.reset(seed)
-    run, why = LearnedSim(H, B) if way == "rl" else RulePlug(H), "끝나지 않음"
+    run, why = LearnedSim(H, B, TORQUE) if way == "rl" else RulePlug(H), "끝나지 않음"
     run.above = 1.0                                            # 덮개에 막히면 놓는다 (plug_trial.py --press와 같게)
     try:
         run._plug()
@@ -57,9 +58,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--n", type=int, default=200)
     p.add_argument("--grip", type=float, default=0.022)
+    p.add_argument("--torque", choices=("none", "flip", "far"), default="", help="모델에 넣는 토크 (robot_check.py와 같음). none: 0만")
     p.add_argument("--workers", type=int, default=5)
     a = p.parse_args()
-    with mp.get_context("forkserver").Pool(a.workers, _start, (a.grip,)) as pool:
+    with mp.get_context("forkserver").Pool(a.workers, _start, (a.grip, a.torque)) as pool:
         for way, name in (("rule", "기존 방식"), ("rl", "강화학습")):
             got = pool.map(one, [(way, 2_000_000 + i) for i in range(a.n)], chunksize=2)
             ok = [g for g in got if not g[0]]

@@ -10,6 +10,7 @@
                                                             멀티탭 자리는 몰라도 된다. 꽂기는 아직 --see로 못 한다. --check를 붙이면 재고 길만 검사한다
   tools/robot/arm_run.sh tools/act/plug_trial.py --press    집어서 가운데 구멍에 덮개에 막힐 때까지 넣고(8N까지) 놓은 뒤, 손가락을 닫고 위에서 눌러 끝까지 넣고 홈으로. 단계마다 묻는다.
                                                             누르기는 plug_push.py --top 그대로 (30 → 35 → 38 → 40N, 하나씩 묻는다). 펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켠 동안만. --rl과 같이 쓸 수 있다
+                                                            --off 1.5 1 = 구멍 자리를 일부러 1.5mm, 1mm 틀리게 알고 시작한다 (2.5mm까지). 자리가 정확하면 두 방법 다 한 번에 들어가 차이가 안 보인다
   tools/robot/arm_run.sh tools/act/plug_trial.py            기존 방식으로 꽂기 (정해진 순서로 찾는다)
   tools/robot/arm_run.sh tools/act/plug_trial.py --rl       강화학습 모델로 꽂기. 토크 확인(tools/probe/wrench_sign.py) 뒤에만. 모델은 사용 승인 전이라 이 시험에서만 쓴다
   python tools/act/plug_trial.py --report                   쌓인 결과를 방법별로 비교
@@ -47,6 +48,18 @@ def make(cfg: dict, arm, way: str, watch=lambda: "", say=lambda s: None):
         raise side_pick.NoWay(plug.missing(thing))
     a = (slow, arm, plug.plan(thing, slow), thing, watch, say)
     return LearnedPlug(Brain(MODEL), *a) if way == "rl" else plug.PlugRun(*a)
+
+
+OFF = 0.0025                                                    # --off로 빗나가게 할 수 있는 거리. 찾는 범위(plug.search 3mm) 안
+
+
+def shift(cfg: dict, off) -> None:
+    """구멍 자리를 일부러 off (mm, 베이스 x y)만큼 틀리게 안다. 두 방법이 구멍을 찾는 것을 비교할 때."""
+    d = np.asarray(off, float) / 1000
+    if not np.hypot(*d) <= OFF:
+        raise ValueError(f"빗나가게 하는 거리는 {OFF * 1000:.1f}mm까지입니다")
+    p = cfg["things"]["adapter"]["plug"]
+    p["socket"] = [round(p["socket"][0] + float(d[0]), 5), round(p["socket"][1] + float(d[1]), 5), *p["socket"][2:]]
 
 
 def hover(run):
@@ -114,7 +127,7 @@ def save(run, way: str, res: str, msg: str, said: str) -> None:
     p = run.thing["plug"]
     row = {"at": time.strftime("%F %T"), "way": way, "result": res, "message": msg, "person": said, "tries": getattr(run, "tries", 0), "seek_s": round(getattr(run, "seek_s", 0.0), 1), "left_mm": round(getattr(run, "left", 0.0) * 1000, 1),
            "spot": [round(float(v), 4) for v in (run.spot.x, run.spot.y, run.spot.z, run.spot.yaw)], "peak_n": round(run.r.peak_n, 1),
-           "push_n": p["push_n"], "socket": p["socket"], "model": getattr(run, "brain", None) and [run.brain.name, run.brain.sha],
+           "push_n": p["push_n"], "off_mm": getattr(run, "off", None), "socket": p["socket"], "model": getattr(run, "brain", None) and [run.brain.name, run.brain.sha],
            "presses": [np.round(v, 3).tolist() for v in getattr(run, "log", [])], "trace": run.r.trace}
     with LOG.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -122,11 +135,11 @@ def save(run, way: str, res: str, msg: str, said: str) -> None:
 
 def report(rows: list) -> str:
     out = []
-    for way in ("rule", "rl"):
-        r = [x for x in rows if x["way"] == way and x["tries"]]          # 집다가 그만둔 것은 꽂기를 해 보지 않은 것이다
+    for off, way in ((o, w) for o in (False, True) for w in ("rule", "rl")):
+        r = [x for x in rows if x["way"] == way and x["tries"] and bool(x.get("off_mm")) == off]          # 집다가 그만둔 것은 꽂기를 해 보지 않은 것이다. 일부러 빗나가게 한 것은 따로 센다
         ok = [x for x in r if x["result"] == "ok"]
         if r:
-            out.append(f"{NAMES[way]}: 성공 {len(ok)} / {len(r)}" + (f", 찾아서 넣는 시간 가운데 {np.median([x['seek_s'] for x in ok]):.0f}초, 누른 횟수 가운데 {np.median([x['tries'] for x in ok]):.0f}, 가장 큰 힘 {max(x['peak_n'] for x in r):.0f}N" if ok else ""))
+            out.append(f"{'(일부러 빗나감) ' if off else ''}{NAMES[way]}: 성공 {len(ok)} / {len(r)}" + (f", 찾아서 넣는 시간 가운데 {np.median([x['seek_s'] for x in ok]):.0f}초, 누른 횟수 가운데 {np.median([x['tries'] for x in ok]):.0f}, 가장 큰 힘 {max(x['peak_n'] for x in r):.0f}N" if ok else ""))
     return "\n".join(out) or "꽂아 본 기록이 없습니다"
 
 
@@ -164,7 +177,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ("--check", "--mock", "--hold", "--see", "--press", "--rl", "--report"):
         ap.add_argument(k, action="store_true")
+    ap.add_argument("--off", type=float, nargs=2, metavar=("X", "Y"), help="구멍 자리를 일부러 틀리게 알고 시작한다 (mm)")
     a = ap.parse_args()
+    if a.off and (a.hold or a.see or not np.hypot(*a.off) <= OFF * 1000):
+        ap.error(f"--off는 {OFF * 1000:.1f}mm까지이고, --hold, --see와 같이 쓰지 않습니다")
     if a.press and (a.hold or a.see):
         ap.error("--press는 --hold, --see와 같이 쓰지 않습니다")
     if a.hold and a.rl:
@@ -177,6 +193,8 @@ def main() -> int:
         return 0
     if a.mock:
         cfg, arm, thing = table()
+        if a.off:
+            shift(cfg, a.off)
         run = seen_run(cfg, arm, fake_eye(cfg, arm, thing), say=print) if a.see else make(cfg, arm, way, say=print)
         yes = lambda t: print(t, "→ 예") or True  # noqa: E731
         if a.press:
@@ -206,6 +224,9 @@ def main() -> int:
     arm.g.g["force_n"], arm.speed = cfg["things"]["adapter"]["force_n"], cfg["speed"]
     eye = plug_see.real_eye(cfg) if a.see else None
     watch = rt.Watch(eye.cam if eye else lambda: (None, 0.0))
+    if a.off:
+        shift(cfg, a.off)
+        print(f"구멍 자리를 일부러 ({a.off[0]:g}, {a.off[1]:g})mm 틀리게 알고 시작합니다")
     p = cfg["things"]["adapter"]["plug"]
     print(f"연결됨: 그리퍼 {arm.width() * 1000:.0f}mm, 힘과 토크 {np.round(arm.wrench(), 2).tolist()}, 누르는 힘 {p['touch_n']}N / {p['push_n']}N, 방법: {NAMES[way]}", flush=True)
     if not rt.at_home(arm, cfg):
@@ -224,6 +245,8 @@ def main() -> int:
     except (side_pick.NoWay, plug_see.Unsure) as e:
         print("출발하지 않음:", e)
         return 1
+    if not a.see:
+        run.off = a.off
     full = last_full() if a.press else None
     if a.press and full is None:
         print("출발하지 않음: 끝까지 꽂았을 때의 높이가 없어요 (plug_push.py --touch)")

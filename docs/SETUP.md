@@ -55,8 +55,8 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 | 3 | `tools/act/plug_trial.py --check`, `--hold` | 거치대에서 집어 들었다가 도로 놓기. 거치대 자리를 재지 않고 카메라로 찾으려면 `--see --hold` (먼저 `--check`를 붙여서) |
 | 4 | `tools/act/plug_trial.py` | 기존 방식으로 꽂기 |
 | 4-1 | `tools/act/plug_trial.py --press --check`, `--press` | 집기 → 가운데 구멍에 덮개에 막힐 때까지 넣기 → 놓기 → 손가락을 닫고 위에서 30·35·38·40N으로 누르기 → 홈. 충돌 감도 축소 영역을 켠 동안만. `--rl`을 붙이면 구멍 찾기만 모델이 한다 |
-| 5 | `tools/probe/wrench_sign.py` | 로봇을 움직이지 않는다. 토크의 부호와 기준점. 맞다고 나와야 6번을 한다 |
-| 6 | `tools/act/plug_trial.py --rl` | 강화학습 모델(`plug-ppo` v1, 사용 승인 전)로 꽂기 |
+| 5 | `tools/probe/wrench_sign.py` | 로봇을 움직이지 않는다. 토크의 부호와 기준점. 2026-12-29에 확인하지 못해 모델에 토크를 넣지 않는다 (`plug.torque: false`). `true`로 바꾸려면 맞다고 나와야 한다 |
+| 6 | `tools/act/plug_trial.py --rl` | 강화학습 모델(`plug-ppo` v1, 사용 승인 전)로 꽂기. 4-1번처럼 `--press`를 같이 쓴다. 비교할 때는 두 방식에 같은 `--off X Y`(mm) |
 | 7 | `tools/act/plug_trial.py --report` | 두 방법의 성공, 시간, 힘을 비교 |
 
 물건이 테이블에 없거나 원래 자리에 다른 것이 있으면 이유를 말하고 움직이지 않는다. 휴지는 되돌리지 않는다. 기준값은 `act.yaml`의 `fetch.undo`.

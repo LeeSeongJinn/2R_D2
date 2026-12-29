@@ -3,7 +3,7 @@
 바뀌는 것은 구멍을 찾아 넣는 부분(_seek)뿐이다. 집기, 옮기기, 놓기, 멈추기는 plug.py 그대로다.
 순서와 모델에 넣는 숫자는 시뮬의 task.py와 똑같아야 한다. tools/rl/plug/robot_check.py가 같은 시도에서 같은 결과가 나오는지 본다.
 한계는 모두 모델 밖에 있다: 가운데에서 search 안만 누르고, touch_n·push_n에 닿으면 서고, 정한 횟수와 시간을 넘으면 그만둔다.
-⚠ 실물 미확인. 토크가 손끝 기준이라고 보고 넣는다 (★확인: 두산 get_tool_force의 토크 기준점).
+⚠ 실물 미확인. 두산이 주는 토크의 기준점과 부호를 확인하지 못해(실물 2026-12-29) top.yaml의 plug.torque가 false면 토크 자리에 0을 넣는다.
 """
 from __future__ import annotations
 
@@ -59,6 +59,8 @@ class LearnedPlug(PlugRun):
         out = np.mean(np.asarray(got, float), 0)
         if out.shape != (6,) or not np.isfinite(out).all():
             raise Halt("힘 센서 값이 이상해요")
+        if not self.thing["plug"]["torque"]:
+            out[3:] = 0.0
         return out
 
     def _seek(self, goal: Spot, full: float, face: float, clear: float) -> tuple:
