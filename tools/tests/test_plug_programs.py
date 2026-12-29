@@ -101,6 +101,48 @@ def test_measuring_again_goes_back_down_to_the_same_place():
     assert "열려 있지" in run.down()
 
 
+def test_pressing_from_above_goes_up_step_by_step_and_leaves():
+    run, asked = pp.mock_top(need=18.0), []
+    x = joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0]
+    assert pp.top(run, lambda t: asked.append(t) or ("덜 들어갔" not in t or run.arm.arm.top > run.arm.arm.full), lambda t: "", keep=False) == 0
+    assert run.arm.arm.top == pytest.approx(run.arm.arm.full) and run.arm.grips == ["close"]
+    assert [t for t in asked if "20N까지" in t] and not [t for t in asked if "25N까지 누" in t and run.arm.arm.top > run.arm.arm.full]
+    assert z2(run) - run.arm.arm.full == pytest.approx(pp.UP, abs=0.003)
+    for _, pts, _ in run.arm.log:
+        assert max(np.hypot(*(joint_path.pose(q, run.c["limits"]["links"])[0] - x)[:2]) for q in pts) < 3e-4
+
+
+def z2(run):
+    return joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]
+
+
+def test_pressing_from_above_never_passes_the_last_step():
+    run = pp.mock_top(need=60.0)
+    seen, real = [], run.arm.arm.force
+    run.arm.arm.force = lambda: seen.append(real()) or seen[-1]
+    assert pp.top(run, YES, lambda t: "", keep=False) == 0
+    assert 25.0 < max(f[2] for f in seen) < 32.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
+
+
+def test_pressing_from_above_is_slow_near_the_charger():
+    run = pp.mock_top()
+    pp.top(run, YES, lambda t: "", keep=False)
+    down = [(joint_path.pose(q0, run.c["limits"]["links"])[0][2] - joint_path.pose(pts[-1], run.c["limits"]["links"])[0][2], sec) for q0, pts, sec in run.arm.log]
+    down = [far / sec for far, sec in down if far > 0]        # 올라가는 것은 뺀다
+    assert len(down) >= 4 and down[0] <= pp.FAST * 1.05 and max(down[1:]) <= pp.TIP * 1.05
+
+
+@pytest.mark.parametrize("what", ("no", "full", "nothing"))
+def test_pressing_from_above_stops_when_something_is_off(what):
+    run = pp.mock_top()
+    if what == "full":
+        run.arm.arm.held = 0.026                              # 손가락 사이에 충전기가 있다
+    if what == "nothing":
+        run.arm.arm.top = run.arm.arm.full = -1.0
+    code = pp.top(run, (lambda t: False) if what == "no" else YES, lambda t: "", keep=False)
+    assert code == (0 if what == "no" else 1) and (run.arm.log == []) == (what != "nothing")
+
+
 def test_ctrl_c_stops_the_push():
     run = pp.mock_run()
     run.grab()
