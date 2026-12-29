@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import time
 
 import numpy as np
 
@@ -73,7 +74,7 @@ class PlugRun(TopRun):
     def __init__(self, cfg: dict, arm, routes: tuple, thing: dict, watch=lambda: "", say=lambda s: None):
         self.over, self.put = routes[1], routes[2]
         super().__init__(cfg, arm, routes[0], spot_of(thing, HOLDER), thing, watch, say)
-        self.tries = 0
+        self.tries, self.seek_s = 0, 0.0                               # 눌러 본 자리 수, 찾아서 넣는 데 든 시간
 
     def plug(self) -> str:
         return self._safely(self._plug)
@@ -101,33 +102,52 @@ class PlugRun(TopRun):
     def _slide(self, xy, z: float, text: str) -> None:
         self._go(joint_path.line(self.arm.joints(), [*xy, z], self.c["limits"]["links"], 0.002), text)
 
+    def _seek(self, goal: Spot, full: float, face: float, clear: float) -> tuple:
+        """구멍을 찾아 끝까지 넣는다. 넣은 자리 (x, y). 높이는 손끝: full 끝까지 꽂혔을 때, face 핀 끝이 구멍 면에 닿을 때, clear 들고 옮길 때."""
+        g = self.thing["plug"]
+        for dx, dy in spiral(g["step"], g["search"]):
+            self.tries += 1
+            at = (goal.x + dx, goal.y + dy)
+            self._slide(at, clear, f"{self.tries}번째 자리")
+            self.force0 = np.asarray(self.arm.force(), float)      # 어댑터와 선의 무게는 뺀다. 눌러 넣는 힘도 여기서부터 센다
+            done = self._down(at, full, g["touch_n"], "내려가 보기")
+            z = float(self._tip(self.arm.joints())[0][2])
+            if done or face - z > g["catch"]:                      # 핀이 구멍에 들어갔다
+                break
+            self._lift(at, clear)
+            self._check_held("search", "어댑터를 놓쳤어요")
+        else:
+            self._give_up(goal)
+        if not done and not self._down(at, full, g["push_n"], "눌러 넣기"):
+            z = float(self._tip(self.arm.joints())[0][2])
+            if z - full > g["short"]:
+                raise Halt(f"{self.thing['name']}가 {(z - full) * 1000:.0f}mm 덜 들어가고 막혔어요")
+        return at
+
+    def _lift(self, xy, z: float) -> None:
+        """누르다 선 자리에서 든다. 눌린 힘이 남아 있어(시뮬에서 18N까지) 평소 한계(15N)로 보면 들지도 못하고 선다. 힘이 줄어드는지를 보며 든다 (ActRun._ease)."""
+        self.pressed = True
+        self._slide(xy, z, "들기")
+
+    def _give_up(self, goal: Spot) -> None:
+        """못 꽂았다. 멀티탭 위로 올라가 Miss: back()으로 거치대에 도로 둘 수 있다."""
+        self._slide((goal.x, goal.y), float(joint_path.pose(self.over[-1], self.c["limits"]["links"])[0][2]), "올라가기")
+        self._go([self.over[-1]], "멀티탭 위")
+        raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요")
+
     def _plug(self) -> None:
-        g, goal, name = self.thing["plug"], spot_of(self.thing, SOCKET), self.thing["name"]
+        g, goal = self.thing["plug"], spot_of(self.thing, SOCKET)
         self.end += g["max_s"]
         full, face, clear = goal.z, goal.z + g["pin"], goal.z + g["pin"] + g["clear"]
         self._go(self.over, "멀티탭 위로 옮기기")
         old, self.c = self.c, slow(self.c, self.thing)
         try:
             self._slide((goal.x, goal.y), clear, "구멍 바로 위로")
-            for dx, dy in spiral(g["step"], g["search"]):
-                self.tries += 1
-                at = (goal.x + dx, goal.y + dy)
-                self._slide(at, clear, f"{self.tries}번째 자리")
-                self.force0 = np.asarray(self.arm.force(), float)      # 어댑터와 선의 무게는 뺀다. 눌러 넣는 힘도 여기서부터 센다
-                done = self._down(at, full, g["touch_n"], "내려가 보기")
-                z = float(self._tip(self.arm.joints())[0][2])
-                if done or face - z > g["catch"]:                      # 핀이 구멍에 들어갔다
-                    break
-                self._slide(at, clear, "들기")
-                self._check_held("search", "어댑터를 놓쳤어요")
-            else:
-                self._slide((goal.x, goal.y), float(joint_path.pose(self.over[-1], self.c["limits"]["links"])[0][2]), "올라가기")
-                self._go([self.over[-1]], "멀티탭 위")
-                raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요")
-            if not done and not self._down(at, full, g["push_n"], "눌러 넣기"):
-                z = float(self._tip(self.arm.joints())[0][2])
-                if z - full > g["short"]:
-                    raise Halt(f"{name}가 {(z - full) * 1000:.0f}mm 덜 들어가고 막혔어요")
+            t0 = time.monotonic()
+            try:
+                at = self._seek(goal, full, face, clear)
+            finally:
+                self.seek_s = time.monotonic() - t0
         finally:
             self.c = old
         self._stop_if()

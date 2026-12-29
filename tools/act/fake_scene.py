@@ -328,6 +328,10 @@ class PlugWorld(FakeWorld):
     def moving(self) -> bool:
         return super().moving() or self.block
 
+    def wrench(self):
+        """힘과 토크 6개. 토크는 흉내 내지 않는다 (0)."""
+        return np.r_[self.force(), np.zeros(3)]
+
     def stop(self) -> None:
         super().stop()
         self.block = False

@@ -1,0 +1,161 @@
+"""⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--check, --mock 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
+
+충전기 꽂기만 한 번 한다: 홈 → 거치대에서 집기 → 멀티탭에 꽂기 → 놓고 홈. 카메라와 말은 쓰지 않는다. 결과는 logs/plug_trials.jsonl에 쌓인다.
+먼저 할 것: 멀티탭 플러그를 벽에서 뺀다. 자리 재기(tools/probe/plug_points.py)와 plug_points.py --check, 그 뒤 사람이 top.yaml adapter의 approved를 true로 바꾼다.
+(use는 false로 둔다. 그것은 "충전기 줘"에서 꽂기를 켜는 값이다)
+
+  tools/robot/arm_run.sh tools/act/plug_trial.py --check    로봇을 움직이지 않는다: 연결, 자리, 길 검사
+  tools/robot/arm_run.sh tools/act/plug_trial.py --hold     거치대에서 집어 들었다가 도로 놓기. 먼저 이것부터
+  tools/robot/arm_run.sh tools/act/plug_trial.py            기존 방식으로 꽂기 (정해진 순서로 찾는다)
+  tools/robot/arm_run.sh tools/act/plug_trial.py --rl       강화학습 모델로 꽂기. 토크 확인(tools/probe/wrench_sign.py) 뒤에만. 모델은 사용 승인 전이라 이 시험에서만 쓴다
+  python tools/act/plug_trial.py --report                   쌓인 결과를 방법별로 비교
+  python tools/act/plug_trial.py --mock [--rl | --hold]     가짜 팔 (장비를 안 움직임)
+사람 감시가 없으므로 테이블 근처에 아무도 없을 때만 쓴다. 다른 PC의 로봇 서버는 먼저 끈다. 거치대(레고)는 장애물로 등록돼 있지 않다: 책상에는 거치대와 멀티탭만 둔다.
+움직이는 동안 멈추기: 비상정지, Ctrl+C.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+for p in ("tools/act", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_perception", "ros2_ws/src/bedside_vla"):
+    sys.path.insert(0, str(ROOT / p))
+from bedside_robot import plug, side_pick  # noqa: E402
+from bedside_robot.give import slow_cfg  # noqa: E402
+from bedside_robot.plug_learned import Brain, LearnedPlug  # noqa: E402
+
+LOG, MODEL = ROOT / "logs/plug_trials.jsonl", ROOT / "tools/rl/plug/plug_ppo_v1.npz"
+NAMES = {"hold": "집었다 놓기", "rule": "기존 방식", "rl": "강화학습"}
+
+
+def make(cfg: dict, arm, way: str, watch=lambda: "", say=lambda s: None):
+    """꽂기 하나. 길을 모두 검사한다. 움직이지 않는다. 안 되면 NoWay."""
+    thing, slow = cfg["things"]["adapter"], slow_cfg(cfg)
+    if plug.missing(thing):
+        raise side_pick.NoWay(plug.missing(thing))
+    a = (slow, arm, plug.plan(thing, slow), thing, watch, say)
+    return LearnedPlug(Brain(MODEL), *a) if way == "rl" else plug.PlugRun(*a)
+
+
+def trial(run, way: str, ask) -> tuple:
+    """(결과, 글). ok / missed 못 했지만 거치대에 도로 둠 / halted 그 자리에 섬."""
+    why = run.pick()
+    if why and (not isinstance(run.why, side_pick.Miss) or run.lost):
+        return "halted", f"집다가 멈춤: {why}"
+    if why or way == "hold" or not ask("집었습니다. 멀티탭 플러그가 벽에서 빠져 있고 근처에 손이 없습니까? 멀티탭으로 가서 꽂습니다 (q = 거치대에 도로 둠)"):
+        back = run.leave()
+        if back:
+            return "halted", f"도로 두다가 멈춤: {back}"
+        return ("missed", f"집지 못함: {why}") if why else ("ok" if way == "hold" else "missed", "거치대에 도로 두고 홈으로 왔어요")
+    why = run.plug()
+    if not why:
+        return "ok", f"{run.tries}번 눌러 {run.seek_s:.0f}초에 꽂고 홈으로 왔어요"
+    if not isinstance(run.why, side_pick.Miss):
+        return "halted", f"꽂다가 멈춤: {why}"
+    if not ask(f"{why}. 거치대로 돌아가 도로 둘까요?"):
+        return "halted", f"{why}. 멀티탭 위에 들고 서 있음"
+    back = run.back()
+    return ("halted", f"돌아오다가 멈춤: {back}") if back else ("missed", f"{why}. 거치대에 도로 두었어요")
+
+
+def save(run, way: str, res: str, msg: str, said: str) -> None:
+    LOG.parent.mkdir(exist_ok=True)
+    p = run.thing["plug"]
+    row = {"at": time.strftime("%F %T"), "way": way, "result": res, "message": msg, "person": said, "tries": run.tries, "seek_s": round(run.seek_s, 1), "peak_n": round(run.r.peak_n, 1),
+           "push_n": p["push_n"], "socket": p["socket"], "model": getattr(run, "brain", None) and [run.brain.name, run.brain.sha],
+           "presses": [np.round(v, 3).tolist() for v in getattr(run, "log", [])], "trace": run.r.trace}
+    with LOG.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def report(rows: list) -> str:
+    out = []
+    for way in ("rule", "rl"):
+        r = [x for x in rows if x["way"] == way and x["tries"]]          # 집다가 그만둔 것은 꽂기를 해 보지 않은 것이다
+        ok = [x for x in r if x["result"] == "ok"]
+        if r:
+            out.append(f"{NAMES[way]}: 성공 {len(ok)} / {len(r)}" + (f", 찾아서 넣는 시간 가운데 {np.median([x['seek_s'] for x in ok]):.0f}초, 누른 횟수 가운데 {np.median([x['tries'] for x in ok]):.0f}, 가장 큰 힘 {max(x['peak_n'] for x in r):.0f}N" if ok else ""))
+    return "\n".join(out) or "꽂아 본 기록이 없습니다"
+
+
+def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: float = 40):
+    """가짜 책상: 충전기가 거치대(holder)나 멀티탭(socket)에 있다. (설정, 가짜 팔, 물건 설정)"""
+    import fake_scene as sc
+    from fetch_server import thing_config
+    cfg = thing_config("adapter", moves=False)
+    for v in (cfg["speed"], cfg["speed"]["low"], cfg["give"]):
+        v["tip_max"] = 1e9                                     # 가짜 팔은 실제보다 빨리 움직인다
+    cfg["loop"].update(settle_s=0.0, poll_s=0.002, start_wait_s=0.01)
+    thing = cfg["things"]["adapter"]
+    thing["plug"].update(holder=[0.43, 0.17, 0.052, 1.57], socket=[0.43, -0.10, 0.052, 1.57], strip=[0.43, -0.10, 0.10, 0.03, 0.0])
+    s, x = plug.spot_of(thing, at), thing["plug"]["socket"]
+    bodies = [sc.adapter(s.x, s.y, s.yaw, s.table), sc.strip(x[0], x[1], 0.0, x[2] + thing["bite"] - thing["plug"]["proud"])]
+    return cfg, sc.PlugWorld(cfg["start_joints"], cfg["limits"]["links"], bodies, thing, hole, rub, fast=fast), thing
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for k in ("--check", "--mock", "--hold", "--rl", "--report"):
+        ap.add_argument(k, action="store_true")
+    a = ap.parse_args()
+    if a.hold and a.rl:
+        ap.error("--hold와 --rl은 같이 쓰지 않습니다")
+    way = "hold" if a.hold else "rl" if a.rl else "rule"
+    if a.report:
+        print(report([json.loads(x) for x in LOG.read_text(encoding="utf-8").splitlines()] if LOG.exists() else []))
+        return 0
+    if a.mock:
+        cfg, arm, _ = table()
+        res = trial(make(cfg, arm, way, say=print), way, lambda t: print(t, "→ 예") or True)
+        print(*res)
+        return 0 if res[0] == "ok" else 1
+    import real_trial as rt
+    from bedside_core.config import config_path, load_config
+    from bedside_robot.top_pick import NotApproved
+    from fetch_server import thing_config, zones
+    rt.warn_zones()
+    try:
+        cfg = zones(thing_config("adapter", moves=False), "real") if a.check else thing_config("adapter", moves=True)
+    except NotApproved as e:
+        print(e)
+        return 1
+    arm = rt.connect(cfg, load_config(config_path(ROOT, "real.yaml")))
+    arm.g.g["force_n"], arm.speed = cfg["things"]["adapter"]["force_n"], cfg["speed"]
+    watch = rt.Watch(lambda: (None, 0.0))
+    p = cfg["things"]["adapter"]["plug"]
+    print(f"연결됨: 그리퍼 {arm.width() * 1000:.0f}mm, 힘과 토크 {np.round(arm.wrench(), 2).tolist()}, 누르는 힘 {p['touch_n']}N / {p['push_n']}N, 방법: {NAMES[way]}", flush=True)
+    try:
+        run = make(cfg, arm, way, watch, lambda s: print("  " + s, flush=True))
+    except side_pick.NoWay as e:
+        print("출발하지 않음:", e)
+        return 1
+    if not rt.at_home(arm, cfg):
+        print("홈 자세가 아닙니다. 그리퍼가 빈손인지 보고 tools/act/real_trial.py로 홈에 둔 뒤 다시 해 주세요")
+        return 1
+    if arm.width() < cfg["gripper"]["open_min"]:
+        print("그리퍼가 닫혀 있습니다. 빈손인지 보고 tools/act/real_trial.py --open으로 연 뒤 다시 해 주세요")
+        return 1
+    if a.check:
+        print("자리와 길 검사 통과. 로봇은 움직이지 않았습니다")
+        return 0
+    if not rt.ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 멀티탭 플러그가 벽에서 빠져 있고, 충전기가 거치대에 있고, 멀티탭이 비어 있고, 다른 PC의 로봇 서버를 껐습니까?"):
+        return 0
+    with watch:
+        res, msg = trial(run, way, rt.ask)
+    print({"ok": "됨", "missed": "안 됨", "halted": "멈춤"}[res] + ":", msg, flush=True)
+    save(run, way, res, msg, input("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): ").strip())
+    if res == "halted":
+        print("로봇은 그 자리에 서 있습니다. 왜 멈췄는지 보기 전에는 다시 움직이지 마세요")
+    return 0 if res == "ok" else 1
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)                                             # 통신 스레드가 남아 끝날 때 Aborted가 나는 것을 막는다. 팔은 이미 서 있다

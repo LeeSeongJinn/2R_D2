@@ -45,6 +45,19 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 2. `tools/probe/plug_points.py holder`, `socket`으로 자리를 재어 `top.yaml`의 `adapter.plug`에 적는다 (로봇을 움직이지 않는다. 팔은 사람이 손으로 끈다).
 3. `python tools/probe/plug_points.py --check`로 길이 있는지 본다.
 4. 크기와 힘을 확인하고 `approved`와 `use`를 `true`로 바꾼다. `push_n`은 사람 근처 한계인 8N으로 두었다. 실제 콘센트에 모자라면 힘을 재어 본 뒤 사람이 정한다.
+
+켜기 전에 꽂기만 따로 시험한다 (사람이 비상정지 옆에서, 테이블 근처에 아무도 없을 때). 순서대로 하고, 앞의 것이 되기 전에 다음으로 가지 않는다. 모두 `tools/robot/arm_run.sh`로 켠다.
+
+| 순서 | 명령 | 하는 일 |
+|---|---|---|
+| 1 | `tools/act/plug_push.py --check`, 그 뒤 옵션 없이 | 손으로 반쯤 꽂은 어댑터를 곧게 눌러 깊이마다 힘을 잰다. 거치대도 잰 자리도 필요 없다. 기본 8N, 팀이 정하면 `--limit 15`까지 |
+| 2 | 위의 2~3번 (자리 재기) | `approved`만 `true`로. `use`는 `false`로 둔다 |
+| 3 | `tools/act/plug_trial.py --check`, `--hold` | 거치대에서 집어 들었다가 도로 놓기 |
+| 4 | `tools/act/plug_trial.py` | 기존 방식으로 꽂기 |
+| 5 | `tools/probe/wrench_sign.py` | 로봇을 움직이지 않는다. 토크의 부호와 기준점. 맞다고 나와야 6번을 한다 |
+| 6 | `tools/act/plug_trial.py --rl` | 강화학습 모델(`plug-ppo` v1, 사용 승인 전)로 꽂기 |
+| 7 | `tools/act/plug_trial.py --report` | 두 방법의 성공, 시간, 힘을 비교 |
+
 물건이 테이블에 없거나 원래 자리에 다른 것이 있으면 이유를 말하고 움직이지 않는다. 휴지는 되돌리지 않는다. 기준값은 `act.yaml`의 `fetch.undo`.
 
 환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.

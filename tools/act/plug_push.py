@@ -1,0 +1,223 @@
+"""⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--check, --mock 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
+
+충전기를 멀티탭에 꽂는 데 드는 힘을 잰다. 지금 자세에서 곧게 아래로만 3mm/s로 누르고, 깊이마다 힘과 토크를 logs/plug_push/에 남긴다.
+거치대나 잰 자리는 필요 없다. 준비 (사람이 한다):
+  1. 멀티탭의 플러그를 벽에서 뺀다. 멀티탭을 책상에 고정한다
+  2. 충전기를 손으로 뻑뻑해지기 직전까지만 꽂는다
+  3. 팔을 손으로 끌어 그리퍼를 수직으로 세우고, 벌린 손가락 사이에 충전기를 둔다 (손끝이 충전기 윗면에서 18mm 아래). 자동 모드로 되돌린다
+
+  tools/robot/arm_run.sh tools/act/plug_push.py --check       로봇을 움직이지 않는다: 자세, 폭, 힘, 내려갈 길 검사
+  tools/robot/arm_run.sh tools/act/plug_push.py               8N(지금 한계)까지만 누른다. 먼저 이것부터
+  tools/robot/arm_run.sh tools/act/plug_push.py --limit 15    팀이 정한 뒤에만. 15N보다 크게는 못 준다
+  python tools/act/plug_push.py --mock                        가짜 팔 (장비를 안 움직임)
+누르기 전과 놓기 전에 묻는다. 한계는 멈추라고 하는 힘이다. 서는 동안 조금 더 눌려 순간 힘은 그보다 크다.
+움직이는 동안 멈추기: 비상정지, Ctrl+C. 멀티탭 근처에 손을 두지 않는다.
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+for p in ("tools/act", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_perception", "ros2_ws/src/bedside_vla"):
+    sys.path.insert(0, str(ROOT / p))
+from bedside_core.safety import joint_path  # noqa: E402
+from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
+
+OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
+
+
+class Meter:
+    """팔에 끼워, 힘을 볼 때마다 (시각, 손끝 높이, 힘과 토크 6개)를 적는다."""
+
+    def __init__(self, arm, links):
+        self.arm, self.links, self.rows = arm, links, []
+
+    def __getattr__(self, name):
+        return getattr(self.arm, name)
+
+    def force(self):
+        w = np.asarray(self.arm.wrench(), float)
+        q = self.arm.joints_at()[1] if hasattr(self.arm, "joints_at") else self.arm.joints()
+        self.rows.append([round(time.monotonic(), 3), round(float(joint_path.pose(q, self.links)[0][2]), 5), *np.round(w, 2).tolist()])
+        return w[:3]
+
+
+class Push(ActRun):
+    """ActRun의 검사·감시·멈추기로 곧은 움직임 하나씩만 한다."""
+
+    def __init__(self, cfg: dict, arm, watch=lambda: "", say=lambda s: None):
+        super().__init__(cfg, Meter(arm, cfg["limits"]["links"]), None, None, watch, say)
+        self.touched = False
+
+    def _do(self, todo) -> str:
+        """문제면 이유, 잘 되면 ""."""
+        self._loop, self.r.ok = todo, False
+        self.run()
+        return "" if self.r.ok else self.r.reason
+
+    def grab(self) -> str:
+        def todo():
+            self._stop_if()
+            self.arm.close_gripper()
+            w, (lo, hi) = self.arm.width(), self.c["things"]["adapter"]["hold"]
+            if not lo <= w <= hi:
+                raise Halt(f"충전기를 잡은 폭이 아니에요 ({w * 1000:.1f}mm, 맞는 폭 {lo * 1000:.0f}~{hi * 1000:.0f}mm)")
+        return self._do(todo)
+
+    def push(self, far: float, limit: float) -> str:
+        """far만큼 내려가거나 힘이 limit만큼 달라질 때까지. 힘에 닿아 선 것도 잘 된 것이다."""
+        def todo():
+            old = self.c
+            self.arm.rows.clear()
+            self.force0 = np.asarray(self.arm.force(), float)
+            self.c = {**old, "force": dict.fromkeys(old["force"], limit), "speed": {**old["speed"], "low": {**old["speed"]["low"], "tip": TIP}}}
+            try:
+                self._go(self.way(-far), "누르기")
+            except Touch:
+                self.arm.stop()
+                self.touched = self.pressed = True
+            finally:
+                self.c = old
+        return self._do(todo)
+
+    def free(self) -> str:
+        """그리퍼를 열고 곧게 위로."""
+        def todo():
+            self._stop_if()
+            self.arm.open_gripper()
+            if self.arm.width() < self.c["gripper"]["open_min"]:
+                raise Halt("그리퍼가 다 열리지 않았어요")
+            self.pressed = False
+            self.force0 = np.asarray(self.arm.force(), float)
+            self._go(self.way(UP), "올라가기")
+        return self._do(todo)
+
+    def way(self, dz: float):
+        q, links = np.asarray(self.arm.joints(), float), self.c["limits"]["links"]
+        return joint_path.line(q, joint_path.pose(q, links)[0] + [0, 0, dz], links, 0.002)
+
+
+def read(rows: list) -> dict:
+    """기록 → 깊이(mm)와 힘(N). slide_n: 그 뒤로 1mm 넘게 더 들어간 동안의 가장 큰 힘. 끝까지 들어가 바닥에 닿은 힘과 가른다."""
+    a = np.asarray(rows, float)
+    deep, n = (a[0, 1] - a[:, 1]) * 1000, np.linalg.norm(a[:, 2:5] - a[0, 2:5], axis=1)
+    slid = n[deep < deep.max() - 1.0]
+    by = {int(k): round(float(n[(deep >= k) & (deep < k + 1)].max()), 1) for k in range(int(deep.max()) + 1) if ((deep >= k) & (deep < k + 1)).any()}
+    return {"deep_mm": round(float(deep.max()), 1), "peak_n": round(float(n.max()), 1), "slide_n": round(float(slid.max()), 1) if len(slid) else None, "by_mm": by}
+
+
+def ready(run: Push, far: float) -> str:
+    """누를 수 있는 자세인지. 움직이지 않는다. 괜찮으면 ""."""
+    q = np.asarray(run.arm.joints(), float)
+    p, lean = joint_path.pose(q, run.c["limits"]["links"])
+    print(f"손끝 ({p[0] * 1000:.0f}, {p[1] * 1000:.0f}, {p[2] * 1000:.0f})mm, 기울기 {math.degrees(lean):.1f}도, 그리퍼 폭 {run.arm.width() * 1000:.1f}mm, 힘과 토크 {np.round(run.arm.wrench(), 2).tolist()}", flush=True)
+    if lean > LEAN:
+        return f"그리퍼가 {math.degrees(lean):.1f}도 기울었어요. 3도 안으로 세워 주세요"
+    for dz in (-far, UP):
+        pts = run.way(dz)
+        why = "팔이 닿지 않아요" if not pts else joint_path.check(q, pts, run.c["limits"])
+        if why:
+            return ("내려갈" if dz < 0 else "올라갈") + f" 길이 없어요: {why}"
+    return ""
+
+
+def trial(run: Push, far: float, limit: float, ask, tell, keep: bool = True) -> int:
+    why = ready(run, far)
+    if why:
+        print("누르지 않음:", why)
+        return 1
+    lo, hi = run.c["things"]["adapter"]["hold"]
+    if not lo <= run.arm.width() <= hi:
+        if run.arm.width() < run.c["gripper"]["open_min"]:
+            print("그리퍼가 충전기를 잡은 폭도, 연 폭도 아니에요. 확인해 주세요")
+            return 1
+        if not ask("멀티탭 플러그를 벽에서 뺐고, 충전기가 손가락 사이에 있고, 손을 뺐습니까? 그리퍼를 닫습니다"):
+            return 0
+        why = run.grab()
+        if why:
+            print("멈춤:", why)
+            return 1
+    print(f"닫은 폭 {run.arm.width() * 1000:.1f}mm. 윗면에서 손끝까지 거리를 표시해 두면 미끄러졌는지 볼 수 있습니다")
+    if not ask(f"비상정지 옆에 있고, 멀티탭 플러그가 빠져 있고, 근처에 손이 없습니까? 최대 {far * 1000:.0f}mm를 {limit:.0f}N까지 누릅니다"):
+        return 0
+    why = run.push(far, limit)
+    got = read(run.arm.rows) if len(run.arm.rows) > 1 else {}
+    print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else f"{'힘 한계에 닿아 섰습니다' if run.touched else '정한 만큼 다 내려갔습니다'}: {got['deep_mm']}mm 들어감, 가장 큰 힘 {got['peak_n']}N, 들어가는 동안 {got['slide_n']}N", flush=True)
+    for k, v in got.get("by_mm", {}).items():
+        print(f"  {k:2d}~{k + 1}mm  {v:5.1f}N  " + "#" * int(v * 2))
+    said = tell("눈으로 본 것을 적어 주세요 (예: 끝까지 들어감 / 덜 들어감 5mm / 손에서 2mm 미끄러짐): ")
+    if keep:
+        save({"at": time.strftime("%F %T"), "limit_n": limit, "why": why, "touched": run.touched, "width_mm": round(run.arm.width() * 1000, 1), **got, "person": said, "rows": run.arm.rows})
+    if why:
+        print("왜 멈췄는지 보기 전에는 다시 움직이지 마세요")
+        return 1
+    if ask("그리퍼를 열고 곧게 위로 10cm 올라갈까요?"):
+        why = run.free()
+        print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else "올라왔습니다. 팔은 여기 있습니다")
+    return 1 if why else 0
+
+
+def save(row: dict) -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    f = OUT / f"{time.strftime('%Y%m%d_%H%M%S')}.json"
+    f.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+    print("남김:", f)
+
+
+def mock_run(rub: float = 9.0, left: float = 0.010):
+    """left만큼 덜 꽂힌 충전기를 손가락 사이에 둔 가짜 팔. rub: 들어가는 데 드는 힘 (N)."""
+    import plug_trial
+    from bedside_robot import plug, top_pick
+    cfg, arm, thing = plug_trial.table("socket", rub=rub, hole=(0.0, 0.0))
+    s = plug.spot_of(thing, "socket")
+    q = top_pick.plan(s, thing, cfg).legs["near"][-1]
+    arm.q = joint_path.line(q, [s.x, s.y, s.z + left], arm.links)[-1]
+    arm.bodies[0].up += left
+    return Push(cfg, arm)
+
+
+def number(text: str) -> float:
+    v = float(text)
+    if not 2.0 <= v <= MOST_N:
+        raise argparse.ArgumentTypeError(f"2~{MOST_N:.0f}N만 됩니다")
+    return v
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--mock", action="store_true")
+    ap.add_argument("--limit", type=number, default=8.0, help="멈추라고 하는 힘 (N)")
+    ap.add_argument("--mm", type=float, default=19.0, help="가장 많이 내려갈 거리. 핀 길이 19mm까지")
+    a = ap.parse_args()
+    far = min(max(a.mm, 1.0), 19.0) / 1000
+    if a.mock:
+        return trial(mock_run(), far, a.limit, lambda t: print(t, "→ 예") or True, lambda t: "모의", keep=False)
+    import real_trial as rt
+    from bedside_core.config import config_path, load_config
+    from fetch_server import thing_config, zones
+    rt.warn_zones()
+    cfg = zones(thing_config("adapter", moves=False), "real")          # 승인 전의 값을 재는 프로그램이다. 관절·높이 검사는 그대로 하고, 누르기 전에 사람에게 묻는다
+    arm = rt.connect(cfg, load_config(config_path(ROOT, "real.yaml")))
+    arm.g.g["force_n"], arm.speed = cfg["things"]["adapter"]["force_n"], cfg["speed"]
+    watch = rt.Watch(lambda: (None, 0.0))
+    run = Push(cfg, arm, watch, lambda s: print("  " + s, flush=True))
+    if a.check:
+        why = ready(run, far)
+        print(why or "누를 수 있는 자세입니다. 로봇은 움직이지 않았습니다")
+        return 1 if why else 0
+    with watch:
+        return trial(run, far, a.limit, rt.ask, lambda t: input(t).strip())
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)                                             # 통신 스레드가 남아 끝날 때 Aborted가 나는 것을 막는다. 팔은 이미 서 있다
