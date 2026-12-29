@@ -79,6 +79,7 @@ capture:
     bottle: {desc: 물통, size_mm: null}
     tissue_box: {desc: 분홍색 곽티슈, size_mm: null}
     charger: {desc: 흰색 어댑터에 검은 USB-C 선, size_mm: null}
+    strip: {desc: 흰색 3구 멀티탭 (전원을 뺀 것), size_mm: null}   # 2026-12-29 모델 v3용. v2가 곽티슈로 봄 (0.92)
   scenes:                       # 늘릴 때 항목만 추가. objects는 "이름" 또는 "이름:자세"(standing | lying)
     - {id: empty_table, shots: 3, objects: [], desc: 빈 책상}
     - {id: cup_single, shots: 5, objects: [cup], desc: 컵 단독}
@@ -94,6 +95,7 @@ capture:
     - {id: charger_single, shots: 3, objects: [charger], desc: 충전기 단독 (선 모양을 바꿔 가며)}
   # 학습 사진 자동 연속 촬영 (tools/probe/capture_auto.py). 픽셀 값은 848x480, 촬영 자세 wrist.view_j 기준. 자세가 바뀌면 다시 정한다
   auto:
+    size: [848, 480]            # 이 크기의 영상만 저장한다. 아래 픽셀 값과 지금까지의 학습 사진이 모두 이 크기다 (2026-12-29 카메라가 640x480으로 켜져 양옆이 104픽셀씩 잘려 있었다)
     keep_px: [[125, 0], [530, 0], [625, 480], [0, 480], [0, 440], [120, 130]]   # 이 밖의 컬러는 회색으로 가려 저장 (옆 사람). 2026-12-23 사진 보고 정함
     watch_px: [[135, 130], [490, 140], [545, 480], [0, 480], [0, 452]]          # 움직임을 보는 책상 영역. 2026-12-23 자세로 table.area를 투영한 값 근처
     still_s: 1.0                # 이만큼 그대로면 찍는다. 임시값
@@ -116,6 +118,12 @@ capture:
          # 손은 조금씩 떨린다. 2026-12-26 기본값(1초, 0.001)으로는 손을 뺀 빈 책상만 찍혔다.
          # new_ratio: 0.003에서는 떨린 손을 새 장면으로 봐서 두 번씩 찍힘 (겹친 사진끼리 0.002~0.014, 다른 장면은 0.043부터)
       - {id: train_cup_lying, shots: 20, val_shots: 10, objects: [cup], desc: "눕힌 컵 (방향과 자리)"}
+      # 2026-12-29 모델 v3용. v2는 고정대에 세운 충전기를 0.59로 보고(기준 0.75) 멀티탭을 곽티슈로 봄. 장 수는 어림값
+      - {id: train_charger_holder, shots: 30, val_shots: 8, objects: ["charger:standing"], desc: "블록 고정대에 세운 충전기 (자리와 방향)"}
+      - {id: train_holder_empty, shots: 10, val_shots: 3, objects: [], desc: "빈 블록 고정대 (블록을 충전기로 외우지 않게)"}
+      - {id: train_strip, shots: 10, val_shots: 3, objects: [strip], desc: "빈 멀티탭 (자리와 방향)"}
+      - {id: train_strip_plugged, shots: 10, val_shots: 3, objects: [strip, "charger:standing"], desc: "충전기가 꽂힌 멀티탭 (전원은 벽에서 뺀다)"}
+      - {id: train_mix_strip, shots: 10, val_shots: 4, objects: [cup, bottle, tissue_box, "charger:standing", strip], desc: "고정대의 충전기와 멀티탭을 컵, 물통, 곽티슈와 함께"}
 
 # 초벌 라벨 (tools/prelabel.py). 로봇·카메라 불필요
 label:
