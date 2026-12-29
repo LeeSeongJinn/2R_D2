@@ -44,10 +44,11 @@ def fixed(thing: dict) -> list:
     return [body.Post("멀티탭", x, y, half, yaw, there.top - p["proud"], half2), post_of(there, thing), post_of(here, thing)]
 
 
-def slow(cfg: dict, thing: dict) -> dict:
-    """내려가고 찾고 누르는 동안의 속도."""
+def slow(cfg: dict, thing: dict, tip: str = "tip") -> dict:
+    """내려가고 찾고 누르는 동안의 속도. tip="carry"면 멀티탭 위로 옮기는 동안의 속도."""
     c = copy.deepcopy(cfg)
-    c["speed"]["low"]["tip"] = min(c["speed"]["low"]["tip"], thing["plug"]["tip"])
+    for s in (c["speed"], c["speed"]["low"]):
+        s["tip"] = min(s["tip"], thing["plug"][tip])
     c["loop"]["max_s"] = thing["plug"]["max_s"]
     return c
 
@@ -153,9 +154,11 @@ class PlugRun(TopRun):
         g, goal = self.thing["plug"], spot_of(self.thing, SOCKET)
         self.end += g["max_s"]
         full, face, clear = goal.z, goal.z + g["pin"], goal.z + g["pin"] + g["clear"]
-        self._go(self.over, "멀티탭 위로 옮기기")
-        old, self.c = self.c, slow(self.c, self.thing)
+        old, self.c = self.c, slow(self.c, self.thing, "carry")
+        self.c["force"]["down"] = self.c["force"]["travel"]            # 이 구간만 8N을 쓰지 않고 다른 이동과 같은 15N (2026-12-29 사용자 결정: 닿은 것이 없는데 출발하자마자 8.4N으로 읽혀 멈췄다). 구멍 위에서 내려갈 때는 전과 같다
         try:
+            self._go(self.over, "멀티탭 위로 옮기기")
+            self.c = slow(old, self.thing)
             self._slide((goal.x, goal.y), clear, "구멍 바로 위로")
             t0 = time.monotonic()
             try:

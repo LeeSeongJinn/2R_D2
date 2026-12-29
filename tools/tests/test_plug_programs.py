@@ -381,6 +381,15 @@ def test_the_old_way_plugs_it_in():
     assert res == "ok" and home(run, arm) and arm.bodies[0].y == pytest.approx(-0.10, abs=0.004) and run.tries > 1 and run.seek_s > 0
 
 
+def test_the_carry_to_the_strip_is_slow_and_uses_the_travel_limit():
+    """실물 2026-12-29: 닿은 것이 없는데 빨리 출발하느라 8.4N으로 읽혀 멈췄다."""
+    _, _, run, _, thing = go("rule")
+    far = [t for t in run.r.trace if t["to"][1] < 0 and t["to"][2] > 0.2]
+    assert far and far[0]["limit"][:2] == [15.0, 15.0] and far[0]["s"] > 0.27 / 0.015
+    down = [t for t in run.r.trace if t["to"][1] > 0 and t["to"][2] < 0.1]
+    assert down[0]["limit"][0] == 8.0                           # 집으러 내려갈 때는 그대로
+
+
 def test_saying_no_after_the_pick_puts_it_back():
     res, _, run, arm, _ = go("rule", ask=lambda t: False)
     assert res == "missed" and home(run, arm) and arm.bodies[0].y == pytest.approx(0.17, abs=0.003)
