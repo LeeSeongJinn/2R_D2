@@ -53,6 +53,29 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.
 실제 팔은 아래 "실제 로봇"을 본다.
 
+## 시선 화면에서 manager로 (2026-12-29, 실제 로봇 미확인)
+`gaze_ui` 화면을 환자 화면으로 쓴다. 확인한 뒤 "○○ 줘"와 "응"을 manager에 보내고, 환자 카드·안전 판단은 그대로 거친다. 도메인은 60(실제 로봇)이고, 모의는 `ROS_DOMAIN_ID=77`을 준다.
+
+모의:
+```
+# 터미널 1
+cd ros2_ws && source /opt/ros/jazzy/setup.bash && source install/setup.bash
+ROS_DOMAIN_ID=77 ros2 launch bedside_bringup mock.launch.py
+# 터미널 2 (저장소 맨 위). 가짜 물건과 사람 감시 신호
+source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+ROS_DOMAIN_ID=77 ros2 run bedside_bringup fake_inputs
+# 터미널 3 (저장소 맨 위). 실제 시선은 GPU 환경에서, --mouse를 빼고
+source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+ROS_DOMAIN_ID=77 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager --mouse
+```
+실제 로봇 (**사람이 비상정지 옆에서 직접 실행.** 아래 "실제 로봇" 절의 준비를 먼저 하고, 로봇 서버와 `real.launch.py`를 켠 뒤, 저장소 맨 위에서):
+```
+source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
+ROS_DOMAIN_ID=60 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager
+```
+- 화면이 3초 넘게 조용하면 진행 중인 일을 `Emergency STOP`으로 세운다. 화면 프로그램 자체가 죽으면 못 막는다.
+- 답은 예/아니오 카드 응시뿐이다 (고개짓·음성 답은 끔). 되돌리기는 아직 안 된다. 물 따르기 대신 병을 가져다준다.
+
 ## 환자 화면 (실제 로봇)
 
     pm2 start backend/ecosystem.config.js --only bed-screen      # http://192.168.1.5:8000, --touch safe

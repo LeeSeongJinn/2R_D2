@@ -246,8 +246,8 @@ async function tick() {
   const ri = d.robot_info || {};
   pill("pillRobot", ri.connected, ri.connected ? `로봇 ${ROBOT_WORDS[ri.state] || ri.state || ""}` : "로봇 연결 안 됨");
   const real = d.robot_mode === "real";
-  $("modeBanner").textContent = real ? "⚠ 실제 로봇 — 비상정지 버튼 옆에 사람이 있어야 합니다. 사람 감시 기능은 아직 없습니다"
-    : d.robot_mode === "mock-inapp" ? "모의 실행 (화면 안의 가짜 로봇, 장비 안 움직임)" : `모의 실행 (로봇 서버 ${d.robot_url}, 가짜 팔)`;
+  $("modeBanner").textContent = real ? "⚠ 실제 로봇 — 비상정지 버튼 옆에 사람이 있어야 합니다. " + (d.managed ? "사람 감시를 켰는지 확인하세요" : "사람 감시 기능은 아직 없습니다")
+    : d.robot_mode === "mock-inapp" ? "모의 실행 (화면 안의 가짜 로봇, 장비 안 움직임)" : d.robot_mode === "manager" ? "모의 실행 (manager에 연결, 가짜 팔)" : `모의 실행 (로봇 서버 ${d.robot_url}, 가짜 팔)`;
   $("modeBanner").classList.toggle("real", real);
   $("stateCard").dataset.state = f.state;
   $("stateName").textContent = f.name;
@@ -258,6 +258,9 @@ async function tick() {
   $("btnStart").disabled = busy || ["align", "select", "confirm", "run"].includes(f.state) || !(ready || talk) || d.calib.active;
   undoId = (ri.undo && ri.undo.id) || "";
   $("btnUndo").disabled = busy || !undoId || d.calib.active || ri.state !== "idle" || ["align", "select", "confirm", "run"].includes(f.state);
+  const managed = !!d.managed;
+  $("managerButtons").hidden = !managed;
+  $("btnRelease").hidden = !(managed && ri.state === "stopped");
   $("btnUndo").textContent = undoId ? `${ri.undo.name} 되돌리기` : "되돌리기";
   $("deskMsg").hidden = d.cams.desk;
   $("faceBadge").textContent = !d.cams.face ? "연결 안 됨" : { ok: "시선 잡힘", blink: "눈 감음", noface: "얼굴이 안 보여요" }[d.gaze.state];
@@ -454,6 +457,8 @@ $("btnUndo").onclick = async () => {
   } finally { busy = false; }
 };
 $("btnStop").onclick = () => stopNow("버튼");
+$("btnNurse").onclick = () => post("/api/nurse", {});
+$("btnRelease").onclick = () => confirm("로봇 주변에 사람과 걸리는 것이 없는지 확인했나요?") && post("/api/release", {});
 document.addEventListener("keydown", (e) => {
   if (e.code === "Space") { e.preventDefault(); stopNow("Space"); }
 });

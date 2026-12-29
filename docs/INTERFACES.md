@@ -8,7 +8,7 @@
 | 형식 | 보내는 쪽 → 받는 쪽 | 주요 필드 |
 |---|---|---|
 | `Utterance` | voice → manager | request_id, text, confidence |
-| `Emergency` | voice, backend `--input`(모의)·`--touch`(실제)의 화면 멈춤(STOP만) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
+| `Emergency` | voice, backend `--input`(모의)·`--touch`(실제)·`gaze_ui/web/fetch_app.py --manager`의 화면 멈춤(STOP만) → robot, manager, backend | kind(STOP/EMERGENCY), event_id, source, text |
 | `Heartbeat` | voice, gaze → robot | source |
 | `GazeRay` | gaze → manager | origin, direction, confidence (책상 위치를 쟀을 때만 온다) |
 | `GazeTarget` | gaze → manager | label (지금 보는 물건. 없으면 빈 값) |
@@ -36,6 +36,9 @@
 
 ## 아직 없는 것
 - VLA PC 연결 규격 (담당자와 정한다)
+
+## 시선 화면 → manager (2026-12-29, 도메인 60. 실제 로봇 미확인)
+`gaze_ui/web/fetch_app.py --manager` (`manager_link.py`)는 `utterance`("○○ 줘", 그 요청의 확인에만 "응", "간호사 불러"), `emergency`(STOP, source="screen")를 보내고 `release_stop`을 부른다. `task_status`, `robot_status`, `patient_prompt`를 듣는다.
 
 ## 환자 화면 (2026-12-24)
 

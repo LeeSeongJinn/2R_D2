@@ -33,6 +33,7 @@ import flow as fl  # noqa: E402
 from confirm import Either, GazeCards, HeadNod, Voice, asked, loud  # noqa: E402
 from bedside_core.dialog.emergency_words import classify  # noqa: E402  (경로는 confirm.py가 넣는다)
 from ear import Ear  # noqa: E402
+from manager_link import MOCK_DOMAIN, domain, screen_lost  # noqa: E402
 from mock_robot import MockRobot  # noqa: E402
 from robot_link import RobotLink  # noqa: E402
 from topview import top_view  # noqa: E402
@@ -250,6 +251,8 @@ def _look():
     """찾은 물건에 할 일(actions.py)을 붙인다. 말로 고를 때는 과자 자리를 안 정했어도 "과자 줘"를 받는다 (자리는 로봇이 스스로 찾는다)."""
     items, skipped, err = _find()
     items = [actions.add(i) for i in items]
+    if S.get("manager"):                                      # manager에는 물 따르기가 없다: 따르겠다고 묻고 병을 가져다주지 않는다
+        items = [{k: v for k, v in i.items() if k != "do"} if i.get("do") is actions.POUR else i for i in items]
     if not err and S["flow"].mode == "voice" and not any(i["label"] == actions.SNACK for i in items):
         items.append(actions.add({"label": actions.SNACK, "angle": [0.0, 0.0]}))
     return items, skipped, err
@@ -299,6 +302,8 @@ class FlowLoop(threading.Thread):
         last = 0.0
         while not STOP.is_set():
             face, desk = S["face"], S["desk"]
+            if S.get("manager") and screen_lost(S["flow"].state, S.get("page_at", 0.0), time.monotonic()):
+                S["flow"].stop("화면 끊김")                       # 로봇 서버와 달리 manager·robot은 화면이 꺼져도 모른다
             if S["flow"].state != fl.RUN and time.time() - last > 1.0:     # 실행 중이 아닐 때도 로봇 상태를 보여 준다 (실행 중에는 flow가 묻는다)
                 last, S["robot_info"] = time.time(), S["robot"].state()
             g = face.gaze
@@ -521,6 +526,7 @@ def seen_at(table, ang, f):
 
 @app.get("/api/flow")
 def flow_state():
+    S["page_at"] = time.monotonic()
     f, face, desk, table = S["flow"], S["face"], S["desk"], S["table"]
     snap = f.snapshot()
     g = face.gaze
@@ -540,7 +546,8 @@ def flow_state():
                    ear=ear_state(), cards_on=S["cards"] is not None, mode=S["mode"], answers=S["flow"].confirm.title,
                    calib=c, table={"grid": list(table.grid), "eye": list(table.eye_arg)} if table else None,
                    engine=S["engine"], calibrated=S["calibrated"], seg=S["seg"].title, mouse=S["mouse"],
-                   robot_mode=("mock-inapp" if isinstance(robot, MockRobot) else info.get("mode") or "?"),
+                   managed=bool(S.get("manager")),
+                   robot_mode=(("manager" if os.environ["ROS_DOMAIN_ID"] == MOCK_DOMAIN else "real") if S.get("manager") else "mock-inapp" if isinstance(robot, MockRobot) else info.get("mode") or "?"),
                    robot_info={k: info.get(k) for k in ("connected", "state", "message", "mode", "undo")},
                    robot_url=robot.url, setup=S["setup_note"])
 
@@ -641,6 +648,23 @@ def undo():
     return jsonify(ok=ok, msg=why), (200 if ok else 409)
 
 
+@app.post("/api/nurse")
+def nurse():
+    if not S.get("manager"):
+        return jsonify(ok=False), 404
+    S["robot"].nurse()
+    return jsonify(ok=True)
+
+
+@app.post("/api/release")
+def release():
+    """정지 해제. 팔은 움직이지 않고, 원인이 남아 있으면 robot이 거부한다."""
+    if not S.get("manager"):
+        return jsonify(ok=False), 404
+    ok, why = S["robot"].release()
+    return jsonify(ok=ok, msg=why), (200 if ok else 409)
+
+
 @app.post("/api/mouse")
 def mouse():
     if not S["mouse"]:
@@ -672,6 +696,8 @@ def main():
     p.add_argument("--seg-conf", type=float, default=None, help="세그멘테이션 확신 기준 (trained 0.5, yoloe 0.1)")
     p.add_argument("--robot", default=os.environ.get("GAZE_ROBOT_URL", ""),
                    help="로봇 서버 주소 (fetch_server.py). 없으면 화면 안의 가짜 로봇. 토큰은 GAZE_ROBOT_TOKEN")
+    p.add_argument("--manager", action="store_true",
+                   help="로봇 서버 대신 manager에 보낸다 (ROS를 source하고 실행). 도메인 60(실제 로봇), 모의는 ROS_DOMAIN_ID=77")
     p.add_argument("--hold", type=float, default=fl.HOLD, help="물건 응시 시간(초)")
     p.add_argument("--no-align", action="store_true", help="시작할 때 가운데 점(5번)을 보고 시선을 맞추는 단계를 건너뛴다")
     p.add_argument("--nod", action="store_true", help="예전 옵션. 이제 가짜 로봇이면 늘 켜진다 (실제 로봇·--mouse와 함께 쓰면 오류)")
@@ -685,6 +711,11 @@ def main():
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--expression", default="", metavar="URL", help="표정이 평소와 다르면 간호사 화면 서버에 알린다 (예: http://127.0.0.1:8775)")
     a = p.parse_args()
+    if a.manager:
+        if a.robot:
+            p.error("--manager와 --robot(GAZE_ROBOT_URL)은 함께 못 써요")
+        os.environ["ROS_DOMAIN_ID"] = domain(os.environ)
+        a.no_voice, a.no_nod, a.cards = True, True, True      # 마이크는 bedside_voice 것. 답은 예/아니오 카드
     if a.nod and a.robot:
         p.error("--nod는 아직 가짜 로봇에서만 써요 (--robot 또는 GAZE_ROBOT_URL을 빼세요)")
     if a.nod and a.mouse:
@@ -714,9 +745,14 @@ def main():
         except (OSError, ValueError, KeyError) as e:
             print(f"시선 보정이 없어요 ({type(e).__name__}). 화면의 [위치·시선 보정]에서 해 주세요", flush=True)
     seg = desk_seg.make(a.seg, os.path.join(MODELS, "web_items.json"), a.seg_conf)
-    robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     with open(ITEM_NAMES, encoding="utf-8") as f:
-        names = [v["names"] + (["물병"] if "물" in v["names"] else []) for v in yaml.safe_load(f).values()]
+        things = yaml.safe_load(f)
+    names = [v["names"] + (["물병"] if "물" in v["names"] else []) for v in things.values()]
+    if a.manager:
+        import manager_link
+        robot = manager_link.connect({n: i for i, v in things.items() for n in v["names"]})
+    else:
+        robot = RobotLink(a.robot, os.environ.get("GAZE_ROBOT_TOKEN", "")) if a.robot else MockRobot()
     S.update(table=table, nod=nod, voice_in=None if a.no_voice else Voice(quiet), mode="gaze", want_cards=a.cards, names=names, snack=actions.load_spot(SNACK_SPOT))
     why = set_cards(a.cards)
     if why:
@@ -728,6 +764,7 @@ def main():
     if a.robot and not a.no_nod:
         print("고개짓은 실제 얼굴로 확인하기 전이라 로봇 서버와 함께일 때는 받지 않아요", flush=True)
     S["voice"] = EdgeVoice() if a.voice == "edge" else None
+    S["manager"] = a.manager
     S.update(table=table, seg=seg, robot=robot, engine=a.engine, calibrated=calibrated, setup_note=note, est=est, align=not a.no_align,
              calib=cb.Calib(gr.apart, say, use_calib),
              face=MouseGaze() if a.mouse else FaceLoop(est, 0.5), desk=DeskLoop(), mouse=a.mouse)
@@ -737,7 +774,7 @@ def main():
     print(f"시선 엔진: {a.engine} · 보정 {'있음' if calibrated else '없음'} · {note}", flush=True)
     print(f"물건 찾기: {seg.title}", flush=True)
     print("확인 입력:", confirm.title, flush=True)
-    print("로봇:", robot.url if a.robot else "화면 안의 가짜 로봇 (모의, 장비 안 움직임)", flush=True)
+    print("로봇:", robot.url if a.robot or a.manager else "화면 안의 가짜 로봇 (모의, 장비 안 움직임)", flush=True)
     if a.expression:
         import expression
         S["expression"] = expression.Runner(a.expression)

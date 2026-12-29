@@ -197,13 +197,14 @@ class Flow:
 
     def stop(self, by: str = "버튼") -> dict:
         """멈춤은 잠금을 기다리지 않고 먼저 보낸다."""
-        out = self._robot_stop() if self.state == RUN else None
+        always = getattr(self.robot, "stop_always", False)
+        out = self._robot_stop() if self.state == RUN or always else None
         with self.lock:
             if self.state == RUN:                            # 잠금을 기다리는 사이에 실행으로 넘어왔으면 여기서 보낸다
                 out = out or self._robot_stop()
                 self._end(STOPPED, f"중지했어요 ({by})" + ("" if out.get("ok") else " · 로봇에 멈춤을 못 보냈어요. 비상정지 버튼을 누르세요"))
             elif self.state in (ALIGN, SELECT, CONFIRM):
-                self._set(IDLE, f"중지했어요 ({by}). 로봇에는 아무것도 보내지 않았어요")
+                self._set(IDLE, f"중지했어요 ({by}). " + ("로봇에도 멈춤을 보냈어요" if always else "로봇에는 아무것도 보내지 않았어요"))
             return {"ok": True, "state": self.state, "robot": out}
 
     def tick(self, gaze: dict, face_ok: bool, desk_ok: bool) -> None:
