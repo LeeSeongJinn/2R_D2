@@ -7,7 +7,7 @@ import time
 import pour_trial as pt
 import record_pick as rp
 import spot as sp
-from bedside_robot import side_pick
+from bedside_robot import side_pick, top_pick
 from bedside_robot.vla_whole import WholeVlaRun
 
 from .settings import C
@@ -73,7 +73,8 @@ class Station(rp.Station):
         more = dict(tilt=[*side["tilt"], *PATHS["steep"]], skew=max(side["skew"], PATHS["skew"])) if len(side["tilt"]) > 1 else {}      # 컵은 늘 같은 자세로 잡는다
         wide = {**more, **PATHS["wide"], "detours": PATHS["wide_detours"], "tilt": more.get("tilt") or [*side["tilt"], *PATHS["cup_tilt"]]}
         # 여유 5mm를 둔 평소 자세 → 여유 없이 더 숙이거나 비뚤게. 옆 물건과의 틈(side.space)과 물건과의 틈(side.gap)은 언제나 지킨다
-        for spare, extra in ((side["spare"], {}), (0.0, more), (0.0, wide)) if self.only is None else ((side["spare"], {}), (0.0, {})) if self.only == "usual" else ((side["spare"], wide), (side["spare"] / 2, wide), (0.0, wide)):      # 넓게 찾을 때도 여유 있는 길부터. 빠듯한 길은 가까이에서 다시 재면 막혀 헛걸음한다
+        looser = ((side["spare"], {}), (0.0, {})) if self.kind is top_pick else None      # 위에서 잡는 것(충전기)은 숙이는 각도와 상관없다
+        for spare, extra in looser if looser else ((side["spare"], {}), (0.0, more), (0.0, wide)) if self.only is None else ((side["spare"], {}), (0.0, {})) if self.only == "usual" else ((side["spare"], wide), (side["spare"] / 2, wide), (0.0, wide)):      # 넓게 찾을 때도 여유 있는 길부터. 빠듯한 길은 가까이에서 다시 재면 막혀 헛걸음한다
             if self.only == "wide":
                 side.update(extra)                                # 내려놓을 길(ok)도 같은 각도들에서 찾게 먼저 넓힌다
             try:

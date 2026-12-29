@@ -257,10 +257,10 @@ def test_cups_and_bottles_go_down_without_the_low_limit_and_the_handover_keeps_i
 
 
 def test_real_arm_refuses_things_nobody_approved():
-    for t in ("charger", "airpods"):
+    for t in ("airpods", "adapter"):
         with pytest.raises(Exception, match="승인"):
             fs.thing_config(t, moves=True)
-    for t in ("bottle", "bottle_lying", "cup", "cup_lying"):       # 컵은 2026-12-26 사용자 승인
+    for t in ("bottle", "bottle_lying", "cup", "cup_lying", "charger"):       # 컵은 2026-12-26, 충전기는 2026-12-29 사용자 승인
         fs.thing_config(t, moves=True)
 
 

@@ -13,9 +13,9 @@ from .settings import C
 from .table import JOBS
 
 rt, THIN = rp.rt, C["hand"]["thin"]
-SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
-TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
-TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은"}
+SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 충전기 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
+TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 충전기 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
+TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은", "충전기": "충전기는"}
 STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
 
 
@@ -74,7 +74,7 @@ class Session:
         """고른 환자에게 줘도 되는 것만. 안 되는 것은 이유를 말한다."""
         out, who = [], self.card.name()
         for n in names:
-            why = self.card.refuse(n)
+            why = self.card.refuse(n) or (n == "충전기" and self.cfgs.get("charger", {}).get("blocked", ""))
             if why:
                 self.tell(f"{who + ' 님, ' if who else ''}{why}. {TOPIC[n]} 가져다드릴 수 없어요")
                 self.show(n, "safety", "refused", why)
@@ -113,7 +113,7 @@ class Session:
                 self.show(names[0], "grasp", "stopped")
                 return False
             j = self.jobs
-            out = run_all(names, self.table, {n: self._checked(n, f) for n, f in (("휴지", j.pull), ("컵", j.mug), ("물", j.water))}, self.say, self.ask, j.home)
+            out = run_all(names, self.table, {n: self._checked(n, f) for n, f in (("휴지", j.pull), ("컵", j.mug), ("물", j.water), ("충전기", j.cable))}, self.say, self.ask, j.home)
             bad = any(r == "halted" for r, _ in out.values())
             why = "" if bad else j.home()
         if bad or why:
@@ -224,7 +224,7 @@ class Session:
         elif want.kind in ("undo", "load"):
             return self.undo(want, spoken or text != "되돌리기")
         else:
-            self.say("저장이나 되돌리기로 알아듣지 못했어요. 움직이지 않았습니다 (휴지, 컵, 물은 그 글자 그대로 쳐 주세요)")
+            self.say("저장이나 되돌리기로 알아듣지 못했어요. 움직이지 않았습니다 (휴지, 컵, 물, 충전기는 그 글자 그대로 쳐 주세요)")
         return True
 
     def run(self) -> int:

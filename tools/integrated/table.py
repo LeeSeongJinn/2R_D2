@@ -16,15 +16,16 @@ from .hide import Alone
 from .settings import C
 from .stations import Trial
 
-JOBS = ("휴지", "컵", "물")
+JOBS = ("휴지", "컵", "물", "충전기")
 SEE = C["see"]
 
 
 class Table:
-    """홈에서 잰 세 물건. 물건 하나를 끝낼 때마다 새로 잰다."""
+    """홈에서 잰 물건들. 물건 하나를 끝낼 때마다 새로 잰다."""
 
-    def __init__(self, bottle, cup):
-        """bottle, cup: record_pick.Station (mode "fetch")."""
+    def __init__(self, bottle, cup, charger=None):
+        """bottle, cup, charger: record_pick.Station (mode "fetch")."""
+        self.charger = charger
         self.bottle, self.cup, self.fixed = bottle, cup, list(bottle.fixed)
         self.trial = Trial(bottle, lambda text: "")
 
@@ -34,15 +35,19 @@ class Table:
         휴지는 막지 않는다: 가서 보고 집을 자리를 정하고, 없으면 홈으로 돌아온다 (2026-12-29 사용자 요청)."""
         b, c, bad = self.bottle, self.cup, []
         got = self._sense()
-        self.box, self.mug, self.at = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle"))
+        self.box, self.mug, self.at, self.plug = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle", "charger"))
         self.got, self.boxes = got, []
-        self.others = [*got["bottle"], *got["cup"]]               # 휴지를 뽑을 때 피해 갈 것
+        self.others = [*got["bottle"], *got["cup"], *got["charger"]]               # 휴지를 뽑을 때 피해 갈 것
         paper = self.paper() if len(got["tissue_box"]) == 1 else None
         boxes = [body.Post("휴지 갑", o.x, o.y, o.half, o.yaw, o.top + (self.bottle.c["paper"]["up"] if paper is None else 0.0), o.half2, o.round) for o in got["tissue_box"]] + (paper or [])
         self.boxes = boxes
-        c.fixed = [*self.fixed, *got["bottle"], *boxes]           # 컵을 집을 때 피해 갈 것
-        b.fixed = [*self.fixed, *boxes]                           # 컵은 붓는 코드가 따로 잰다
-        for job, name, measure in (("컵", "컵", c.measure), ("물", "물", self.trial.measure)):
+        c.fixed = [*self.fixed, *got["bottle"], *got["charger"], *boxes]           # 컵을 집을 때 피해 갈 것
+        b.fixed = [*self.fixed, *got["charger"], *boxes]          # 컵은 붓는 코드가 따로 잰다
+        todo = [("컵", "컵", c.measure), ("물", "물", self.trial.measure)]
+        if self.charger:
+            self.charger.fixed = [*self.fixed, *got["bottle"], *got["cup"], *boxes]
+            todo.append(("충전기", "충전기", self.charger.measure))
+        for job, name, measure in todo:
             if ways and job in jobs:
                 try:
                     measure()
@@ -64,7 +69,7 @@ class Table:
             time.sleep(st.cfg["loop"]["settle_s"])
             got = self._sense()
             st._turn(cfg, way, way[:-1][::-1], st.watch)
-            for k in ("bottle", "cup"):
+            for k in ("bottle", "cup", "charger"):
                 self.others += [o for o in got[k] if all(math.hypot(o.x - q.x, o.y - q.y) > 0.05 for q in self.others)]
             if got["tissue_box"]:
                 self.box, up = got["tissue_box"][0], st.c["paper"]["up"]
@@ -151,9 +156,9 @@ class Table:
     def alone(self, policy, job: str):
         """그 일(job)에 쓰는 물건만 남긴 사진을 모델에 주는 policy."""
         mine = {"휴지": lambda: self.boxes, "컵": lambda: self.got["cup"], "물": lambda: [*self.got["bottle"], *self.got["cup"]]}[job]
-        hide = {"휴지": lambda: self.others, "컵": lambda: [*self.got["bottle"], *self.boxes], "물": lambda: self.boxes}[job]
+        hide = {"휴지": lambda: self.others, "컵": lambda: [*self.got["bottle"], *self.got["charger"], *self.boxes], "물": lambda: [*self.boxes, *self.got["charger"]]}[job]
         return Alone(policy, self.bottle, hide, mine)
 
     def told(self) -> str:
         where = lambda o: "안 보임" if o is None else f"앞 {o.x * 100:.0f} 왼쪽 {o.y * 100:.0f}cm"  # noqa: E731
-        return f"휴지 갑 {where(self.box)} / 컵 {where(self.mug)} / 병 {where(self.at)}"
+        return f"휴지 갑 {where(self.box)} / 컵 {where(self.mug)} / 병 {where(self.at)} / 충전기 {where(self.plug)}"

@@ -26,7 +26,6 @@ const STOP_FAILED = "멈춤이 전달되지 않았어요. “멈춰”라고 말
 const tile = (pickId, cls, inner) => picks.includes(pickId)
   ? `<button type="button" class="tile ${cls}" data-pick="${esc(pickId)}">${inner}</button>` : `<div class="tile ${cls}">${inner}</div>`;
 const only = (pickId, html) => (picks.includes(pickId) ? html : "");      // 그림으로도 둘 뜻이 없는 것(취소, 멈춤)
-const nurse = called => tile("nurse", called ? "nurse called" : "nurse", `${I.bell}<b>${called ? "호출을<br>보냈어요" : "간호사<br>부르기"}</b>`);
 // 눈으로 고르기 모드로 들어가는 칸. data-pick이 아니라서 눈으로는 고를 수 없다
 const eyesTile = () => `<button type="button" class="tile eyes" data-eyes>${I.eye}<b>눈으로<br>고르기</b></button>`;
 const stopTile = () => only("stop", tile("stop", "stop", `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg><b>멈춤</b>`));
@@ -45,17 +44,17 @@ const onCamera = v => !v.gaze_url && (v.screen === "idle" || v.screen === "done"
 function body(v) {
   // manager·robot 소식이 끊기면 로봇이 움직이는지 알 수 없으므로 멈춤을 남긴다. backend에 못 닿으면 보낼 곳이 없어 두지 않는다
   if (v.screen === "offline") return (eyeTest ? eyesTile() : "") + stopTile();      // 재기는 로봇 프로그램 없이도 한다
-  if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + cancelTile() + nurse(v.called);
+  if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + cancelTile();
   // 시선을 켜면 물건 타일 대신 로봇 카메라에서 고른다. 영상이 없으면 타일 (빈 화면이면 고를 것이 없다)
-  if (onCamera(v)) return PICKVIEW + eyesTile() + nurse(v.called);
-  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.id])).join("") + eyesTile() + nurse(v.called);
+  if (onCamera(v)) return PICKVIEW + eyesTile();
+  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.id])).join("") + eyesTile();
   // 취소는 팔이 물건을 가져가기 전에만 (움직이는 중의 팔은 취소해도 제자리로 못 돌아가고 선다. 그때는 멈춤)
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
-    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile()) + nurse(v.called);
+    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile());
   // 로봇 카메라 영상 위에 물건마다 고를 곳을 올린다. 상자는 placeBoxes가 따로 놓는다 (여기 넣으면 영상이 계속 다시 그려진다)
-  if (v.screen === "choose") return PICKVIEW + cancelTile() + nurse(v.called);
-  return nurse(v.called);                        // 거부, 실패
+  if (v.screen === "choose") return PICKVIEW + cancelTile();
+  return live("그림", "");                       // 거부, 실패. 누를 것은 없고 이유는 제목 아래에 나온다
 }
 
 // 시선을 켰을 때 물건 칸 자리에 놓는 것 (시계, 제목, 음성 줄은 그대로다. 2026-12-29 사용자): 왼쪽에 책상 카메라(고르는 곳)를 크게, 오른쪽에 로봇 카메라(보기만)를 작게, 그 아래 버튼. ""이면 원래 칸을 쓴다
@@ -223,7 +222,7 @@ function render(v) {
   $("sub").textContent = v.screen === "idle" && noEyes || (!gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요" : sub);
   if (say) $("sub").textContent = eyeTest ? "" : say;
   if (v.patient?.problem && v.screen === "idle") $("sub").textContent = v.patient.problem;
-  if (eyeHtml && v.called) $("sub").textContent = "간호사 호출을 보냈어요";
+  if (v.called) $("sub").textContent = `${eyeHtml ? "" : $("sub").textContent + " · "}간호사 호출을 보냈어요`;      // 말로 부른 것. 화면에는 부르는 단추가 없다 (2026-12-29 사용자)
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   // 사람이 고쳐야 하는 것은 눈에 띄게. 시선 쪽이면 바로 맞추기로 간다
   const refit = !!eyeHtml && v.screen === "idle" && canCalibrate && (Gaze.outside() || Gaze.problem() === "보정 필요");
@@ -276,7 +275,7 @@ $("fix").addEventListener("click", () => canCalibrate && (Calib.open(Gaze.outsid
 $("eyeCalib").addEventListener("click", () => canCalibrate && (Calib.open(), render(last)));
 Gaze.onPick(id => {
   if (eyeTest) return eyeTest.picked(id);
-  if (last?.eye_pick || ["stop", "no", "nurse", "cancel"].includes(id)) return pick(id, "eyes");
+  if (last?.eye_pick || ["stop", "no", "cancel"].includes(id)) return pick(id, "eyes");
   practiced = Gaze.boxes().find(b => b.id === id)?.name || practiced;        // 연습: 보내지 않는다 (backend도 거절한다)
 });
 

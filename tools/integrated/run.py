@@ -1,4 +1,4 @@
-"""휴지, 컵, 물을 말이나 글로 시키면 그것만 가져다주고, 탁자를 저장했다가 되돌린다. 켜는 파일은 이것 하나다.
+"""휴지, 컵, 물, 충전기를 말이나 글로 시키면 그것만 가져다주고, 탁자를 저장했다가 되돌린다. 켜는 파일은 이것 하나다.
 
     tools/robot/arm_run.sh tools/integrated/run.py --voice       # ⚠ 움직임: 전부 말로 (등록한 목소리만). "컵 갖다줘", "저장해", "아까처럼 해 줘", "멈춰"
     tools/robot/arm_run.sh tools/integrated/run.py               # ⚠ 움직임: 글로 친다
@@ -36,7 +36,7 @@ ROOT, rt = rp.ROOT, rp.rt
 
 def options():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("jobs", nargs="*", help="휴지, 컵, 물 가운데 할 것. 비우면 켜 둔 채 하나씩 묻는다")
+    ap.add_argument("jobs", nargs="*", help="휴지, 컵, 물, 충전기 가운데 할 것. 비우면 켜 둔 채 하나씩 묻는다")
     ap.add_argument("--voice", action="store_true", help="전부 말로 (글로 쳐도 된다)")
     ap.add_argument("--heard", action="store_true", help="--voice에서 버린 말과 이유, 목소리 점수도 보여 준다 (말이 안 먹힐 때)")
     ap.add_argument("--check", action="store_true", help="움직이지 않고 재기만 (홈에서)")
@@ -50,7 +50,7 @@ def options():
 
 
 def configs(a) -> tuple:
-    """(휴지 설정, {"cup", "bottle_open"} 설정)."""
+    """(휴지 설정, {"cup", "bottle_open", "charger"} 설정). 충전기 설정의 blocked: 실제 팔에서 못 하는 이유 (승인 전)."""
     from fetch_server import zones
     files = [rp.load_config(rp.config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
     act = zones(copy.deepcopy(files[0]), "real")
@@ -58,6 +58,12 @@ def configs(a) -> tuple:
     cfgs = {"cup": zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")}
     cfgs["cup"]["speed"] = rt.pick_speed(cfgs["cup"]["speed"], True)
     cfgs["bottle_open"] = pt.config("check" if a.check else "real", None, not a.step)
+    cfgs["charger"] = zones(rp.top_pick.setup(*copy.deepcopy(files), "charger", moves=False), "real")
+    cfgs["charger"]["speed"] = rt.pick_speed(cfgs["charger"]["speed"], True)
+    try:                                                          # 승인 전이어도 다른 일은 할 수 있게 켜고, 충전기만 거절한다
+        rp.top_pick.setup(*copy.deepcopy(files), "charger")
+    except rp.top_pick.NotApproved:
+        cfgs["charger"]["blocked"] = "충전기는 아직 실제 로봇 사용 승인 전이에요 (top.yaml charger approved)"
     if a.step:
         act["loop"]["max_s"] = cfgs["cup"]["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     return act, cfgs
@@ -69,6 +75,8 @@ def look(arm, act, table, names) -> int:
         print("홈 자세가 아니라서 잴 수 없습니다 (움직이지 않았습니다)")
         return 1
     bad = table.survey(names)
+    if "충전기" in names and table.charger.cfg.get("blocked"):
+        bad.append(table.charger.cfg["blocked"])
     if table.box:
         print(table.told())
     print("\n".join(["이대로는 할 수 없습니다:", *("  - " + b for b in bad)]) if bad else f"{', '.join(names)} 할 수 있는 자리입니다. 확인만 했고 움직이지 않았습니다")
@@ -113,11 +121,12 @@ def main() -> int:
         def make(label: str, task: str):
             return Station(arm, cam, eyes, cfgs[label], label, None, ROOT / "logs/integrated", "fetch", tasks.at(task))
         bottle, cup = make("bottle_open", "grasp"), make("cup", "cup")
-        cup.watch = watch = bottle.watch                          # 정지(Ctrl+C, 창의 키, 말)는 하나로 모은다
-        for st in (bottle, cup):
+        charger = Station(arm, cam, eyes, cfgs["charger"], "charger", None, ROOT / "logs/integrated", "fetch")      # 모델 없이
+        cup.watch = charger.watch = watch = bottle.watch                          # 정지(Ctrl+C, 창의 키, 말)는 하나로 모은다
+        for st in (bottle, cup, charger):
             st.rescue, st.whole, st.search, st.tell = not a.whole, a.whole, not a.check, say
             st.c = {**st.c, "paper": {**st.c["paper"], "up": C["see"]["paper_up"]}}
-        table = Table(bottle, cup)
+        table = Table(bottle, cup, charger)
         table.trial = Trial(bottle, ask, say)
         table.trial.model = tasks if a.whole else None            # 든 병을 컵 옆으로 옮기는 것도 모델이. 기울이기는 언제나 코드 (vla_pour.py)
         bottle.policy, cup.policy = table.alone(bottle.policy, "물"), table.alone(cup.policy, "컵")

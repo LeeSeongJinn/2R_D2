@@ -45,8 +45,8 @@
 | `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다. 통합 프로그램(`tools/integrated`)은 `/integrated_<PC 이름>` 아래에서 0.2초마다 `task_status`·`robot_status`를 내고, 같은 이름으로 켠 화면(`tools/robot/screen.sh`)이 받는다 |
 
 - backend(`backend/app`)는 기본으로 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
-- `--input`(모의 전용, 도메인 77 + 이 PC 안으로 고정)일 때만 `POST /pick`을 받아 `utterance`("물 줘", "응", "아니", "간호사 불러")로 보낸다. 말과 같은 확인·안전 판단을 거친다. "멈춤"은 `Emergency(STOP, source="screen")`로 robot에 바로 보낸다. 같은 화면의 Origin과 JSON만 받는다.
-- `--touch safe|all`(실제 로봇, 2026-12-26)도 `POST /pick`을 받는다. `safe`는 취소·아니오·멈춤·간호사만(팔을 출발시키지 못한다), `all`은 물건과 "예"까지. 로그인이 없어 주소에 닿는 누구나 누를 수 있다. 지금 화면에 맞지 않으면 409, 켜지 않은 것은 403. `yes`는 보였던 물건 id를 `item`에 함께 보낸다. `/api/state`의 `picks`가 누를 수 있는 것의 목록이다.
+- `--input`(모의 전용, 도메인 77 + 이 PC 안으로 고정)일 때만 `POST /pick`을 받아 `utterance`("물 줘", "응", "아니")로 보낸다. 말과 같은 확인·안전 판단을 거친다. "멈춤"은 `Emergency(STOP, source="screen")`로 robot에 바로 보낸다. 같은 화면의 Origin과 JSON만 받는다.
+- `--touch safe|all`(실제 로봇, 2026-12-26)도 `POST /pick`을 받는다. `safe`는 취소·아니오·멈춤만(팔을 출발시키지 못한다), `all`은 물건과 "예"까지. 로그인이 없어 주소에 닿는 누구나 누를 수 있다. 지금 화면에 맞지 않으면 409, 켜지 않은 것은 403. `yes`는 보였던 물건 id를 `item`에 함께 보낸다. `/api/state`의 `picks`가 누를 수 있는 것의 목록이다.
 - `POST /release {}`: 정지 해제 (`release_stop` 서비스). 입력을 켰을 때만, 멈춤 화면에서만(아니면 409). 번호를 받지 않아 화면에 닿는 누구나 풀 수 있다. 답은 `{"ok", "reason"}`.
 - 환자 고르기 (2026-12-29): `POST /patient` `{"id": "demo-02"}`. 로봇이 쉴 때만 (아니면 409). `/api/state`의 `patient`는 `{id, name, people, problem}`. 토픽이 아니라 파일(`files.who`)에 적고, voice·manager·robot이 매번 읽는다 (`bedside_core/store/who.py`). 파일이 깨졌거나 모르는 환자면 전달과 음성 명령을 거부한다. 정지·긴급·도움은 그대로다.
 - 눈으로 고르기 (책상의 실제 물건, 2026-12-29. `backend.yaml gaze.python`이 있으면 언제나): `GET /events/gaze`(SSE)가 이어져 있는 동안만 얼굴·책상 카메라와 시선 프로그램이 돈다. 눈으로 고른 것은 `POST /pick`에 `"by": "eyes"`를 붙이고, `/api/state`의 `eye_pick`이 false면(연습) 물건과 `yes`를 403으로 거절한다. `eye_pick`은 모의이거나, `--touch all`이고 `backend.yaml gaze.enabled`일 때만 true. 계산은 backend가 띄우는 자식 `app/desk_child.py`가 `gaze_ui/web`의 코드로 한다. 이 시선은 `Heartbeat`를 내지 않는다 (사람 감시와 다른 것).

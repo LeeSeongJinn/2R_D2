@@ -67,7 +67,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
     pm2 start backend/ecosystem.config.js --only bed-screen      # http://192.168.1.5:8000, --touch safe
 
-`safe`는 취소·아니오·멈춤·간호사만 누를 수 있다. 물건과 "예"까지 누르려면 **사람이 비상정지 옆에서** `pm2 stop bed-screen` 뒤 터미널에서 직접 켠다. 누르면 팔이 움직인다.
+`safe`는 취소·아니오·멈춤만 누를 수 있다. 물건과 "예"까지 누르려면 **사람이 비상정지 옆에서** `pm2 stop bed-screen` 뒤 터미널에서 직접 켠다. 누르면 팔이 움직인다.
 
     venvs/bedside/bin/python backend/app/main.py --host 192.168.1.5 --touch all
 
@@ -211,7 +211,7 @@ flowchart LR
   MAN -. "store:=neo4j일 때만" .-> DB
 ```
 
-두 PC의 ROS는 모두 도메인 60이다. 저장소는 하나이고, PC마다 켜는 프로그램이 다르다 (2026-12-26에 켜져 있던 구성). 화면에서는 기본(`--touch safe`)으로 취소·아니오·멈춤·간호사만 누를 수 있다.
+두 PC의 ROS는 모두 도메인 60이다. 저장소는 하나이고, PC마다 켜는 프로그램이 다르다 (2026-12-26에 켜져 있던 구성). 화면에서는 기본(`--touch safe`)으로 취소·아니오·멈춤만 누를 수 있다.
 
 | | 로봇 PC (192.168.1.2) | 다른 PC (192.168.1.5) |
 |---|---|---|

@@ -39,11 +39,6 @@
   .tile.quick::after { animation-duration: 2s; }
   @keyframes dwell { from { width: 0; } to { width: 100%; } }
   .tile.yes b { color: var(--ok); } .tile.no b { color: var(--soft); }
-  .tile.nurse { flex: .62; background: var(--card); border-color: var(--danger); color: var(--danger); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
-  .tile.nurse .ic { width: 12vh; height: 12vh; stroke-width: 1.6; }
-  .tile.nurse b { padding: 0; font-size: min(4.4vh, 3vw); }
-  .tile.nurse.called { background: var(--danger); color: #fff; }
-  .tile.nurse:only-child { flex: 0 0 60%; }
   .tile.stop { flex: 1; background: var(--danger); border-color: var(--danger); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
   .tile.stop svg { width: 16vh; height: 16vh; }
   .tile.stop b { padding: 0; font-size: min(8vh, 5vw); }

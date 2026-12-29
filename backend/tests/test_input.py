@@ -239,15 +239,19 @@ def test_safe_screen_cannot_start_the_arm(pick, screen):
     assert press(pick, screen, item="water", on="water") == (403, [], [])
 
 
-@pytest.mark.parametrize("pick,screen,said", [("cancel", "confirm", "취소"), ("cancel", "busy", "취소"), ("no", "confirm", "아니"),
-                                              ("nurse", "moving", "간호사 불러")])
-def test_safe_screen_can_back_out_and_call(pick, screen, said):
+@pytest.mark.parametrize("pick,screen,said", [("cancel", "confirm", "취소"), ("cancel", "busy", "취소"), ("no", "confirm", "아니")])
+def test_safe_screen_can_back_out(pick, screen, said):
     assert press(pick, screen) == (200, [said], [])
 
 
 @pytest.mark.parametrize("pick,screen", [("cancel", "moving"), ("cancel", "idle"), ("no", "idle"), ("water", "confirm"), ("yes", "idle")])
 def test_a_press_that_does_not_fit_the_screen_is_refused(pick, screen):
     assert press(pick, screen, level="all", item="water", on="water") == (409, [], [])
+
+
+def test_the_screen_has_no_nurse_button():
+    """말로만 부른다 (2026-12-29 사용자)."""
+    assert press("nurse", "idle", level="all") == (400, [], [])
 
 
 def test_stop_works_on_every_screen_at_every_level():
@@ -267,7 +271,7 @@ def test_route_checks_the_screen_and_tells_what_can_be_pressed(serve):
     url = serve(sender, level="safe")
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         d = json.load(r)
-    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "no", "nurse", "stop"]
+    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "no", "stop"]
     assert post(url, b'{"pick":"water"}') == 403                    # 버튼을 숨겨도 서버가 막는다
     assert post(url, b'{"pick":"cancel"}') == 409                   # 소식이 없는 화면(offline)에는 취소할 것이 없다
     assert post(url, b'{"pick":"stop"}') == 200 and (sender.said, sender.stops) == ([], 1)

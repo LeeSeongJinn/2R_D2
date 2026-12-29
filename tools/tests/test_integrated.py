@@ -1,6 +1,7 @@
 """tools/integrated: 휴지·컵·뚜껑 연 병을 함께 놓고 이어서 하기. 가짜 팔, 만들어 낸 사진, 가짜 모델. 로봇을 움직이지 않는다."""
 import copy
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace as N
 
@@ -14,6 +15,9 @@ from bedside_core.safety import joint_path as jp  # noqa: E402
 
 FILES = [jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
 SPOTS = {"box": (0.45, 0.20), "cup": (0.45, -0.20), "bottle": (0.62, 0.0)}          # 왼쪽 앞, 오른쪽 앞, 가운데 뒤
+
+
+THREE = ("휴지", "컵", "물")
 
 
 class Wrong:
@@ -34,7 +38,7 @@ def rig(monkeypatch, tmp_path):
             monkeypatch.setattr(jobs.pt, name, value)
         monkeypatch.setitem(jobs.HAND, "catch_s", 0.05)
         act = copy.deepcopy(FILES[0])
-        cfgs = {"cup": jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "cup", moves=False), "bottle_open": jobs.pt.config("mock", None, True)}
+        cfgs = {"cup": jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "cup", moves=False), "bottle_open": jobs.pt.config("mock", None, True), "charger": jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "charger", moves=False)}
         for c in (act, *cfgs.values()):
             c["loop"].update(settle_s=0.0, poll_s=0.002, start_wait_s=0.01)
             for v in (c["speed"], c["speed"]["low"]):
@@ -46,12 +50,13 @@ def rig(monkeypatch, tmp_path):
         x, y = spots["box"]
         bodies = [sc.tissue_box(x, y, 0.2), sc.Body("tissue", x, y, 0.9, [("box", 0.006, 0.035, 0.0, 0.040, (255, 255, 255))], up=0.118),
                   sc.cup(*spots["cup"]), sc.bottle_open(*spots["bottle"], 0.3)]
+        bodies += [sc.charger(*spots["charger"])] if "charger" in spots else []
         w = sc.FakeWorld(act["start_joints"], links, bodies, fast=200)
         pose = jobs.rp.eye_of(links)
         cam, eyes = sc.FakeCamera(w, pose, w.scene), sc.FakeEyes(w, pose, lambda: [b for b in w.scene() if b.label not in ("tissue", "arm")])
         over = np.radians([10.5, 13.1, 54.1, 0, 112.1, 107.1])
         policy = Wrong(over) if wrong else None
-        st = {k: stations.Station(w, cam, eyes, cfgs[k], k, None, tmp_path, "fetch", policy) for k in cfgs}
+        st = {k: stations.Station(w, cam, eyes, cfgs[k], k, None, tmp_path, "fetch", None if k == "charger" else policy) for k in cfgs}
         class Watch:
             why = ""
 
@@ -65,13 +70,13 @@ def rig(monkeypatch, tmp_path):
         said = []
         for s in st.values():
             s.watch, s.rescue = watch, True
-        table = desk.Table(st["bottle_open"], st["cup"])
+        table = desk.Table(st["bottle_open"], st["cup"], st["charger"])
         table.trial = stations.Trial(st["bottle_open"], lambda text: "", said.append, tmp_path)
         det = N(predict=lambda img, c: [[N(label="tissue_box", conf=0.9)]])
         do = jobs.Jobs(w, cam, det, act, cfgs, Wrong(over), table, watch, said.append, lambda text: "", 20, jobs.rt.box_finder(cam, act), jobs.rt.aimer(cam, act))
-        todo = {"휴지": do.pull, "컵": do.mug, "물": do.water}
-        return N(w=w, table=table, do=do, said=said, bodies=dict(zip(("box", "tissue", "cup", "bottle"), bodies)), watch=watch,
-                 run=lambda names=desk.JOBS: jobs.run_all(names, table, todo, said.append, lambda text: "", do.home))
+        todo = {"휴지": do.pull, "컵": do.mug, "물": do.water, "충전기": do.cable}
+        return N(w=w, table=table, do=do, said=said, bodies=dict(zip(("box", "tissue", "cup", "bottle", "charger"), bodies)), watch=watch,
+                 run=lambda names=THREE: jobs.run_all(names, table, todo, said.append, lambda text: "", do.home))
     return make
 
 
@@ -79,7 +84,7 @@ def rig(monkeypatch, tmp_path):
 def test_all_three_even_when_the_models_go_to_the_wrong_thing(rig, change):
     spots = {**SPOTS, **change}
     r = rig(spots)
-    assert r.table.survey(desk.JOBS) == []
+    assert r.table.survey(THREE) == []
     out = r.run()
     assert [v[0] for v in out.values()] == ["done", "done", "poured"], (out, r.said)
     assert jobs.rt.at_home(r.w, r.do.act) and r.w.width() > 0.08
@@ -92,7 +97,7 @@ def test_all_three_even_when_the_models_go_to_the_wrong_thing(rig, change):
 def test_missing_thing_is_told(rig):
     r = rig()
     r.w.bodies.remove(r.bodies["cup"])
-    assert any("컵" in b for b in r.table.survey(desk.JOBS))
+    assert any("컵" in b for b in r.table.survey(THREE))
     assert r.table.survey(["휴지"]) == []                         # 휴지는 다른 물건이 안 보여도 한다
 
 
@@ -122,7 +127,7 @@ def test_empty_hand_is_tried_again_without_the_model():
     assert jobs.twice(lambda: tries.append(1) or ("halted", "부딪힘"), st, lambda t: None)[0] == "halted" and len(tries) == 1
 
 
-@pytest.mark.parametrize("text,want", [("컵", ["컵"]), (" 물 ", ["물"]), ("물, 휴지", ["물", "휴지"]), ("컵 컵", ["컵"]), ("", []), ("컵 과자", []), ("ㅋ", [])])
+@pytest.mark.parametrize("text,want", [("컵", ["컵"]), (" 물 ", ["물"]), ("물, 휴지", ["물", "휴지"]), ("컵 컵", ["컵"]), ("충전기", ["충전기"]), ("", []), ("컵 과자", []), ("ㅋ", [])])
 def test_only_known_words_choose_a_job(text, want):
     assert jobs.chosen(text) == want
 
@@ -357,6 +362,53 @@ def test_the_model_sees_only_the_chosen_thing(rig, job, gone, left):
     assert len(r.table.others) == 2
 
 
+CHARGER = {**SPOTS, "charger": (0.38, 0.0, 0.4)}
+
+
+def test_the_charger_is_handed_without_touching_the_rest(rig):
+    """배운 모델 없이 위에서 집어 건넨다. 옆의 휴지 갑, 컵, 병은 그대로다."""
+    r, held = rig(CHARGER), []
+    r.do.hands, was = True, {k: (b.x, b.y) for k, b in r.bodies.items()}
+    shut = r.w.close_gripper
+    r.w.close_gripper = lambda: (shut(), held.append(r.w.got[0].label if r.w.got else None))
+    assert r.table.survey(["충전기"]) == [] and len(r.table.others) == 3
+    g, told = r.do.cfgs["charger"]["give"], r.do.say
+
+    def say(text):                                                # 건네러 출발하고 조금 뒤 사람이 위로 당긴다
+        told(text)
+        if "당기면" in text:
+            threading.Timer(0.5, lambda: setattr(r.w, "push", np.array([0, 0, (g["lift_n"] + 1) * g["up_sign"]], float))).start()
+    r.do.say = say
+    out = r.run(["충전기"])
+    assert held == ["charger"] and out["충전기"][0] == "done", (out, r.said)
+    assert jobs.rt.at_home(r.w, r.do.act) and r.w.width() > 0.08
+    assert np.hypot(r.bodies["charger"].x - was["charger"][0], r.bodies["charger"].y - was["charger"][1]) > 0.1
+    assert all(np.hypot(b.x - was[k][0], b.y - was[k][1]) < 0.01 for k, b in r.bodies.items() if k != "charger")
+
+
+def test_an_unapproved_charger_never_moves_the_arm(rig):
+    r = rig(CHARGER)
+    r.do.cfgs["charger"]["blocked"], n = "승인 전", len(r.w.log)
+    assert r.do.cable() == ("refused", "승인 전") and len(r.w.log) == n
+
+
+def test_run_py_blocks_the_charger_exactly_while_it_is_unapproved(monkeypatch):
+    """승인 표시(top.yaml)가 실제 실행의 설정에 그대로 이어진다."""
+    from integrated import run
+    monkeypatch.setattr(run.rt, "pick_model", lambda c, real: {})
+    ok = jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, "top.yaml"))["things"]["charger"]["approved"]
+    for check in (False, True):
+        assert bool(run.configs(N(check=check, step=False))[1]["charger"].get("blocked")) is (ok is not True)
+
+
+def test_the_charger_is_kept_out_of_the_pictures_for_the_models(rig):
+    r = rig(CHARGER)
+    r.table.survey(["물"], ways=False)
+    for job in THREE:
+        a = r.table.alone(N(ask=lambda i, q, w: i), job)
+        assert any(o is r.table.got["charger"][0] for o in a.hide()), job
+
+
 def test_go_home_alone(rig, capsys):
     import go_home as gh
     r = rig()
@@ -416,7 +468,7 @@ def test_undo_stops_where_it_is(rig):
 
 
 # --- 말 (integrated/voice.py) ---
-@pytest.mark.parametrize("said,want", [("휴지 줘", ["휴지"]), ("컵 갖다줘", ["컵"]), ("목말라", ["물"]), ("컵에 물 따라 줘", ["물"]), ("물컵 줘", ["컵"]), ("휴지랑 컵 줘", ["휴지", "컵"]),
+@pytest.mark.parametrize("said,want", [("휴지 줘", ["휴지"]), ("컵 갖다줘", ["컵"]), ("목말라", ["물"]), ("컵에 물 따라 줘", ["물"]), ("물컵 줘", ["컵"]), ("휴지랑 컵 줘", ["휴지", "컵"]), ("충전기 갖다줘", ["충전기"]), ("충전선 줘", ["충전기"]), ("충전기 치워 줘", []),
                                        ("컵 주지 마", []), ("컵 가져가", []), ("아까처럼 컵 놔 줘", []), ("저장해", []), ("점심 뭐 먹지", [])])
 def test_only_asking_words_move_the_arm(said, want):
     assert voice.wanted(said) == want
@@ -464,7 +516,7 @@ def ward(tmp_path, monkeypatch):
         why = ""
         __enter__ = lambda self: self  # noqa: E731
         __exit__ = lambda self, *a: None  # noqa: E731
-    do = N(pull=job("휴지", ("done", "")), mug=job("컵", ("done", "")), water=job("물", ("poured", "따르고 컵을 건넸어요")), home=lambda: "", _use=lambda *a: None)
+    do = N(pull=job("휴지", ("done", "")), mug=job("컵", ("done", "")), water=job("물", ("poured", "따르고 컵을 건넸어요")), cable=job("충전기", ("done", "")), home=lambda: "", _use=lambda *a: None)
     desk_ = N(survey=lambda *a, **k: [], told=lambda: "", box=None)
     arm = N(width=lambda: 0.1)
     s = session.Session(arm, {"gripper": {"open_min": 0.08}}, {}, desk_, do, W(), told.append, lambda t: "", 20, card=gate)
@@ -478,6 +530,15 @@ def test_a_fasting_patient_gets_tissue_but_no_water(ward):
     assert any("승우 님, 지금은 금식 중이에요. 물은 가져다드릴 수 없어요" in t for t in ward.told)
     ward.did.clear()
     assert ward.s.fetch(["물"]) is True and ward.did == [] and not ward.s.ok      # run.py 물 (바로 실행)도 같은 길
+
+
+def test_the_charger_goes_to_a_fasting_patient_but_not_before_approval(ward):
+    ward.who.choose("demo-02")
+    ward.s.once("충전기", False)
+    assert ward.did == ["충전기"] and ward.store.used_ml(ward.day()) == 0
+    ward.s.cfgs = {"charger": {"blocked": "승인 전이에요"}}
+    ward.s.once("충전기", False)
+    assert ward.did == ["충전기"] and any("승인 전이에요. 충전기는 가져다드릴 수 없어요" in t for t in ward.told)
 
 
 def test_water_counts_until_the_limit(ward):

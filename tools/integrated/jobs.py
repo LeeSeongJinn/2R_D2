@@ -1,4 +1,4 @@
-"""가져다주기: 휴지 뽑기, 컵 건네기, 물 따라서 건네기. 끝나면 홈으로. 다가가기는 배운 모델(SmolVLA)이 한다."""
+"""가져다주기: 휴지 뽑기, 컵 건네기, 물 따라서 건네기, 충전기 건네기. 끝나면 홈으로. 다가가기는 배운 모델(SmolVLA)이 하고, 충전기만 잰 자리로 간다 (배운 모델이 없다)."""
 from __future__ import annotations
 
 import copy
@@ -11,7 +11,7 @@ import go_home
 import pour_trial as pt
 import record_pick as rp
 import spot as sp
-from bedside_robot import give, side_pick
+from bedside_robot import give, side_pick, top_pick
 from bedside_robot.act_run import ActRun, Halt
 from bedside_robot.side_give import Sideways
 from bedside_robot.tissue import nearer
@@ -70,12 +70,13 @@ def twice(todo, st, say) -> tuple:
 
 
 def hand_over(st, say, ask) -> tuple:
-    """컵을 집어 건네고, 당기면 놓고, 홈으로 (give.py). 건넬 길이 없으면 제자리에 내려놓는다. 결과는 lift와 같다."""
-    hand = Sideways()
+    """컵이나 충전기를 집어 건네고, 당기면 놓고, 홈으로 (give.py). 건넬 길이 없으면 제자리에 내려놓는다. 결과는 lift와 같다."""
+    hand = give.Straight() if st.kind is top_pick else Sideways()
 
     def ready(spot, plan) -> str:
         hand.held = side_pick.held_by(plan, spot, st.thing, st.links)
-        why = hand.lifted(plan, give.slow_cfg(st.cfg))
+        slow = give.slow_cfg(st.cfg)
+        why = hand.ready(slow) or hand.lifted(plan, slow)
         return f"집어도 건네줄 수 없는 자리예요: {why}" if why else ""
     try:
         spot, plan = st.measure(ok=ready)
@@ -140,10 +141,10 @@ def run_all(jobs, table: Table, todo: dict, say, ask, home) -> dict:
 class Jobs:
     hands = False                                                 # True면 집은 것을 사람에게 건네고 홈으로 (main에서 켠다)
 
-    """세 가지 일. 팔과 카메라는 밖에서 받는다 (시험에서는 가짜)."""
+    """네 가지 일. 팔과 카메라는 밖에서 받는다 (시험에서는 가짜)."""
 
     def __init__(self, arm, cam, det, act: dict, cfgs: dict, tissue, table: Table, watch, say, ask, grip: float, box, aim):
-        """act: 휴지 설정. cfgs: {"cup", "bottle_open"}. tissue: 휴지 모델. grip: 휴지를 쥐는 힘 [N]. box, aim: real_trial.box_finder, aimer"""
+        """act: 휴지 설정. cfgs: {"cup", "bottle_open", "charger"}. tissue: 휴지 모델. grip: 휴지를 쥐는 힘 [N]. box, aim: real_trial.box_finder, aimer"""
         self.arm, self.cam, self.det, self.act, self.cfgs, self.tissue, self.table = arm, cam, det, act, cfgs, tissue, table
         self.watch, self.say, self.ask, self.grip, self.box, self.aim = watch, say, ask, grip, box, aim
 
@@ -232,6 +233,19 @@ class Jobs:
         if self.whole and self.search and got[0] == "missed" and not self.watch():
             self.say(f"{got[1]}. 홈에서 다시 찾아 한 번 더 합니다")
             got = todo()
+        return ("halted", st.stuck) if st.stuck else got
+
+    def cable(self) -> tuple:
+        """충전기를 위에서 집어 건넨다. 모델 없이 잰 자리로."""
+        c, st = self.cfgs["charger"], self.table.charger
+        if c.get("blocked"):
+            return "refused", c["blocked"]
+        self._use(c, c["things"]["charger"]["force_n"])
+        st.stuck = ""
+        got = hand_over(st, self.say, self.ask)
+        if self.search and got[0] == "missed" and not self.watch():
+            self.say(f"{got[1]}. 홈에서 다시 찾아 한 번 더 합니다")
+            got = hand_over(st, self.say, self.ask)
         return ("halted", st.stuck) if st.stuck else got
 
     def water(self) -> tuple:

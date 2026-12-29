@@ -73,7 +73,7 @@ def test_josa():
 
 
 def test_screen_input_only_sends_known_phrases():
-    assert phrase("water", ITEMS) == "물 줘" and phrase("yes", ITEMS) == "응" and phrase("nurse", ITEMS) == "간호사 불러"
+    assert phrase("water", ITEMS) == "물 줘" and phrase("yes", ITEMS) == "응" and phrase("nurse", ITEMS) == ""
     assert phrase("멈춰", ITEMS) == "" and phrase(["water"], ITEMS) == "" and phrase(None, ITEMS) == ""
 
 

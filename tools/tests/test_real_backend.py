@@ -145,7 +145,7 @@ def moving(r, low: bool = False) -> None:
     raise AssertionError(r.svc.status.get())
 
 
-@pytest.mark.parametrize("item,label", [("물통", "bottle"), ("에어팟", "airpods"), ("컵", "cup"), ("컵", "cup_lying")])
+@pytest.mark.parametrize("item,label", [("물통", "bottle"), ("에어팟", "airpods"), ("충전기", "charger"), ("컵", "cup"), ("컵", "cup_lying")])
 def test_whole_delivery_through_the_real_driver_code(rig, item, label):
     r = rig(label)
     assert r.svc.fetch(item)[0] == 202
