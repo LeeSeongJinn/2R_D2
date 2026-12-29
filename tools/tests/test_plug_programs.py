@@ -391,10 +391,12 @@ def test_unmeasured_places_and_unapproved_things_do_not_move():
     thing["plug"]["socket"] = None
     with pytest.raises(pt.side_pick.NoWay, match="재지 않았"):
         pt.make(cfg, arm, "rule")
-    from bedside_robot.top_pick import NotApproved
-    from fetch_server import thing_config
+    from bedside_core.config import config_path, load_config
+    from bedside_robot.top_pick import NotApproved, setup
+    act, side, top = (load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml"))
+    top["things"]["adapter"]["approved"] = False                # 승인을 되돌리면 다시 거부한다
     with pytest.raises(NotApproved):
-        thing_config("adapter", moves=True)
+        setup(act, side, top, "adapter", moves=True)
 
 
 def test_a_hard_press_can_still_be_lifted_off():

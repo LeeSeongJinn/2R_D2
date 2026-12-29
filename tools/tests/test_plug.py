@@ -68,8 +68,7 @@ def test_shipped_values_keep_the_force_limit_for_people_and_stay_off():
     act = fs.load_config(fs.config_path(fs.ROOT, "act.yaml"))
     assert max(p["push_n"], p["touch_n"]) <= act["force"]["down"]
     assert p["use"] is False and p["holder"] is None and p["socket"] is None
-    with pytest.raises(Exception, match="approved"):
-        fs.thing_config("adapter", moves=True)
+    assert fs.thing_config("adapter", moves=True)["things"]["adapter"]["approved"] is True      # 2026-12-29 사용자 승인 (plug_trial.py 실물 시험용). "충전기 줘"에서 꽂는 것은 use가 따로 막는다
 
 
 @pytest.mark.parametrize("what, at, result, word", (("nothing", "", "refused", "없어요"), ("in", "socket", "already", "이미")))
