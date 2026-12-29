@@ -52,7 +52,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 |---|---|---|
 | 1 | `tools/act/plug_push.py --check`, 그 뒤 옵션 없이 | 손으로 반쯤 꽂은 어댑터를 곧게 눌러 깊이마다 힘을 잰다. 거치대도 잰 자리도 필요 없다. 기본 8N, 팀이 정하면 `--limit 15`까지. `--top`은 잡지 않고 닫은 손가락으로 위에서 25N까지 (멀티탭 근처에 손이 없을 때만). 덜 들어가면 `--top --sides`로 양쪽을 번갈아. 안 쓸 때는 `--home`으로 처음 위치에 둔다 |
 | 2 | 위의 2~3번 (자리 재기) | `approved`만 `true`로. `use`는 `false`로 둔다 |
-| 3 | `tools/act/plug_trial.py --check`, `--hold` | 거치대에서 집어 들었다가 도로 놓기 |
+| 3 | `tools/act/plug_trial.py --check`, `--hold` | 거치대에서 집어 들었다가 도로 놓기. 거치대 자리를 재지 않고 카메라로 찾으려면 `--see --hold` (먼저 `--check`를 붙여서) |
 | 4 | `tools/act/plug_trial.py` | 기존 방식으로 꽂기 |
 | 5 | `tools/probe/wrench_sign.py` | 로봇을 움직이지 않는다. 토크의 부호와 기준점. 맞다고 나와야 6번을 한다 |
 | 6 | `tools/act/plug_trial.py --rl` | 강화학습 모델(`plug-ppo` v1, 사용 승인 전)로 꽂기 |

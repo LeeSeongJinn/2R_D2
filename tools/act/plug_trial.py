@@ -6,6 +6,8 @@
 
   tools/robot/arm_run.sh tools/act/plug_trial.py --check    로봇을 움직이지 않는다: 연결, 자리, 길 검사
   tools/robot/arm_run.sh tools/act/plug_trial.py --hold     거치대에서 집어 들었다가 도로 놓기. 먼저 이것부터
+  tools/robot/arm_run.sh tools/act/plug_trial.py --see --hold [--check]   거치대 자리를 재어 두지 않고 카메라로 찾아서 집어 들었다가 도로 놓기 (plug_see.py). 홈에서 한 번, 위에 가서 다시 한 번 잰다.
+                                                            멀티탭 자리는 몰라도 된다. 꽂기는 아직 --see로 못 한다. --check를 붙이면 재고 길만 검사한다
   tools/robot/arm_run.sh tools/act/plug_trial.py            기존 방식으로 꽂기 (정해진 순서로 찾는다)
   tools/robot/arm_run.sh tools/act/plug_trial.py --rl       강화학습 모델로 꽂기. 토크 확인(tools/probe/wrench_sign.py) 뒤에만. 모델은 사용 승인 전이라 이 시험에서만 쓴다
   python tools/act/plug_trial.py --report                   쌓인 결과를 방법별로 비교
@@ -25,7 +27,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 for p in ("tools/act", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_perception", "ros2_ws/src/bedside_vla"):
     sys.path.insert(0, str(ROOT / p))
-from bedside_robot import plug, side_pick  # noqa: E402
+import plug_see  # noqa: E402
+from bedside_robot import plug, side_pick, top_pick  # noqa: E402
 from bedside_robot.give import slow_cfg  # noqa: E402
 from bedside_robot.plug_learned import Brain, LearnedPlug  # noqa: E402
 
@@ -40,6 +43,15 @@ def make(cfg: dict, arm, way: str, watch=lambda: "", say=lambda s: None):
         raise side_pick.NoWay(plug.missing(thing))
     a = (slow, arm, plug.plan(thing, slow), thing, watch, say)
     return LearnedPlug(Brain(MODEL), *a) if way == "rl" else plug.PlugRun(*a)
+
+
+def seen_run(cfg: dict, arm, eye, watch=lambda: "", say=lambda s: None):
+    """카메라로 찾은 충전기를 집는 길. 위에 가서 다시 재고 맞춘다. 움직이지 않는다. 못 찾으면 plug_see.Unsure, 길이 없으면 NoWay."""
+    thing, slow = cfg["things"]["adapter"], slow_cfg(cfg)
+    seen = eye.measure(arm.joints())
+    say(plug_see.told(seen))
+    spot = eye.spot(seen)
+    return top_pick.TopRun(slow, arm, top_pick.plan(spot, thing, slow, turns=(0.0,)), spot, thing, watch, say, aim=eye.again(spot))
 
 
 def trial(run, way: str, ask) -> tuple:
@@ -66,7 +78,8 @@ def trial(run, way: str, ask) -> tuple:
 def save(run, way: str, res: str, msg: str, said: str) -> None:
     LOG.parent.mkdir(exist_ok=True)
     p = run.thing["plug"]
-    row = {"at": time.strftime("%F %T"), "way": way, "result": res, "message": msg, "person": said, "tries": run.tries, "seek_s": round(run.seek_s, 1), "peak_n": round(run.r.peak_n, 1),
+    row = {"at": time.strftime("%F %T"), "way": way, "result": res, "message": msg, "person": said, "tries": getattr(run, "tries", 0), "seek_s": round(getattr(run, "seek_s", 0.0), 1),
+           "spot": [round(float(v), 4) for v in (run.spot.x, run.spot.y, run.spot.z, run.spot.yaw)], "peak_n": round(run.r.peak_n, 1),
            "push_n": p["push_n"], "socket": p["socket"], "model": getattr(run, "brain", None) and [run.brain.name, run.brain.sha],
            "presses": [np.round(v, 3).tolist() for v in getattr(run, "log", [])], "trace": run.r.trace}
     with LOG.open("a", encoding="utf-8") as f:
@@ -98,20 +111,38 @@ def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: fl
     return cfg, sc.PlugWorld(cfg["start_joints"], cfg["limits"]["links"], bodies, thing, hole, rub, fast=fast), thing
 
 
+def fake_eye(cfg: dict, arm, thing: dict):
+    """table()의 가짜 책상을 보는 가짜 카메라. 어댑터를 블록 고정대에 세워 둔다."""
+    import fake_scene as sc
+    hand, tcp = np.load(ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy"), 0.213
+    b = arm.bodies[0]
+    b.up += 0.033                                              # 실물처럼 윗면이 책상에서 약 108mm (2026-12-29에 잰 값)
+    arm.bodies.append(sc.blocks(b.x, b.y, b.yaw))
+
+    def pose(q) -> np.ndarray:
+        t = np.eye(4)
+        t[:3, :3], t[:3, 3] = plug_see.camera_pose(q, cfg["limits"]["links"], hand, tcp)
+        return t
+    return plug_see.Eye(sc.FakeCamera(arm, pose, arm.scene), lambda: sc.K, cfg, hand, tcp)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ("--check", "--mock", "--hold", "--rl", "--report"):
+    for k in ("--check", "--mock", "--hold", "--see", "--rl", "--report"):
         ap.add_argument(k, action="store_true")
     a = ap.parse_args()
     if a.hold and a.rl:
         ap.error("--hold와 --rl은 같이 쓰지 않습니다")
+    if a.see and not a.hold:
+        ap.error("--see는 지금 --hold와 같이만 씁니다 (집었다가 도로 놓기)")
     way = "hold" if a.hold else "rl" if a.rl else "rule"
     if a.report:
         print(report([json.loads(x) for x in LOG.read_text(encoding="utf-8").splitlines()] if LOG.exists() else []))
         return 0
     if a.mock:
-        cfg, arm, _ = table()
-        res = trial(make(cfg, arm, way, say=print), way, lambda t: print(t, "→ 예") or True)
+        cfg, arm, thing = table()
+        run = seen_run(cfg, arm, fake_eye(cfg, arm, thing), say=print) if a.see else make(cfg, arm, way, say=print)
+        res = trial(run, way, lambda t: print(t, "→ 예") or True)
         print(*res)
         return 0 if res[0] == "ok" else 1
     import real_trial as rt
@@ -127,25 +158,36 @@ def main() -> int:
         return 1
     arm = rt.connect(cfg, load_config(config_path(ROOT, "real.yaml")))
     arm.g.g["force_n"], arm.speed = cfg["things"]["adapter"]["force_n"], cfg["speed"]
-    watch = rt.Watch(lambda: (None, 0.0))
+    eye = plug_see.real_eye(cfg) if a.see else None
+    watch = rt.Watch(eye.cam if eye else lambda: (None, 0.0))
     p = cfg["things"]["adapter"]["plug"]
     print(f"연결됨: 그리퍼 {arm.width() * 1000:.0f}mm, 힘과 토크 {np.round(arm.wrench(), 2).tolist()}, 누르는 힘 {p['touch_n']}N / {p['push_n']}N, 방법: {NAMES[way]}", flush=True)
-    try:
-        run = make(cfg, arm, way, watch, lambda s: print("  " + s, flush=True))
-    except side_pick.NoWay as e:
-        print("출발하지 않음:", e)
-        return 1
     if not rt.at_home(arm, cfg):
         print("홈 자세가 아닙니다. 그리퍼가 빈손인지 보고 tools/act/real_trial.py로 홈에 둔 뒤 다시 해 주세요")
         return 1
     if arm.width() < cfg["gripper"]["open_min"]:
         print("그리퍼가 닫혀 있습니다. 빈손인지 보고 tools/act/real_trial.py --open으로 연 뒤 다시 해 주세요")
         return 1
+    try:
+        if not a.see:
+            run = make(cfg, arm, way, watch, lambda s: print("  " + s, flush=True))
+        elif a.check:
+            run = seen_run(cfg, arm, eye, watch, lambda s: print("  " + s, flush=True))
+    except (side_pick.NoWay, plug_see.Unsure) as e:
+        print("출발하지 않음:", e)
+        return 1
     if a.check:
         print("자리와 길 검사 통과. 로봇은 움직이지 않았습니다")
         return 0
-    if not rt.ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 멀티탭 플러그가 벽에서 빠져 있고, 충전기가 거치대에 있고, 멀티탭이 비어 있고, 다른 PC의 로봇 서버를 껐습니까?"):
+    if not rt.ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 책상에는 고정대에 세운 충전기와 빈 멀티탭만 있고, 다른 PC의 로봇 서버를 껐습니까? 자리를 재고 바로 출발합니다" if a.see else
+                  "비상정지 옆에 있고, 테이블 근처에 아무도 없고, 멀티탭 플러그가 벽에서 빠져 있고, 충전기가 거치대에 있고, 멀티탭이 비어 있고, 다른 PC의 로봇 서버를 껐습니까?"):
         return 0
+    if a.see:
+        try:                                                   # 손을 뺀 뒤에 잰다
+            run = seen_run(cfg, arm, eye, watch, lambda s: print("  " + s, flush=True))
+        except (side_pick.NoWay, plug_see.Unsure) as e:
+            print("출발하지 않음:", e)
+            return 1
     with watch:
         res, msg = trial(run, way, rt.ask)
     print({"ok": "됨", "missed": "안 됨", "halted": "멈춤"}[res] + ":", msg, flush=True)
