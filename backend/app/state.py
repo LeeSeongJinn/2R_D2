@@ -13,6 +13,11 @@ import time
 STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건네기"]
 AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
 HAND_PHASES = ("이동", "놓기")
+# 충전기 꽂기 (통합 프로그램만). 물건이 아니라 일이라서 단계와 말이 따로 있다. plug_check(옆 사람 확인)는 여러 번 나오므로 막대에 없다
+PLUG_STEPS = ["알아듣기", "자리 보기", "잡기", "꽂기", "끝까지 누르기"]
+PLUG_AT = {"find": 1, "grasp": 2, "plug": 3, "press": 4, "done": 5}
+PLUG_SAYS = {"find": "충전기 자리를 보고 있어요", "plug_check": "옆 사람이 확인하고 있어요", "grasp": "충전기를 잡고 있어요",
+             "plug": "충전기를 꽂고 있어요", "press": "충전기를 끝까지 누르고 있어요"}
 NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "과자"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
@@ -30,11 +35,14 @@ STOP_WHY = (("긴급", "긴급 호출로 멈췄어요"), ("화면 정지", "화�
 
 
 class State:
-    def __init__(self, cfg: dict, items: dict, clock=time.monotonic):
-        """items: label → 이름들. cfg: backend.yaml."""
+    def __init__(self, cfg: dict, items: dict, clock=time.monotonic, plug: bool = False):
+        """items: label → 이름들. cfg: backend.yaml. plug: [충전기 꽂기] 칸을 보인다 (보기만. items에 없어 누를 수 없다)."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.items = items
         self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
+        if plug:
+            self.tiles.append({"id": "plug", "name": "충전기 꽂기"})
+        self.plug_at = 1                            # 꽂기를 어디까지 했나 (PLUG_AT)
         self.task = {"request_id": "", "step": "", "result": "idle", "item": "", "reason": ""}
         self.task_at = self.changed_at = None
         self.robot = {"stopped": False, "needs_release": False, "phase": "", "reason": ""}
@@ -45,6 +53,9 @@ class State:
 
     def on_task(self, **task) -> None:
         with self.lock:
+            if task["item"] == "plug":
+                last = self.plug_at if task["request_id"] == self.task["request_id"] else 1
+                self.plug_at = PLUG_AT.get(task["step"], last)
             key = lambda t: (t["request_id"], t["step"], t["result"])
             if key(task) != key(self.task):
                 self.changed_at = self.clock()
@@ -114,6 +125,7 @@ class State:
                 result = "idle"
             name = NAMES.get(t["item"], "물건")
             stopped = self.robot["stopped"] or self.robot["needs_release"] or result == "stopped"
+            plug = t["item"] == "plug"
             done, mark, screen, title, sub = 0, "", "idle", "무엇을 가져다 드릴까요?", "눌러서 고르거나 말씀하세요"
             if not manager or not robot:
                 screen, title, sub = "offline", "화면 연결이 끊겼어요", "병상의 호출 버튼으로 간호사를 불러 주세요"
@@ -122,8 +134,19 @@ class State:
                 why = next((said for key, said in STOP_WHY if key in self.robot["reason"]), "")
                 if why:
                     sub = f"{why} · {sub}"
-                if t["step"] in AT and t["step"] != "done":
+                if plug:
+                    done, mark = self.plug_at, "fail"
+                elif t["step"] in AT and t["step"] != "done":
                     done, mark = AT[t["step"]], "fail"
+            elif plug and result == "running" and t["step"] in PLUG_SAYS:
+                # 취소는 find에서만 통합 프로그램에 닿는다. 그 뒤(moving)에는 멈춤만 있다
+                screen, title, done, mark = "busy" if t["step"] == "find" else "moving", PLUG_SAYS[t["step"]], self.plug_at, "now"
+                sub = "잠시만 기다려 주세요" if t["step"] in ("find", "plug_check") else "손은 가만히 두세요"
+            elif plug and result == "done":
+                screen, title, sub, done = "done", "충전기를 꽂았어요", "더 필요한 것이 있으면 말씀하세요", len(PLUG_STEPS)
+            elif plug and result in ("refused", "failed"):
+                title = "지금은 충전기를 꽂을 수 없어요" if result == "refused" else "충전기를 꽂지 못했어요"
+                screen, sub, done, mark = result, t["reason"], self.plug_at, "fail"
             elif result == "running" and t["step"] == "choose":
                 screen, title, sub, done, mark = "choose", "어느 것을 드릴까요?", "누르거나 이름을 말씀하세요", 1, "now"
             elif result == "running" and t["step"] == "find":
@@ -145,7 +168,7 @@ class State:
                 title, sub = "취소했어요", "무엇을 드릴지 다시 고르세요"
             elif result == "no_answer":
                 title, sub = "대답이 없어서 취소했어요", "필요하면 다시 고르세요"
-            return {"screen": screen, "title": title, "sub": sub, "steps": STEPS, "done": done, "mark": mark,
+            return {"screen": screen, "title": title, "sub": sub, "steps": PLUG_STEPS if plug else STEPS, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
                     "robot": robot, "called": called, "prompt": self.prompt if voice else "",
                     "camera": fresh(self.image_at),
