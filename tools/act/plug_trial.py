@@ -115,6 +115,7 @@ def main() -> int:
         print(*res)
         return 0 if res[0] == "ok" else 1
     import real_trial as rt
+    from plug_push import answer
     from bedside_core.config import config_path, load_config
     from bedside_robot.top_pick import NotApproved
     from fetch_server import thing_config, zones
@@ -148,7 +149,7 @@ def main() -> int:
     with watch:
         res, msg = trial(run, way, rt.ask)
     print({"ok": "됨", "missed": "안 됨", "halted": "멈춤"}[res] + ":", msg, flush=True)
-    save(run, way, res, msg, input("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): ").strip())
+    save(run, way, res, msg, answer("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): "))
     if res == "halted":
         print("로봇은 그 자리에 서 있습니다. 왜 멈췄는지 보기 전에는 다시 움직이지 마세요")
     return 0 if res == "ok" else 1

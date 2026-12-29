@@ -124,6 +124,29 @@ def test_touching_tells_whether_the_last_press_went_all_the_way(monkeypatch, cap
         assert word in capsys.readouterr().out and kept[-1]["way"] == "touch" and kept[-1]["legs"] == []
 
 
+def test_an_arm_left_on_the_charger_can_be_lifted(monkeypatch):
+    kept, run = [], pp.mock_top()
+    monkeypatch.setattr(pp, "save", kept.append)
+    assert pp.top(run, lambda t: "위로" not in t, lambda t: "", steps=()) == 0          # 올라가지 않고 끝남
+    low, n = z2(run), len(run.arm.log)
+    assert pp.up(run, None, YES) == 1 and pp.up(run, {**kept[-1], "touch_z": low + 0.01}, YES) == 1 and len(run.arm.log) == n
+    assert pp.up(run, kept[-1], YES) == 0 and z2(run) - low == pytest.approx(pp.UP, abs=1e-3)
+
+
+def test_keys_typed_while_moving_are_not_an_answer():
+    """움직이는 동안 친 Enter가 다음 움직임의 '예'가 되면 안 된다."""
+    import pty
+    import time
+    code = "import sys, time; sys.path.insert(0, 'tools/act'); import real_trial as rt; print('준비', flush=True); time.sleep(1.0); print('답', rt.ask('?'), flush=True)"
+    me, term = pty.openpty()
+    p = subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdin=term, stdout=subprocess.PIPE, text=True)
+    assert "준비" in p.stdout.readline()
+    os.write(me, b"\n")
+    time.sleep(2.0)
+    os.write(me, b"q\n")
+    assert "답 False" in p.communicate(timeout=20)[0]
+
+
 def z2(run):
     return joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]
 

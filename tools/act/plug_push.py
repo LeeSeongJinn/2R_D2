@@ -13,6 +13,7 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --top        잡지 않고, 닫은 손가락으로 충전기 윗면을 위에서 누른다. 팔은 충전기 바로 위 (재고 10cm 올라온 자리).
                                                               천천히 내려가 닿으면 서고, 15 → 20 → 25N 순서로 한 번씩 물어보고 누른다 (2026-12-29 사용자 결정, --top만)
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (3N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
+  tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   python tools/act/plug_push.py --mock [--top]                        가짜 팔 (장비를 안 움직임)
 누르기 전과 놓기 전에 묻는다. 한계는 멈추라고 하는 힘이다. 서는 동안 조금 더 눌려 순간 힘은 그보다 크다.
 움직이는 동안 멈추기: 비상정지, Ctrl+C. 멀티탭 근처에 손을 두지 않는다.
@@ -237,6 +238,37 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
     return 1 if why else 0
 
 
+def up(run: Push, last: dict | None, ask) -> int:
+    """닿은 채로 끝난 자리에서 올라간다. last: 그때의 기록 (닿기 전의 힘을 안다)."""
+    q = np.asarray(run.arm.joints(), float)
+    z = joint_path.pose(q, run.c["limits"]["links"])[0][2]
+    if last is None or run.arm.width() > SHUT or abs(z - (last["legs"][-1]["rows"][-1][1] if last["legs"] else last["touch_z"])) > 0.003:
+        print("바로 전에 닿은 채로 끝난 자리가 아니에요. 펜던트로 올려 주세요")
+        return 1
+    pts = run.way(UP)
+    why = "팔이 닿지 않아요" if not pts else joint_path.check(q, pts, run.c["limits"])
+    if why:
+        print("올라갈 길이 없어요:", why)
+        return 1
+    if not ask(f"비상정지 옆에 있고 근처에 손이 없습니까? 닫은 채로 곧게 위로 10cm 올라갑니다 (높이 {z * 1000:.0f} → {(z + UP) * 1000:.0f}mm)"):
+        return 0
+    why = run.leave(last["zero"], z + UP)
+    print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else "올라왔습니다")
+    return 1 if why else 0
+
+
+def notes() -> list:
+    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(OUT.glob("*.json"))]
+
+
+def answer(text: str) -> str:
+    """미리 눌린 키는 버리고 새로 적은 것만 받는다."""
+    if sys.stdin.isatty():
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    return input(text).strip()
+
+
 def trial(run: Push, far: float, limit: float, ask, tell, keep: bool = True) -> int:
     why = ready(run, far)
     if why:
@@ -338,6 +370,7 @@ def main() -> int:
     ap.add_argument("--again", action="store_true")
     ap.add_argument("--top", action="store_true")
     ap.add_argument("--touch", action="store_true")
+    ap.add_argument("--up", action="store_true")
     ap.add_argument("--limit", type=number, default=8.0, help="멈추라고 하는 힘 (N)")
     ap.add_argument("--mm", type=float, default=19.0, help="가장 많이 내려갈 거리. 핀 길이 19mm까지")
     a = ap.parse_args()
@@ -360,14 +393,16 @@ def main() -> int:
         print(why or "누를 수 있는 자세입니다. 로봇은 움직이지 않았습니다")
         return 1 if why else 0
     with watch:
+        if a.up:
+            return up(run, next((d for d in reversed(notes()) if "touch_z" in d), None), rt.ask)
         if a.touch:
-            old = [d for f in sorted(OUT.glob("*.json")) if (d := json.loads(f.read_text(encoding="utf-8"))).get("way") == "top" and d["legs"]]
-            return top(run, rt.ask, lambda t: input(t).strip(), steps=(), before=old[-1] if old else None)
+            old = [d for d in notes() if d.get("way") == "top" and d["legs"]]
+            return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None)
         if a.top:
-            return top(run, rt.ask, lambda t: input(t).strip())
+            return top(run, rt.ask, answer)
         if a.again and again(run, rt.ask):
             return 1
-        return trial(run, far, a.limit, rt.ask, lambda t: input(t).strip())
+        return trial(run, far, a.limit, rt.ask, answer)
 
 
 if __name__ == "__main__":
