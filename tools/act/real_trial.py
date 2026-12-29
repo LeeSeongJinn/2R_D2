@@ -428,12 +428,13 @@ def main() -> int:
     policy = None if a.stop_test or a.open else PolicyClient(cfg["model"], cfg["limits"]["links"])
     with contextlib.redirect_stdout(sys.stdout if say is print else sys.stderr):      # 두산 라이브러리가 찍는 이름들
         arm = connect(cfg, real)
+    if a.open:                                                 # 카메라 없이도 연다 (실물 2026-12-29: 카메라가 안 잡혀 그리퍼를 못 열었다)
+        return open_only(arm, cfg)
+    with contextlib.redirect_stdout(sys.stdout if say is print else sys.stderr):
         cam = topic_camera() or Camera()
     say("카메라: " + ("토픽으로 받음 (다른 PC와 같이 봄)" if not isinstance(cam, Camera) else "직접 엶"))
     try:
         say(f"연결됨: 홈과 차이 {np.degrees(np.abs(arm.joints() - cfg['start_joints']).max()):.1f}도, 그리퍼 {arm.width() * 1000:.0f}mm, 힘 {np.round(arm.force(), 1).tolist()}N")
-        if a.open:
-            return open_only(arm, cfg)
         if a.stop_test:
             return stop_test(arm, cfg, Watch(cam))
         det = open_detector()
