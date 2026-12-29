@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버 두 개, 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
+#   tools/integrated/start.sh              모두 켜고 전부 말로 (run.py --voice)
+#   tools/integrated/start.sh --text       모두 켜고 글로
+#   tools/integrated/start.sh --check      모두 켜고 재기만 (안 움직임). 그 밖의 옵션은 run.py로 간다: --heard, 컵 …
+#   tools/integrated/start.sh --prepare    run.py만 빼고 켠다 (안 움직임)
+#   tools/integrated/start.sh --status     무엇이 켜져 있는지만 본다
+#   tools/integrated/start.sh --stop       이것으로 켠 것을 끈다
+# 이미 켜져 있는 것은 그대로 쓴다. run.py가 끝나도 나머지는 켜 둔다: 다음에 바로 켜지고, 팔이 멈춰 선 채 드라이버가 꺼지지 않는다.
+# ros2 launch로 묶지 않은 까닭: Ctrl+C가 드라이버에도 한꺼번에 가서, 움직이는 팔을 세우기 전에 드라이버가 꺼질 수 있다.
+cd "$(dirname "$0")/../.." || exit 1
+runs="$PWD/ros2_ws/src/bedside_robot/handover/data/act/runs"
+tissue="${TISSUE_MODEL:-$runs/smolvla1/checkpoints/010000/pretrained_model}"       # tissue-smolvla v1 (8790)
+cup="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"           # cup-pour-smolvla v1 (8792). 다른 PC는 MLflow에서 받아 경로를 지정한다
+logs="$PWD/logs/integrated"; pids="$logs/pids"; mkdir -p "$logs"
+
+port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
+# [r]: 동시에 도는 다른 확인 명령을 드라이버로 착각하지 않게
+driver() { pgrep -f '[r]os2_control_node .*__ns:=/dsr01' > /dev/null; }
+camera() { pgrep -f '[r]ealsense2_camera_node.*wrist_camera' > /dev/null; }
+program() { pgrep -f '[p]ython[^ ]* tools/integrated/run\.py' > /dev/null; }
+state() { if "${@:2}"; then echo "  켜짐  $1"; else echo "  꺼짐  $1"; fi; }
+
+case "${1:-}" in
+  --status) state "로봇 드라이버" driver; state "손목 카메라" camera; state "휴지 모델 (8790)" port 8790; state "컵·병 모델 (8792)" port 8792; state "통합 프로그램" program; exit 0;;
+  --stop)
+    program && { echo "통합 프로그램이 켜져 있습니다. 먼저 그 터미널에서 q로 끝내세요"; exit 1; }
+    [ -s "$pids" ] || { echo "이것으로 켠 것이 없습니다"; exit 0; }
+    while read -r pid began name; do      # 번호가 다른 프로그램에 다시 쓰였으면 건드리지 않는다
+      [ "$(ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' ')" = "$began" ] && kill -INT -- "-$pid" 2>/dev/null && echo "끄는 중: $name"
+    done < "$pids"
+    for _ in $(seq 30); do      # 다 꺼질 때까지 최대 15초
+      left=""; while read -r pid began name; do [ "$(ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' ')" = "$began" ] && left="$left $name($pid)"; done < "$pids"
+      [ -z "$left" ] && { rm -f "$pids"; echo "모두 껐습니다"; exit 0; }; sleep 0.5
+    done
+    echo "아직 안 꺼졌습니다:$left"; exit 1;;
+esac
+program && { echo "통합 프로그램이 이미 켜져 있습니다"; exit 1; }
+for o in "$@"; do      # 잘못 친 옵션으로 드라이버가 켜지지 않게 먼저 본다
+  case "$o" in --text|--check|--prepare|--voice|--heard|--whole|--step|휴지|컵|물) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
+done
+
+# 뒤에서 켜면 Ctrl+C 신호를 무시하는 채로 시작해 --stop이 듣지 않는다. env --default-signal로 되돌린다 (2026-12-29)
+begin() {      # begin <이름> <기록 파일> <명령...>: 따로 묶어 켠다 (이 터미널의 Ctrl+C가 가지 않는다)
+  echo "켜는 중: $1"
+  setsid env --default-signal=INT,QUIT "${@:3}" < /dev/null > "$logs/$2.log" 2>&1 &
+  sleep 0.3; echo "$! $(ps -o lstart= -p $! | tr -d ' ') $1" >> "$pids"
+}
+ready() {      # ready <이름> <기록 파일> <최대 초> <확인 명령...>
+  local end=$((SECONDS + $3))
+  until "${@:4}"; do
+    [ $SECONDS -lt $end ] || { echo "$1: $3초 안에 준비되지 않았습니다. 기록의 끝 ($logs/$2.log):"; tail -n 12 "$logs/$2.log"; exit 1; }
+    sleep 0.5
+  done
+  echo "  준비됨: $1"
+}
+for m in "$tissue" "$cup"; do [ -f "$m/model.safetensors" ] || { echo "모델이 없습니다: $m (TISSUE_MODEL, CUP_MODEL로 폴더를 지정하세요)"; exit 1; }; done
+serve=(env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py)
+driver || begin "로봇 드라이버" driver tools/robot/arm_driver.sh
+camera || begin "손목 카메라" camera env CAM_FPS=30 tools/robot/camera_topic.sh
+port 8790 || begin "휴지 모델" tissue "${serve[@]}" --port 8790 --model "$tissue"
+port 8792 || begin "컵·병 모델" cup "${serve[@]}" --port 8792 --model "$cup"
+
+env_ros() { bash -c 'source tools/robot/camera_env.sh > /dev/null 2>&1; '"$1"; }
+stop_service() { env_ros 'timeout 8 ros2 service list --no-daemon 2>/dev/null | grep -q "^/dsr01/.*move_stop$"'; }
+picture() { env_ros 'timeout 6 ros2 topic echo --once --field width /wrist_camera/color/camera_info > /dev/null 2>&1'; }
+ready "휴지 모델" tissue 90 port 8790
+ready "컵·병 모델" cup 90 port 8792
+ready "손목 카메라" camera 40 picture
+ready "로봇 드라이버" driver 60 stop_service
+[ "${1:-}" = --prepare ] && { echo "다 켜졌습니다. 이어서: tools/integrated/start.sh"; exit 0; }
+case "${1:-}" in --text) shift;; ""|--heard) set -- --voice "$@";; esac
+trap : INT                                                        # Ctrl+C는 run.py가 받아 팔을 세운다
+tools/robot/arm_run.sh tools/integrated/run.py "$@"; code=$?
+echo "드라이버, 카메라, 모델은 켜 둡니다. 다시 켜기: tools/integrated/start.sh   모두 끄기: tools/integrated/start.sh --stop"
+exit $code

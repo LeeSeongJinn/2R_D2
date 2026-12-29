@@ -6,7 +6,8 @@
     tools/robot/arm_run.sh tools/act/pour_trial.py                     # ⚠ 움직임: 100도 (side.yaml pour.angle)
     tools/robot/arm_run.sh tools/act/pour_trial.py --go                # ⚠ 움직임: 묻지 않고 한 번
     tools/robot/arm_run.sh tools/act/pour_trial.py --vla --check       # 안 움직임: 모델의 첫 답까지 본다 (모델 서버가 켜져 있어야 한다)
-    tools/robot/arm_run.sh tools/act/pour_trial.py --vla               # ⚠ 움직임: 병까지 가기와 컵 옆으로 옮기기를 모델이 한다. 모델이 움직이기 전마다 Enter
+    tools/robot/arm_run.sh tools/act/pour_trial.py --vla               # ⚠ 움직임: 병까지 가기만 모델이 한다. 모델이 움직이기 전마다 Enter
+    (--vla-carry를 더하면 든 병을 컵 옆으로 옮기는 것도 모델이 한다. cup-pour-smolvla v1은 쓰지 않는다: 병을 들면 카메라에 컵이 안 보여 최대 23cm 틀린다)
 
 순서: 홈에서 병과 컵을 재기 → 병 집기 (side_pick, 실물 확인됨) → 컵 옆으로 → 기울이기 → 멈추기 → 세우기 → 제자리에 내려놓기 → 홈.
 붓는 길(pour.py)은 2026-12-27 계산으로만 확인했다. 실물 첫 시험은 빈 병으로 한다.
@@ -316,8 +317,10 @@ def main() -> int:
     ap.add_argument("--angle", type=float, help="병을 기울일 각도(도). 비우면 side.yaml pour.angle")
     ap.add_argument("--bottle", choices=["bottle_open", "bottle"], default="bottle_open", help="bottle_open: 뚜껑 연 병 (가까이에서는 깊이로만 찾는다), bottle: 흰 뚜껑 닫은 파란 병")
     ap.add_argument("--no-taught", action="store_true", help="직접교시한 값을 쓰지 않고 계산한 자세로")
-    ap.add_argument("--vla", action="store_true", help="병까지 가기와 컵 옆으로 옮기기를 배운 모델이 한다. 집기와 기울이기는 잰 자리에 맞춘다")
+    ap.add_argument("--vla", action="store_true", help="병까지 가기를 배운 모델이 한다. 집기, 옮기기, 기울이기는 잰 자리에 맞춘다")
+    ap.add_argument("--vla-carry", action="store_true", help="--vla에 더해, 든 병을 컵 옆으로 옮기는 것도 모델이 한다 (새 모델을 시험할 때만)")
     a = ap.parse_args()
+    a.vla = a.vla or a.vla_carry
     if a.vla:
         a.no_taught = True                                        # 녹화가 계산한 자세로 부은 것이라 모델도 그 자세를 배웠다
     mode = "mock" if a.mock else "check" if a.check else "real"
@@ -335,6 +338,7 @@ def main() -> int:
             if a.vla:
                 from fake_pour_model import FakeModel
                 FakeModel(trial).use()
+                trial.model = trial.model if a.vla_carry else None
             result, why = trial.once()
             print(f"{result}: {why}")
             return 0 if result == "poured" else 1
@@ -349,7 +353,7 @@ def main() -> int:
         arm = rt.connect(cfg, real)
         st = rp.Station(arm, cam, eyes, cfg, a.bottle, None, ROOT / "logs/pour", "fetch", tasks and tasks.at("grasp"))
         trial = Trial(st, ask)
-        trial.model = tasks
+        trial.model = tasks if a.vla_carry else None
         if mode == "check":
             try:
                 spot, plan = trial.measure()

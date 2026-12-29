@@ -1,0 +1,180 @@
+"""한 번 켠 동안의 대화: 말이나 글을 받아 가져다주기, 저장, 되돌리기 가운데 하나를 시킨다."""
+from __future__ import annotations
+
+from dataclasses import replace
+
+import record_pick as rp
+from bedside_core.memory import tables
+
+from . import memory, understand, voice as ears
+from .jobs import chosen, run_all
+from .settings import C
+from .table import JOBS
+
+rt, THIN = rp.rt, C["hand"]["thin"]
+SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
+TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
+STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
+
+
+class Session:
+    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None):
+        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables)."""
+        self.arm, self.act, self.cfgs, self.table, self.jobs, self.watch = arm, act, cfgs, table, jobs, watch
+        self.say, self.ask, self.grip, self.voice, self.store = say, ask, grip, voice, store
+        self.ok = False                                           # 마지막으로 가져다준 일이 다 됐는지
+
+    def tell(self, text: str) -> None:
+        """화면에도 쓰고 소리로도 말한다."""
+        print("  " + text, flush=True)
+        if self.voice:
+            self.voice.speak(text)
+
+    def now(self):
+        return self.store.clock().replace(tzinfo=None)
+
+    # --- 팔이 움직이는 일 ---
+    def _start(self) -> bool:
+        """새로 시킨 일을 시작해도 되는지. 시킨 뒤에 말로 멈추라고 했으면 시작하지 않는다."""
+        self.watch.why = self.voice.why() if self.voice else ""
+        if self.watch.why:
+            self.say(f"{self.watch.why}. 시작하지 않았습니다")
+        return not self.watch.why
+
+    def _open(self) -> bool:
+        """그리퍼를 연다. 컵이나 병을 쥐고 있으면 떨어뜨리지 않게 열지 않고 False."""
+        if self.arm.width() < THIN:                               # 빈손이거나 휴지다 (컵과 병은 이보다 두껍다). 떨어뜨려도 되니 열고 시작한다 (2026-12-29 사용자 요청)
+            self.say("그리퍼가 닫혀 있어 엽니다")
+            self.jobs._use(self.act, self.grip)
+            self.arm.open_gripper()
+        if self.arm.width() < self.act["gripper"]["open_min"]:
+            self.say("그리퍼가 무언가를 쥐고 있어 시작하지 않습니다. 쥔 것을 받고: tools/robot/tissue.sh --open (홈에서)")
+            return False
+        return True
+
+    def fetch(self, names) -> bool:
+        """고른 것을 차례로 가져다준다. 로봇이 멈춰 섰으면 False."""
+        self.ok = False
+        with self.watch:
+            if not self._start():
+                return True
+            if not self._open():
+                return False
+            j = self.jobs
+            out = run_all(names, self.table, {"휴지": j.pull, "컵": j.mug, "물": j.water}, self.say, self.ask, j.home)
+            bad = any(r == "halted" for r, _ in out.values())
+            why = "" if bad else j.home()
+        if bad or why:
+            print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
+            return False
+        self.ok = len(out) == len(names) and all(r in ("done", "poured") for r, _ in out.values())
+        if self.voice:
+            self.voice.speak("다 했어요" if self.ok else "가져오지 못했어요. 화면에 이유가 있어요")
+        return True
+
+    def back(self, entry: dict) -> bool:
+        """저장한 자리로 되돌린다. 로봇이 멈춰 섰으면 False."""
+        with self.watch:
+            if not self._start() or not self._open():
+                return True
+            why = self.jobs.home()
+            force = {self.table.cup: self.cfgs["cup"]["things"]["cup"]["force_n"], self.table.bottle: self.cfgs["bottle_open"]["side"]["pour"]["force_n"]}
+            if not why and memory.undo(self.table, memory.unpack(entry["objects"]), lambda st: self.jobs._use(st.cfg, force[st]), self.say):
+                return True
+        print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
+        return False
+
+    def keep(self, name: str = "") -> None:
+        """지금 컵과 병의 자리를 저장한다. 홈에서만 잴 수 있어, 홈이 아니면 먼저 홈으로 간다."""
+        why = "" if rt.at_home(self.arm, self.act) else self.jobs.home()
+        goals = {} if why else memory.remember(self.table, self.say)
+        if goals:
+            self.tell(tables.say_table(self.store.save(name, memory.pack(goals)), self.now()) + "로 기억했어요")
+        else:
+            self.tell(f"저장하지 못했어요{': ' + why if why else ''}")
+
+    # --- 대화 ---
+    def sure(self, text: str) -> bool:
+        """LLM이 알아들은 것은 틀릴 수 있어, 움직이기 전에 한 번 묻는다."""
+        return self.voice.sure(text) if self.voice else rp.wait(f"  {text} (Enter = 네, q = 아니오)") in ("", "네", "응", "예")
+
+    def told(self, when) -> None:
+        """저장한 것이 있는지, 언제 것인지 알려 준다."""
+        w = when and replace(when, last=False)                    # "아까 저장했어?"에도 있는 것을 다 알려 준다
+        got = tables.match(self.store.all(), w) if w else sorted(self.store.all(), key=tables.time_of, reverse=True)
+        self.tell(f"네, {len(got)}개 있어요. 가장 최근은 {tables.say_table(got[0], self.now())}이에요" if got else "그때 저장한 것은 없어요" if w else "아직 저장한 것이 없어요")
+        for line in memory.listing(got, self.now()):
+            self.say(line)
+
+    def undo(self, want, ask: bool) -> bool:
+        got = tables.match(self.store.all(), want.when or tables.When(last=True))
+        if not got:
+            self.tell("그때 저장한 것이 없어요" if want.kind == "load" else "저장한 것이 없어요. 먼저 저장해야 해요")
+            return True
+        if len(got) > 1:
+            self.say(f"맞는 것이 {len(got)}개라 가장 최근 것을 골랐어요")
+        if ask and not self.sure(f"{tables.say_table(got[0], self.now())}로 되돌릴까요?"):
+            return True
+        if not self.back(got[0]):
+            return False
+        if self.voice:
+            self.voice.speak("끝났어요")
+        return True
+
+    def meant(self, text: str, spoken: bool) -> tuple:
+        """(가져다줄 것들, 저장·되돌리기 쪽 뜻). 로봇에게 한 말이 아니면 (None, None)."""
+        names = ears.wanted(text) if spoken else chosen(text)
+        if names:
+            return names, None
+        if spoken and not ears.about_table(text):                 # 호출어 없이 들으므로 잡담도 온다. LLM에 보내지도, 되묻지도 않는다
+            return None, None
+        want = understand.Want({"저장": "save", "되돌리기": "undo"}.get(text, ""))
+        if not want.kind:                                         # LLM은 저장과 되돌리기에만 쓴다 (2026-12-29 사용자 결정)
+            want = understand.ask(text)
+        return (None, None) if spoken and want.kind == "unknown" and not want.why else ([], want)
+
+    def once(self, text: str, spoken: bool) -> bool | None:
+        """말 하나를 한다. 로봇이 멈춰 섰으면 False, 로봇에게 한 말이 아니면 None."""
+        if spoken and ears.helps(text):                           # 목소리를 확인하지 않고 온 말이다
+            self.tell("여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요")
+            return True
+        names, want = self.meant(text, spoken)
+        if names is None:
+            return None
+        if spoken:
+            print(f"  들음: {text}", flush=True)
+        if names:
+            if spoken and not self.voice.soon(f"{', '.join(names)} 가져다드릴게요", ears.SAY_S):
+                self.say(f"{self.voice.why()}. 시작하지 않았습니다")
+                return True
+            return self.fetch(names)
+        if want.why:
+            self.say(f"LLM을 부르지 못했어요 ({want.why}). {', '.join(JOBS)}, 저장, 되돌리기는 그대로 됩니다")
+        elif want.kind == "save":
+            if text == "저장" or rt.at_home(self.arm, self.act) or self.sure("홈으로 가서 저장할까요?"):
+                self.keep(want.name)
+        elif want.kind == "list":
+            self.told(want.when)
+        elif want.kind in ("undo", "load"):
+            return self.undo(want, spoken or text != "되돌리기")
+        else:
+            self.say("저장이나 되돌리기로 알아듣지 못했어요. 움직이지 않았습니다 (휴지, 컵, 물은 그 글자 그대로 쳐 주세요)")
+        return True
+
+    def run(self) -> int:
+        again = True                                              # 안내를 다시 적을지. 상관없는 말을 넘긴 뒤에는 조용히 계속 듣는다
+        while True:
+            try:
+                if self.voice:
+                    self.voice.forget()                           # 움직이는 동안 들은 말로 또 움직이지 않는다
+                    text, spoken = self.voice.hear(SPEAK if again else "")
+                else:
+                    text, spoken = rp.wait(TYPE).strip(), False   # 움직이는 동안 미리 친 글은 버린다
+                if text in ("q", "Q"):
+                    return 0
+                done = self.once(text, spoken) if text else True
+                if done is False:
+                    return 1
+                again = done is not None
+            except KeyboardInterrupt:
+                return 0
