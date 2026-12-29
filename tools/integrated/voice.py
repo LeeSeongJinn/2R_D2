@@ -10,6 +10,7 @@ import queue
 import re
 import select
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -26,7 +27,10 @@ ASKS = ("줘", "주세요", "주라", "달라", "갖다", "가져", "가지고�
 MEMORY = ("저장", "기억", "되돌", "원래", "처럼", "대로", "제자리", "돌려")      # 이 말이 있으면 물건 이름이 있어도 저장·되돌리기 쪽이다 (LLM이 본다)
 TALK = MEMORY + ("아까", "그때", "전에", "어제", "그저께", "시간대", "정리", "갖다놔", "갖다놓", "가져다놔", "가져다놓", "되놔")      # 호출어 없이 듣는 동안 LLM에 보낼 말. 나머지 잡담은 이 PC 밖으로 보내지 않는다
 NOT = ("지마", "지말", "말고", "안줘", "필요없", "싫", "가져가", "치워", "됐어", "아니")
+NO_NURSE = "여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요"
 ALOUD = ("건네줄 곳으로 가요", "위로 살짝 당기면 놓아요", "놓았어요", "휴지를 받아 주세요", "따랐어요", "둘러봅니다", "다시 찾")      # 일하는 중의 안내 가운데 소리로도 말할 것
+TO_PERSON = "건네줄 곳으로 가요"                                 # give.py가 건네러 출발할 때 하는 말. 화면의 단계가 "건네기"로 바뀐다
+NAMESPACE = "/integrated_" + re.sub(r"[^A-Za-z0-9]", "_", socket.gethostname())      # 이 PC의 환자 화면(tools/robot/screen.sh)과 같은 통로. 같은 망의 다른 PC에서 한 말로 이 로봇이 움직이지 않게 PC마다 다르다
 LOST_S, READY_S, ANSWER_S, SAY_S = (C["voice"][k] for k in ("lost_s", "ready_s", "answer_s", "say_s"))
 
 
@@ -47,26 +51,29 @@ class Voice:
     def __init__(self, root, show_all: bool = False):
         """show_all: 버린 말과 이유, 목소리 점수까지 화면에 (말이 안 먹힐 때)."""
         import rclpy
-        from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
+        from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, TaskStatus, Utterance
         from rclpy.context import Context
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.node import Node
         from rclpy.signals import SignalHandlerOptions
-        self.Prompt, self.Status = PatientPrompt, RobotStatus
+        self.Prompt, self.Status, self.Task = PatientPrompt, RobotStatus, TaskStatus
         self.heard: queue.Queue = queue.Queue()
         self.beat = self.stopped = self.marked = float("-inf")
         self.busy = False                                     # 로봇이 움직일 수 있는 동안. 말이 끝나기 전에도 "멈춰"를 찾는다
         self.watch = None
-        ns = f"/integrated_{os.getpid()}"                        # 같은 망의 다른 PC에서 한 말로 이 로봇이 움직이지 않게
+        self.task = {"request_id": "", "step": "", "result": "idle", "item": "", "reason": ""}      # 환자 화면에 보일 것 (show)
+        self.phase, self.by_screen = "", False
+        ns = NAMESPACE
         ctx = Context()
         rclpy.init(context=ctx, signal_handler_options=SignalHandlerOptions.NO)
         self.node = Node("ear", context=ctx, namespace=ns)
-        self.node.create_subscription(Utterance, "utterance", lambda m: self.heard.put(m.text), 10)
+        self.node.create_subscription(Utterance, "utterance", lambda m: self._hear(m.text), 10)
         self.node.create_subscription(Emergency, "emergency", self._stop, 10)
         self.node.create_subscription(Heartbeat, "heartbeat", lambda m: setattr(self, "beat", time.monotonic()), 10)
         self.says = self.node.create_publisher(PatientPrompt, "patient_prompt", 10)
         self.status = self.node.create_publisher(RobotStatus, "robot_status", 10)
-        self.node.create_timer(0.2, lambda: self.status.publish(RobotStatus(state=RobotStatus.MOVING if self.busy else RobotStatus.IDLE)))
+        self.tasks = self.node.create_publisher(TaskStatus, "task_status", 10)
+        self.node.create_timer(0.2, self._report)
         ex = SingleThreadedExecutor(context=ctx)
         ex.add_node(self.node)
         threading.Thread(target=ex.spin, daemon=True).start()
@@ -77,12 +84,38 @@ class Voice:
             [str(root / "venvs/bedside/bin/python"), "-m", "bedside_voice.voice_node", "--ros-args", "-r", f"__ns:={ns}", "-p", "only_registered:=true", "-p", "no_wake:=true", "-p", f"quiet:={str(not show_all).lower()}"],
             cwd=root, env=env, stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=lambda: libc.prctl(1, signal.SIGTERM))
 
+    def _report(self) -> None:
+        """음성 프로그램과 환자 화면에 지금 상태를 알린다."""
+        task, S = self.task, self.Status
+        halted = task["result"] == "stopped"
+        why = "" if not halted else "화면 정지" if self.by_screen else "음성 정지" if self.stopped > self.marked else ""      # backend/app/state.py STOP_WHY의 말
+        self.status.publish(S(state=S.STOPPED if halted else S.MOVING if self.busy else S.IDLE, phase=self.phase, reason=why))
+        self.tasks.publish(self.Task(**task))
+
+    def show(self, item: str = "", step: str = "", result: str = "idle", reason: str = "") -> None:
+        """환자 화면에 보일 단계 (TaskStatus.msg). 로봇을 움직이지 않는다."""
+        if result != "running" or step != self.task["step"]:
+            self.phase = ""
+        begins = step == "find" and result == "running" or result == "refused" and self.task["result"] != "running"
+        self.task = {"request_id": str(time.monotonic()) if begins else self.task["request_id"], "step": step, "result": result, "item": item, "reason": reason}
+
+    def _hear(self, text: str) -> None:
+        """들은 말과 화면에서 누른 것. 움직이는 동안의 말은 나중에 버리므로(forget), 바로 들어야 하는 것은 여기서 본다."""
+        if self.busy and compact(text) == "취소" and self.task["step"] == "find":      # 화면의 [취소]는 물건을 가지러 가기 전에만 있다
+            self.stopped = time.monotonic()
+            if self.watch is not None:
+                self.watch.why = self.watch.why or self.why()
+        elif self.busy and calls_nurse(text):
+            self.speak(NO_NURSE)
+        else:
+            self.heard.put(text)
+
     def _stop(self, m) -> None:
-        self.stopped = time.monotonic()
+        self.stopped, self.by_screen = time.monotonic(), m.source == "screen"
         if self.watch is not None and self.busy:
             self.watch.why = self.watch.why or self.why()
         if m.kind == m.EMERGENCY:
-            self.speak("여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요")
+            self.speak(NO_NURSE)
 
     def ready(self) -> bool:
         """마이크와 글자 변환이 켜질 때까지 기다린다."""
@@ -95,7 +128,7 @@ class Voice:
 
     def mark(self) -> None:
         """새 일을 시켰다. 이보다 앞의 "멈춰"는 지난 일이다."""
-        self.marked = time.monotonic()
+        self.marked, self.by_screen = time.monotonic(), False
 
     def why(self) -> str:
         """멈출 이유. 멈추라는 말은 새 일을 시킬 때까지 남는다."""
@@ -109,6 +142,8 @@ class Voice:
 
     def aloud(self, line: str) -> None:
         """일하는 중의 안내 한 줄. 사람이 들어야 할 것만 소리로도 말한다."""
+        if TO_PERSON in line:
+            self.phase = "이동"
         if any(w in line for w in ALOUD):
             self.speak(line)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버 두 개, 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
+# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버 두 개, 환자 화면, 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
 #   tools/integrated/start.sh              모두 켜고 전부 말로 (run.py --voice)
 #   tools/integrated/start.sh --text       모두 켜고 글로
 #   tools/integrated/start.sh --check      모두 켜고 재기만 (안 움직임). 그 밖의 옵션은 run.py로 간다: --heard, 컵 …
@@ -19,10 +19,11 @@ port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
 driver() { pgrep -f '[r]os2_control_node .*__ns:=/dsr01' > /dev/null; }
 camera() { pgrep -f '[r]ealsense2_camera_node.*wrist_camera' > /dev/null; }
 program() { pgrep -f '[p]ython[^ ]* tools/integrated/run\.py' > /dev/null; }
+screen() { pgrep -f '[b]ackend/app/main\.py .*__ns:=/integrated_' > /dev/null; }      # 통합 프로그램과 이어진 환자 화면 (tools/robot/screen.sh)
 state() { if "${@:2}"; then echo "  켜짐  $1"; else echo "  꺼짐  $1"; fi; }
 
 case "${1:-}" in
-  --status) state "로봇 드라이버" driver; state "손목 카메라" camera; state "휴지 모델 (8790)" port 8790; state "컵·병 모델 (8792)" port 8792; state "통합 프로그램" program; exit 0;;
+  --status) state "로봇 드라이버" driver; state "손목 카메라" camera; state "휴지 모델 (8790)" port 8790; state "컵·병 모델 (8792)" port 8792; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
   --stop)
     program && { echo "통합 프로그램이 켜져 있습니다. 먼저 그 터미널에서 q로 끝내세요"; exit 1; }
     [ -s "$pids" ] || { echo "이것으로 켠 것이 없습니다"; exit 0; }
@@ -70,6 +71,11 @@ ready "손목 카메라" camera 40 picture
 ready "로봇 드라이버" driver 60 stop_service
 [ "${1:-}" = --prepare ] && { echo "다 켜졌습니다. 이어서: tools/integrated/start.sh"; exit 0; }
 case "${1:-}" in --text) shift;; ""|--heard) set -- --voice "$@";; esac
+if [[ " $* " == *" --voice "* ]] && ! screen; then      # 화면은 음성으로 켰을 때만 이어진다
+  port 8000 && { echo "8000번에 다른 환자 화면이 켜져 있습니다. 그것을 끄고 다시 켜세요 (그 화면의 [멈춤]은 이 프로그램에 닿지 않습니다)"; exit 1; }
+  begin "환자 화면" screen tools/robot/screen.sh
+  ready "환자 화면 http://127.0.0.1:8000" screen 30 port 8000
+fi
 trap : INT                                                        # Ctrl+C는 run.py가 받아 팔을 세운다
 tools/robot/arm_run.sh tools/integrated/run.py "$@"; code=$?
 echo "드라이버, 카메라, 모델은 켜 둡니다. 다시 켜기: tools/integrated/start.sh   모두 끄기: tools/integrated/start.sh --stop"

@@ -20,6 +20,12 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 저장·되돌리기 말을 LLM이 알아들으려면 저장소 최상위 `.env`에 `OPENAI_API_KEY=`를 적는다 (git에 올리지 않는다). 없어도 `저장`, `되돌리기`라고 똑같이 쓰면 된다.
 음성은 등록한 목소리만 받는다: `data/voice_id/voiceprint.npz`(`tools/voice_id/enroll.py`)와 화자 모델이 있어야 켜진다. "멈춰"는 누구 말이든 듣는다. 비상정지를 대신하지 않는다.
 
+## 환자 화면
+음성으로 켜면 http://127.0.0.1:8000 이 함께 켜지고 찾기, 가져가기, 건네기, 완료, 거절 이유, 멈춤이 나온다. 화면만 따로: `tools/robot/screen.sh`.
+화면에서는 멈춤, 취소(출발 전), 아니오만 통한다. 물건을 눌러 출발시키지는 못하고, 간호사 부르기를 누르면 여기서는 못 부른다고 말한다. [멈춤]은 "멈춰"와 같은 길이고 비상정지를 대신하지 않는다.
+화면과 프로그램은 이 PC 이름이 붙은 통로(`/integrated_<PC 이름>`)로만 이어진다. `bed-screen`처럼 따로 켠 화면의 [멈춤]은 이 프로그램에 닿지 않는다. `--text`와 물건 이름을 바로 준 실행은 화면과 이어지지 않는다.
+팔이 멈춰 서면 프로그램이 끝나므로 화면은 곧 "화면 연결이 끊겼어요"로 바뀐다.
+
 ## 환자 카드
 출발하기 전에 환자 화면에서 고른 환자의 카드와 오늘 마신 양을 DB에서 읽고, 금식·삼킴·수분 한도·알레르기에 걸리면 이유를 말하고 가져다주지 않는다. 여러 개를 시키면 하나마다 다시 본다. 읽지 못해도 가져다주지 않는다. 물과 컵은 건네면 200ml로 적는다 (컵은 비었는지 모르므로 물이 든 것으로 본다).
 `~/leash_venv`에 `neo4j==6.4.1`과 `python3-psycopg2`가 있어야 한다. DB 없이 하려면 `config.yaml`의 `card.store: file` (`data/patient/`, 적기는 `tools/patient_card.py`).
@@ -39,7 +45,7 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 | `memory.py` | 저장, 되돌리기 |
 | `card.py` | 화면에서 고른 환자의 카드로 가져다줘도 되는지 보기, 마신 양 적기 |
 | `understand.py` | 저장·되돌리기 말을 LLM(GPT-4o)이 알아듣기. 그 말의 글자만 보낸다 |
-| `voice.py` | 음성 프로그램(`bedside_voice`)과 잇기: 듣기, 말하기, "멈춰" |
+| `voice.py` | 음성 프로그램(`bedside_voice`)과 잇기: 듣기, 말하기, "멈춰". 환자 화면에 단계 알리기 |
 | `config.yaml`, `settings.py` | 숫자 |
 
 팔·카메라·재기의 바탕은 `tools/act/`(`record_pick.py`, `real_trial.py`, `pour_trial.py`, `fetch_thing.py`)와 `ros2_ws/src/bedside_robot/`에 있고, 여기서는 그것을 불러 쓴다.

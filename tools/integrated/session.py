@@ -7,7 +7,7 @@ import record_pick as rp
 from bedside_core.memory import tables
 
 from . import memory, understand, voice as ears
-from .card import given
+from .card import LABELS, given
 from .jobs import chosen, run_all
 from .settings import C
 from .table import JOBS
@@ -17,6 +17,16 @@ SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 저장해 /
 TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
 TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은"}
 STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
+
+
+
+def ended(result: str, why: str) -> tuple:
+    """일의 결과 → 화면의 (단계, 결과, 이유)."""
+    if result == "halted":
+        return "grasp", "stopped", ""
+    if result == "refused":
+        return "safety", "refused", why
+    return ("done", "done", "") if given(result, why) else ("grasp", "failed", why)
 
 
 class Session:
@@ -32,6 +42,11 @@ class Session:
         print("  " + text, flush=True)
         if self.voice:
             self.voice.speak(text)
+
+    def show(self, name: str = "", step: str = "", result: str = "idle", reason: str = "") -> None:
+        """환자 화면에 단계를 알린다. 음성으로 켰을 때만 화면과 이어진다."""
+        if self.voice:
+            self.voice.show(LABELS.get(name, ""), step, result, reason)
 
     def now(self):
         return self.store.clock().replace(tzinfo=None)
@@ -62,6 +77,7 @@ class Session:
             why = self.card.refuse(n)
             if why:
                 self.tell(f"{who + ' 님, ' if who else ''}{why}. {TOPIC[n]} 가져다드릴 수 없어요")
+                self.show(n, "safety", "refused", why)
             else:
                 out.append(n)
         return out
@@ -71,8 +87,11 @@ class Session:
         def run() -> tuple:
             whose, why = self.card.patient(), self.card.refuse(name)
             if why:
+                self.show(name, "safety", "refused", why)
                 return "refused", why
+            self.show(name, "grasp", "running")
             got = todo()
+            self.show(name, *ended(*got))
             lost = self.card.record(name, whose) if given(*got) else ""
             if lost:
                 self.tell(f"마신 양을 적지 못했어요. 직접 적어 주세요 ({lost})")
@@ -85,16 +104,20 @@ class Session:
         asked, names = names, self.allowed(names)
         if not names:
             return True
+        self.show(names[0], "find", "running")
         with self.watch:
             if not self._start():
+                self.show(names[0], "find", "cancelled")
                 return True
             if not self._open():
+                self.show(names[0], "grasp", "stopped")
                 return False
             j = self.jobs
             out = run_all(names, self.table, {n: self._checked(n, f) for n, f in (("휴지", j.pull), ("컵", j.mug), ("물", j.water))}, self.say, self.ask, j.home)
             bad = any(r == "halted" for r, _ in out.values())
             why = "" if bad else j.home()
         if bad or why:
+            self.show(list(out)[-1], "grasp", "stopped")
             print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
             return False
         self.ok = len(out) == len(asked) and all(r in ("done", "poured") for r, _ in out.values())
@@ -107,16 +130,24 @@ class Session:
         with self.watch:
             if not self._start() or not self._open():
                 return True
+            self.show("", "grasp", "running")                     # 되돌리는 동안에도 팔이 움직인다: 화면에 "손은 가만히"와 [멈춤]
             why = self.jobs.home()
             force = {self.table.cup: self.cfgs["cup"]["things"]["cup"]["force_n"], self.table.bottle: self.cfgs["bottle_open"]["side"]["pour"]["force_n"]}
             if not why and memory.undo(self.table, memory.unpack(entry["objects"]), lambda st: self.jobs._use(st.cfg, force[st]), self.say):
+                self.show()
                 return True
+        self.show("", "grasp", "stopped")
         print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
         return False
 
     def keep(self, name: str = "") -> None:
         """지금 컵과 병의 자리를 저장한다. 홈에서만 잴 수 있어, 홈이 아니면 먼저 홈으로 간다."""
-        why = "" if rt.at_home(self.arm, self.act) else self.jobs.home()
+        away = not rt.at_home(self.arm, self.act)
+        if away:
+            self.show("", "grasp", "running")
+        why = self.jobs.home() if away else ""
+        if away:
+            self.show()
         goals = {} if why else memory.remember(self.table, self.say)
         if goals:
             self.tell(tables.say_table(self.store.save(name, memory.pack(goals)), self.now()) + "로 기억했어요")
@@ -177,8 +208,10 @@ class Session:
             names = self.allowed(names)                           # 가져다드린다고 말하기 전에
             if not names:
                 return True
+            self.show(names[0], "find", "running")
             if spoken and not self.voice.soon(f"{', '.join(names)} 가져다드릴게요", ears.SAY_S):
                 self.say(f"{self.voice.why()}. 시작하지 않았습니다")
+                self.show(names[0], "find", "cancelled")
                 return True
             return self.fetch(names)
         if want.why:

@@ -521,3 +521,101 @@ def test_refusals_can_be_spoken():
     from bedside_core.dialog.emergency_words import classify
     for why in ("지금은 금식 중이에요", "삼키기 어려운 상태예요", "환자 정보를 확인할 수 없어요", "오늘 400ml를 드셔서 하루 한도 400ml를 넘게 돼요"):
         assert classify(f"승우 님, {why}. 물은 가져다드릴 수 없어요", True) is None
+
+
+class Seen:
+    """음성 자리에 넣어 화면에 알린 것만 적는다."""
+    def __init__(self):
+        self.shown, self.stop = [], ""
+        self.speak = self.aloud = lambda text: None
+        self.why = lambda: self.stop
+        self.soon = lambda text, s: not self.stop
+
+    def show(self, item="", step="", result="idle", reason=""):
+        self.shown.append((item, step, result))
+
+
+def test_the_screen_follows_each_step(ward):
+    v = ward.s.voice = Seen()
+    ward.who.choose("demo-01")
+    ward.s.once("휴지 줘", True)
+    assert v.shown[0] == ("tissue", "find", "running") and v.shown[-2:] == [("tissue", "grasp", "running"), ("tissue", "done", "done")]
+    v.shown.clear()
+    ward.who.choose("demo-02")                                    # 금식
+    ward.s.once("물 줘", True)
+    assert v.shown == [("water", "safety", "refused")]
+    v.shown.clear()
+    v.stop = "사람이 말로 멈춤"                                      # 출발하기 전에 멈춤이나 취소
+    ward.s.once("휴지 줘", True)
+    assert v.shown[-1] == ("tissue", "find", "cancelled") and ward.did == ["휴지"]
+
+
+def test_a_halt_is_shown_as_stopped(ward):
+    v = ward.s.voice = Seen()
+    ward.who.choose("demo-01")
+    ward.do.pull = lambda: ("halted", "무언가에 닿은 것 같아요")
+    assert ward.s.once("휴지 줘", True) is False and v.shown[-1] == ("tissue", "grasp", "stopped")
+    ward.do.pull = lambda: ("missed", "빈손이에요")
+    ward.s.once("휴지 줘", True)
+    assert v.shown[-1] == ("tissue", "grasp", "failed")
+
+
+def test_screen_and_program_talk_to_each_other(monkeypatch):
+    """진짜 ROS로: 화면이 단계를 보이고, 화면의 [멈춤]과 [취소]가 팔을 세우는 곳까지 온다. 마이크와 로봇은 없다."""
+    rclpy = pytest.importorskip("rclpy")
+    pytest.importorskip("bedside_interfaces.msg")
+    import sys
+    import threading
+    import time
+    import yaml
+    from rclpy.context import Context
+    from rclpy.executors import SingleThreadedExecutor
+    from integrated import voice
+    sys.path.insert(0, str(jobs.ROOT))
+    from backend.app.ros_bridge import Bridge
+    from backend.app.ros_send import Sender
+    from backend.app.state import State
+    monkeypatch.setattr(voice.subprocess, "Popen", lambda *a, **k: N(poll=lambda: None, terminate=lambda: None, wait=lambda s: 0))
+    v = voice.Voice(jobs.ROOT)
+    v.beat = float("inf")
+    v.watch = watch = N(why="")
+    rclpy.init(args=["--ros-args", "-r", f"__ns:={voice.NAMESPACE}"])
+    ex = SingleThreadedExecutor()
+    try:
+        cfg = yaml.safe_load((jobs.ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
+        state = State(cfg, {k: [k] for k in ("water", "cup", "tissue", "charger")})
+        node = Bridge(state)
+        send = Sender(node)
+        ex.add_node(node)
+        threading.Thread(target=ex.spin, daemon=True).start()
+
+        def until(ok):
+            end = time.monotonic() + 8
+            while not ok() and time.monotonic() < end:
+                time.sleep(0.05)
+            assert ok(), state.view()
+        until(lambda: state.view()["screen"] == "idle" and state.view()["robot"])
+        v.mark()
+        v.busy = True
+        v.show("tissue", "find", "running")
+        until(lambda: state.view()["screen"] == "busy")
+        send.send("취소")
+        until(lambda: watch.why)
+        v.mark()
+        watch.why = ""
+        v.show("tissue", "grasp", "running")
+        until(lambda: state.view()["screen"] == "moving" and state.view()["done"] == 4)
+        v.aloud("  건네줄 곳으로 가요")
+        until(lambda: state.view()["done"] == 5)
+        send.send("휴지 줘")
+        send.stop()
+        until(lambda: watch.why == "사람이 말로 멈춤")
+        v.show("tissue", "grasp", "stopped")
+        until(lambda: state.view()["screen"] == "stopped" and "화면에서 멈춤을 눌렀어요" in state.view()["sub"])
+        v.busy = False
+        v.show("tissue", "done", "done")
+        until(lambda: state.view()["screen"] == "done")
+    finally:
+        ex.shutdown()
+        rclpy.shutdown()
+        v.node.context.shutdown()
