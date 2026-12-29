@@ -70,6 +70,11 @@ def latest_table(saved, made):
     return made[0] if made else saved
 
 
+def stricter(seg, min_conf):
+    """물건 찾기에 이름별 최소 확신을 더한다. 검출기는 손목 카메라로만 배워 책상 카메라에서 다른 것을 휴지로 본다."""
+    return lambda frame: [o for o in seg(frame) if o.conf >= min_conf.get(o.name, 0.0)]
+
+
 def to_pixels(corners, size):
     """화면이 보낸 비율 → 화소. 모양이 틀린 것은 그대로 넘겨 check_points가 거절하게 한다."""
     try:
@@ -85,6 +90,8 @@ class Desk:
         sys.path.insert(0, str(ROOT / "gaze_ui" / "web"))
         import fetch_app as web
         self.web, self.gr, S = web, web.gr, web.S
+        import yaml
+        conf = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))["gaze"].get("min_conf") or {}
         table = None
         try:
             with open(self.gr.SETUP) as f:
@@ -101,7 +108,7 @@ class Desk:
             print("시선 보정이 없어요:", repr(e), flush=True)
         # 확인과 로봇은 manager가 하므로 fetch_app의 흐름(flow) 자리에는 물건 목록만 둔다
         flow = SimpleNamespace(items=[], skipped=[], lock=threading.RLock(), mode="gaze", align_at=None, state="idle")
-        S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=web.desk_seg.make("", os.path.join(web.MODELS, "web_items.json"), None),
+        S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=stricter(web.desk_seg.make("", os.path.join(web.MODELS, "web_items.json"), None), conf),
                  mode="gaze", nod=False, voice_in=None, voice=None, want_cards=True, cards=None, other=True, snack=None, align=False,
                  flow=flow, setup_note="", face=web.FaceLoop(est, 0.5), desk=web.DeskLoop())
         S["calib"] = web.cb.Calib(self.gr.apart, web.say, self._use)

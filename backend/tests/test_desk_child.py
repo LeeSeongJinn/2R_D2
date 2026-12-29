@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.desk_child import Worker, latest_table, nearest, to_pixels  # noqa: E402
+from backend.app.desk_child import Worker, latest_table, nearest, stricter, to_pixels  # noqa: E402
 
 CUP = {"label": "컵", "name": "cup", "box": [64, 48, 128, 96], "angle": [-15, -40]}
 TISSUE = {"label": "곽티슈", "name": "tissue_box", "box": [320, 240, 480, 360], "angle": [10, -45]}
@@ -71,6 +71,12 @@ def test_cards_too_close_are_not_used():
 def test_points_that_were_not_saved_are_used_again():
     assert latest_table("옛 점", ("새 점", None)) == "새 점"
     assert latest_table("옛 점", None) == "옛 점" and latest_table(None, None) is None
+
+
+def test_power_strip_is_not_a_tissue():
+    from types import SimpleNamespace as O
+    found = [O(name="tissue_box", conf=0.97), O(name="tissue_box", conf=0.85), O(name="cup", conf=0.8)]
+    assert stricter(lambda frame: found, {"tissue_box": 0.9})(None) == [found[0], found[2]]
 
 
 def test_to_pixels():
