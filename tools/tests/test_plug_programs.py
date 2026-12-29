@@ -385,7 +385,11 @@ def test_the_carry_to_the_strip_is_slow_and_uses_the_travel_limit():
     """실물 2026-12-29: 닿은 것이 없는데 빨리 출발하느라 8.4N으로 읽혀 멈췄다."""
     _, _, run, _, thing = go("rule")
     far = [t for t in run.r.trace if t["to"][1] < 0 and t["to"][2] > 0.2]
-    assert far and far[0]["limit"][:2] == [15.0, 15.0] and far[0]["s"] > 0.27 / 0.015
+    assert far and far[0]["limit"][:2] == [15.0, 15.0] and far[0]["s"] > 0.27 / 0.030
+    g, at = thing["plug"], [t for t in run.r.trace if t["to"][1] < 0]
+    z, quick, slow = g["socket"][2] + g["pin"] + g["clear"], at[1], at[2]      # 구멍 조금 위까지는 빨리, 거기서부터 천천히. 둘 다 8N
+    assert quick["to"][2] == pytest.approx(z + g["near"], abs=0.002) and slow["to"][2] == pytest.approx(z, abs=0.002)
+    assert quick["limit"][0] == slow["limit"][0] == 8.0 and slow["s"] > g["near"] / g["tip"] * 0.95
     down = [t for t in run.r.trace if t["to"][1] > 0 and t["to"][2] < 0.1]
     assert down[0]["limit"][0] == 8.0                           # 집으러 내려갈 때는 그대로
 
@@ -458,6 +462,21 @@ def test_a_hard_press_can_still_be_lifted_off():
     run._lift = slowly
     res = pt.trial(run, "rule", YES)
     assert res[0] == "ok" and max(left) > cfg["give"]["force_n"], (res, left)
+
+
+def test_the_lift_waits_for_the_late_force():
+    """실물 2026-12-29: 7.9N에 섰는데 들자마자 20.9N이 읽혀 멈췄다. 힘이 다 읽힌 뒤에 들기 시작한다."""
+    import time
+    cfg, arm, thing = pt.table()
+    from bedside_core.config import config_path, load_config
+    assert load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"]["plug"]["settle_s"] >= 0.3
+    thing["plug"]["settle_s"] = 0.3
+    run, seen, t0 = pt.make(cfg, arm, "rule"), [], time.monotonic()
+    arm.force = lambda: np.array([0, 0, 7.9 if time.monotonic() - t0 < 0.2 else 20.9])
+    run.end = t0 + 60
+    run._slide = lambda *a: seen.append(float(arm.force()[2]))
+    run._lift((0.0, 0.0), 0.1)
+    assert seen == [20.9] and run.pressed
 
 
 # 강화학습 모델 --------------------------------------------------------------

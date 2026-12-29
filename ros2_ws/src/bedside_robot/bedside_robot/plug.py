@@ -137,9 +137,20 @@ class PlugRun(TopRun):
         return at
 
     def _lift(self, xy, z: float) -> None:
-        """누르다 선 자리에서 든다. 눌린 힘이 남아 있어(시뮬에서 18N까지) 평소 한계(15N)로 보면 들지도 못하고 선다. 힘이 줄어드는지를 보며 든다 (ActRun._ease)."""
+        """누르다 선 자리에서 든다. 눌린 힘이 남아 있어(시뮬에서 18N까지) 평소 한계(15N)로 보면 들지도 못하고 선다. 힘이 줄어드는지를 보며 든다 (ActRun._ease).
+        서는 동안 커진 힘이 다 읽힌 뒤에 든다. 늦게 온 힘을 드는 동안 더 눌린 것으로 보지 않게."""
+        self._settle()
         self.pressed = True
         self._slide(xy, z, "들기")
+
+    def _near(self, goal: Spot, z: float) -> None:
+        """구멍 조금 위까지는 보통 속도로 (전에는 13cm를 다 천천히 내려가 32초: 실물 2026-12-29). 힘 한계는 내려갈 때의 8N 그대로."""
+        if z < float(self._tip(self.arm.joints())[0][2]):
+            self._slide((goal.x, goal.y), z, "구멍 위로 내려가기")
+
+    def _settle(self) -> None:
+        self._stop_if()
+        time.sleep(self.thing["plug"]["settle_s"])
 
     def _give_up(self, goal: Spot) -> None:
         """못 꽂았다. 멀티탭 위로 올라가 Miss: back()으로 거치대에 도로 둘 수 있다."""
@@ -158,6 +169,8 @@ class PlugRun(TopRun):
         self.c["force"]["down"] = self.c["force"]["travel"]            # 이 구간만 8N을 쓰지 않고 다른 이동과 같은 15N (2026-12-29 사용자 결정: 닿은 것이 없는데 출발하자마자 8.4N으로 읽혀 멈췄다). 구멍 위에서 내려갈 때는 전과 같다
         try:
             self._go(self.over, "멀티탭 위로 옮기기")
+            self.c = {**old, "loop": self.c["loop"]}
+            self._near(goal, clear + g["near"])
             self.c = slow(old, self.thing)
             self._slide((goal.x, goal.y), clear, "구멍 바로 위로")
             t0 = time.monotonic()
