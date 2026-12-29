@@ -156,6 +156,32 @@ def test_going_back_to_the_starting_place(monkeypatch, tmp_path):
     assert pp.place(run, far, YES) == 1 and len(run.arm.log) == n
 
 
+def test_home_and_back_to_the_pressing_place():
+    run = pp.mock_top()
+    links, spot = run.c["limits"]["links"], run.way(0.06)[-1]
+    run.arm.arm.q, run.arm.arm.w = np.array(spot), 0.0012
+    assert pp.home(run, lambda t: False) == 0 and run.arm.log == [] and run.arm.grips == []
+    assert pp.home(run, YES) == 0 and pp.at_home(run) and run.arm.grips == ["open"]
+    assert pp.place(run, spot, lambda t: False) == 0 and pp.at_home(run)
+    n = len(run.arm.log)
+    assert pp.place(run, spot, YES) == 0 and np.abs(run.arm.joints() - spot).max() < 0.002
+    p = joint_path.pose(spot, links)[0]
+    for legs in (run.arm.log[:n], run.arm.log[n:]):
+        for q0, pts, sec in legs:
+            tips = [joint_path.pose(q, links)[0] for q in joint_path.split(q0, pts, 0.01)]
+            assert min(t[2] for t in tips) > p[2] - 0.002                                    # 누를 자리보다 낮게는 지나지 않는다
+            assert np.linalg.norm(tips[-1] - tips[0]) / sec <= pp.TRAVEL["tip"] * 1.05
+    low = [joint_path.pose(q, links)[0] for q0, pts, _ in run.arm.log[n:] for q in pts]
+    assert all(np.hypot(*(t - p)[:2]) < 0.002 for t in low if t[2] < p[2] + 0.02)            # 마지막은 곧게 내려온다
+
+
+def test_home_does_not_start_from_the_charger_or_a_bad_place(capsys):
+    run = pp.mock_top()
+    run.arm.arm.q = np.array(run.way(-0.03)[-1])
+    assert pp.home(run, YES) == 1 and run.arm.log == [] and "너무 낮아요" in capsys.readouterr().out
+    assert pp.back(run, YES) == 0 and run.arm.log == []
+
+
 def test_the_hand_does_not_keep_pressing_hard_while_it_asks():
     """32N으로 누른 채 질문을 기다리다 로봇이 충돌로 보고 안전 정지했다 (실물 2026-12-29)."""
     run, held = pp.mock_top(need=90.0), []

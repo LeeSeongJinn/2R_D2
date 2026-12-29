@@ -17,6 +17,8 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   tools/robot/arm_run.sh tools/act/plug_push.py --place [--upright]   바로 전 --top/--touch를 시작한 자리(충전기 위)로 돌아간다. 높은 곳에서 옆으로만. 멀티탭이 그대로일 때만.
                                                               --upright: 손끝은 그 자리에 두고 그리퍼를 바닥과 수직으로 세운다
+  tools/robot/arm_run.sh tools/act/plug_push.py --home       처음 위치(홈, act.yaml start_joints)로 돌아간다. 안 쓸 때는 여기 둔다. --top과 --touch도 끝나면 묻고 돌아간다.
+                                                              홈에서 --place를 하면 온 길을 거꾸로 간다
   python tools/act/plug_push.py --mock [--top]                        가짜 팔 (장비를 안 움직임)
 누르기 전과 놓기 전에 묻는다. 한계는 멈추라고 하는 힘이다. 서는 동안 조금 더 눌려 순간 힘은 그보다 크다.
 움직이는 동안 멈추기: 비상정지, Ctrl+C. 멀티탭 근처에 손을 두지 않는다.
@@ -35,11 +37,12 @@ ROOT = Path(__file__).resolve().parents[2]
 for p in ("tools/act", "ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/bedside_perception", "ros2_ws/src/bedside_vla"):
     sys.path.insert(0, str(ROOT / p))
 from bedside_core.safety import joint_path  # noqa: E402
-from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
+from bedside_robot.act_run import ActRun, Halt, Touch, rise  # noqa: E402
+from bedside_robot import side_pick  # noqa: E402
 
 PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이
+STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH, TRAVEL = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180, {"joint": 0.3, "tip": 0.06}     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이, 홈을 오갈 때의 속도 (rad/s, m/s)
 
 
 class Meter:
@@ -299,9 +302,72 @@ def up(run: Push, last: dict | None, ask) -> int:
     return 1 if why else 0
 
 
+def at_home(run: Push) -> bool:
+    return bool(np.abs(np.asarray(run.arm.joints(), float) - run.c["start_joints"]).max() <= run.c["loop"]["start_tol"])
+
+
+def homeward(q, cfg: dict):
+    """q에서 홈까지 [곧게 올라가며 당기기, 홈으로]. 움직이지 않는다. 안 되면 이유(글)."""
+    up = rise(q, cfg)
+    if up is None:
+        return "여기서는 위로 올라갈 수 없어요. 펜던트로 곧게 위로 더 올려 주세요 (손끝 37cm 위)"
+    legs = [list(p) for p in up]
+    legs.append(list(joint_path.split(legs[-1][-1] if legs else q, [cfg["start_joints"]], cfg["limits"]["first_jump"] * 0.9)[1:]))
+    return bad(q, legs, cfg) or legs
+
+
+def bad(q, legs: list, cfg: dict) -> str:
+    """길 전체의 관절, 높이, 벽 검사. 괜찮으면 ""."""
+    for p in legs:
+        why = joint_path.check(q, p, cfg["limits"]) or ("side" in cfg and side_pick.guard(q, p, cfg)) or ""
+        if why:
+            return why
+        q = p[-1]
+    return ""
+
+
+def travel(run: Push, legs: list, text: str) -> str:
+    """검사한 길을 천천히 간다. 힘 한계는 평소 그대로."""
+    def todo():
+        old = run.c
+        run.force0 = np.asarray(run.arm.force(), float)
+        run.c = {**old, "speed": {**old["speed"], **TRAVEL}}
+        try:
+            for p in legs:
+                run._go(p, text)
+        finally:
+            run.c = old
+    return run._do(todo)
+
+
+def home(run: Push, ask) -> int:
+    """처음 위치로. 닿아 있거나 낮으면 움직이지 않는다."""
+    q, links = np.asarray(run.arm.joints(), float), run.c["limits"]["links"]
+    if at_home(run):
+        print("처음 위치에 있습니다")
+    else:
+        p = joint_path.pose(q, links)[0]
+        legs = f"너무 낮아요 ({p[2] * 1000:.0f}mm). 먼저 --up이나 펜던트로 곧게 {HIGH * 1000:.0f}mm 위까지 올려 주세요" if p[2] < HIGH else homeward(q, run.c)
+        if isinstance(legs, str):
+            print("움직이지 않음:", legs)
+            return 1
+        if not ask(f"비상정지 옆에 있고, 팔 근처에 사람과 물건이 없습니까? 처음 위치로 갑니다 (지금 손끝 {p[0] * 1000:.0f}, {p[1] * 1000:.0f}, {p[2] * 1000:.0f}mm)"):
+            return 0
+        why = travel(run, legs, "처음 위치로")
+        if why or not at_home(run):
+            print(f"멈춤: {why or '처음 위치에 도착하지 못했어요'}. 로봇은 그 자리에 있습니다")
+            return 1
+        print("처음 위치에 왔습니다")
+    if run.arm.width() <= SHUT and ask("그리퍼가 닫혀 있습니다. 빈손이면 엽니다 (다른 프로그램은 열린 채로 시작합니다)"):
+        run.arm.open_gripper()
+    return 0
+
+
 def place(run: Push, goal, ask) -> int:
-    """시작했던 관절 자세로 돌아간다. 지금도 거기도 충전기보다 충분히 높을 때만 (내려가며 가지 않는다)."""
+    """시작했던 관절 자세로 돌아간다. 지금도 거기도 충전기보다 충분히 높을 때만 (내려가며 가지 않는다). 홈에서는 거기서 홈으로 가는 길을 거꾸로."""
     links, q, goal = run.c["limits"]["links"], np.asarray(run.arm.joints(), float), np.asarray(goal, float)
+    if at_home(run):
+        return come(run, goal, ask)
     a, b = joint_path.pose(q, links)[0], joint_path.pose(goal, links)[0]
     pts = list(joint_path.split(q, [goal], 0.05)[1:])
     low = min(joint_path.pose(p, links)[0][2] for p in joint_path.split(q, [goal], 0.005))
@@ -323,6 +389,30 @@ def place(run: Push, goal, ask) -> int:
         finally:
             run.c = old
     why = run._do(todo)
+    print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else "왔습니다. 손가락이 충전기 바로 위인지 눈으로 보세요")
+    return 1 if why else 0
+
+
+def back(run: Push, ask) -> int:
+    """누르기가 끝난 뒤. 위로 올라와 있을 때만 홈으로 갈지 묻는다."""
+    return home(run, ask) if joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2] >= HIGH else 0
+
+
+def come(run: Push, goal, ask) -> int:
+    """홈 → 누르기를 시작한 자리."""
+    q, z = np.asarray(run.arm.joints(), float), joint_path.pose(goal, run.c["limits"]["links"])[0]
+    legs = homeward(goal, run.c) if z[2] >= HIGH else f"너무 낮은 자리예요 ({z[2] * 1000:.0f}mm)"
+    if not isinstance(legs, str):
+        ends = [goal, *(p[-1] for p in legs[:-1])]
+        legs = [[*reversed(p[:-1]), a] for a, p in zip(ends, legs)][::-1]
+        why = bad(q, legs, run.c)
+        legs = why or legs
+    if isinstance(legs, str):
+        print("움직이지 않음:", legs)
+        return 1
+    if not ask(f"비상정지 옆에 있고, 팔 근처에 사람과 물건이 없습니까? 처음 위치에서 누를 자리 위 ({z[0] * 1000:.0f}, {z[1] * 1000:.0f}, {z[2] * 1000:.0f})mm로 갑니다"):
+        return 0
+    why = travel(run, legs, "누를 자리로")
     print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else "왔습니다. 손가락이 충전기 바로 위인지 눈으로 보세요")
     return 1 if why else 0
 
@@ -454,6 +544,7 @@ def main() -> int:
     ap.add_argument("--up", action="store_true")
     ap.add_argument("--place", action="store_true")
     ap.add_argument("--upright", action="store_true")
+    ap.add_argument("--home", action="store_true")
     ap.add_argument("--limit", type=number, default=8.0, help="멈추라고 하는 힘 (N)")
     ap.add_argument("--mm", type=float, default=19.0, help="가장 많이 내려갈 거리. 핀 길이 19mm까지")
     a = ap.parse_args()
@@ -476,6 +567,8 @@ def main() -> int:
         print(why or "누를 수 있는 자세입니다. 로봇은 움직이지 않았습니다")
         return 1 if why else 0
     with watch:
+        if a.home:
+            return home(run, rt.ask)
         if a.place:
             goal = json.loads(PLACE.read_text(encoding="utf-8"))["joints"]
             goal = upright(goal, cfg["limits"]["links"]) if a.upright else goal
@@ -487,10 +580,10 @@ def main() -> int:
             return up(run, next((d for d in reversed(notes()) if "touch_z" in d), None), rt.ask)
         if a.touch:
             old = [d for d in notes() if d.get("way") == "top" and d["legs"]]
-            return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None)
+            return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask)
         if a.top:
             old = [d for d in notes() if d.get("way") == "touch"]
-            return top(run, rt.ask, answer, full=old[-1]["flat_z"] if old else None)
+            return top(run, rt.ask, answer, full=old[-1]["flat_z"] if old else None) or back(run, rt.ask)
         if a.again and again(run, rt.ask):
             return 1
         return trial(run, far, a.limit, rt.ask, answer)
