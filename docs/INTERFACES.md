@@ -42,7 +42,7 @@
 `screen_boxes`(`ScreenBoxes`, perception → backend, 2026-12-26)는 `detected_objects`에 실은 물건이 손목 카메라 영상에서 차지한 곳이다 (영상 크기 비율). 환자 화면의 "저거" 고르기와 시선을 켠 대기·완료 화면, 눈으로 고르기 모드가 쓴다. robot은 받지 않는다.
 | 이름 | 종류 | 방향 | 내용 |
 |---|---|---|---|
-| `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다. 통합 프로그램(`tools/integrated`)은 `/integrated_<PC 이름>` 아래에서 0.2초마다 `task_status`·`robot_status`를 내고, 같은 이름으로 켠 화면(`tools/robot/screen.sh`)이 받는다 |
+| `task_status` | `TaskStatus` | manager → backend | 요청의 단계(find, confirm, safety, grasp, done. 충전기 꽂기는 `item`이 `plug`이고 find, plug_check, grasp, plug, press, done)와 결과, 물건, 이유. 바뀔 때와 0.5초마다. 통합 프로그램(`tools/integrated`)은 `/integrated_<PC 이름>` 아래에서 0.2초마다 `task_status`·`robot_status`를 내고, 같은 이름으로 켠 화면(`tools/robot/screen.sh`)이 받는다 |
 
 - backend(`backend/app`)는 기본으로 구독만 한다. 화면은 `GET /api/state`를 0.25초마다 읽는다 (`127.0.0.1:8000`).
 - `--input`(모의 전용, 도메인 77 + 이 PC 안으로 고정)일 때만 `POST /pick`을 받아 `utterance`("물 줘", "응", "아니")로 보낸다. 말과 같은 확인·안전 판단을 거친다. "멈춤"은 `Emergency(STOP, source="screen")`로 robot에 바로 보낸다. 같은 화면의 Origin과 JSON만 받는다.

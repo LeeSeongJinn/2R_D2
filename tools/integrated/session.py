@@ -9,12 +9,13 @@ from bedside_core.memory import tables
 from . import memory, understand, voice as ears
 from .card import LABELS, given
 from .jobs import chosen, run_all
+from .plugging import QUIT
 from .settings import C
 from .table import JOBS
 
 rt, THIN = rp.rt, C["hand"]["thin"]
-SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 충전기 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
-TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 충전기 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
+SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 충전기 줘 / 충전기 꽂아 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
+TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 충전기 / 꽂기 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
 TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은", "충전기": "충전기는"}
 STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
 
@@ -30,11 +31,12 @@ def ended(result: str, why: str) -> tuple:
 
 
 class Session:
-    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None, *, card):
-        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables). card: 고른 환자의 카드 (card.Card)."""
+    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None, *, card, screen=None, plugger=None):
+        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables). card: 고른 환자의 카드 (card.Card).
+        screen: 글로 켰을 때의 환자 화면 (voice.Screen). plugger: 충전기 꽂기 (plugging.Plugger)."""
         self.arm, self.act, self.cfgs, self.table, self.jobs, self.watch = arm, act, cfgs, table, jobs, watch
         self.say, self.ask, self.grip, self.voice, self.store = say, ask, grip, voice, store
-        self.card = card
+        self.card, self.screen, self.plugger = card, screen, plugger
         self.ok = False                                           # 마지막으로 가져다준 일이 다 됐는지
 
     def tell(self, text: str) -> None:
@@ -44,9 +46,14 @@ class Session:
             self.voice.speak(text)
 
     def show(self, name: str = "", step: str = "", result: str = "idle", reason: str = "") -> None:
-        """환자 화면에 단계를 알린다. 음성으로 켰을 때만 화면과 이어진다."""
-        if self.voice:
-            self.voice.show(LABELS.get(name, ""), step, result, reason)
+        """환자 화면에 단계를 알린다."""
+        if self.link:
+            self.link.show("plug" if name == "꽂기" else LABELS.get(name, ""), step, result, reason)
+
+    @property
+    def link(self):
+        """환자 화면과 이어진 것: 음성으로 켰으면 voice, 글로 켰으면 screen."""
+        return self.voice or self.screen
 
     def now(self):
         return self.store.clock().replace(tzinfo=None)
@@ -54,7 +61,7 @@ class Session:
     # --- 팔이 움직이는 일 ---
     def _start(self) -> bool:
         """새로 시킨 일을 시작해도 되는지. 시킨 뒤에 말로 멈추라고 했으면 시작하지 않는다."""
-        self.watch.why = self.voice.why() if self.voice else ""
+        self.watch.why = self.link.why() if self.link else ""
         if self.watch.why:
             self.say(f"{self.watch.why}. 시작하지 않았습니다")
         return not self.watch.why
@@ -123,6 +130,42 @@ class Session:
         self.ok = len(out) == len(asked) and all(r in ("done", "poured") for r, _ in out.values())
         if self.voice:
             self.voice.speak("다 했어요" if self.ok else "가져오지 못했어요. 화면에 이유가 있어요")
+        return True
+
+    def insert(self, spoken: bool = False) -> bool:
+        """충전기를 멀티탭에 꽂는다. 환자에게 건네는 것이 없어 카드는 보지 않는다. 로봇이 멈춰 섰으면 False."""
+        self.ok = False
+        if not self.plugger:
+            self.tell("여기서는 충전기를 꽂지 못해요")
+            return True
+        self.show("꽂기", "find", "running")
+        if spoken and not self.voice.soon("충전기를 꽂을게요. 옆 사람이 컴퓨터에서 확인해 주세요", ears.SAY_S):
+            self.say(f"{self.voice.why()}. 시작하지 않았습니다")
+            self.show("꽂기", "find", "cancelled")
+            return True
+        with self.watch:
+            if not self._start():
+                self.show("꽂기", "find", "cancelled")
+                return True
+            if not self._open():
+                self.show("꽂기", "find", "stopped")
+                return False
+            why = self.jobs.home()
+            result, why = ("halted", f"홈으로 가지 못함: {why}") if why else self.plugger.do()
+        if result == "halted":
+            self.show("꽂기", self.plugger.step, "stopped")
+            print(f"{why}. {STANDING}", flush=True)
+            return False
+        self.ok = result == "done"
+        if self.ok:
+            self.show("꽂기", "done", "done")
+            self.tell("충전기를 꽂았어요")
+        elif result == "refused" and (why == QUIT or self.watch.why):
+            self.show("꽂기", "find", "cancelled")
+            self.tell("충전기를 꽂지 않았어요")
+        else:
+            self.show("꽂기", *(("find", "refused") if result == "refused" else (self.plugger.step, "failed")), why)
+            self.tell(f"충전기를 꽂지 못했어요: {why}")
         return True
 
     def back(self, entry: dict) -> bool:
@@ -199,6 +242,13 @@ class Session:
         if spoken and ears.helps(text):                           # 목소리를 확인하지 않고 온 말이다
             self.tell("여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요")
             return True
+        if ears.plugs(text):
+            if spoken:
+                print(f"  들음: {text}", flush=True)
+            if any(w in ears.compact(text) for job, words in ears.ITEMS.items() if job != "충전기" for w in words):
+                self.tell("충전기 꽂기는 따로 시켜 주세요")
+                return True
+            return self.insert(spoken)
         names, want = self.meant(text, spoken)
         if names is None:
             return None
@@ -235,7 +285,12 @@ class Session:
                     self.voice.forget()                           # 움직이는 동안 들은 말로 또 움직이지 않는다
                     text, spoken = self.voice.hear(SPEAK if again else "")
                 else:
+                    if self.screen:
+                        self.screen.busy = False
                     text, spoken = rp.wait(TYPE).strip(), False   # 움직이는 동안 미리 친 글은 버린다
+                    if self.screen:                               # 이제부터의 [멈춤]만 이 일의 것이다
+                        self.screen.mark()
+                        self.screen.busy = True
                 if text in ("q", "Q"):
                     return 0
                 done = self.once(text, spoken) if text else True

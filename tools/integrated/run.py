@@ -1,6 +1,6 @@
 """휴지, 컵, 물, 충전기를 말이나 글로 시키면 그것만 가져다주고, 탁자를 저장했다가 되돌린다. 켜는 파일은 이것 하나다.
 
-    tools/robot/arm_run.sh tools/integrated/run.py --voice       # ⚠ 움직임: 전부 말로 (등록한 목소리만). "컵 갖다줘", "저장해", "아까처럼 해 줘", "멈춰"
+    tools/robot/arm_run.sh tools/integrated/run.py --voice       # ⚠ 움직임: 전부 말로 (등록한 목소리만). "컵 갖다줘", "충전기 꽂아 줘", "저장해", "아까처럼 해 줘", "멈춰"
     tools/robot/arm_run.sh tools/integrated/run.py               # ⚠ 움직임: 글로 친다
     tools/robot/arm_run.sh tools/integrated/run.py 컵            # ⚠ 움직임: 몇 초 뒤 그것만 하고 끝난다
     뒤에 --check                                                 # 안 움직임 (홈에서만): 할 수 있는 자리인지 본다
@@ -26,6 +26,7 @@ import pour_trial as pt  # noqa: E402
 import record_pick as rp  # noqa: E402
 from integrated.card import open_card  # noqa: E402
 from integrated.jobs import Jobs, chosen  # noqa: E402
+from integrated.plugging import Plugger  # noqa: E402
 from integrated.session import Session  # noqa: E402
 from integrated.settings import C  # noqa: E402
 from integrated.stations import Station, Trial  # noqa: E402
@@ -50,8 +51,8 @@ def options():
 
 
 def configs(a) -> tuple:
-    """(휴지 설정, {"cup", "bottle_open", "charger"} 설정). 충전기 설정의 blocked: 실제 팔에서 못 하는 이유 (승인 전)."""
-    from fetch_server import zones
+    """(휴지 설정, {"cup", "bottle_open", "charger", "adapter"} 설정). adapter: 충전기 꽂기. 충전기 설정의 blocked: 실제 팔에서 못 하는 이유 (승인 전)."""
+    from fetch_server import thing_config, zones
     files = [rp.load_config(rp.config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
     act = zones(copy.deepcopy(files[0]), "real")
     act["model"], act["speed"] = rt.pick_model(act, True), rt.pick_speed(act["speed"], True)
@@ -64,6 +65,10 @@ def configs(a) -> tuple:
         rp.top_pick.setup(*copy.deepcopy(files), "charger")
     except rp.top_pick.NotApproved:
         cfgs["charger"]["blocked"] = "충전기는 아직 실제 로봇 사용 승인 전이에요 (top.yaml charger approved)"
+    try:
+        cfgs["adapter"] = thing_config("adapter", moves=True)
+    except rp.top_pick.NotApproved:
+        cfgs["adapter"] = {**zones(thing_config("adapter", moves=False), "real"), "blocked": "충전기 꽂기는 아직 실제 로봇 사용 승인 전이에요 (top.yaml adapter approved)"}
     if a.step:
         act["loop"]["max_s"] = cfgs["cup"]["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     return act, cfgs
@@ -88,7 +93,7 @@ def main() -> int:
     from bedside_vla.client import PolicyClient, PolicyError
     act, cfgs = configs(a)
     rt.warn_zones()
-    voice = arm = cam = eyes = tasks = None
+    voice = screen = arm = cam = eyes = tasks = None
     card = None if a.check else open_card(ROOT)                   # 로봇에 연결하기 전에. DB 비밀번호가 없으면 여기서 끝난다
     if card:
         stop = card.refuse("물")
@@ -96,10 +101,13 @@ def main() -> int:
 
     def say(text: str) -> None:
         print("  " + text, flush=True)
-        if voice:
-            voice.aloud(text)
+        if voice or screen:
+            (voice or screen).aloud(text)
     ask = (lambda text: "" if rp.wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if a.step else (lambda text: "")
     try:
+        if not (a.voice or a.check or a.names):
+            from integrated.voice import Screen
+            screen = Screen()                                     # 글로 켜도 환자 화면에 단계를 보이고 [멈춤]을 받는다
         if a.voice and not (a.check or a.names):
             from integrated.voice import Voice
             print("음성을 켭니다 (마이크가 켜집니다. 들은 말은 저장하지 않습니다)", flush=True)
@@ -132,8 +140,8 @@ def main() -> int:
         bottle.policy, cup.policy = table.alone(bottle.policy, "물"), table.alone(cup.policy, "컵")
         if a.check:
             return look(arm, act, table, a.names or JOBS)
-        if voice:
-            voice.watch, watch.ear = watch, voice.why
+        if voice or screen:
+            (voice or screen).watch, watch.ear = watch, (voice or screen).why
         jobs = Jobs(arm, cam, det, act, cfgs, table.alone(tissue, "휴지"), table, watch, say, ask, grip, rt.box_finder(cam, act), rt.aimer(cam, act))
         jobs.whole, jobs.hands, jobs.search = a.whole, True, True
 
@@ -149,7 +157,8 @@ def main() -> int:
         from bedside_core.env import load_env
         from bedside_core.memory import tables
         load_env(ROOT / ".env")
-        s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"), card=card)
+        s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"), card=card, screen=screen)
+        s.plugger = Plugger(arm, cfgs["adapter"], table, watch, say, lambda step: s.show("꽂기", step, "running"))
         signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
         if rt.at_home(arm, act):
             print("지금 자리를 기억합니다 (안 움직임)", flush=True)
@@ -160,7 +169,7 @@ def main() -> int:
                 raise SystemExit("음성이 켜지지 않았습니다. 마이크를 확인하세요. 글로 하려면 --voice를 빼세요")
         return s.run()
     finally:
-        for x in (eyes, cam, tasks, voice):
+        for x in (eyes, cam, tasks, voice, screen):
             if x is not None:
                 x.close()
 

@@ -396,8 +396,10 @@ def test_run_py_blocks_the_charger_exactly_while_it_is_unapproved(monkeypatch):
     """승인 표시(top.yaml)가 실제 실행의 설정에 그대로 이어진다."""
     from integrated import run
     monkeypatch.setattr(run.rt, "pick_model", lambda c, real: {})
-    ok = jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, "top.yaml"))["things"]["charger"]["approved"]
+    things = jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, "top.yaml"))["things"]
+    ok = things["charger"]["approved"]
     for check in (False, True):
+        assert bool(run.configs(N(check=check, step=False))[1]["adapter"].get("blocked")) is (things["adapter"]["approved"] is not True)
         assert bool(run.configs(N(check=check, step=False))[1]["charger"].get("blocked")) is (ok is not True)
 
 

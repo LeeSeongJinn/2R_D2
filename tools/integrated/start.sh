@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버 두 개, 환자 화면, 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
+# ⚠ 통합 프로그램에 필요한 것을 한 번에 켠다: 로봇 드라이버, 손목 카메라, 모델 서버 두 개, 환자 화면(말로든 글로든), 그리고 run.py. 사람이 비상정지 옆에서 직접 실행한다.
 #   tools/integrated/start.sh              모두 켜고 전부 말로 (run.py --voice)
 #   tools/integrated/start.sh --text       모두 켜고 글로
 #   tools/integrated/start.sh --check      모두 켜고 재기만 (안 움직임). 그 밖의 옵션은 run.py로 간다: --heard, 컵 …
@@ -71,7 +71,8 @@ ready "손목 카메라" camera 40 picture
 ready "로봇 드라이버" driver 60 stop_service
 [ "${1:-}" = --prepare ] && { echo "다 켜졌습니다. 이어서: tools/integrated/start.sh"; exit 0; }
 case "${1:-}" in --text) shift;; ""|--heard) set -- --voice "$@";; esac
-if [[ " $* " == *" --voice "* ]] && ! screen; then      # 화면은 음성으로 켰을 때만 이어진다
+alone=""; for o in "$@"; do case "$o" in --check|휴지|컵|물|충전기) alone=1;; esac; done
+if [ -z "$alone" ] && ! screen; then      # 재기만 하거나 하나만 하고 끝날 때는 화면과 이어지지 않는다
   port 8000 && { echo "8000번에 다른 환자 화면이 켜져 있습니다. 그것을 끄고 다시 켜세요 (그 화면의 [멈춤]은 이 프로그램에 닿지 않습니다)"; exit 1; }
   begin "환자 화면" screen tools/robot/screen.sh
   ready "환자 화면 http://127.0.0.1:8000" screen 30 port 8000

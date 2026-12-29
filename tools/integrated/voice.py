@@ -27,6 +27,9 @@ ASKS = ("줘", "주세요", "주라", "달라", "갖다", "가져", "가지고�
 MEMORY = ("저장", "기억", "되돌", "원래", "처럼", "대로", "제자리", "돌려")      # 이 말이 있으면 물건 이름이 있어도 저장·되돌리기 쪽이다 (LLM이 본다)
 TALK = MEMORY + ("아까", "그때", "전에", "어제", "그저께", "시간대", "정리", "갖다놔", "갖다놓", "가져다놔", "가져다놓", "되놔")      # 호출어 없이 듣는 동안 LLM에 보낼 말. 나머지 잡담은 이 PC 밖으로 보내지 않는다
 NOT = ("지마", "지말", "말고", "안줘", "필요없", "싫", "가져가", "치워", "됐어", "아니")
+_PLUG = re.compile("(?:[꽂꼽]아?|연결(?:해|좀)?)(?:줘|주세요|주라|주시|주실|주면|줄래|줄수|달라|봐줘)|(?:[꽂꼽]아|연결해)(?:요|라)?$|[꽂꼽]기$")
+_ABOUT_PLUG = re.compile("[꽂꼽]|(?:충전[기선]|어댑터).*연결")       # 꽂기에 관한 말. 가져다주기로 듣지 않는다
+_UNPLUG = re.compile("충전[기선][을를]?좀?(?:뽑|빼|뺴)")
 NO_NURSE = "여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요"
 ALOUD = ("건네줄 곳으로 가요", "위로 살짝 당기면 놓아요", "놓았어요", "휴지를 받아 주세요", "따랐어요", "둘러봅니다", "다시 찾")      # 일하는 중의 안내 가운데 소리로도 말할 것
 TO_PERSON = "건네줄 곳으로 가요"                                 # give.py가 건네러 출발할 때 하는 말. 화면의 단계가 "건네기"로 바뀐다
@@ -37,7 +40,7 @@ LOST_S, READY_S, ANSWER_S, SAY_S = (C["voice"][k] for k in ("lost_s", "ready_s",
 def wanted(text: str) -> list:
     """말에서 가져다 달라는 것들, 말한 차례대로. 달라는 말이 아니면 빈 목록 (움직이지 않는다)."""
     said = compact(text)
-    if any(w in said for w in MEMORY + NOT):
+    if any(w in said for w in MEMORY + NOT) or _ABOUT_PLUG.search(said) or _UNPLUG.search(said):      # 꽂기는 plugs()가 본다. 빼는 것은 못 한다: 가져다주기로 듣지 않는다
         return []
     said = said.replace("물컵", "컵").replace("물티슈", "휴지")
     if "컵에" in said and "물" in said:                       # "컵에 물 따라 줘"
@@ -47,9 +50,17 @@ def wanted(text: str) -> list:
     return found if any(a in said for a in ASKS) or said in ITEMS else []
 
 
-class Voice:
-    def __init__(self, root, show_all: bool = False):
-        """show_all: 버린 말과 이유, 목소리 점수까지 화면에 (말이 안 먹힐 때)."""
+def plugs(text: str) -> bool:
+    """충전기를 꽂아 달라는 말인지. "꽂았어?", "꽂지 마"는 아니다."""
+    said = compact(text)
+    return said == "꽂기" or (any(w in said for w in ("충전기", "충전선", "어댑터")) and not any(w in said for w in NOT) and bool(_PLUG.search(said)))
+
+
+class Screen:
+    """환자 화면과의 통로: 단계를 알리고, 화면의 [멈춤]과 출발 전 [취소]를 받는다. 마이크는 없다 (글로 켰을 때)."""
+    STOPPED = "사람이 화면에서 멈춤"
+
+    def __init__(self):
         import rclpy
         from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, TaskStatus, Utterance
         from rclpy.context import Context
@@ -69,7 +80,7 @@ class Voice:
         self.node = Node("ear", context=ctx, namespace=ns)
         self.node.create_subscription(Utterance, "utterance", lambda m: self._hear(m.text), 10)
         self.node.create_subscription(Emergency, "emergency", self._stop, 10)
-        self.node.create_subscription(Heartbeat, "heartbeat", lambda m: setattr(self, "beat", time.monotonic()), 10)
+        self.node.create_subscription(Heartbeat, "heartbeat", lambda m: setattr(self, "beat", time.monotonic()), 10)      # 음성으로 켰을 때만 본다
         self.says = self.node.create_publisher(PatientPrompt, "patient_prompt", 10)
         self.status = self.node.create_publisher(RobotStatus, "robot_status", 10)
         self.tasks = self.node.create_publisher(TaskStatus, "task_status", 10)
@@ -77,12 +88,28 @@ class Voice:
         ex = SingleThreadedExecutor(context=ctx)
         ex.add_node(self.node)
         threading.Thread(target=ex.spin, daemon=True).start()
-        libc = ctypes.CDLL(None)
-        src = root / "ros2_ws/src"                            # 설치된 복사본은 옛 코드일 수 있다 (2026-12-29: 목소리 거절을 고쳤는데 옛것이 켜졌다)
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(src / "bedside_voice"), str(src / "bedside_core"), os.environ.get("PYTHONPATH", "")])}
-        self.child = subprocess.Popen(                        # Ctrl+C는 이쪽만 받고, 이 프로그램이 죽으면 마이크도 꺼진다
-            [str(root / "venvs/bedside/bin/python"), "-m", "bedside_voice.voice_node", "--ros-args", "-r", f"__ns:={ns}", "-p", "only_registered:=true", "-p", "no_wake:=true", "-p", f"quiet:={str(not show_all).lower()}"],
-            cwd=root, env=env, stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=lambda: libc.prctl(1, signal.SIGTERM))
+
+    def close(self) -> None:
+        self.node.context.shutdown()
+
+    def _other(self, text: str) -> None:
+        """취소가 아닌 말."""
+
+    def speak(self, text: str) -> None:
+        """소리는 음성으로 켰을 때만."""
+
+    def mark(self) -> None:
+        """새 일을 시켰다. 이보다 앞의 "멈춰"는 지난 일이다."""
+        self.marked, self.by_screen = time.monotonic(), False
+
+    def why(self) -> str:
+        """멈출 이유. 멈추라는 말은 새 일을 시킬 때까지 남는다."""
+        return self.STOPPED if self.stopped > self.marked else ""
+
+    def aloud(self, line: str) -> None:
+        """일하는 중의 안내 한 줄."""
+        if TO_PERSON in line:
+            self.phase = "이동"
 
     def _report(self) -> None:
         """음성 프로그램과 환자 화면에 지금 상태를 알린다."""
@@ -105,10 +132,8 @@ class Voice:
             self.stopped = time.monotonic()
             if self.watch is not None:
                 self.watch.why = self.watch.why or self.why()
-        elif self.busy and calls_nurse(text):
-            self.speak(NO_NURSE)
         else:
-            self.heard.put(text)
+            self._other(text)
 
     def _stop(self, m) -> None:
         self.stopped, self.by_screen = time.monotonic(), m.source == "screen"
@@ -116,6 +141,27 @@ class Voice:
             self.watch.why = self.watch.why or self.why()
         if m.kind == m.EMERGENCY:
             self.speak(NO_NURSE)
+
+
+class Voice(Screen):
+    """화면에 더해 음성 프로그램까지 잇는다."""
+    STOPPED = "사람이 말로 멈춤"
+
+    def __init__(self, root, show_all: bool = False):
+        """show_all: 버린 말과 이유, 목소리 점수까지 화면에 (말이 안 먹힐 때)."""
+        super().__init__()
+        libc = ctypes.CDLL(None)
+        src = root / "ros2_ws/src"                            # 설치된 복사본은 옛 코드일 수 있다 (2026-12-29: 목소리 거절을 고쳤는데 옛것이 켜졌다)
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(src / "bedside_voice"), str(src / "bedside_core"), os.environ.get("PYTHONPATH", "")])}
+        self.child = subprocess.Popen(                        # Ctrl+C는 이쪽만 받고, 이 프로그램이 죽으면 마이크도 꺼진다
+            [str(root / "venvs/bedside/bin/python"), "-m", "bedside_voice.voice_node", "--ros-args", "-r", f"__ns:={NAMESPACE}", "-p", "only_registered:=true", "-p", "no_wake:=true", "-p", f"quiet:={str(not show_all).lower()}"],
+            cwd=root, env=env, stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=lambda: libc.prctl(1, signal.SIGTERM))
+
+    def _other(self, text: str) -> None:
+        if self.busy and calls_nurse(text):
+            self.speak(NO_NURSE)
+        else:
+            self.heard.put(text)
 
     def ready(self) -> bool:
         """마이크와 글자 변환이 켜질 때까지 기다린다."""
@@ -126,24 +172,16 @@ class Voice:
             time.sleep(0.1)
         return False
 
-    def mark(self) -> None:
-        """새 일을 시켰다. 이보다 앞의 "멈춰"는 지난 일이다."""
-        self.marked, self.by_screen = time.monotonic(), False
-
     def why(self) -> str:
-        """멈출 이유. 멈추라는 말은 새 일을 시킬 때까지 남는다."""
-        if self.stopped > self.marked:
-            return "사람이 말로 멈춤"
-        return "음성이 끊겨 멈추라는 말을 들을 수 없음" if self.busy and time.monotonic() - self.beat > LOST_S else ""
+        return super().why() or ("음성이 끊겨 멈추라는 말을 들을 수 없음" if self.busy and time.monotonic() - self.beat > LOST_S else "")
 
     def speak(self, text: str) -> None:
         if classify(text, True) is None:                      # 로봇이 스스로 한 말에 멈추지 않게, 정지어가 든 글은 소리 내지 않는다
             self.says.publish(self.Prompt(question=text))
 
     def aloud(self, line: str) -> None:
-        """일하는 중의 안내 한 줄. 사람이 들어야 할 것만 소리로도 말한다."""
-        if TO_PERSON in line:
-            self.phase = "이동"
+        """사람이 들어야 할 것만 소리로도 말한다."""
+        super().aloud(line)
         if any(w in line for w in ALOUD):
             self.speak(line)
 
@@ -214,6 +252,7 @@ class Voice:
             self.child.wait(3)
         except subprocess.TimeoutExpired:
             self.child.kill()
+        super().close()
 
 
 def about_table(text: str) -> bool:
