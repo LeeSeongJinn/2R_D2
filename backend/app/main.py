@@ -223,6 +223,7 @@ def main() -> None:
     ap.add_argument("--input", action="store_true", help="화면에서 누른 것을 보낸다 (모의 전용, 도메인 77 고정)")
     ap.add_argument("--host", default="", help="여는 주소. 비우면 backend.yaml의 host (이 PC 안에서만)")
     ap.add_argument("--touch", choices=["safe", "all"], default="", help="실제 로봇에서 누르기. safe: 취소·아니오·멈춤, all: 물건과 예까지 (input.py)")
+    ap.add_argument("--plug", action="store_true", help="[충전기 꽂기] 칸을 보인다. 보기만 (통합 프로그램의 화면에서만 쓴다)")
     a, _ = ap.parse_known_args()
     if a.input and a.touch:
         ap.error("--input(모의)과 --touch(실제)는 같이 못 쓴다")
@@ -236,7 +237,7 @@ def main() -> None:
     voice = yaml.safe_load((ROOT / "ros2_ws/src/bedside_voice/config/voice.yaml").read_text(encoding="utf-8"))["voice_id"]
     who = make_who(core, ROOT)
     patients = Patients(who, store, ROOT / voice["voiceprint"], core["card_max_age_h"]) if who else None
-    state = State(cfg, {k: v.names for k, v in store.items().items()})
+    state = State(cfg, {k: v.names for k, v in store.items().items()}, plug=a.plug)
     rclpy.init()
     node = Bridge(state, cfg.get("camera_topic", ""))
     sender = None

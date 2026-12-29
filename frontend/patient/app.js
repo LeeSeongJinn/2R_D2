@@ -33,7 +33,7 @@ const cancelTile = () => only("cancel", answer("cancel", "취소", '<path d="M9 
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
   `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
-const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기" };
+const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", plug: "꽂기" };
 
 // 고른 환자가 지금 받을 수 없는 물건은 흐리게, 이유와 함께. 누르면 manager가 이유를 말하며 거절한다
 const thing = (t, why) => tile(t.id, why ? "cannot" : "", `${figure(t.id)}${why ? `<i class="why">${esc(why)}</i>` : ""}<b>${esc(t.name)}</b>`);
@@ -50,8 +50,8 @@ function body(v) {
   if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.id])).join("") + eyesTile();
   // 취소는 팔이 물건을 가져가기 전에만 (움직이는 중의 팔은 취소해도 제자리로 못 돌아가고 선다. 그때는 멈춤)
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
-    // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다)
-    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile());
+    // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다. 꽂기는 확인하거나 누르는 동안 들고 있지 않아서 그리지 않는다)
+    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" && v.item !== "plug" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile());
   // 로봇 카메라 영상 위에 물건마다 고를 곳을 올린다. 상자는 placeBoxes가 따로 놓는다 (여기 넣으면 영상이 계속 다시 그려진다)
   if (v.screen === "choose") return PICKVIEW + cancelTile();
   return live("그림", "");                       // 거부, 실패. 누를 것은 없고 이유는 제목 아래에 나온다

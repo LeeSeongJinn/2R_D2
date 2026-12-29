@@ -143,3 +143,61 @@ def test_eye_mode_gets_boxes_on_the_idle_screen_too():
     s.on_frame(b"jpeg")
     s.on_boxes([("water", 0.1, 0.2, 0.3, 0.4)])
     assert s.view()["screen"] == "idle" and [b["id"] for b in s.view()["boxes"]] == ["water"]
+
+
+# --- 충전기 꽂기 (통합 프로그램의 화면에만, main.py --plug) ---
+def make_plug():
+    s, t, _ = make()
+    s = State(CFG, ITEMS, lambda: t[0], plug=True)
+
+    def task(step="", result="running", reason="", req="r1"):
+        s.on_task(request_id=req, step=step, result=result, item="plug", reason=reason)
+        s.on_robot(result == "stopped", False, "")
+        s.on_voice()
+        return s.view()
+    return s, t, task
+
+
+def test_plug_tile_only_when_asked():
+    assert "plug" not in [x["id"] for x in make()[0].view()["tiles"]]
+    assert make_plug()[0].view()["tiles"][-1] == {"id": "plug", "name": "충전기 꽂기"}
+
+
+def test_plug_steps_have_their_own_words():
+    _, _, task = make_plug()
+    for step, screen, title in (("find", "busy", "충전기 자리를 보고 있어요"), ("plug_check", "moving", "옆 사람이 확인하고 있어요"),
+                                ("grasp", "moving", "충전기를 잡고 있어요"), ("plug", "moving", "충전기를 꽂고 있어요"),
+                                ("press", "moving", "충전기를 끝까지 누르고 있어요")):
+        v = task(step)
+        assert (v["screen"], v["title"], v["mark"]) == (screen, title, "now"), step
+    v = task("done", "done")
+    assert (v["screen"], v["title"], v["done"]) == ("done", "충전기를 꽂았어요", len(v["steps"]))
+
+
+def test_plug_progress_does_not_go_back_while_a_person_checks():
+    _, _, task = make_plug()
+    seen = [task(s)["done"] for s in ("find", "plug_check", "grasp", "plug_check", "plug", "press", "plug_check", "press")]
+    assert seen == [1, 1, 2, 2, 3, 4, 4, 4]
+    assert task("find", req="r2")["done"] == 1                       # 새로 시키면 처음부터
+
+
+@pytest.mark.parametrize("result, screen, title", [("failed", "failed", "충전기를 꽂지 못했어요"), ("refused", "refused", "지금은 충전기를 꽂을 수 없어요")])
+def test_plug_that_did_not_work_says_why(result, screen, title):
+    _, _, task = make_plug()
+    task("plug")
+    v = task("plug", result, "2.0mm 덜 들어갔어요")
+    assert (v["screen"], v["title"], v["sub"], v["done"], v["mark"]) == (screen, title, "2.0mm 덜 들어갔어요", 3, "fail")
+
+
+def test_plug_stopped_keeps_where_it_was():
+    _, _, task = make_plug()
+    task("press")
+    v = task("plug_check", "stopped")
+    assert (v["screen"], v["done"], v["mark"]) == ("stopped", 4, "fail")
+
+
+def test_other_items_keep_their_steps_on_the_plug_screen():
+    s, _, _ = make_plug()
+    s.on_task(request_id="r1", step="grasp", result="running", item="water", reason="")
+    s.on_robot(False, False, "")
+    assert s.view()["title"] == "물통을 가져가고 있어요" and len(s.view()["steps"]) == 6

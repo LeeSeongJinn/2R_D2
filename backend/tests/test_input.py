@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.input import deliver, eyes_pick, item_of, named, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import allowed, deliver, eyes_pick, item_of, named, pin_mock_env, same_page  # noqa: E402
 from backend.app.main import make_app  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
@@ -414,3 +414,11 @@ def test_other_page_cannot_turn_the_webcam_on(serve):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=2)
     assert e.value.code == 403 and gaze.starts == 0
+
+
+def test_plug_is_only_shown_and_cannot_be_pressed():
+    """화면의 [충전기 꽂기]는 보기만이다. 어느 범위로 켜도 눌러서 출발시키지 못한다."""
+    for level in ("safe", "all"):
+        assert "plug" not in allowed(level, ITEMS)
+        sent = []
+        assert deliver("plug", ITEMS, sent.append, lambda: sent.append("stop"), screen="idle", level=level) == 400 and sent == []
