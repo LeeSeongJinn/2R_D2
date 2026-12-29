@@ -14,6 +14,8 @@
                                                               천천히 내려가 닿으면 서고, 20 → 25N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
                                                               이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N은 두 번 다 로봇의 충돌 감지에 걸렸고 (한 번은 바로 힘을 뺐는데도) 더 들어가지도 않았다 (실물 2026-12-29). 누를 때마다 바로 힘을 뺀다
   tools/robot/arm_run.sh tools/act/plug_push.py --top --to30  25N 다음에 30N까지 한 번 더 (절반 속도). 전에 두 번 다 안전 정지에 걸렸다. 사용자가 고른 시험 때만
+  tools/robot/arm_run.sh tools/act/plug_push.py --top --find  들어가는 힘 찾기: 25, 30N 다음에 31N부터 1N씩 40N까지, 하나씩 물어보고 절반 속도로 (2026-12-29 사용자 결정, 팀 합의).
+                                                              펜던트에서 멀티탭 둘레에만 '충돌 감도 축소 영역'을 켠 동안만. 끝나면 그 영역을 끈다. 안전 정지에 걸리면 거기서 끝
   tools/robot/arm_run.sh tools/act/plug_push.py --top --sides 25N까지 눌러도 덜 들어갔으면, 윗면의 긴 쪽으로 5mm씩 옮겨 가며 양쪽을 25N으로 번갈아 누른다 (핀이 긴 쪽으로 늘어서 있다).
                                                               한 바퀴마다 묻는다. 끝까지 들어갔거나, 더 안 들어가거나, 충전기가 기울면 그만둔다
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (5N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
@@ -47,6 +49,7 @@ PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
 STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH, TRAVEL = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180, {"joint": 0.3, "tip": 0.06}     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이, 홈을 오갈 때의 속도 (rad/s, m/s)
 
+FIND = (25.0, 30.0, *(float(n) for n in range(31, 41)))      # --find: 40N은 팀 설정에서 이미 쓰는 가장 큰 값 (병·컵). 그보다 크게는 하지 않는다
 HARD, GENTLE = 30.0, 0.0015      # --to30: 25N 다음에 한 번 더 누르는 힘과 그때의 속도. 힘은 0.1초마다 새로 와서 3mm/s면 3~4N씩 뛴다. 천천히 눌러 넘치는 것을 줄인다
 
 ASIDE, HOP, ROUNDS, GAIN, LEANS = 0.005, 0.005, 6, 0.3, (1.5, 3.0)      # --sides: 가운데에서 옮기는 거리, 옮길 때 드는 높이 (m), 가장 많은 바퀴, 두 바퀴 동안 이만큼(mm) 안 들어가면 그만, 양쪽 높이가 이만큼(mm) 다르면 알리고, 그만두는 값
@@ -628,6 +631,7 @@ def main() -> int:
     ap.add_argument("--top", action="store_true")
     ap.add_argument("--to30", action="store_true")
     ap.add_argument("--sides", action="store_true")
+    ap.add_argument("--find", action="store_true")
     ap.add_argument("--touch", action="store_true")
     ap.add_argument("--up", action="store_true")
     ap.add_argument("--place", action="store_true")
@@ -673,8 +677,10 @@ def main() -> int:
             old = [d for d in notes() if d.get("way") in ("top", "sides") and d["legs"]]
             return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask)
         if a.top:
+            if a.find and not rt.ask("펜던트에서 멀티탭 둘레에만 충돌 감도 축소 영역을 켰고, 바꾸기 전 값을 적어 두었고, 끝나면 끌 것입니까?"):
+                return 0
             old = [d for d in notes() if d.get("way") == "touch"]
-            return top(run, rt.ask, answer, steps=(*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None, rock=a.sides) or back(run, rt.ask)
+            return top(run, rt.ask, answer, steps=FIND if a.find else (*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None, rock=a.sides and not a.find) or back(run, rt.ask)
         if a.again and again(run, rt.ask):
             return 1
         return trial(run, far, a.limit, rt.ask, answer)

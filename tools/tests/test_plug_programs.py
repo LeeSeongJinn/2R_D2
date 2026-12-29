@@ -255,6 +255,25 @@ def test_force_from_moving_alone_is_not_a_touch(extra, times, code, capsys):
     assert ("닿은 것이 아닙니다" in capsys.readouterr().out) == (extra > pp.TOUCH_N)
 
 
+@pytest.mark.parametrize("need, last", ((33.0, 34.0), (99.0, 40.0)))
+def test_finding_the_force_goes_up_one_newton_at_a_time(need, last):
+    run, held, kept = pp.mock_top(need=need, left=0.002), [], []
+
+    def ask(text):
+        run.arm.arm.fast = 3 if "N까지 누" in text else 10
+        held.append(float(run.arm.arm.force()[2]))
+        return True
+    old, pp.save = pp.save, kept.append
+    try:
+        assert pp.top(run, ask, lambda t: "", steps=pp.FIND, full=run.arm.arm.full) == 0
+    finally:
+        pp.save = old
+    tried = [d["limit_n"] for d in kept[0]["legs"]]
+    assert tried == list(pp.FIND)[:len(tried)] and tried[-1] <= last and max(pp.FIND) == 40.0 and max(np.diff(pp.FIND[1:])) == 1.0
+    assert (run.arm.arm.top == pytest.approx(run.arm.arm.full)) == (need < 40) and (tried[-1] == 40.0) == (need > 40)
+    assert max(held) < 10.0 and run.r.peak_n < tried[-1] + 2.0
+
+
 def rocked(run, ask=YES, full=True):
     kept = []
     pp.save, old = kept.append, pp.save
