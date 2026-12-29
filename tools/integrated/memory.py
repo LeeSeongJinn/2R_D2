@@ -40,7 +40,7 @@ def remember(table, say) -> dict:
     for key in NAMES:
         for left in (2, 1, 0):
             try:
-                out[key] = s = _station(table, key).look()
+                out[key] = s = _station(table, key).look(moves=False)      # 되돌릴 때는 출발 전에 옆의 손을 다시 본다
                 say(f"{NAMES[key]}: 앞 {s.x * 100:.1f}, 왼쪽 {s.y * 100:.1f}cm")
                 break
             except (sp.NotYet, RuntimeError) as e:
