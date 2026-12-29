@@ -7,10 +7,12 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-s="offline">
-<header><time id="clock"></time><span class="badge" id="mock" hidden>모의</span><span class="chips"><button type="button" class="chip" id="cGaze" aria-pressed="true" hidden></button><button type="button" class="chip" id="cEye" title="시선 맞추기"></button><span class="chip" id="cMic"></span><span class="chip" id="cRobot"></span></span></header>
+<header><time id="clock"></time><span class="badge" id="mock" hidden>모의</span><span class="chips"><button type="button" class="chip" id="cGaze" aria-pressed="true" hidden></button><span class="chip" id="cMic"></span><span class="chip" id="cRobot"></span></span></header>
 <div class="title" aria-live="polite"><h1 id="title">연결하는 중이에요</h1><p id="sub"></p></div>
 <main id="main"></main>
-<div id="gazehint" hidden>위쪽 글을 한 번 본 다음 골라 주세요</div>
+<div id="eyesay" aria-live="polite" hidden></div>
+<div id="eyebar" hidden><button type="button" id="eyeCalib">시선 맞추기</button><button type="button" id="eyeOff">끄기</button></div>
+<div id="gazehint" hidden>다른 곳을 한 번 봤다가 다시 봐 주세요</div>
 <div id="gazedot" hidden></div>
 <div id="calib" role="dialog" aria-label="시선 맞추기" hidden>
   <img id="calibCam" alt="시선 카메라에 보이는 모습" hidden>
@@ -26,6 +28,7 @@
 <footer><ol id="steps" aria-label="처리 과정"></ol><div id="say"></div></footer>
 <script src="/static/art.js"></script>
 <script src="/static/dwell.js"></script>
+<script src="/static/aim.js"></script>
 <script src="/static/gaze.js"></script>
 <script src="/static/calib.js"></script>
 <script src="/static/app.js"></script>

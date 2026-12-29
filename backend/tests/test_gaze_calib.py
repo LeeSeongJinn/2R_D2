@@ -52,3 +52,26 @@ def test_reset_removes_file(tmp_path):
     c, _ = calibrated(tmp_path / "c.npz")
     c.reset()
     assert not (tmp_path / "c.npz").exists() and c.predict(feats(0.5, 0.5, 1)[0]) is None and c.at == ""
+
+
+def test_miss_is_measured_on_points_left_out(tmp_path):
+    """배운 점에서의 오차는 실제보다 훨씬 작게 나온다 (2026-12-25: 3.9%인데 안 배운 점은 25%). 화면에는 빼고 잰 값을 보인다."""
+    import numpy as np
+    rng = np.random.default_rng(0)
+    c = Calibration(tmp_path / "c.npz", 2)
+    c.start()
+    for p in GRID:
+        c.add(p, rng.normal(size=(10, 40)))                 # 시선과 상관없는 특징
+    r = c.finish()
+    assert r["ok"] and r["miss_x"] > 15 and r["miss_y"] > 15
+    _, good = calibrated(tmp_path / "d.npz")
+    assert good["miss_x"] < 10 and good["miss_y"] < 10
+
+
+def test_engine_can_give_its_own_weights(tmp_path):
+    seen = []
+    c = Calibration(tmp_path / "c.npz", 2, lambda d: seen.append(d) or [1.0] * d)
+    c.start()
+    for p in GRID:
+        c.add(p, feats(*p))
+    assert c.finish()["ok"] and set(seen) == {8}

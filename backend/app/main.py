@@ -21,17 +21,19 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
-from backend.app.input import allowed, deliver, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import SAFE, allowed, deliver, eyes_pick, pin_mock_env, same_page  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
+ENGINES = ("eyetrax", "gazetorch_vit")       # 화면에서 써 볼 시선 엔진 (gaze_ui/web/engines.py)
 BODY_MAX = 200
 NO_CACHE = {"Cache-Control": "no-cache"}
 
 
-def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all"):
+def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all", eye_pick: bool = False):
     """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다.
     level: 누를 수 있는 범위 safe | all (input.py).
-    tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다."""
+    tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다. 눈으로 고르기 모드인 화면이 있는 동안만 켠다 (웹캠도 그때만).
+    eye_pick: 눈으로 고른 물건과 "예"를 받는다. False면 연습."""
     from fastapi import FastAPI
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -43,9 +45,8 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
 
     @app.get("/api/state")
     def get_state():
-        return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "",
-                "gaze_on": gaze_on, "gaze_toggle": sender is not None,
-                "relock_s": (cfg.get("gaze") or {}).get("relock_s", 20)}
+        return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "", "eye_pick": eye_pick and sender is not None,
+                "gaze_on": gaze_on, "gaze_toggle": sender is not None}
 
     async def read_json(request: Request):
         """같은 화면의 작은 JSON만 받는다. (본문, None) 또는 (None, 거절 응답)."""
@@ -62,19 +63,36 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
             data = None
         return (data, None) if isinstance(data, dict) else (None, Response(status_code=400))
 
+    watching, switch = set(), threading.Lock()
+
+    def turn_off() -> None:
+        with switch:
+            if not watching:
+                tracker.close()
+
     @app.get("/events/gaze")
     async def gaze_events(request: Request):
         if tracker is None:
             return Response(status_code=404)
+        if request.headers.get("origin") not in (None, origin):      # 다른 웹 페이지가 웹캠을 켜지 못하게
+            return Response(status_code=403)
 
         async def lines():
-            last = None
-            while not await request.is_disconnected():
-                g = tracker.latest()
-                if g and g["t"] != last:
-                    last = g["t"]
-                    yield f"data: {json.dumps(g)}\n\n"
-                await asyncio.sleep(0.02)
+            last, me = None, object()
+            watching.add(me)
+            try:
+                while not await request.is_disconnected():
+                    if not gaze_on:                        # 시선 끔: 자식을 다시 켜지 않는다
+                        break
+                    tracker.start()                        # 이미 켜져 있으면 그대로. 막 꺼지던 참이면 다시 켠다
+                    g = tracker.latest()
+                    if g and g["t"] != last:
+                        last = g["t"]
+                        yield f"data: {json.dumps(g)}\n\n"
+                    await asyncio.sleep(0.02)
+            finally:
+                watching.discard(me)                       # 마지막 화면이 모드를 껐거나 닫혔으면 끈다
+                threading.Thread(target=turn_off, daemon=True).start()
         return StreamingResponse(lines(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @app.get("/api/face")
@@ -115,13 +133,15 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         data, refused = await read_json(request)
         if refused:
             return refused
+        if data.get("by") == "eyes" and not eye_pick and data.get("pick") not in SAFE:
+            return Response(status_code=403)
         now = state.view()
         return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
                                             screen=now["screen"], level=level, item=now["item"], on=data.get("item")))
 
     @app.post("/gaze-mode")
     async def gaze_mode(request: Request):
-        """음성+시선 ↔ 음성만. 팔을 움직이지 않으므로 safe에서도 된다."""
+        """음성+시선 ↔ 음성만. 팔을 움직이지 않으므로 safe에서도 된다. 끄면 눈으로 고르기도 끝나고 웹캠을 놓는다."""
         nonlocal gaze_on
         if sender is None:
             return Response(status_code=404)
@@ -134,8 +154,8 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         async with switching:                       # 빨리 두 번 눌러도 차례로
             gaze_on = on
             sender.gaze(on)
-            if tracker:
-                await run_in_threadpool(tracker.set_enabled, on)
+            if tracker and not on:
+                await run_in_threadpool(tracker.close)
         return Response(status_code=200)
 
     @app.post("/release")
@@ -187,6 +207,7 @@ def main() -> None:
     ap.add_argument("--input", action="store_true", help="화면에서 누른 것을 보낸다 (모의 전용, 도메인 77 고정)")
     ap.add_argument("--host", default="", help="여는 주소. 비우면 backend.yaml의 host (이 PC 안에서만)")
     ap.add_argument("--touch", choices=["safe", "all"], default="", help="실제 로봇에서 누르기. safe: 취소·아니오·멈춤·간호사, all: 물건과 예까지 (input.py)")
+    ap.add_argument("--engine", choices=ENGINES, default="", help="시선 엔진. 비우면 backend.yaml의 gaze.engine")
     a, _ = ap.parse_known_args()
     if a.input and a.touch:
         ap.error("--input(모의)과 --touch(실제)는 같이 못 쓴다")
@@ -203,18 +224,16 @@ def main() -> None:
     if a.input or a.touch:
         from backend.app.ros_send import Sender
         sender = Sender(node)
-    # 시선은 입력을 켤 때만 (보기 전용 backend가 gaze_ui가 쓸 웹캠을 잡지 않게)
     tracker, gaze = None, cfg.get("gaze") or {}
-    if (a.input or a.touch == "all") and gaze.get("enabled"):      # 눈으로는 물건을 고르므로 all일 때만
+    if gaze and (ROOT / gaze["python"]).exists():
         from backend.app.gaze_proc import GazeProcess
         env = {"GAZE_FACE_CAM": str(gaze["camera"])} if str(gaze.get("camera", "")) else {}
-        tracker = GazeProcess([str(ROOT / gaze["python"]), str(ROOT / "backend/app/gaze_child.py")], env, gaze["restart_s"])
-        tracker.start()
+        tracker = GazeProcess([str(ROOT / gaze["python"]), str(ROOT / "backend/app/gaze_child.py"), a.engine or gaze["engine"]], env, gaze["restart_s"])
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)
     try:
-        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all"), host=cfg["host"], port=cfg["port"], log_level="warning",
+        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all", eyes_pick(a.input, a.touch, gaze)), host=cfg["host"], port=cfg["port"], log_level="warning",
                     timeout_graceful_shutdown=1)     # 열려 있는 시선 연결 때문에 안 꺼지지 않게
     finally:
         if tracker:

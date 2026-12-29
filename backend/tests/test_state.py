@@ -135,3 +135,11 @@ def test_waiting_screen_has_the_camera_and_boxes(result):
     s.on_frame(b"jpg")
     v = s.view()
     assert v["camera"] is True and [b["id"] for b in v["boxes"]] == ["water"]
+
+
+def test_eye_mode_gets_boxes_on_the_idle_screen_too():
+    s, _, task = make()
+    task()
+    s.on_frame(b"jpeg")
+    s.on_boxes([("water", 0.1, 0.2, 0.3, 0.4)])
+    assert s.view()["screen"] == "idle" and [b["id"] for b in s.view()["boxes"]] == ["water"]

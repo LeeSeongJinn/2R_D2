@@ -34,7 +34,7 @@ async function calibrate(io) {
 const Calib = (() => {
   if (typeof document === "undefined") return null;
   const el = id => document.getElementById(id);
-  let active = false, run = 0, opened = 0, offered = false;   // run: 닫거나 새로 시작하면 이전 것은 버린다
+  let active = false, run = 0, opened = 0;   // run: 닫거나 새로 시작하면 이전 것은 버린다
   const post = async (cmd, body) => {
     try {
       const r = await fetch(`/api/calib/${cmd}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -66,12 +66,19 @@ const Calib = (() => {
     if (next) img.src = next;
     setTimeout(() => camera(mine), next ? 100 : 500);
   }
-  const lastAt = async () => (await (await fetch("/api/calib", { cache: "no-store" })).json()).at;
-  async function status() {
-    try {
-      const at = await lastAt();
-      return at ? `지난 맞춤: ${at}. 다른 사람이면 다시 맞춰 주세요` : "아직 맞춘 적이 없어요";
-    } catch { return "시선 상태를 알 수 없어요"; }
+  // 시선 프로그램이 켜질 때까지 (모델에 따라 몇 초) 기다렸다가 지난 맞춤을 알린다
+  async function status(mine) {
+    el("calibStart").disabled = true;
+    while (active && mine === opened) {
+      try {
+        const r = await (await fetch("/api/calib", { cache: "no-store" })).json();
+        if (r.ok) {
+          el("calibStart").disabled = false;
+          return r.at ? `지난 맞춤: ${r.at}. 다른 사람이면 다시 맞춰 주세요` : "아직 맞춘 적이 없어요. 맞추기를 시작해 주세요";
+        }
+      } catch { /* 다시 묻는다 */ }
+      await new Promise(r => setTimeout(r, 500));
+    }
   }
   async function start() {
     const mine = ++run, alive = () => active && run === mine;
@@ -80,7 +87,7 @@ const Calib = (() => {
     const result = await calibrate({ post, show, alive, sleep: ms => new Promise(r => setTimeout(r, ms)),
       face: () => !["끊김", "얼굴 안 보임"].includes(Gaze.problem()) });
     if (!alive() || !result) return;
-    show(result.ok ? `맞췄어요 (평균 오차 화면의 ${result.err_pct}%)` : result.msg || "실패했어요", null);
+    show(result.ok ? `맞췄어요 (빗나감: 가로 ${result.miss_x}%, 세로 ${result.miss_y}%)` : result.msg || "실패했어요", null);
     el("calibButtons").hidden = false;
   }
   function close() {
@@ -98,16 +105,11 @@ const Calib = (() => {
     Gaze.pause(true);
     el("calib").hidden = false;
     el("calibButtons").hidden = false;
-    show("시선 맞추기", null);
-    camera(++opened);
-    const text = await status();
-    if (active) show(text, null);
-  }
-  // 맞춘 적이 없으면 처음 한 번은 스스로 연다 (웹캠에 얼굴이 어떻게 보이는지 바로 보이게)
-  async function offer() {
-    if (offered) return;
-    offered = true;
-    try { if (!(await lastAt())) open(); } catch { offered = false; }
+    show("시선 카메라를 켜고 있어요", null);
+    const mine = ++opened;
+    camera(mine);
+    const text = await status(mine);
+    if (text && active && mine === opened) show(text, null);
   }
   addEventListener("DOMContentLoaded", () => {
     el("calibStart").addEventListener("click", start);
@@ -117,6 +119,6 @@ const Calib = (() => {
       show(r.ok ? "지웠어요" : r.msg, null);
     });
   });
-  return { open, close, offer, get active() { return active; } };
+  return { open, close, get active() { return active; } };
 })();
 if (typeof module !== "undefined") module.exports = { calibrate };
