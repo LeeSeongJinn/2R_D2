@@ -9,6 +9,7 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --check       로봇을 움직이지 않는다: 자세, 폭, 힘, 내려갈 길 검사
   tools/robot/arm_run.sh tools/act/plug_push.py               8N(지금 한계)까지만 누른다. 먼저 이것부터
   tools/robot/arm_run.sh tools/act/plug_push.py --limit 15    팀이 정한 뒤에만. 15N보다 크게는 못 준다
+  tools/robot/arm_run.sh tools/act/plug_push.py --again      방금 재고 10cm 올라온 자리에서 다시 잰다: 곧게 10cm 내려간 뒤 똑같이 (--limit와 같이 쓴다)
   python tools/act/plug_push.py --mock                        가짜 팔 (장비를 안 움직임)
 누르기 전과 놓기 전에 묻는다. 한계는 멈추라고 하는 힘이다. 서는 동안 조금 더 눌려 순간 힘은 그보다 크다.
 움직이는 동안 멈추기: 비상정지, Ctrl+C. 멀티탭 근처에 손을 두지 않는다.
@@ -98,6 +99,15 @@ class Push(ActRun):
             self._go(self.way(UP), "올라가기")
         return self._do(todo)
 
+    def down(self) -> str:
+        """그리퍼를 연 채로, 재고 나서 올라왔던 만큼 곧게 내려간다. 닿으면 선다 (평소 한계 8N)."""
+        def todo():
+            if self.arm.width() < self.c["gripper"]["open_min"]:
+                raise Halt("그리퍼가 열려 있지 않아요")
+            self.force0 = np.asarray(self.arm.force(), float)
+            self._go(self.way(-UP), "내려가기")
+        return self._do(todo)
+
     def way(self, dz: float):
         q, links = np.asarray(self.arm.joints(), float), self.c["limits"]["links"]
         return joint_path.line(q, joint_path.pose(q, links)[0] + [0, 0, dz], links, 0.002)
@@ -127,6 +137,22 @@ def ready(run: Push, far: float) -> str:
     return ""
 
 
+def again(run: Push, ask) -> int:
+    """재고 올라온 자리에서 도로 내려간다. 0이면 이어서 재도 된다."""
+    q = np.asarray(run.arm.joints(), float)
+    p, pts = joint_path.pose(q, run.c["limits"]["links"])[0], run.way(-UP)
+    why = "팔이 닿지 않아요" if not pts else joint_path.check(q, pts, run.c["limits"])
+    if why:
+        print("내려갈 길이 없어요:", why)
+        return 1
+    if not ask(f"팔이 방금 재고 올라온 그 자리이고, 충전기가 두 손가락 사이 바로 아래에 있고, 손을 뺐습니까? 곧게 {UP * 1000:.0f}mm 내려갑니다 (높이 {p[2] * 1000:.0f} → {(p[2] - UP) * 1000:.0f}mm)"):
+        return 1
+    why = run.down()
+    if why:
+        print(f"멈춤: {why}. 로봇은 그 자리에 있습니다")
+    return 1 if why else 0
+
+
 def trial(run: Push, far: float, limit: float, ask, tell, keep: bool = True) -> int:
     why = ready(run, far)
     if why:
@@ -148,7 +174,7 @@ def trial(run: Push, far: float, limit: float, ask, tell, keep: bool = True) -> 
         return 0
     why = run.push(far, limit)
     got = read(run.arm.rows) if len(run.arm.rows) > 1 else {}
-    print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else f"{'힘 한계에 닿아 섰습니다' if run.touched else '정한 만큼 다 내려갔습니다'}: {got['deep_mm']}mm 들어감, 가장 큰 힘 {got['peak_n']}N, 들어가는 동안 {got['slide_n']}N", flush=True)
+    print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else f"{'힘 한계에 닿아 섰습니다' if run.touched else '정한 만큼 다 내려갔습니다'}: 손끝이 {got['deep_mm']}mm 내려감 (손과 충전기가 휘는 것까지), 가장 큰 힘 {got['peak_n']}N, 들어가는 동안 {got['slide_n']}N", flush=True)
     for k, v in got.get("by_mm", {}).items():
         print(f"  {k:2d}~{k + 1}mm  {v:5.1f}N  " + "#" * int(v * 2))
     said = tell("눈으로 본 것을 적어 주세요 (예: 끝까지 들어감 / 덜 들어감 5mm / 손에서 2mm 미끄러짐): ")
@@ -193,6 +219,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--mock", action="store_true")
+    ap.add_argument("--again", action="store_true")
     ap.add_argument("--limit", type=number, default=8.0, help="멈추라고 하는 힘 (N)")
     ap.add_argument("--mm", type=float, default=19.0, help="가장 많이 내려갈 거리. 핀 길이 19mm까지")
     a = ap.parse_args()
@@ -213,6 +240,8 @@ def main() -> int:
         print(why or "누를 수 있는 자세입니다. 로봇은 움직이지 않았습니다")
         return 1 if why else 0
     with watch:
+        if a.again and again(run, rt.ask):
+            return 1
         return trial(run, far, a.limit, rt.ask, lambda t: input(t).strip())
 
 

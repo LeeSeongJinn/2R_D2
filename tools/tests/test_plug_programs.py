@@ -88,6 +88,19 @@ def test_it_does_not_push_when_something_is_off(what):
     assert run.arm.log == []
 
 
+def test_measuring_again_goes_back_down_to_the_same_place():
+    run = pp.mock_run()
+    a = z(run.arm)
+    run.grab()
+    run.push(0.004, 8.0)
+    b = z(run.arm)
+    run.free()
+    assert pp.again(run, lambda t: False) == 1 and z(run.arm) == pytest.approx(b + pp.UP, abs=1e-3)
+    assert pp.again(run, YES) == 0 and z(run.arm) == pytest.approx(b, abs=1e-3) and abs(a - b) < 0.005
+    run.arm.close_gripper()
+    assert "열려 있지" in run.down()
+
+
 def test_ctrl_c_stops_the_push():
     run = pp.mock_run()
     run.grab()
