@@ -418,6 +418,16 @@ def test_a_covered_socket_lets_go_and_waits_above_ready_to_press(way):
     assert pp.ready(p, pp.REACH, 0.0) == "" and not isinstance(pp.homeward(arm.joints(), run.c), str)
 
 
+def test_going_home_leaves_the_force_over_time(monkeypatch):
+    """헛멈춤인지 정말 닿은 것인지, 멈춘 뒤에 볼 수 있어야 한다 (실물 2026-12-29: 홈으로 가다 멈췄는데 기록이 없었다)."""
+    run, saved = pp.mock_top(), []
+    run.arm.arm.q = np.array(run.way(0.06)[-1])
+    monkeypatch.setattr(pp, "save", saved.append)
+    assert pp.home(run, YES, True) == 0
+    legs = saved[0]["trace"]
+    assert saved[0]["way"] == "home" and saved[0]["why"] == "" and len(legs) >= 2 and all(g["forces"] for g in legs)
+
+
 def test_too_shallow_to_stand_is_not_let_go():
     res, msg, run, arm = covered(jam=0.013)
     assert res == "missed" and "막혔어요" in msg and home(run, arm) and arm.bodies[0].y == pytest.approx(0.17, abs=0.003)

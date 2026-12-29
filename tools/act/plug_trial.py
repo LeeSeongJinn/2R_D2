@@ -74,7 +74,7 @@ def press(run, ask, tell, full, watch=lambda: "", say=lambda s: None, keep: bool
     """놓고 충전기 위에 선 자리에서, 손가락을 닫고 위에서 눌러 끝까지 넣은 뒤 홈으로 (plug_push.py). full: 손으로 끝까지 꽂아 닫은 손끝으로 잰 윗면 높이."""
     import plug_push as pp
     p = pp.Push(run.c, run.arm, watch, say)
-    return pp.top(p, ask, tell, steps=PRESS, keep=keep, full=full) or pp.back(p, ask)
+    return pp.top(p, ask, tell, steps=PRESS, keep=keep, full=full) or pp.back(p, ask, keep)
 
 
 def seen_run(cfg: dict, arm, eye, watch=lambda: "", say=lambda s: None):
@@ -200,7 +200,9 @@ def main() -> int:
     except NotApproved as e:
         print(e)
         return 1
-    arm = rt.connect(cfg, load_config(config_path(ROOT, "real.yaml")))
+    real = load_config(config_path(ROOT, "real.yaml"))
+    real["arm"]["joint_acc"] = min(real["arm"]["joint_acc"], cfg["things"]["adapter"]["plug"]["acc"])          # 이 프로그램만 부드럽게 출발한다
+    arm = rt.connect(cfg, real)
     arm.g.g["force_n"], arm.speed = cfg["things"]["adapter"]["force_n"], cfg["speed"]
     eye = plug_see.real_eye(cfg) if a.see else None
     watch = rt.Watch(eye.cam if eye else lambda: (None, 0.0))

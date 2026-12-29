@@ -413,13 +413,15 @@ def travel(run: Push, legs: list, text: str) -> str:
         run.c = {**old, "speed": {**old["speed"], **TRAVEL}}
         try:
             for p in legs:
+                time.sleep(run.c["loop"]["settle_s"])          # 앞 구간이 서면서 튄 힘이 가라앉은 뒤에 출발한다 (실물 2026-12-29: 마지막 구간을 막 출발하다 헛멈춤)
                 run._go(p, text)
         finally:
             run.c = old
+    run.r.trace.clear()
     return run._do(todo)
 
 
-def home(run: Push, ask) -> int:
+def home(run: Push, ask, keep: bool = False) -> int:
     """처음 위치로. 닿아 있거나 낮으면 움직이지 않는다."""
     q, links = np.asarray(run.arm.joints(), float), run.c["limits"]["links"]
     if at_home(run):
@@ -433,6 +435,8 @@ def home(run: Push, ask) -> int:
         if not ask(f"비상정지 옆에 있고, 팔 근처에 사람과 물건이 없습니까? 처음 위치로 갑니다 (지금 손끝 {p[0] * 1000:.0f}, {p[1] * 1000:.0f}, {p[2] * 1000:.0f}mm)"):
             return 0
         why = travel(run, legs, "처음 위치로")
+        if keep:
+            save({"at": time.strftime("%F %T"), "way": "home", "why": why, "trace": run.r.trace})
         if why or not at_home(run):
             print(f"멈춤: {why or '처음 위치에 도착하지 못했어요'}. 로봇은 그 자리에 있습니다")
             return 1
@@ -472,9 +476,9 @@ def place(run: Push, goal, ask) -> int:
     return 1 if why else 0
 
 
-def back(run: Push, ask) -> int:
+def back(run: Push, ask, keep: bool = False) -> int:
     """누르기가 끝난 뒤. 위로 올라와 있을 때만 홈으로 갈지 묻는다."""
-    return home(run, ask) if joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2] >= HIGH else 0
+    return home(run, ask, keep) if joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2] >= HIGH else 0
 
 
 def come(run: Push, goal, ask) -> int:
@@ -663,7 +667,7 @@ def main() -> int:
         return 1 if why else 0
     with watch:
         if a.home:
-            return home(run, rt.ask)
+            return home(run, rt.ask, True)
         if a.place:
             goal = json.loads(PLACE.read_text(encoding="utf-8"))["joints"]
             goal = upright(goal, cfg["limits"]["links"]) if a.upright else goal
@@ -675,12 +679,12 @@ def main() -> int:
             return up(run, next((d for d in reversed(notes()) if "touch_z" in d), None), rt.ask)
         if a.touch:
             old = [d for d in notes() if d.get("way") in ("top", "sides") and d["legs"]]
-            return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask)
+            return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask, True)
         if a.top:
             if a.find and not rt.ask("펜던트에서 멀티탭 둘레에만 충돌 감도 축소 영역을 켰고, 바꾸기 전 값을 적어 두었고, 끝나면 끌 것입니까?"):
                 return 0
             old = [d for d in notes() if d.get("way") == "touch"]
-            return top(run, rt.ask, answer, steps=FIND if a.find else (*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None, rock=a.sides and not a.find) or back(run, rt.ask)
+            return top(run, rt.ask, answer, steps=FIND if a.find else (*STEPS, HARD) if a.to30 else STEPS, full=old[-1]["flat_z"] if old else None, rock=a.sides and not a.find) or back(run, rt.ask, True)
         if a.again and again(run, rt.ask):
             return 1
         return trial(run, far, a.limit, rt.ask, answer)
