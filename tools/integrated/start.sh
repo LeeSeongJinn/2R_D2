@@ -48,7 +48,7 @@ case "${1:-}" in
 esac
 program && { echo "통합 프로그램이 이미 켜져 있습니다"; exit 1; }
 for o in "$@"; do      # 잘못 친 옵션으로 드라이버가 켜지지 않게 먼저 본다
-  case "$o" in --text|--check|--prepare|--voice|--heard|--whole|--step|휴지|컵|물|충전기) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
+  case "$o" in --text|--check|--prepare|--voice|--heard|--measured|--step|휴지|컵|물|충전기) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
 done
 
 todo=("로봇 드라이버" "손목 카메라" "모델"); mark=(); now=0      # 할 일 목록과 표시: ▶ 지금, ✓ 됨, ! 됐지만 볼 것이 있음, ✗ 안 됨

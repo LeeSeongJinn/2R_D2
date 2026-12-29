@@ -202,6 +202,7 @@ class Pouring:
 
     def __init__(self, run: SideRun, p: Pour, hold_s: float, rec=None):
         self.run, self.p, self.hold_s, self.rec = run, p, hold_s, rec
+        self.cup = None                                    # 컵 (body.Post). for_episode가 넣는다
         self.path = [np.asarray(q, float) for q in p.there()]
 
     def _event(self, name: str, **kw) -> None:
@@ -247,8 +248,11 @@ def for_episode(run: SideRun, bottle: Spot, cup_spot: Spot, cup_thing: dict, rec
     """잡아 올린 run에서 붓기 준비. 길이 없으면 NoWay."""
     c, links = run.c, run.c["limits"]["links"]
     grasp_q = run.p.legs["up"][0]
-    p = plan(run.arm.joints(), run.load, mouth_in_hand(bottle, grasp_q, links), cup_of(cup_spot, cup_thing), c)
-    return Pouring(run, p, c["side"]["pour"]["hold_s"], rec)
+    cup = cup_of(cup_spot, cup_thing)
+    p = plan(run.arm.joints(), run.load, mouth_in_hand(bottle, grasp_q, links), cup, c)
+    out = Pouring(run, p, c["side"]["pour"]["hold_s"], rec)
+    out.cup = cup
+    return out
 
 
 __all__ = ["Pour", "Pouring", "NoWay", "cup_of", "for_episode", "lean", "mouth_in_hand", "plan", "turn_for"]

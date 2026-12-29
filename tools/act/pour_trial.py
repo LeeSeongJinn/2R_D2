@@ -134,7 +134,7 @@ class Trial:
         self.st, self.ask, self.say, self.out = st, ask, say, out
         self.cup, self.thing = None, {**st.all_things["cup"]}
         self.after = None                                          # 붓고 병을 든 채 이어서 할 일 (run → 멈춘 이유). 없으면 제자리에 두고 홈으로. 있으면 녹화는 그 전에 끝난다
-        self.model = None                                          # Tasks가 있으면 든 병을 컵 옆까지 모델이 옮긴다 (vla_pour.py). 병까지 가는 것은 st.policy
+        self.model = None                                          # Tasks가 있으면 든 병을 모델이 옮기고, 기울이고, 세운다 (vla_pour.py). 병까지 가는 것은 st.policy
         self.rec, self.task, self.refusal = None, "", None          # rec: 학습용 녹화기 (pour_record.py). 없으면 저장하지 않는다. refusal: 출발하지 않은 이유(예외)
 
     def _pour_way(self, spot, plan):
@@ -318,7 +318,7 @@ def main() -> int:
     ap.add_argument("--bottle", choices=["bottle_open", "bottle"], default="bottle_open", help="bottle_open: 뚜껑 연 병 (가까이에서는 깊이로만 찾는다), bottle: 흰 뚜껑 닫은 파란 병")
     ap.add_argument("--no-taught", action="store_true", help="직접교시한 값을 쓰지 않고 계산한 자세로")
     ap.add_argument("--vla", action="store_true", help="병까지 가기를 배운 모델이 한다. 집기, 옮기기, 기울이기는 잰 자리에 맞춘다")
-    ap.add_argument("--vla-carry", action="store_true", help="--vla에 더해, 든 병을 컵 옆으로 옮기는 것도 모델이 한다 (새 모델을 시험할 때만)")
+    ap.add_argument("--vla-carry", action="store_true", help="--vla에 더해, 든 병을 컵 옆으로 옮기고, 기울이고, 세우는 것도 모델이 한다")
     a = ap.parse_args()
     a.vla = a.vla or a.vla_carry
     if a.vla:
