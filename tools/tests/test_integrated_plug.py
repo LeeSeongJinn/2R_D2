@@ -206,3 +206,22 @@ def test_a_stop_before_it_starts():
     t = talk(("done", ""))
     t.v.stop = "사람이 말로 멈춤"
     assert t.s.once("꽂기", False) is True and t.did == [] and t.v.shown[-1] == ("plug", "find", "cancelled")
+
+
+def test_every_step_it_tells_has_its_own_words_on_the_patient_screen(bench):
+    """프로그램이 보내는 단계 이름과 화면(backend/app/state.py)이 아는 이름이 같다."""
+    import yaml
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root))
+    from backend.app.state import State
+    state = State(yaml.safe_load((root / "backend/config/backend.yaml").read_text(encoding="utf-8")), {"charger": ["충전기"]}, plug=True)
+    b = bench()
+    b.p.do()
+    titles = set()
+    for step in b.steps:
+        state.on_task(request_id="1", step=step, result="running", item="plug", reason="")
+        state.on_robot(False, False, "")
+        v = state.view()
+        titles.add(v["title"])
+        assert v["screen"] == ("busy" if step == "find" else "moving") and "물건" not in v["title"], step
+    assert len(titles) == 5
