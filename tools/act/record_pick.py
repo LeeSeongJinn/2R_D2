@@ -152,14 +152,15 @@ class Station:
         side = self.cfg["side"]                              # 홈에서 잰 자리는 몇 mm 틀린다. 여유 없이 통과한 길은 가까이에서 다시 재면 막혀 헛걸음이 된다
         return s, self.kind.plan(s, self.thing, {**self.cfg, "side": {**side, "space": side["space"] + side["spare"]}}, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid)
 
-    def look(self) -> sp.Spot:
-        """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다."""
+    def look(self, moves: bool = True) -> sp.Spot:
+        """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다.
+        moves: 이 자리로 팔이 갈 것인가. 자리를 저장만 할 때(False)는 옆에 손이나 모르는 것이 있어도 잰다 (2026-12-29 사용자)."""
         if not rt.at_home(self.arm, self.cfg):
             raise sp.NotYet("홈 자세가 아니에요")
         self.table, self.views = [], []
-        return self._look()
+        return self._look(moves)
 
-    def _look(self) -> sp.Spot:
+    def _look(self, moves: bool = True) -> sp.Spot:
         """지금 선 자세에서 잰 자리. 앞서 다른 자세로 본 옆 물건들(self.table)에 더한다."""
         pose, since, out, deep = sp.camera_pose(self.arm.joints(), self.links, self.hand, self.tcp), time.monotonic(), [], []
         s = None
@@ -183,7 +184,7 @@ class Station:
             self.thing = sp.sized(self.cfg["things"][self.key], s)
         before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
         self.views = [*before, now]
-        if self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)]):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
+        if moves and (self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)])):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
             print(f"  원인: {self._cause(s, now, before)}", flush=True)
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         self._around([] if self.alone else found, d, pose)

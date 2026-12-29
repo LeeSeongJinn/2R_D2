@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.input import allowed, deliver, eyes_pick, item_of, named, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import allowed, deliver, eyes_pick, item_of, named, own_origins, pin_mock_env, same_page  # noqa: E402
 from backend.app.main import make_app  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
@@ -40,11 +40,11 @@ def test_unknown_pick_sends_nothing():
 
 
 def test_other_page_is_rejected():
-    assert same_page(ORIGIN, "application/json", ORIGIN)
-    assert same_page(ORIGIN, "application/json; charset=utf-8", ORIGIN)
-    assert not same_page("http://evil.test", "application/json", ORIGIN)
-    assert not same_page(None, "application/json", ORIGIN)
-    assert not same_page(ORIGIN, "text/plain", ORIGIN)
+    assert same_page(ORIGIN, "application/json", (ORIGIN,))
+    assert same_page(ORIGIN, "application/json; charset=utf-8", (ORIGIN,))
+    assert not same_page("http://evil.test", "application/json", (ORIGIN,))
+    assert not same_page(None, "application/json", (ORIGIN,))
+    assert not same_page(ORIGIN, "text/plain", (ORIGIN,))
 
 
 def test_input_is_pinned_to_mock_domain():
@@ -422,3 +422,41 @@ def test_plug_is_only_shown_and_cannot_be_pressed():
         assert "plug" not in allowed(level, ITEMS)
         sent = []
         assert deliver("plug", ITEMS, sent.append, lambda: sent.append("stop"), screen="idle", level=level) == 400 and sent == []
+
+
+def test_with_eyes_on_a_safe_screen_only_things_picked_by_eye_start_the_arm(serve):
+    """통합 프로그램의 화면(--touch safe --eyes): 눈으로 고른 물건만 받는다. 누른 물건과 "예"는 전처럼 거절한다."""
+    sender = Recorder()
+    state = State(CFG, ITEMS)
+    seen = state.view
+    state.view = lambda: {**seen(), "screen": "idle"}             # 쉬는 화면
+    url = serve(sender, FakeGaze(), level="safe", state=state, eye_pick=True)
+    v = state_of(url)
+    assert v["eye_pick"] is True and v["picks"] == ["cancel", "no", "stop"]
+    for body in ({"pick": "water"}, {"pick": "yes"}, {"pick": "yes", "by": "eyes"}, {"pick": ["water"], "by": "eyes"}):
+        assert post(url, json.dumps(body).encode()) in (400, 403), body
+    assert sender.said == []
+    assert post(url, b'{"pick":"water","by":"eyes"}') == 200 and len(sender.said) == 1
+
+
+def test_the_same_screen_opened_as_localhost_works_and_others_do_not(serve):
+    """localhost로 연 화면에서 [멈춤]도 고르기도 거절됐다 (2026-12-29 실물)."""
+    sender = Recorder()
+    url = serve(sender)
+    assert post(url, b'{"pick":"stop"}', origin="http://localhost:8000") == 200 and sender.stops == 1
+    for bad in ("http://localhost:5001", "http://localhost.evil.test:8000", "https://localhost:8000", "null"):
+        assert post(url, b'{"pick":"stop"}', origin=bad) == 403, bad
+    assert own_origins("192.168.1.5", 8000) == ("http://192.168.1.5:8000",)       # 밖에 연 화면은 그 주소만
+
+
+def test_pressing_a_thing_on_the_integrated_screen_starts_it_but_not_plugging(serve):
+    """통합 프로그램의 화면(--touch all --eyes --plug): 물건 칸은 누르면 간다. [충전기 꽂기]는 보기만."""
+    sender = Recorder()
+    state = State(CFG, ITEMS, plug=True)
+    seen = state.view
+    state.view = lambda: {**seen(), "screen": "idle"}
+    url = serve(sender, FakeGaze(), level="all", state=state, eye_pick=True)
+    v = state_of(url)
+    assert "water" in v["picks"] and "plug" not in v["picks"]
+    assert post(url, b'{"pick":"plug"}') == 400 and sender.said == []
+    assert post(url, b'{"pick":"water"}') == 200 and len(sender.said) == 1

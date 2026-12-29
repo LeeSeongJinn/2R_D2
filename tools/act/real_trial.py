@@ -93,6 +93,7 @@ class Watch:
 
     def __init__(self, cam):
         self.cam, self.why, self.text = cam, "", ""
+        self.window = True                    # 카메라 창("ACT trial")을 띄운다. False면 창도, 창에서 누르는 멈춤도 없다 (tools/integrated)
         self.ear = lambda: ""                 # 말로 멈추라고 했는지 (tools/integrated --voice)
 
     def __enter__(self):
@@ -112,7 +113,9 @@ class Watch:
     def __call__(self) -> str:
         import cv2
         img = self.cam()[0]
-        if img is not None:
+        if not self.window:
+            time.sleep(0.001)                 # 창이 있을 때 waitKey가 쉬던 만큼
+        elif img is not None:
             img = img.copy()
             cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 0, 0), 4)
             cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 255, 255), 2)

@@ -75,6 +75,12 @@ def stricter(seg, min_conf):
     return lambda frame: [o for o in seg(frame) if o.conf >= min_conf.get(o.name, 0.0)]
 
 
+def use_cards(env, apart: float, least: float) -> bool:
+    """책상의 예·아니오 점을 쓸지. 묻지 않고 바로 가져오는 화면(main.py --eyes)은 GAZE_CARDS=0으로 끈다: 그 점 옆의 물건도 고를 수 있어야 한다.
+    두 점이 너무 가까워도 쓰지 않는다."""
+    return env.get("GAZE_CARDS") != "0" and apart > least
+
+
 def to_pixels(corners, size):
     """화면이 보낸 비율 → 화소. 모양이 틀린 것은 그대로 넘겨 check_points가 거절하게 한다."""
     try:
@@ -119,9 +125,9 @@ class Desk:
             t.start()
 
     def _cards(self) -> None:
-        """예·아니오 점 옆의 물건을 빼게 한다 (fetch_app._find). 두 점이 너무 가까우면 점을 쓰지 않는다."""
+        """예·아니오 점을 쓰면 그 옆의 물건을 빼게 한다 (fetch_app._find)."""
         t = self.S["table"]
-        self.S["cards"] = True if t and self.gr.apart(*(t.angle(*c, self.gr.CARD_HEIGHT) for c in t.cards)) > self.gr.APART else None
+        self.S["cards"] = True if t and use_cards(os.environ, self.gr.apart(*(t.angle(*c, self.gr.CARD_HEIGHT) for c in t.cards)), self.gr.APART) else None
 
     def _use(self, table, est) -> None:
         self.S["cards"] = None                # use_table이 fetch_app의 확인 방법을 건드리지 않게

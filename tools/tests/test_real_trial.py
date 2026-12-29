@@ -185,3 +185,19 @@ def test_broken_or_unknown_compressed_picture_is_refused():
     for data, fmt in ((bytes(20), "16UC1; compressedDepth png"), (bytes(20), "16UC1; compressedDepth rvl"), (bytes(20), "32FC1; compressedDepth png")):
         with pytest.raises(ValueError):
             decode_depth(data, fmt)
+
+
+def test_without_the_window_nothing_is_drawn_and_other_stops_still_work(monkeypatch):
+    """통합 프로그램은 카메라 창을 띄우지 않는다. 말과 화면의 멈춤(ear)과 Ctrl+C는 그대로다."""
+    import signal
+    import cv2
+    monkeypatch.setattr(cv2, "imshow", lambda *a: pytest.fail("창을 띄움"))
+    w = rt.Watch(lambda: (np.zeros((4, 4, 3), np.uint8), 0.0))
+    w.window = False
+    assert w() == ""
+    w.ear = lambda: "사람이 말로 멈춤"
+    assert w() == "사람이 말로 멈춤"
+    w.why, w.ear = "", lambda: ""
+    with w:
+        signal.raise_signal(signal.SIGINT)
+        assert w() == "사람이 멈춤"

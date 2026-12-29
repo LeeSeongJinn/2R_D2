@@ -138,8 +138,10 @@ class Session:
         if not self.plugger:
             self.tell("여기서는 충전기를 꽂지 못해요")
             return True
+        if spoken and not self.sure("충전기 꽂을까요?", ["충전기"]):
+            return True
         self.show("꽂기", "find", "running")
-        if spoken and not self.voice.soon("충전기를 꽂을게요. 옆 사람이 컴퓨터에서 확인해 주세요", ears.SAY_S):
+        if spoken and not self.voice.soon("충전기를 꽂을게요. 옆 사람이 컴퓨터에서 확인해 주세요", 0):
             self.say(f"{self.voice.why()}. 시작하지 않았습니다")
             self.show("꽂기", "find", "cancelled")
             return True
@@ -198,9 +200,9 @@ class Session:
             self.tell(f"저장하지 못했어요{': ' + why if why else ''}")
 
     # --- 대화 ---
-    def sure(self, text: str) -> bool:
-        """LLM이 알아들은 것은 틀릴 수 있어, 움직이기 전에 한 번 묻는다."""
-        return self.voice.sure(text) if self.voice else rp.wait(f"  {text} (Enter = 네, q = 아니오)") in ("", "네", "응", "예")
+    def sure(self, text: str, names=()) -> bool:
+        """잘못 알아들었을 수 있어, 움직이기 전에 한 번 묻는다."""
+        return self.voice.sure(text, names) if self.voice else rp.wait(f"  {text} (Enter = 네, q = 아니오)") in ("", "네", "응", "예")
 
     def told(self, when) -> None:
         """저장한 것이 있는지, 언제 것인지 알려 준다."""
@@ -227,7 +229,7 @@ class Session:
 
     def meant(self, text: str, spoken: bool) -> tuple:
         """(가져다줄 것들, 저장·되돌리기 쪽 뜻). 로봇에게 한 말이 아니면 (None, None)."""
-        names = ears.wanted(text) if spoken else chosen(text)
+        names = (ears.wanted(text) or (ears.mentioned(text) if spoken is True else [])) if spoken else chosen(text)
         if names:
             return names, None
         if spoken and not ears.about_table(text):                 # 호출어 없이 들으므로 잡담도 온다. LLM에 보내지도, 되묻지도 않는다
@@ -238,8 +240,8 @@ class Session:
         return (None, None) if spoken and want.kind == "unknown" and not want.why else ([], want)
 
     def once(self, text: str, spoken: bool) -> bool | None:
-        """말 하나를 한다. 로봇이 멈춰 섰으면 False, 로봇에게 한 말이 아니면 None."""
-        if spoken and ears.helps(text):                           # 목소리를 확인하지 않고 온 말이다
+        """말 하나를 한다. spoken: True면 말 (묻고 나서 움직인다), "screen"이면 화면에서 고른 것 (알리고 바로), False면 친 글. 로봇이 멈춰 섰으면 False, 로봇에게 한 말이 아니면 None."""
+        if spoken and ears.helps(text):                           # 물건 이름이 섞여 있어도 가져다주지 않는다
             self.tell("여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요")
             return True
         if ears.plugs(text):
@@ -258,9 +260,14 @@ class Session:
             names = self.allowed(names)                           # 가져다드린다고 말하기 전에
             if not names:
                 return True
+            if spoken is True:                                    # 누구 목소리인지 가리지 않으므로 묻는다 (2026-12-29 사용자)
+                self.show(names[0], "confirm", "running")
+                if not self.sure(f"{', '.join(names)} 드릴까요?", names):
+                    self.show(names[0], "confirm", "cancelled")
+                    return True
             self.show(names[0], "find", "running")
-            if spoken and not self.voice.soon(f"{', '.join(names)} 가져다드릴게요", ears.SAY_S):
-                self.say(f"{self.voice.why()}. 시작하지 않았습니다")
+            if spoken and not self.link.soon(f"{', '.join(names)} 가져다드릴게요", 0 if spoken is True else ears.SAY_S):
+                self.say(f"{self.link.why()}. 시작하지 않았습니다")
                 self.show(names[0], "find", "cancelled")
                 return True
             return self.fetch(names)
@@ -284,13 +291,10 @@ class Session:
                 if self.voice:
                     self.voice.forget()                           # 움직이는 동안 들은 말로 또 움직이지 않는다
                     text, spoken = self.voice.hear(SPEAK if again else "")
+                elif self.screen:
+                    text, spoken = self.screen.hear(TYPE)         # 환자 화면에서 눈으로 고른 것도 온다
                 else:
-                    if self.screen:
-                        self.screen.busy = False
                     text, spoken = rp.wait(TYPE).strip(), False   # 움직이는 동안 미리 친 글은 버린다
-                    if self.screen:                               # 이제부터의 [멈춤]만 이 일의 것이다
-                        self.screen.mark()
-                        self.screen.busy = True
                 if text in ("q", "Q"):
                     return 0
                 done = self.once(text, spoken) if text else True

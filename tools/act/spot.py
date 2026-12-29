@@ -263,11 +263,15 @@ def tall(depth_m, k, t, x: float, y: float, r: float):
 
 
 def standing_at(mask, depth_m, k, t, posts: list) -> bool:
-    """찾은 물건이 자리를 이미 아는 것(posts) 가운데 하나인지."""
+    """찾은 물건이 자리를 이미 아는 것(posts) 가운데 하나인지. 그보다 높이 솟은 것은 그 위에 놓인 다른 물건이다."""
     if not posts:
         return False
     p = _points(depth_m, np.asarray(mask).astype(bool), k, t)
-    return len(p) > 0 and any(np.hypot(*(np.median(p[:, :2], axis=0) - [o.x, o.y])) < o.half + 0.03 for o in posts)
+    if not len(p):
+        return False
+    at = np.array([[*np.median(p[:, :2], axis=0), 0.0]])              # 가운데가 그 자리 바로 위인지. 긴 멀티탭을 원으로 보면 옆의 휴지 갑까지 멀티탭이 된다
+    high = float(np.percentile(p[:, 2], 95))
+    return any(float(body.distance(at, o)[0]) < 0.03 and high < o.top + 0.02 for o in posts)
 
 
 def paper(found: list, depth_m, k, t, names: dict, pcfg: dict, c: dict) -> np.ndarray:

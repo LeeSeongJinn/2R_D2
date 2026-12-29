@@ -137,6 +137,8 @@ class Seen:
         self.speak = self.aloud = lambda text: None
         self.why = lambda: self.stop
         self.soon = lambda text, s: not self.stop
+        self.reply = True
+        self.sure = lambda text, names=(): self.reply
 
     def show(self, item="", step="", result="idle", reason=""):
         self.shown.append((item, step, result))
@@ -159,6 +161,24 @@ def test_typed_and_spoken_both_plug_and_show(spoken, result, again, last):
     t = talk(result, spoken)
     assert t.s.once("충전기 꽂아 줘", spoken) is again
     assert t.did == [1] and t.v.shown[0] == ("plug", "find", "running") and t.v.shown[-1] == last
+
+
+def test_spoken_plugging_is_asked_about_first():
+    t = talk(("done", ""))
+    t.v.reply = False
+    assert t.s.once("충전기 꽂아 줘", True) is True and t.did == []
+
+
+@pytest.mark.parametrize("said,want", [(("점심 뭐 먹지", "응"), True), (("컵 줘", "아니"), False), (("취소",), False)])
+def test_the_question_waits_for_a_real_answer(ear, monkeypatch, said, want):
+    """진짜 음성 쪽 물음: 상관없는 말은 넘기고 기다린다. LLM은 부르지 않는다."""
+    import threading
+    monkeypatch.setattr(voice.understand, "agree", lambda *a: pytest.fail("LLM에 보냄"))
+    v = object.__new__(voice.Voice)
+    v.__dict__.update(ear.s.__dict__, child=N(poll=lambda: None), speak=lambda text: None)
+    for i, text in enumerate(said):
+        threading.Timer(0.1 + 0.2 * i, v._hear, [text]).start()
+    assert v.sure("휴지 드릴까요?", ["휴지"]) is want
 
 
 def test_typed_mode_reaches_the_screen_and_its_stop():
@@ -225,3 +245,44 @@ def test_every_step_it_tells_has_its_own_words_on_the_patient_screen(bench):
         titles.add(v["title"])
         assert v["screen"] == ("busy" if step == "find" else "moving") and "물건" not in v["title"], step
     assert len(titles) == 5
+
+
+# --- 눈으로 고르기 ---
+@pytest.fixture
+def ear(monkeypatch):
+    """ROS 없이, 글로 켰을 때의 환자 화면."""
+    import os
+    import queue
+    s = object.__new__(voice.Screen)
+    s.heard, s.busy, s.stopped, s.marked, s.by_screen, s.watch = queue.Queue(), False, float("-inf"), float("-inf"), False, None
+    s.task = {"step": ""}
+    r, w = os.pipe()
+    monkeypatch.setattr(sys, "stdin", os.fdopen(r))
+    yield N(s=s, type=lambda text: os.write(w, text.encode()))
+    os.close(w)
+
+
+def test_a_thing_picked_by_eye_is_heard_without_a_microphone(ear):
+    import threading
+    for text in ("아니", "응", "물통 줘"):                            # 물건만 받는다
+        threading.Timer(0.1, ear.s._hear, [text, "screen"]).start()
+    assert ear.s.hear("") == ("물통 줘", "screen") and ear.s.busy
+    ear.s._hear("컵 줘")                                            # 움직이는 동안 고른 것으로 또 움직이지 않는다
+    ear.type("휴지\n")
+    assert ear.s.hear("") == ("휴지", False)
+
+
+def test_stop_before_a_picked_thing_starts(ear):
+    ear.s.mark()
+    assert ear.s.soon("컵 가져다드릴게요", 0.05) is True
+    ear.s._stop(N(source="screen", kind=1, EMERGENCY=2))
+    assert ear.s.soon("컵 가져다드릴게요", 5) is False
+
+
+@pytest.mark.parametrize("spoken_link", [True, False])
+def test_a_picked_thing_is_told_first_then_brought(spoken_link):
+    """말로 켜든 글로 켜든 같다. 알리는 동안 멈추면 가지 않는다."""
+    for stop, brought in (("", [["컵"]]), ("사람이 화면에서 멈춤", [])):
+        t, went = talk(("done", ""), spoken_link), []
+        t.s.allowed, t.s.fetch, t.v.stop = lambda names: names, lambda names: went.append(names) or True, stop
+        assert t.s.once("컵 줘", "screen") is True and went == brought
