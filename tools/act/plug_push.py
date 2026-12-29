@@ -11,8 +11,8 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --limit 15    팀이 정한 뒤에만. 15N보다 크게는 못 준다
   tools/robot/arm_run.sh tools/act/plug_push.py --again      방금 재고 10cm 올라온 자리에서 다시 잰다: 곧게 10cm 내려간 뒤 똑같이 (--limit와 같이 쓴다)
   tools/robot/arm_run.sh tools/act/plug_push.py --top        잡지 않고, 닫은 손가락으로 충전기 윗면을 위에서 누른다. 팔은 충전기 바로 위 (재고 10cm 올라온 자리).
-                                                              천천히 내려가 닿으면 서고, 20 → 25 → 30N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
-                                                              이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N으로 누른 채 서 있으면 로봇의 충돌 감지에 걸린다 (실물 확인). 그래서 누를 때마다 바로 힘을 뺀다
+                                                              천천히 내려가 닿으면 서고, 20 → 25N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
+                                                              이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N은 두 번 다 로봇의 충돌 감지에 걸렸고 (한 번은 바로 힘을 뺐는데도) 더 들어가지도 않았다 (실물 2026-12-29). 누를 때마다 바로 힘을 뺀다
   tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (5N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   tools/robot/arm_run.sh tools/act/plug_push.py --place [--upright]   바로 전 --top/--touch를 시작한 자리(충전기 위)로 돌아간다. 높은 곳에서 옆으로만. 멀티탭이 그대로일 때만.
@@ -39,7 +39,7 @@ from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
 
 PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH = (20.0, 25.0, 30.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이
+STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이
 
 
 class Meter:

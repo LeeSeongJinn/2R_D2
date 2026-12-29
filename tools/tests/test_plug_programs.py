@@ -160,7 +160,7 @@ def test_the_hand_does_not_keep_pressing_hard_while_it_asks():
     """32N으로 누른 채 질문을 기다리다 로봇이 충돌로 보고 안전 정지했다 (실물 2026-12-29)."""
     run, held = pp.mock_top(need=90.0), []
     assert pp.top(run, lambda t: held.append(float(run.arm.arm.force()[2])) or True, lambda t: held.append(float(run.arm.arm.force()[2])) or "", keep=False) == 0
-    assert run.r.peak_n > 30.0 and max(held) < 10.0
+    assert run.r.peak_n > pp.STEPS[-1] and max(held) < 10.0
 
 
 def test_upright_keeps_the_fingertip_where_it_is():
@@ -207,7 +207,7 @@ def test_pressing_from_above_never_passes_the_last_step():
         run.arm.arm.fast = 2 if "N까지 누" in text else 10      # 누르는 동안은 진짜 팔에 가깝게. 빠르면 서는 동안 훨씬 더 눌린다
         return True
     assert pp.top(run, ask, lambda t: "", keep=False) == 0
-    assert max(pp.STEPS) == 30.0 and 30.0 < max(f[2] for f in seen) < 34.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
+    assert max(pp.STEPS) == 25.0 and 25.0 < max(f[2] for f in seen) < 29.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
 
 
 @pytest.mark.parametrize("extra, times, code", ((3.0, 999999, 0), (6.0, 2, 0), (6.0, 999999, 1)))
