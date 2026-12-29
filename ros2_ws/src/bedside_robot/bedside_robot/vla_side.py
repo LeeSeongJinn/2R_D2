@@ -11,7 +11,7 @@ import numpy as np
 from bedside_core.safety import joint_path
 
 from .act_run import choose
-from .side_pick import Miss, Plan, SideRun, Spot
+from .side_pick import Miss, Plan, SideRun, Spot, guard
 
 
 def approach(path, grip, now, spot: Spot, cfg: dict) -> tuple:
@@ -35,6 +35,10 @@ def approach(path, grip, now, spot: Spot, cfg: dict) -> tuple:
 
 
 class VlaSideRun(SideRun):
+    rescue = False                     # True면 모델이 물건에서 벗어나거나 답이 검사에 걸릴 때 멈추지 않고, 홈에서 잰 길로 이어 간다 (여러 물건을 함께 놓을 때, 2026-12-29 사용자 요청)
+    STRAY = 0.05                       # 모델이 물건에서 이만큼 더 멀어지려 하면 벗어난 것 [m] (임시값)
+    THERE = 0.10                       # 다 왔다는 곳이 side.look보다 이만큼 넘게 멀면 다른 물건 앞이다 [m] (임시값)
+
     def __init__(self, cfg: dict, arm, camera, policy, p: Plan, spot: Spot, thing: dict, **kw):
         """camera(): (BGR 그림, 찍힌 시각 monotonic). policy.ask(그림, 관절, 폭): PolicyClient와 같은 모양. 나머지는 SideRun과 같다."""
         super().__init__(cfg, arm, p, spot, thing, **kw)
@@ -48,11 +52,20 @@ class VlaSideRun(SideRun):
 
     def _far(self, text: str) -> None:
         gone, still, most = [np.asarray(self.arm.joints(), float)], 0, self.c["loop"]["max_segments"]
+        end = np.asarray(self.p.legs["far"][-1], float)    # 규칙으로 만든 길에서 다시 재는 자리
         self.p.legs["far"] = gone                          # 온 길로 돌아갈 때 쓴다. 가다가 멈춰도 여기까지는 남는다
         for _ in range(most):
             img = self._look()
             now = np.asarray(self.arm.joints(), float)
-            points, there = approach(*self.policy.ask(img, now, self.arm.width()), now, self.spot, self.c)
+            answer = self.policy.ask(img, now, self.arm.width())
+            if self.rescue:
+                points, there, why = self._try(answer, now)
+                if why:
+                    self.say(f"모델이 벗어나서({why}) 홈에서 잰 길로 이어 갑니다")
+                    self._event("model_left", why=why, segments=self.r.segments)
+                    return self._by_rule(now, end, gone, text)
+            else:
+                points, there = approach(*answer, now, self.spot, self.c)
             if points:
                 gone += [np.asarray(q, float) for q in points]
                 self._go(points, f"{text} (모델)")
@@ -63,3 +76,32 @@ class VlaSideRun(SideRun):
             if still >= self.c["loop"]["stuck"]:
                 raise Miss("모델이 움직이지 않으려 해요")
         raise Miss("모델이 정한 횟수 안에 물건 가까이 가지 못했어요")
+
+    def _try(self, answer, now) -> tuple:
+        """(점들, 다 왔는지, 모델을 그만 쓸 이유). 움직이지 않는다."""
+        try:
+            points, there = approach(*answer, now, self.spot, self.c)
+        except Miss as e:
+            return [], False, str(e)
+        if points:
+            why = joint_path.check(now, points, self.c["limits"]) or guard(now, points, self.c, self.post)
+            if why:
+                return [], False, why
+        mid, links = np.array([self.spot.x, self.spot.y, self.spot.z]), self.c["limits"]["links"]
+        off, was = (float(np.linalg.norm(joint_path.pose(q, links)[0] - mid)) for q in (points[-1] if points else now, now))
+        if there and off > self.c["side"]["look"] + self.THERE:
+            return [], False, f"물건에서 {off * 100:.0f}cm 떨어진 곳에서 다 왔다고 함"
+        if off > was + self.STRAY:
+            return [], False, f"물건에서 {(off - was) * 100:.0f}cm 멀어지려 함"
+        if not points and not there:
+            return [], False, "움직이지 않으려 함"
+        return points, there, ""
+
+    def _by_rule(self, now, end, gone: list, text: str) -> None:
+        """지금 자리에서 규칙 길의 다시 재는 자리로 곧장. 길이 막히면 Miss (아무것도 건드리지 않았으니 온 길로 홈에 돌아간다)."""
+        points = list(joint_path.split(now, [end], 0.05)[1:])
+        why = joint_path.check(now, points, self.c["limits"]) or guard(now, points, self.c, self.post)
+        if why:
+            raise Miss(f"모델이 벗어났는데 잰 길로 이어 갈 수도 없어요: {why}")
+        gone += [np.asarray(q, float) for q in points]
+        self._go(points, text)

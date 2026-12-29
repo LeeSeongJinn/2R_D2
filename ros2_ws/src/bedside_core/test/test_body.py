@@ -96,3 +96,21 @@ def test_a_wall_is_seen_by_the_parts_that_stick_out():
     assert body.check(Q, [Q], LINKS, camera, -1.0, space=0.015, walls=[apart]) == "" and "벽" in body.check(Q, [Q], LINKS, camera, -1.0, space=0.025, walls=[apart])
     held = body.in_hand(np.array([out + [0, 0, -0.1]]), Q, LINKS)      # 쥔 물건만 벽에 닿는 경우
     assert "든 물건이 금지 구역" in body.check(Q, [Q], LINKS, {"없음": [[[0, 0, -0.01], [0.001, 0.001, 0]]]}, -1.0, walls=[wall], held=held)
+
+
+def test_skipping_far_points_gives_the_same_answer_as_measuring_every_point():
+    """먼 것을 건너뛰어 빠르게 한 검사 (2026-12-29). 모든 점을 잰 값과 같아야 한다."""
+    rng = np.random.default_rng(3)
+    for _ in range(60):
+        a = np.radians([0, 10, 110, 0, 0, 90]) + rng.uniform(-0.5, 0.5, 6)
+        way = [a + rng.uniform(-0.3, 0.3, 6)]
+        p, _ = frame(a, LINKS)
+        post = body.Post("병", *(p[:2] + rng.uniform(-0.2, 0.2, 2)), 0.03, 0.4, p[2] + rng.uniform(-0.1, 0.1), rng.choice([0, 0.1]), bool(rng.random() < 0.5))
+        fr = [frame(q, LINKS) for q in body.split(a, way, 0.0175)]
+        for name, (low, near) in body.room(a, way, LINKS, BODY, post).items():
+            pts = np.concatenate([body.skin(b) for b in BODY[name]])
+            every = np.concatenate([pts @ r.T + p for p, r in fr])
+            assert low == pytest.approx(every[:, 2].min()) and near == pytest.approx(body.distance(every, post).min())
+        for space in (0.0, 0.015, 0.05):
+            close = min(body.distance(np.concatenate([body.skin(b, 0.015) for b in BODY[name]]) @ r.T + p, post).min() for name in BODY for p, r in (frame(q, LINKS) for q in body.split(a, way, 0.035)))
+            assert bool(body.check(a, way, LINKS, BODY, -1.0, others=[post], space=space)) == bool(close < space)

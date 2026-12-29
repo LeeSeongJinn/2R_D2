@@ -1,0 +1,157 @@
+"""휴지, 컵, 물을 말이나 글로 시키면 그것만 가져다주고, 탁자를 저장했다가 되돌린다. 켜는 파일은 이것 하나다.
+
+    tools/robot/arm_run.sh tools/integrated/run.py --voice       # ⚠ 움직임: 전부 말로 (등록한 목소리만). "컵 갖다줘", "저장해", "아까처럼 해 줘", "멈춰"
+    tools/robot/arm_run.sh tools/integrated/run.py               # ⚠ 움직임: 글로 친다
+    tools/robot/arm_run.sh tools/integrated/run.py 컵            # ⚠ 움직임: 몇 초 뒤 그것만 하고 끝난다
+    뒤에 --check                                                 # 안 움직임 (홈에서만): 할 수 있는 자리인지 본다
+    뒤에 --heard                                                 # --voice에서 버린 말과 이유, 목소리 점수도 보여 준다
+    뒤에 --whole                                                 # 다가가기부터 들기까지 모델이 (실물에서 휴지 3.4cm 빗나감, 2026-12-29)
+    뒤에 --step                                                  # 모델이 움직이기 전마다 Enter
+
+먼저 켤 것과 파일별 일은 README.md. 사람이 비상정지 옆에서 직접 실행한다. 병은 빈 병. 사람 감시가 없으니 팔 근처에 아무도 없을 때만.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import integrated  # noqa: E402,F401  (tools/act를 찾게)
+import pour_trial as pt  # noqa: E402
+import record_pick as rp  # noqa: E402
+from integrated.jobs import Jobs, chosen  # noqa: E402
+from integrated.session import Session  # noqa: E402
+from integrated.settings import C  # noqa: E402
+from integrated.stations import Station, Trial  # noqa: E402
+from integrated.table import JOBS, Table  # noqa: E402
+
+ROOT, rt = rp.ROOT, rp.rt
+
+
+def options():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("jobs", nargs="*", help="휴지, 컵, 물 가운데 할 것. 비우면 켜 둔 채 하나씩 묻는다")
+    ap.add_argument("--voice", action="store_true", help="전부 말로 (글로 쳐도 된다)")
+    ap.add_argument("--heard", action="store_true", help="--voice에서 버린 말과 이유, 목소리 점수도 보여 준다 (말이 안 먹힐 때)")
+    ap.add_argument("--check", action="store_true", help="움직이지 않고 재기만 (홈에서)")
+    ap.add_argument("--whole", action="store_true", help="처음부터 끝까지 모델이 (병 기울이기만 코드)")
+    ap.add_argument("--step", action="store_true", help="모델이 움직이기 전마다 Enter")
+    a = ap.parse_args()
+    a.names = chosen(" ".join(a.jobs))
+    if a.jobs and not a.names:
+        raise SystemExit(f"{', '.join(JOBS)} 가운데에서 골라 주세요")
+    return a
+
+
+def configs(a) -> tuple:
+    """(휴지 설정, {"cup", "bottle_open"} 설정)."""
+    from fetch_server import zones
+    files = [rp.load_config(rp.config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
+    act = zones(copy.deepcopy(files[0]), "real")
+    act["model"], act["speed"] = rt.pick_model(act, True), rt.pick_speed(act["speed"], True)
+    cfgs = {"cup": zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")}
+    cfgs["cup"]["speed"] = rt.pick_speed(cfgs["cup"]["speed"], True)
+    cfgs["bottle_open"] = pt.config("check" if a.check else "real", None, not a.step)
+    if a.step:
+        act["loop"]["max_s"] = cfgs["cup"]["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
+    return act, cfgs
+
+
+def look(arm, act, table, names) -> int:
+    """--check: 재기만 한다."""
+    if not rt.at_home(arm, act):
+        print("홈 자세가 아니라서 잴 수 없습니다 (움직이지 않았습니다)")
+        return 1
+    bad = table.survey(names)
+    if table.box:
+        print(table.told())
+    print("\n".join(["이대로는 할 수 없습니다:", *("  - " + b for b in bad)]) if bad else f"{', '.join(names)} 할 수 있는 자리입니다. 확인만 했고 움직이지 않았습니다")
+    return 1 if bad else 0
+
+
+def main() -> int:
+    a = options()
+    from bedside_vla.client import PolicyClient, PolicyError
+    act, cfgs = configs(a)
+    rt.warn_zones()
+    voice = arm = cam = eyes = tasks = None
+
+    def say(text: str) -> None:
+        print("  " + text, flush=True)
+        if voice:
+            voice.aloud(text)
+    ask = (lambda text: "" if rp.wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if a.step else (lambda text: "")
+    try:
+        if a.voice and not (a.check or a.names):
+            from integrated.voice import Voice
+            print("음성을 켭니다 (마이크가 켜집니다. 들은 말은 저장하지 않습니다)", flush=True)
+            voice = Voice(ROOT, a.heard)
+        try:                                                      # 모델이 없으면 로봇에 연결하기 전에 끝난다
+            tissue = PolicyClient(act["model"], act["limits"]["links"])
+        except PolicyError as e:
+            raise SystemExit(f"휴지 모델 서버(포트 {act['model']['port']}): {e}") from e
+        tasks = pt.model(cfgs["bottle_open"])
+        tasks.tasks = {**tasks.tasks, "cup": cfgs["cup"]["things"]["cup"]["task"]}
+        cam = rt.topic_camera()
+        if cam is None:
+            raise SystemExit("카메라 토픽이 없습니다. 다른 터미널에서 먼저: CAM_FPS=30 tools/robot/camera_topic.sh")
+        eyes, det = rp.open_eyes(rp.settings()["eyes"]), rt.open_detector()
+        real = rp.load_config(rp.config_path(ROOT, "real.yaml"))
+        grip = real["gripper"]["force_n"]
+        arm = rt.connect(act, real)
+
+        def make(label: str, task: str):
+            return Station(arm, cam, eyes, cfgs[label], label, None, ROOT / "logs/integrated", "fetch", tasks.at(task))
+        bottle, cup = make("bottle_open", "grasp"), make("cup", "cup")
+        cup.watch = watch = bottle.watch                          # 정지(Ctrl+C, 창의 키, 말)는 하나로 모은다
+        for st in (bottle, cup):
+            st.rescue, st.whole, st.search, st.tell = not a.whole, a.whole, not a.check, say
+            st.c = {**st.c, "paper": {**st.c["paper"], "up": C["see"]["paper_up"]}}
+        table = Table(bottle, cup)
+        table.trial = Trial(bottle, ask, say)
+        table.trial.model = tasks if a.whole else None            # 든 병을 컵 옆으로 옮기는 것도 모델이. 기울이기는 언제나 코드 (vla_pour.py)
+        bottle.policy, cup.policy = table.alone(bottle.policy, "물"), table.alone(cup.policy, "컵")
+        if a.check:
+            return look(arm, act, table, a.names or JOBS)
+        if voice:
+            voice.watch, watch.ear = watch, voice.why
+        jobs = Jobs(arm, cam, det, act, cfgs, table.alone(tissue, "휴지"), table, watch, say, ask, grip, rt.box_finder(cam, act), rt.aimer(cam, act))
+        jobs.whole, jobs.hands, jobs.search = a.whole, True, True
+
+        print("⚠ 고르면 팔이 움직입니다. 비상정지 옆에 서고, 팔 근처를 비우고, 병은 빈 병. 멈추기: 비상정지, Ctrl+C", flush=True)
+        if a.names:
+            print(f"{act['go_wait_s']}초 뒤 {', '.join(a.names)}만 합니다 (그만두기: Ctrl+C)", flush=True)
+            try:
+                time.sleep(act["go_wait_s"])
+            except KeyboardInterrupt:
+                return 0
+            s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip)
+            return 0 if s.fetch(a.names) and s.ok else 1
+        from bedside_core.env import load_env
+        from bedside_core.memory import tables
+        load_env(ROOT / ".env")
+        s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"))
+        signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
+        if rt.at_home(arm, act):
+            print("지금 자리를 기억합니다 (안 움직임)", flush=True)
+            s.keep()
+        if voice:
+            print("음성 모델을 기다립니다", flush=True)
+            if not voice.ready():
+                raise SystemExit("음성이 켜지지 않았습니다. 마이크를 확인하세요. 글로 하려면 --voice를 빼세요")
+        return s.run()
+    finally:
+        for x in (eyes, cam, tasks, voice):
+            if x is not None:
+                x.close()
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)          # 로봇 연결의 스레드가 남아 있으면 끝날 때 죽는다 (record_pick.py와 같음)

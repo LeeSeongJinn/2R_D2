@@ -93,6 +93,7 @@ class Watch:
 
     def __init__(self, cam):
         self.cam, self.why, self.text = cam, "", ""
+        self.ear = lambda: ""                 # 말로 멈추라고 했는지 (tools/integrated --voice)
 
     def __enter__(self):
         self.old = {s: signal.signal(s, lambda *_: setattr(self, "why", "사람이 멈춤")) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
@@ -117,6 +118,7 @@ class Watch:
             cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 255, 255), 2)
             cv2.imshow("ACT trial", img)
             self.key(cv2.waitKey(1))
+        self.why = self.why or self.ear()
         return self.why
 
 
@@ -180,6 +182,7 @@ def box_finder(cam, cfg: dict):
                 return outside(*got, cfg)
             time.sleep(0.05)
         return None
+    find.center = None                                     # 마지막으로 잰 갑 가운데 (x, y). 홈에서 잰 것은 ActRun이 갑을 놓쳤을 때 쓴다
     return find
 
 
@@ -204,7 +207,9 @@ def aimer(cam, cfg: dict):
             warnings.simplefilter("ignore", RuntimeWarning)       # 다섯 장 모두 못 잰 점
             d = np.nan_to_num(np.nanmedian(ds, 0))
         p, r = joint_path.frame(q, cfg["limits"]["links"])
-        return tissue.find(tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3]), cfg["tissue"])
+        aim.points = tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3])      # 다른 집을 자리를 찾을 때 쓴다 (all_vla.py)
+        return tissue.find(aim.points, cfg["tissue"])
+    aim.points = None
     return aim
 
 

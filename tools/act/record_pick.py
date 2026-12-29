@@ -413,7 +413,9 @@ class Station:
         kw.update(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick and not self.cfg["side"].get("above") else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
         kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
         if self.policy:
-            return kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
+            run = kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
+            run.rescue = getattr(self, "rescue", False)            # tools/integrated만 켠다
+            return run
         return kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw)
 
     def once(self, spot, plan, goal=None) -> str:
@@ -700,6 +702,9 @@ def main() -> int:
         raise SystemExit("미는 물건은 녹화하지 않습니다. tools/act/fetch_server.py에서 '휴지 상자'를 고르세요")
     if mode in ("record", "vla") and not tested(a.thing):
         raise SystemExit("먼저 --test로 한 번 성공해야 합니다: python tools/act/record_pick.py --thing " + a.thing + " --test")
+    if mode == "vla" and a.thing in cfg["smolvla_pour"].get("knows", []):      # 컵은 붓기까지 배운 모델이 안다 (시험에서만. 로봇 서버는 그대로)
+        cfg["smolvla"] = {**cfg["smolvla"], **cfg["smolvla_pour"]}
+        print(f"모델: {cfg['smolvla']['name']} v{cfg['smolvla']['version']} (포트 {cfg['smolvla']['port']})")
     policy = PolicyClient(model_for(cfg, a.thing, cfg["things"][a.thing]["task"]), cfg["limits"]["links"]) if mode == "vla" else None      # 배우지 않은 물건이면 여기서 끝난다
     cam = topic_camera()
     if cam is None:
