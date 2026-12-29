@@ -27,6 +27,21 @@ def eyes_pick(mock_input: bool, touch: str, gaze: dict) -> bool:
     return mock_input or touch == "all" and bool(gaze.get("enabled"))
 
 
+def item_of(box: dict, labels: dict, items: dict) -> str:
+    """책상 카메라가 찾은 물건 → 물건 id. labels: 모델 이름 → id (perception.yaml). 우리가 주는 물건이 아니면 ""."""
+    found = labels.get(box["name"], "")
+    if found in items:
+        return found
+    return next((i for i, names in items.items() if box["label"] in names), "")
+
+
+def named(gaze: dict, labels: dict, items: dict, names: dict) -> dict:
+    """시선 한 줄에 물건 id와 화면 이름을 붙인다. target도 id로 바꾼다 (모르는 물건을 보고 있으면 None)."""
+    boxes = [{**b, "id": (i := item_of(b, labels, items)), "name": names.get(i) or b["label"]} for b in gaze["boxes"]]
+    target = next((b["id"] for b in boxes if b["n"] == gaze["target"]), "")
+    return {**gaze, "boxes": boxes, "target": target or None}
+
+
 def phrase(pick, items: dict) -> str:
     """화면이 고른 것 → 말. 정해 둔 것 밖이면 ""."""
     if not isinstance(pick, str):

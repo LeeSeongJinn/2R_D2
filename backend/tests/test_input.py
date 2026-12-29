@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.input import deliver, eyes_pick, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import deliver, eyes_pick, item_of, named, pin_mock_env, same_page  # noqa: E402
 from backend.app.main import make_app  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
@@ -137,7 +137,7 @@ class FakeGaze:
         self.running = 0
 
     def latest(self):
-        return {"type": "gaze", "face": True, "blink": False, "x": 0.5, "y": 0.5, "t": 1.0}
+        return {"type": "gaze", "face": True, "blink": False, "spot": [0.5, 0.5], "t": 1.0, "target": 0, "boxes": [{"n": 0, "label": "물병", "name": "bottle"}]}
 
     def request(self, cmd, timeout=5.0, **kw):
         self.asked.append((cmd, kw))
@@ -157,11 +157,12 @@ def test_calib_routes(serve):
     gaze = FakeGaze()
     url = serve(Recorder(), gaze)
     assert calib(url, "start")[0] == 200
-    assert calib(url, "collect", b'{"x":0.1,"y":0.9,"ms":99999}')[0] == 200
-    assert gaze.asked == [("start", {}), ("collect", {"x": 0.1, "y": 0.9, "ms": 3000})]
-    assert calib(url, "collect", b'{"x":"a"}')[0] == 400
+    points = {"corners": [[0.123456789, 0.123456789]] * 4, "grid": [45, 45], "eye": [55, 60]}
+    assert calib(url, "check", json.dumps({**points, "cmd": "x"}).encode())[0] == 200
+    assert gaze.asked == [("start", {}), ("check", points)]               # 정해 둔 것만 넘긴다
+    assert calib(url, "check", b'{"corners":"' + b"a" * 600 + b'"}')[0] == 400
     assert calib(url, "shutdown")[0] == 404
-    assert calib(url, "reset", origin="http://evil.test")[0] == 403
+    assert calib(url, "keep", origin="http://evil.test")[0] == 403
     assert len(gaze.asked) == 2
     with urllib.request.urlopen(f"{url}/api/calib", timeout=2) as r:
         assert json.load(r)["at"] == "2026-12-25 10:00"
@@ -170,10 +171,22 @@ def test_calib_routes(serve):
 def test_gaze_stream_and_state(serve):
     url = serve(Recorder(), FakeGaze())
     with urllib.request.urlopen(f"{url}/events/gaze", timeout=2) as r:
-        assert json.loads(r.readline().decode()[6:])["x"] == 0.5
+        g = json.loads(r.readline().decode()[6:])
+        assert g["spot"] == [0.5, 0.5] and g["target"] is None      # labels 설정이 없으면 "물병"이 무엇인지 모른다
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         v = json.load(r)
         assert v["gaze_url"] == "/events/gaze"
+
+
+def test_desk_items_become_our_items():
+    labels, items = {"bottle": "water", "cup": "cup"}, {"water": ["물", "물통"], "tissue": ["곽티슈", "휴지"]}
+    assert item_of({"name": "bottle", "label": "물병"}, labels, items) == "water"
+    assert item_of({"name": "tissue_box", "label": "휴지"}, labels, items) == "tissue"
+    assert item_of({"name": "cup", "label": "컵"}, labels, items) == ""          # 우리가 주는 물건이 아니다
+    g = {"target": 1, "boxes": [{"n": 0, "name": "bottle", "label": "물병"}, {"n": 1, "name": "cup", "label": "컵"}]}
+    out = named(g, labels, items, {"water": "물통"})
+    assert out["target"] is None and [(b["id"], b["name"]) for b in out["boxes"]] == [("water", "물통"), ("", "컵")]
+    assert named({**g, "target": 0}, labels, items, {})["target"] == "water" and g["target"] == 1
 
 
 def test_without_tracker_there_is_no_gaze(serve):

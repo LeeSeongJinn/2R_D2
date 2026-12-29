@@ -1,37 +1,26 @@
 // node --test frontend/patient/calib.test.js
 const test = require("node:test");
 const assert = require("node:assert");
-const { calibrate } = require("./calib.js");
+const { stage } = require("./calib.js");
 
-function io(stopAfter = 1e9) {
-  const calls = [];
-  return { calls, post: async (cmd, body) => { calls.push([cmd, body]); return { ok: true, n: 10, err_pct: 3 }; },
-    sleep: async () => {}, show: () => {}, face: () => true, alive: () => calls.length < stopAfter };
-}
+const s = more => ({ ready: true, calibrated: false, marking: false, corners: [], checked: null, warn: "", error: "", saved: false, calib: null, ...more });
+const four = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
-test("점 19개를 모으고 계산을 시킨다", async () => {
-  const t = io();
-  assert.deepStrictEqual(await calibrate(t), { ok: true, n: 10, err_pct: 3 });
-  assert.deepStrictEqual(t.calls.map(c => c[0]), ["start", ...Array(19).fill("collect"), "finish"]);
-  assert.deepStrictEqual(t.calls[1][1], { x: 0.5, y: 0.5, ms: 1200 });
+test("점 4개를 차례로 묻는다", () => {
+  assert.match(stage(s({ marking: true })).text, /1번/);
+  assert.match(stage(s({ marking: true, corners: four.slice(0, 2) })).text, /9번/);
+  assert.deepStrictEqual(stage(s({ marking: true })).buttons, []);
 });
-
-test("중간에 닫으면 더 모으지 않고 계산도 시키지 않는다", async () => {
-  const t = io(4);
-  assert.strictEqual(await calibrate(t), null);
-  assert.deepStrictEqual(t.calls.map(c => c[0]), ["start", "collect", "collect", "collect"]);
+test("점을 확인한 뒤에만 시작할 수 있다", () => {
+  assert.deepStrictEqual(stage(s({ marking: true, corners: four })).buttons, []);
+  assert.deepStrictEqual(stage(s({ marking: true, corners: four, checked: four })).buttons, ["start", "redo"]);
 });
-
-test("얼굴이 보일 때까지 점을 모으지 않는다", async () => {
-  const t = io();
-  let seen = 0;
-  t.face = () => ++seen > 3;
-  t.post = async cmd => { if (cmd === "collect") assert.ok(seen > 3); return { ok: true }; };
-  await calibrate(t);
+test("점만 저장하는 것은 시선 보정이 있을 때만", () => {
+  assert.deepStrictEqual(stage(s({ marking: true, corners: four, checked: four, calibrated: true })).buttons, ["start", "points", "redo"]);
 });
-
-test("서버가 거절하면 그 이유를 돌려준다", async () => {
-  const t = io();
-  t.post = async () => ({ ok: false, msg: "시선 프로그램이 응답하지 않아요" });
-  assert.deepStrictEqual(await calibrate(t), { ok: false, msg: "시선 프로그램이 응답하지 않아요" });
+test("보정하는 동안은 닫기만 있다", () => assert.deepStrictEqual(stage(s({ calib: { active: true, message: "5번" } })), { text: "5번", buttons: [] }));
+test("오차가 크면 사람이 고른다", () => {
+  assert.deepStrictEqual(stage(s({ calib: { active: false, message: "평균 9도", result: { good: false }, can_keep: true } })).buttons, ["start", "keep", "redo"]);
 });
+test("거절된 이유를 보이고 다시 찍게 한다", () => assert.deepStrictEqual(stage(s({ marking: true, corners: four, error: "점이 화면 밖이에요" })), { text: "점이 화면 밖이에요", buttons: ["redo"] }));
+test("켜지기 전에는 누를 것이 없다", () => assert.deepStrictEqual(stage(s({ ready: false })).buttons, []));

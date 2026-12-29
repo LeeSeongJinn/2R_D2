@@ -17,15 +17,15 @@
 - 모드 중 `시선 끔` → 모드도 꺼지고 카메라가 놓인다 (Task 1)
 
 ### Task 1: gaze-mode 합치기
-- [ ] 충돌 10개를 푼다: 모드(`eyes`, `eye_pick`, 켠 동안만 자식)와 `시선 켬/끔`(`gaze_on`, `/gaze-mode`)을 모두 남긴다
-- [ ] `시선 끔`이면 자식을 켜지 않고 모드에서 나온다 (시험 추가)
-- [ ] backend pytest, `node --test frontend/patient/*.test.js` 통과
+- [x] 충돌 10개를 푼다: 모드(`eyes`, `eye_pick`, 켠 동안만 자식)와 `시선 켬/끔`(`gaze_on`, `/gaze-mode`)을 모두 남긴다
+- [x] `시선 끔`이면 자식을 켜지 않고 모드에서 나온다 (시험 추가)
+- [x] backend pytest, `node --test frontend/patient/*.test.js` 통과
 
 ### Task 2: `backend/app/desk_child.py`
 - Produces: 줄 `{"type":"gaze","t","face","blink","desk","ready","spot":[x,y]|null,"cards":[[x,y],[x,y]]|[],"card":"yes"|"no"|null,"target":n|null,"boxes":[{"n","label","name","x","y","w","h"}]}` (좌표는 영상 비율 0~1). 명령 `frame`, `desk`, `status`, `speech`, `check`, `desk_points`, `start`, `keep`, `cancel`
-- [ ] 순수 함수 `nearest(angle, things, limit)`와 `Worker` 시험을 먼저 쓴다. `backend/tests/test_desk_child.py`
-- [ ] backend가 `label`을 물건 id로 바꾼다: `item_of(label, name, items) -> str` (`input.py`)
+- [x] 순수 함수 `nearest(angle, things, limit)`와 `Worker` 시험을 먼저 쓴다. `backend/tests/test_desk_child.py`
+- [x] backend가 `label`을 물건 id로 바꾼다: `item_of(label, name, items) -> str` (`input.py`)
 
 ### Task 3: 화면
-- [ ] `eyeBody`: 책상 영상 + 로봇 영상 + 멈춤 + 간호사. 맞추기 창: 점 4개 찍기 → 9점 보정
-- [ ] 진짜 브라우저로 모의 흐름 확인, 문서(SETUP, INTERFACES, frontend/README)와 작업 로그
+- [x] `eyeBody`: 책상 영상 + 로봇 영상 + 멈춤 + 간호사. 맞추기 창: 점 4개 찍기 → 9점 보정
+- [x] 진짜 브라우저로 모의 흐름 확인, 문서(SETUP, INTERFACES, frontend/README)와 작업 로그

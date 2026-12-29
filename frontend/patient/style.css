@@ -99,9 +99,16 @@
   .sw { width: 1.8em; height: 1em; border-radius: 99px; background: var(--ok); position: relative; flex: none; }
   .sw::after { content: ""; position: absolute; top: .1em; left: .9em; width: .8em; height: .8em; border-radius: 50%; background: #fff; }
   #cGaze[aria-pressed="false"] { color: var(--soft); } #cGaze[aria-pressed="false"] .sw { background: var(--soft); } #cGaze[aria-pressed="false"] .sw::after { left: .1em; }
-  #calib { position: fixed; inset: 0; z-index: 20; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
+  #calib { position: fixed; inset: 0; z-index: 20; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.6vh; }
   #calib p { font-size: min(5vh, 3.4vw); font-weight: 800; text-align: center; padding: 0 6vw; }
-  #calibCam { height: 58vh; max-width: 90vw; object-fit: contain; border-radius: 3vh; border: .5vh solid var(--line); background: #000; }
+#calibStage { position: relative; }
+  #calibDesk { display: block; height: 56vh; max-width: 90vw; border-radius: 2vh; background: #000; }
+  #calibStage.marking { cursor: crosshair; }
+  #calibFace { position: absolute; left: calc(100% + 1.2vw); bottom: 0; width: 13vw; border-radius: 1.4vh; }
+  #calibMarks { position: absolute; inset: 0; pointer-events: none; } #calibDesk[hidden] + #calibMarks { display: none; }
+  #calibMarks i { position: absolute; width: 4vh; height: 4vh; margin: -2vh 0 0 -2vh; border-radius: 50%; border: .4vh solid #fff; background: #ec4899aa; color: #fff; font: 800 2.2vh/3.2vh inherit; font-style: normal; text-align: center; }
+  #calibMarks i.now { background: #ec4899; box-shadow: 0 0 0 1.4vh #ec489955; }
+  #calib input { font: inherit; width: 4em; padding: .4vh .4vw; border-radius: 1vh; border: 0; } #calibSizes { font-size: 2.6vh; }
   #calib button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
   #calib .row { display: flex; gap: 2vw; }
   #release { position: fixed; inset: 0; z-index: 30; background: var(--ink); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
@@ -109,7 +116,6 @@
   #release button { font: inherit; font-size: 3.4vh; font-weight: 700; padding: 1.6vh 2vw; border-radius: 2vh; border: 2px solid var(--line); background: var(--card); color: var(--ink); }
   #release button { cursor: pointer; }
   #release .row { display: flex; gap: 2vw; }
-  #calibDot { position: absolute; width: 4vh; height: 4vh; margin: -2vh 0 0 -2vh; border-radius: 50%; background: #ff5a4d; border: .6vh solid #fff; pointer-events: none; }
   /* 화면에서 고르기: 영상 크기(848x480)와 같은 비율의 틀 위에 상자를 비율로 놓는다 */
   .live.pickview { container-type: size; }
   .pickview .frame { position: relative; width: min(100cqw, 100cqh * 848 / 480); aspect-ratio: 848 / 480; isolation: isolate; }   /* 상자의 z-index가 시선 맞추기·정지 해제 창 위로 올라오지 않게 */
@@ -117,22 +123,32 @@
   .tile.pickbox b { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -50%); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .2vh 1vw; font-size: min(3.6vh, 2.4vw); line-height: 1.4; }
   .tile.pickbox.looking { background: #0369a133; transform: none; border-color: #38bdf8; }
   .pickview img[hidden] ~ .pickbox { display: none; }                  /* 영상이 끊기면 상자도 내린다 */
-  /* 눈으로 고르기 모드: 로봇 카메라만. 대답과 멈춤이 필요할 때만 큰 칸이 생긴다 */
-  body.eyes { display: block; padding: 0; background: #0c2f47; }
-  body.eyes > header, body.eyes > .title, body.eyes > footer { display: none; }
-  body.eyes main { height: 100vh; gap: 0; }
-  body.eyes .live { flex: 1; border: 0; border-radius: 0; background: #0c2f47; container-type: size; }
-  body.eyes .live:not(.pickview) .frame { position: relative; width: 100%; height: 100%; }
-  body.eyes .tile { flex: 1; border-radius: 0; transform: none; }
-  body.eyes .tile.stop { flex: .5; }
-  .eyebox { position: absolute; border: .3vh solid #ffffff99; border-radius: 2vh; }
-  .eyebox b { display: none; position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -1vh); white-space: nowrap; background: #0369a1; color: #fff; border-radius: 99px; padding: .4vh 2vw; font-size: 5vh; }
-  .eyebox.looking { border: 1vh solid #38bdf8; background: linear-gradient(to top, #0369a1aa var(--w, 0%), transparent var(--w, 0%)); }
-  .eyebox.looking b { display: block; }
-  .pickview img[hidden] ~ .eyebox { display: none; }
-  #eyesay { position: fixed; left: 50%; top: 2vh; transform: translateX(-50%); z-index: 8; background: #0c2f47e6; color: #fff; border-radius: 99px; padding: 1vh 2.4vw; font-size: min(5vh, 3.4vw); font-weight: 800; white-space: nowrap; pointer-events: none; }
-  #eyebar { position: fixed; right: 1.2vw; bottom: 1.6vh; z-index: 8; display: flex; gap: .8vw; opacity: .75; }
-  #eyebar button { font: inherit; font-size: 2.4vh; font-weight: 700; padding: .8vh 1.2vw; border-radius: 99px; border: 0; background: #0c2f47; color: #fff; cursor: pointer; }
+  /* 시선을 켰을 때: 원래 화면의 물건 칸 자리만 바뀐다. 제목과 안내를 한 줄에 두어 카메라 자리를 넓힌다 */
+  body.eyes .title { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 2vw; }
+  body.eyes[data-s] .title h1 { font-size: min(6vh, 4vw); } body.eyes[data-s] .title p { font-size: min(4vh, 2.8vw); margin-top: 0; }
+  body.eyes main { gap: 1.2vw; }
+  body.eyes .live { border-color: var(--line); } body.eyes .live img { background: none; }
+  .deskcam { flex: 1.45; container-type: size; }
+  .deskcam .frame { position: relative; width: min(100cqw, 100cqh * var(--aspect, 1.3333)); aspect-ratio: var(--aspect, 1.3333); }
+  .eyeside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+  .robotcam { flex: 1.6; } .deskcam p { position: absolute; } .deskcam p, .robotcam p { color: var(--soft); font-size: 2.8vh; font-weight: 700; }
+  .eyerow { flex: 1; min-height: 0; display: flex; gap: 1vw; }
+  .eyebtns { flex: .36; min-width: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+  body.eyes :is(.eyerow, .eyebtns) .tile { flex: 1; transform: none; gap: 1vh; }
+  .eyerow .tile.word { display: grid; grid-template-rows: 1fr; place-items: center; }
+  .eyerow .tile b, .eyebtns .tile b { padding: 0; font-size: min(4.4vh, 2.4vw); } .eyebtns .tile.nurse b { font-size: min(3.2vh, 1.8vw); }
+  .eyebtns .tile.stop svg, .eyebtns .tile.nurse .ic { width: 7vh; height: 7vh; }
+  .eyebox { position: absolute; border: .4vh solid #ffffffcc; border-radius: 1.6vh; }
+  .eyebox b, .eyecard b { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -.6vh); white-space: nowrap; background: #0c2f47; color: #fff; border-radius: 99px; padding: .3vh 1vw; font-size: 3vh; }
+  .eyebox.unknown { border-style: dashed; opacity: .5; }
+  .eyebox.looking { border: .9vh solid #38bdf8; background: linear-gradient(to top, #0369a1aa var(--w, 0%), transparent var(--w, 0%)); }
+  .eyebox.looking b, .eyecard.looking b { background: #0369a1; }
+  .eyecard { position: absolute; }
+  .eyecard::before { content: ""; position: absolute; width: 7vh; height: 7vh; left: -3.5vh; top: -3.5vh; border-radius: 50%; border: .8vh solid #fff; background: conic-gradient(#38bdf8 var(--w, 0%), #0c2f4799 0); }
+  .eyecard:not(.looking)::before { background: #0c2f4799; }
+  .eyecard b { bottom: auto; top: 4vh; transform: translate(-50%, 0); font-size: 3.6vh; }
+  .deskcam img[hidden] ~ * { display: none; }
+  body.eyes #gazedot { background: #ec489966; border-color: #ec4899; } body.eyes #gazedot.out { border-style: dashed; }
   body.eyes #gazehint { top: auto; bottom: 4vh; }
   .tile.eyes { flex: .62; background: var(--primary); border-color: var(--primary); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
   .tile.eyes .ic { width: 12vh; height: 12vh; stroke-width: 1.6; }
