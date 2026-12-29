@@ -97,19 +97,6 @@ def line(q, target, links, step: float = 0.01, turn: float = 0.0):
     return out
 
 
-def follow(q, moves, links) -> np.ndarray:
-    """손끝에서 본 움직임들(앞 자세 기준 옮김 3 m, 돌림 3 rad)을 이어 간 관절 길 [n, 6]. 닿지 않는 곳부터는 nan (check가 거부한다)."""
-    p, r = frame(q, links)
-    out = np.full((len(moves), 6), np.nan)
-    for i, d in enumerate(np.asarray(moves, float)):
-        p, r = p + r @ d[:3], r @ _turn(d[3:6])
-        q = reach(q, p, r, links)
-        if q is None:
-            break
-        out[i] = q
-    return out
-
-
 def _turn(v) -> np.ndarray:
     a = float(np.linalg.norm(v))
     if a < 1e-12:

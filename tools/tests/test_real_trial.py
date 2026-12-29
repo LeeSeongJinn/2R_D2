@@ -84,6 +84,7 @@ def _go(arm, monkeypatch, tmp_path, seen, ok=True):
     from types import SimpleNamespace
     waits, began, real_run, real_sleep = [], [], rt.ActRun, rt.time.sleep
     cfg = copy.deepcopy(CFG)
+    cfg["model"] = rt.pick_model(cfg)
 
     class Run:
         def __init__(self, cfg, arm, cam, policy, watch, *more):
@@ -171,10 +172,10 @@ def test_slow_only_lowers_the_speed():
     assert rt.joint_path.duration(a, b, CFG["limits"], s) > 1.9 * rt.joint_path.duration(a, b, CFG["limits"], v)
 
 
-def test_smolvla_changes_only_the_model_not_the_checks():
-    m = rt.pick_model(CFG, True)
-    assert m["name"] == "tissue-smolvla" and m["sha256"] != CFG["model"]["sha256"] and m["port"] != CFG["model"]["port"] and m["task"]      # 두 서버를 함께 켜 둔다
-    assert all(m[k] == CFG["model"][k] for k in ("answer", "host", "timeout_s", "chunk")) and rt.pick_model(CFG, False) == CFG["model"]
+def test_tissue_model_is_smolvla_and_keeps_the_shared_values():
+    m = rt.pick_model(CFG)
+    assert m["name"] == "tissue-smolvla" and len(m["sha256"]) == 64 and m["port"] != CFG["smolvla_pour"]["port"] and m["task"]      # 붓기 모델과 함께 켜 둔다
+    assert all(m[k] == CFG["model"][k] for k in ("host", "timeout_s", "chunk"))
 
 
 def test_broken_or_unknown_compressed_picture_is_refused():

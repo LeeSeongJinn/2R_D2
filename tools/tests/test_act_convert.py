@@ -55,32 +55,6 @@ def test_settings_paths_start_at_the_repository_root():
     assert (m.ROOT / "tools/act/convert.py").is_file() and all(c[k].startswith("ros2_ws/src/bedside_robot/handover/data/") for k in ("raw", "out", "runs"))
 
 
-def test_arm_lengths_are_recovered_from_recorded_poses(tmp_path):
-    s = importlib.util.spec_from_file_location("act_tip", Path(__file__).resolve().parents[1] / "act/tip_error.py")
-    tip = importlib.util.module_from_spec(s)
-    s.loader.exec_module(tip)
-    true, q = np.arange(21) * 10.0, np.random.default_rng(0).uniform(-90, 90, (400, 6))
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a/synced.jsonl").write_text("\n".join(json.dumps({"joint": x.tolist(), "tcp": [*(tip.turns(x) @ true), 0, 0, 0]}) for x in q))
-    v, worst = tip.fit_links(tmp_path, ["a"])
-    assert worst < 1e-6 and np.allclose(tip.turns([10, 20, 30, 40, 50, 60]) @ v, tip.turns([10, 20, 30, 40, 50, 60]) @ true)
-
-
-def test_view_moves_do_not_depend_on_where_the_arm_is_turned():
-    """1번 관절만 다른 두 길은 손끝에서 보면 같은 움직임이다. 이어 붙이면 원래 자리로 돌아온다."""
-    import cv2
-    q = np.radians(np.linspace([0, 5, 70, 0, 105, 90], [8, 15, 75, 2, 95, 80], 20))
-    a, b = m.moves(q), m.moves(q + [0.7, 0, 0, 0, 0, 0])
-    assert np.allclose(a, b, atol=1e-6)
-    p, r = m._frame(q[0])
-    for d in a[:-1]:
-        p, r = p + r @ d[:3], r @ cv2.Rodrigues(np.float64(d[3:]))[0]
-    end = m._frame(q[-1])
-    assert np.allclose(p, end[0], atol=1e-5) and np.allclose(r, end[1], atol=1e-5)
-    s, act = m.view_vectors([{"joint": np.degrees(x), "grip_cmd": g} for x, g in zip(q, ["open"] * 10 + ["close"] * 10)])
-    assert s.shape == (20, 2) and act.shape == (20, 7) and act[8:10, 6].tolist() == [1, 0]
-
-
 def test_training_never_moves_the_picture():
     """그림을 밀거나 돌리면 답(손끝 움직임)과 어긋난다."""
     t = m.settings()["train"]["image_transforms"]

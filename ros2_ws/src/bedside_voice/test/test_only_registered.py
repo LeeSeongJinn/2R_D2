@@ -1,4 +1,4 @@
-"""등록한 사람의 말만 받는 모드 (all_vla.py --voice): 확인이 고장 나도 명령은 버리고, "멈춰"는 누구 말이든 받는다."""
+"""등록한 사람의 말만 받는 모드 (tools/integrated): 확인이 고장 나도 명령은 버리고, "멈춰"는 누구 말이든 받는다."""
 import numpy as np
 import pytest
 import rclpy

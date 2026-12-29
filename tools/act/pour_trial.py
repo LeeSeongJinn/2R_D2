@@ -107,7 +107,7 @@ def model(cfg: dict) -> Tasks:
     if not m["sha256"]:
         raise SystemExit("붓기 모델이 아직 정해지지 않았습니다 (bedside_robot/config/act.yaml smolvla_pour.sha256)")
     try:
-        return Tasks(PolicyClient(m, cfg["limits"]["links"]), m["tasks"])
+        return Tasks(PolicyClient(m), m["tasks"])
     except PolicyError as e:
         raise SystemExit(f"{e} (포트 {m['port']})") from e
 

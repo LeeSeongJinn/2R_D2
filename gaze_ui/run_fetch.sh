@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 시선으로 고른 물건을 로봇(ACT)이 건네주는 웹 화면 (web/fetch_app.py). 인자 그대로 전달. 기본은 모의 (장비 안 움직임)
+# 시선으로 고른 물건을 로봇이 건네주는 웹 화면 (web/fetch_app.py). 인자 그대로 전달. 기본은 모의 (장비 안 움직임)
 #   ./run_fetch.sh                                   화면 안의 가짜 로봇
 #   ./run_fetch.sh --robot http://127.0.0.1:8765     로봇 서버(tools/act/fetch_server.py, 기본 모의 / --real이면 실제 팔)
 # 먼저 한 번: ./run_real.sh --engine gazetorch_vit --setup --calib --grid 45 45 --eye 55 60  (이 화면과 동시에 켜지 마세요)

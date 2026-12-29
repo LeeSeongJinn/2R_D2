@@ -73,11 +73,11 @@ def own_part(said: str, prompt: str) -> int:
     return 0
 
 
-SHORT_YES = ("되돌려", "되돌려줘", "돌려", "돌려줘", "돌려놔", "해줘", "그렇게해", "저장해", "저장해줘")      # "되돌릴까요?"에 하는 짧은 승낙 (all_vla.py --voice)
+SHORT_YES = ("되돌려", "되돌려줘", "돌려", "돌려줘", "돌려놔", "해줘", "그렇게해", "저장해", "저장해줘")      # "되돌릴까요?"에 하는 짧은 승낙 (tools/integrated)
 
 
 def without_wake(cfg: dict) -> dict:
-    """호출어 없이 받는 설정. 등록한 목소리만 받을 때만 쓴다 (all_vla.py --voice, 2026-12-29 사용자 결정). 긴 말도 부른 말처럼 받는다."""
+    """호출어 없이 받는 설정. 등록한 목소리만 받을 때만 쓴다 (tools/integrated, 2026-12-29 사용자 결정). 긴 말도 부른 말처럼 받는다."""
     return {**cfg, "wake": {**cfg["wake"], "engine": "off"}, "stt": {**cfg["stt"], "max_command_chars": cfg["stt"]["max_called_chars"]}}
 
 
@@ -92,8 +92,8 @@ class VoiceNode(Node):
         self.chime = chime or (lambda: None)
         self.voice_id = voice_id
         self.patient = lambda: ""               # 화면에서 고른 환자의 이름. ""이면 안 고름, None이면 알 수 없음 (bedside_core/store/who.py)
-        self.quiet = False                      # True면 들은 말은 정지·긴급만 화면에 적는다. 받은 명령은 all_vla.py가 적는다
-        self.only_registered = False            # True면 목소리를 확인하지 못한 말도 버린다 (all_vla.py --voice). 정지어·긴급어는 그래도 누구 말이든 받는다
+        self.quiet = False                      # True면 들은 말은 정지·긴급만 화면에 적는다. 받은 명령은 통합 프로그램이 적는다
+        self.only_registered = False            # True면 목소리를 확인하지 못한 말도 버린다 (tools/integrated). 정지어·긴급어는 그래도 누구 말이든 받는다
         self.called_until = float("-inf")       # 호출어만 부른 뒤 다음 한 마디를 기다리는 시각
         self.speaking = False
         self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가

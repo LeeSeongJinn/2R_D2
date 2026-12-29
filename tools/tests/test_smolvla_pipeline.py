@@ -36,7 +36,7 @@ def made(tmp_path_factory):
     """물건 셋의 합성 녹화, 합친 데이터, 두 번 이어 배운 작은 모델."""
     t = tmp_path_factory.mktemp("smolvla")
     c = yaml.safe_load((ROOT / "tools/config/act.yaml").read_text(encoding="utf-8"))
-    things = {k: {**v, "raw": str(t / "raw" / k)} for k, v in c["many"]["things"].items() if k != "tissue"}
+    things = {k: {**v, "raw": str(t / "raw" / k)} for k, v in c["many"]["things"].items() if k not in ("tissue", "pour")}      # 붓기는 합성 녹화를 만들 수 없다 (fake_episodes.py)
     c.update(runs=str(t / "runs"), val_every=3)
     c["many"].update(out=str(t / "many"), least=3, save_every=4, things={**things, "tissue": {**c["many"]["things"]["tissue"], "raw": str(t / "none")}})
     (t / "act.yaml").write_text(yaml.safe_dump(c, allow_unicode=True), encoding="utf-8")

@@ -9,7 +9,7 @@
   python tools/act/real_trial.py --open        팔은 그대로 두고 그리퍼만 연다 (--go가 쥐고 온 티슈를 받을 때. 로봇 서버는 열려 있어야 일을 받는다)
 
   python tools/act/real_trial.py --model-only  마지막 맞추기도 모델에 맡긴다 (비교용. 옆을 집을 수 있다)
-  --smolvla 를 붙이면 ACT 대신 SmolVLA로 한다 (모델 서버도 SmolVLA로 켜 둔다)
+  모델은 늘 SmolVLA다 (모델 서버 8790). --smolvla는 예전 명령을 그대로 쓰라고 받기만 한다
   --slow    를 붙이면 절반 속도로 간다. 처음 해 보는 모델은 이것부터
 기본은 갑 위까지 모델이 가고, 집기는 깊이로 잰 티슈에 맞춘다.
 
@@ -207,7 +207,7 @@ def aimer(cam, cfg: dict):
             warnings.simplefilter("ignore", RuntimeWarning)       # 다섯 장 모두 못 잰 점
             d = np.nan_to_num(np.nanmedian(ds, 0))
         p, r = joint_path.frame(q, cfg["limits"]["links"])
-        aim.points = tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3])      # 다른 집을 자리를 찾을 때 쓴다 (all_vla.py)
+        aim.points = tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3])      # 다른 집을 자리를 찾을 때 쓴다 (tools/integrated)
         return tissue.find(aim.points, cfg["tissue"])
     aim.points = None
     return aim
@@ -422,10 +422,10 @@ def main() -> int:
     say = (lambda text: None) if (a.go or a.open) and not a.check else print      # --go는 티슈 뽑기에 필요한 말만 한다 (2026-12-26 사용자 요청)
     if say is print:
         warn_zones()
-    cfg["model"] = pick_model(cfg, a.smolvla)
+    cfg["model"] = pick_model(cfg)
     cfg["speed"] = pick_speed(cfg["speed"], a.slow)
     say(f"모델 {cfg['model']['name']} v{cfg['model']['version']}, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
-    policy = None if a.stop_test or a.open else PolicyClient(cfg["model"], cfg["limits"]["links"])
+    policy = None if a.stop_test or a.open else PolicyClient(cfg["model"])
     with contextlib.redirect_stdout(sys.stdout if say is print else sys.stderr):      # 두산 라이브러리가 찍는 이름들
         arm = connect(cfg, real)
         cam = topic_camera() or Camera()

@@ -705,7 +705,7 @@ def main() -> int:
     if mode == "vla" and a.thing in cfg["smolvla_pour"].get("knows", []):      # 컵은 붓기까지 배운 모델이 안다 (시험에서만. 로봇 서버는 그대로)
         cfg["smolvla"] = {**cfg["smolvla"], **cfg["smolvla_pour"]}
         print(f"모델: {cfg['smolvla']['name']} v{cfg['smolvla']['version']} (포트 {cfg['smolvla']['port']})")
-    policy = PolicyClient(model_for(cfg, a.thing, cfg["things"][a.thing]["task"]), cfg["limits"]["links"]) if mode == "vla" else None      # 배우지 않은 물건이면 여기서 끝난다
+    policy = PolicyClient(model_for(cfg, a.thing, cfg["things"][a.thing]["task"])) if mode == "vla" else None      # 배우지 않은 물건이면 여기서 끝난다
     cam = topic_camera()
     if cam is None:
         raise SystemExit("카메라 토픽이 없습니다. 다른 터미널에서 먼저: CAM_FPS=30 tools/robot/camera_topic.sh")

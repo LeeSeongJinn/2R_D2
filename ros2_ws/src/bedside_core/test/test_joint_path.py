@@ -99,18 +99,6 @@ def test_low_segments_use_the_slow_speed():
     assert jp.duration(top, mid, C, sp) == pytest.approx(1.0, rel=0.03) and jp.duration(top, low, C, sp) == pytest.approx(4.0, rel=0.03)
 
 
-def test_follow_turns_hand_moves_back_into_the_same_joints():
-    q = np.radians(np.linspace([0, 5, 70, 0, 105, 90], [8, 15, 75, 2, 95, 80], 30))
-    f = [jp.frame(x, C["links"]) for x in q]
-    moves = []
-    for (p, r), (p2, r2) in zip(f, f[1:]):
-        d = r.T @ r2
-        moves.append(np.r_[r.T @ (p2 - p), 0.5 * np.array([d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1]])])
-    assert np.abs(jp.follow(q[0], moves, C["links"]) - q[1:]).max() < np.radians(0.05)
-    far = jp.follow(q[0], [[0, 0, -0.05, 0, 0, 0]] * 40, C["links"])
-    assert np.isnan(far[-1]).all() and jp.check(q[0], far, C)
-
-
 def test_even_spreads_uneven_points_without_changing_the_end():
     """2026-12-24 실물: 점 간격이 들쭉날쭉한 길에서 손끝이 튀었다."""
     from pathlib import Path

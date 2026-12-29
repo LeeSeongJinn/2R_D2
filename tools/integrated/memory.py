@@ -1,6 +1,6 @@
 """탁자의 컵과 병 자리를 기억(저장)하고, 그때처럼 되돌린다. session.py가 쓴다.
 
-저장은 재기만 한다 (안 움직인다). 되돌리기는 fetch_thing.put_back을 물건마다 하나씩 부른다. 모델은 쓰지 않는다. 실물 확인 2026-12-29 (사용자, undo_trial.py).
+저장은 재기만 한다 (안 움직인다). 되돌리기는 fetch_thing.put_back을 물건마다 하나씩 부른다. 모델은 쓰지 않는다. 실물 확인 2026-12-29 (사용자).
 저장 파일은 data/tables/*.json (물건 자리와 시각만, 사진 없음).
 """
 from __future__ import annotations
