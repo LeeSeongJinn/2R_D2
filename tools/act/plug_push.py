@@ -13,7 +13,7 @@
   tools/robot/arm_run.sh tools/act/plug_push.py --top        잡지 않고, 닫은 손가락으로 충전기 윗면을 위에서 누른다. 팔은 충전기 바로 위 (재고 10cm 올라온 자리).
                                                               천천히 내려가 닿으면 서고, 20 → 25 → 30N 순서로 한 번씩 물어보고 누른다. 끝까지 들어간 높이(바로 전 --touch)에 오면 그만둔다.
                                                               이 동작만, 멀티탭 근처에 손이 없을 때만 (2026-12-29 사용자 결정). 30N으로 누른 채 서 있으면 로봇의 충돌 감지에 걸린다 (실물 확인). 그래서 누를 때마다 바로 힘을 뺀다
-  tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (3N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
+  tools/robot/arm_run.sh tools/act/plug_push.py --touch      위에서 닿기만 하고 선다 (5N). 손으로 끝까지 꽂은 높이를 재서, 바로 전 --top이 끝까지 넣었는지 비교한다
   tools/robot/arm_run.sh tools/act/plug_push.py --up         --top이나 --touch로 닿은 채 끝났을 때 곧게 위로 10cm만 올라간다
   tools/robot/arm_run.sh tools/act/plug_push.py --place [--upright]   바로 전 --top/--touch를 시작한 자리(충전기 위)로 돌아간다. 높은 곳에서 옆으로만. 멀티탭이 그대로일 때만.
                                                               --upright: 손끝은 그 자리에 두고 그리퍼를 바닥과 수직으로 세운다
@@ -39,7 +39,7 @@ from bedside_robot.act_run import ActRun, Halt, Touch  # noqa: E402
 
 PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH = (20.0, 25.0, 30.0), 3.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180     # --top: 누르는 순서, 닿았다고 보는 힘, 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이
+STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH = (20.0, 25.0, 30.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이
 
 
 class Meter:
@@ -105,6 +105,12 @@ class Push(ActRun):
             if self.arm.width() > SHUT:
                 raise Halt(f"손가락 사이에 무엇이 있어요 ({self.arm.width() * 1000:.0f}mm)")
         return self._do(todo)
+
+    def settled(self, zero) -> float:
+        """선 채로 잰, 닿기 전과의 힘 차이 (N). 움직이는 동안의 힘에는 팔이 움직여서 생기는 값이 섞인다."""
+        time.sleep(0.5)
+        f = [self.arm.force() for _ in range(5) if not time.sleep(0.1)]
+        return float(np.linalg.norm(np.mean(f, axis=0) - zero))
 
     def rest(self, zero, n: float) -> str:
         """누르던 힘 n을 바로 뺀다 (5N쯤 남긴다). 센 힘으로 누른 채 서 있으면 로봇이 충돌로 보고 안전 정지한다 (실물 2026-12-29, 32N에서 3초)."""
@@ -218,12 +224,22 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
     if not ask("닫은 손가락 끝이 충전기 윗면 가운데 위에 있고, 멀티탭 플러그가 벽에서 빠져 있고, 비상정지 옆에 있고, 근처에 손이 없습니까? 닿을 때까지 천천히 내려갑니다 (30초쯤)"):
         return 0
     zero, legs = np.asarray(run.arm.force(), float), []
-    for far, tip in ((NEAR, FAST), (REACH - NEAR, TIP)):
-        why = run.push(far, TOUCH_N, zero, tip)
-        if why or run.touched:
+    links = run.c["limits"]["links"]
+    for _ in range(5):                                         # 닿은 줄 알고 섰다가 아니면 이어서 내려간다
+        gone = high - joint_path.pose(run.arm.joints(), links)[0][2]
+        if gone > REACH - 0.001:
             break
+        why = run.push(NEAR - gone if gone < NEAR - 0.001 else REACH - gone, TOUCH_N, zero, FAST if gone < NEAR - 0.001 else TIP)
+        if why:
+            break
+        if run.touched:
+            real = run.settled(zero)
+            if real >= REAL_N:
+                break
+            print(f"  닿은 것이 아닙니다 (서서 재니 {real:.1f}N). 이어서 내려갑니다", flush=True)
+            run.touched = run.pressed = False
     if why or not run.touched:
-        print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else f"{REACH * 100:.0f}cm를 내려가도 닿지 않았습니다. 충전기가 아래에 있는지 보세요. 로봇은 그 자리에 있습니다")
+        print(f"멈춤: {why}. 로봇은 그 자리에 있습니다" if why else f"{(high - joint_path.pose(run.arm.joints(), links)[0][2]) * 100:.0f}cm를 내려가도 닿지 않았습니다. 충전기가 아래에 있는지 보세요. 로봇은 그 자리에 있습니다")
         return 1
     start = run.arm.rows[-1][1]
     flat = level(start, run.arm.rows[-1][2:5], zero)

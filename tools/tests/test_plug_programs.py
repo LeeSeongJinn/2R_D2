@@ -210,6 +210,25 @@ def test_pressing_from_above_never_passes_the_last_step():
     assert max(pp.STEPS) == 30.0 and 30.0 < max(f[2] for f in seen) < 34.0 and run.arm.arm.top > run.arm.arm.full      # 서는 동안 더 눌린 것까지
 
 
+@pytest.mark.parametrize("extra, times, code", ((3.0, 999999, 0), (6.0, 2, 0), (6.0, 999999, 1)))
+def test_force_from_moving_alone_is_not_a_touch(extra, times, code, capsys):
+    """움직이기만 해도 힘이 읽힌다 (실물 2026-12-29: 허공에서 3.0N이라 충전기 30mm 위에서 닿았다고 했다)."""
+    run, asked, left = pp.mock_top(), [], [times]
+    real, high = run.arm.arm.force, run.arm.arm.top
+
+    def force():
+        f = real()
+        if run.arm.arm.path is not None and left[0] > 0 and f[2] == 0:
+            left[0] -= 1
+            return f + [extra, 0, 0]
+        return f
+    run.arm.arm.force = force
+    assert pp.top(run, lambda t: asked.append((t, z2(run))) or True, lambda t: "", keep=False) == code
+    pressed = [h for t, h in asked if "N까지 누" in t]
+    assert bool(pressed) == (code == 0) and all(h < high + 1e-4 for h in pressed)      # 충전기에 닿기 전에는 누르겠다고 묻지 않는다
+    assert ("닿은 것이 아닙니다" in capsys.readouterr().out) == (extra > pp.TOUCH_N)
+
+
 def test_pressing_from_above_is_slow_near_the_charger():
     run = pp.mock_top()
     pp.top(run, YES, lambda t: "", keep=False)
