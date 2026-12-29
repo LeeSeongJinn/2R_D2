@@ -85,6 +85,9 @@ def main() -> int:
         print(f"ℹ {n}")
     pose = None
     try:
+        h, w = src.read()[0].shape[:2]
+        if [w, h] != list(cap["auto"]["size"]):
+            raise SourceError(f"영상이 {w}x{h}입니다. 학습 사진은 {cap['auto']['size'][0]}x{cap['auto']['size'][1]}입니다. 카메라가 꽂힌 PC에서 tools/robot/camera_topic.sh로 다시 켜 주세요")
         if a.pose == "dsr":
             pose = DsrPose()
             print(f"로봇 플랜지 자세: {pose.read()['flange_posx']}")

@@ -219,6 +219,10 @@ def pick_speed(speed: dict, slow: bool) -> dict:
 
 
 def ask(text: str) -> bool:
+    """움직이는 동안 미리 눌린 키는 버린다. 버리지 않으면 그 Enter가 다음 움직임의 '예'가 된다 (2026-12-29 실물: 미리 친 글자가 답으로 들어감)."""
+    if sys.stdin.isatty():
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
     return input(text + " (Enter = 예, q = 아니오) ").strip() == ""
 
 

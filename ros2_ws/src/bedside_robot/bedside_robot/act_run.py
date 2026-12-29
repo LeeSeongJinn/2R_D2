@@ -213,7 +213,7 @@ class ActRun:
         seconds = joint_path.duration(now, points, c["limits"], c["speed"])
         self._stop_if()
         seg = {"to": [round(float(v), 3) for v in self._tip(points[-1])[0]], "s": round(seconds, 2), "push": 0.0, "total": 0.0, "tip": 0.0, "limit": [limit, f["total"], fastest],
-               "path": np.round(np.degrees([now, *points]), 2).tolist(), "speeds": []}         # 멈추면 원인을 찾을 수 있게 남긴다
+               "path": np.round(np.degrees([now, *points]), 2).tolist(), "speeds": [], "forces": []}         # 멈추면 원인을 찾을 수 있게 남긴다
         self.r.trace.append(seg)
         if hasattr(self.arm, "trace"):
             self.arm.trace.append(seg)                   # 집기·건네기·돌아오기가 저마다 다른 ActRun이라, 한 번의 일을 통째로 남기려면 팔에 모은다
@@ -230,6 +230,8 @@ class ActRun:
             push, total = float(np.linalg.norm(ft - base)), float(np.linalg.norm(ft - self.force0))
             self.r.peak_n = max(self.r.peak_n, total)
             seg["push"], seg["total"] = round(max(seg["push"], push), 2), round(max(seg["total"], total), 2)
+            if not seg["forces"] or time.monotonic() - t0 - seg["forces"][-1][0] >= 0.05 or push > limit or total > f["total"]:
+                seg["forces"].append([round(time.monotonic() - t0, 2), round(push, 1), round(total, 1)])      # 언제 힘이 튀었는지 (헛멈춤인지 닿은 것인지 가리려고)
             least = min(least, total)
             if not np.isfinite(total) or (total > max(min(limit, f["total"]), least + f["ease"]) if easing else push > limit or total > f["total"]):
                 raise Touch(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")

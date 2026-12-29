@@ -41,6 +41,12 @@ class RulePlug(plug.PlugRun):
     def _check_held(self, *_):
         pass
 
+    def _near(self, *_):                                       # 시뮬은 구멍 바로 위에서 시작한다
+        pass
+
+    def _settle(self):                                         # 시뮬의 힘은 늦게 오지 않는다
+        pass
+
     def _event(self, *_, **__):
         pass
 

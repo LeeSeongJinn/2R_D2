@@ -192,7 +192,7 @@ def test_box_position_only_decides_whether_to_stop(rig, off, ok):
 def test_every_segment_leaves_its_force_and_speed(rig):
     arm, p, run = rig
     r = run.run()
-    assert r.ok and len(r.trace) == len(arm.log) and all(set(t) == {"to", "s", "push", "total", "tip", "limit", "path", "speeds"} for t in r.trace)
+    assert r.ok and len(r.trace) == len(arm.log) and all(set(t) == {"to", "s", "push", "total", "tip", "limit", "path", "speeds", "forces"} for t in r.trace)
     assert all(np.allclose(t["path"][1:], np.degrees(sent), atol=0.01) for t, (_, sent, *_) in zip(r.trace, arm.log))      # 실제로 보낸 길이 남는다
 
 
