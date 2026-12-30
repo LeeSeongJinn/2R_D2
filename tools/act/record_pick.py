@@ -12,6 +12,15 @@
 
   python tools/act/record_pick.py --thing cup --auto 50    모두 50회가 될 때까지 스스로: 잡아 올리고(저장) → 다른 빈 자리에 내려놓고 → 홈 → 다시. 문제가 생기면 멈춰서 묻는다
 
+  python tools/act/record_pick.py --thing cup --many        여러 물건을 놓고 말한 것만 집는 녹화. 배치는 프로그램이 알려 준다 (길 안 막힘 / 막힘 / 도중에 옮김).
+                                                            도중에 옮길 때는 팔이 멈춰 기다린다. 그동안은 녹화하지 않는다. data/vla/<물건>_many에 저장
+                                                            처음에는 --many --test로 한 번, 천천히, 구간마다 Enter (학습에는 안 쓴다).
+  python tools/act/record_pick.py --thing cup --many --auto 40      위와 같되 잡은 물건은 스스로 다른 빈 자리로 옮기며 모두 40회까지. 다른 물건은 피해 가고 건드리지 않는다.
+                                                            도중에 옮기는 것(moved)은 하지 않으니 끝나고 --many로 마저 모은다
+                                                            놓을 자리는 길이 있는 곳으로 권한다. 멀티탭·고정대는 그대로 두고 한다. 휴지는 record_tissue.py
+
+녹화할 때는 되는 길 가운데 가장 짧은 길로 간다 (side.yaml record.shortest). 병은 똑바로 잡는 길들 가운데서.
+
 자리는 매번 카메라로 새로 잰다: 홈에서 한 번, 가까이 가서 한 번 더 (티슈와 같은 방법). 저장하는 곳은 data/vla/<물건>/<시각>/ (형식은 bedside_vla/record.py).
 움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 스페이스나 글자 키 (Enter는 무시).
 시험 전용이다: 사람 감시가 없으므로 팔이 지나가는 곳에 아무도 없을 때만 쓴다.
@@ -40,7 +49,7 @@ from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_core.safety import body, joint_path  # noqa: E402
 from bedside_robot import plug, put_back, side_pick, top_pick  # noqa: E402
-from bedside_robot.act_run import Touch  # noqa: E402
+from bedside_robot.act_run import Halt, Touch  # noqa: E402
 from bedside_robot.give import slow_cfg  # noqa: E402
 from bedside_robot.vla_side import VlaSideRun  # noqa: E402
 from bedside_vla.client import PolicyClient, model_for  # noqa: E402
@@ -49,6 +58,10 @@ from cam import topic_camera  # noqa: E402
 from eyes import open_eyes, settings  # noqa: E402
 
 LOG = ROOT / "logs/pick_trials.jsonl"
+MANY = {"free": ("길 안 막힘", "다른 물건을 1~3개 놓되 로봇에서 가는 길은 비워 두세요."),
+        "blocked": ("길 막힘", "다른 물건으로 로봇에서 가는 길을 막아 주세요 (바로 앞이나 옆)."),
+        "moved": ("도중에 옮김", "다른 물건도 1~3개 놓으세요. 가다가 팔이 멈추면 그때 옮깁니다.")}
+TABLE_Z = -0.005                                           # 놓을 자리를 권할 때만 쓰는 테이블 높이. 집을 때는 카메라로 잰다
 TEXT = {"far": "멀리서 오기", "front": "앞에 서기", "near": "다가가기", "up": "올리기"}
 
 
@@ -62,6 +75,20 @@ def wait(prompt: str, show=lambda: None) -> str:
         show()
     line = sys.stdin.readline()
     return line.strip() if line else "q"
+
+
+def quicker(cfg: dict) -> None:
+    """녹화할 때의 속도 (record.speed). 멈추는 한계(tip_max)와 힘 한계는 바꾸지 않는다."""
+    fast, was = cfg["record"]["speed"], cfg["speed"]
+    cfg["speed"] = {**was, **fast, "low": {**was["low"], **fast["low"]}}
+    cfg["side"]["high_first"] = cfg["record"]["high_first"]
+
+
+def right_camera(cam, c: dict) -> None:
+    """배울 때와 같은 크기의 사진이 아니면 끝낸다."""
+    h, w = cam.read()[0].shape[:2]
+    if [w, h] != list(c["image"]):
+        raise SystemExit(f"카메라 사진이 {w}x{h}입니다. {c['image'][0]}x{c['image'][1]}이어야 녹화합니다. 카메라를 USB3 자리(5000Mbps)에 꽂고 카메라를 다시 켜 주세요")
 
 
 def tcp_of(q_deg, links) -> list:
@@ -110,12 +137,12 @@ class Stuck(RuntimeError):
 class Station:
     """한 물건을 되풀이해 잡으며 녹화한다."""
 
-    def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None):
-        """label: side.yaml·top.yaml things의 이름. policy: PolicyClient가 있으면 물건 가까이까지는 모델이 데려간다 (vla_side.py)."""
+    def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None, many: bool = False):
+        """many: 여러 물건을 놓고 하는 녹화 (--many). label: side.yaml·top.yaml things의 이름. policy: PolicyClient가 있으면 물건 가까이까지는 모델이 데려간다 (vla_side.py)."""
         self.policy, self.kind = policy, top_pick if top_pick.from_top(cfg["things"][label]) else side_pick
         self.arm, self.cam, self.eyes, self.cfg, self.key, self.thing, self.mode = arm, cam, eyes, cfg, label, cfg["things"][label], mode
         self.label = self.thing.get("label", label)        # 카메라가 부르는 이름. 누운 병(bottle_lying)도 bottle로 보인다
-        self.links, self.c, self.root = cfg["limits"]["links"], cfg["record"], root / label
+        self.links, self.c, self.root = cfg["limits"]["links"], cfg["record"], root / (label + "_many" * many)
         vis, pick = ROOT / "vision/config", settings()
         self.hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
         self.tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
@@ -134,7 +161,8 @@ class Station:
         self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
         self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
         self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
-        self.alone = mode != "fetch"                       # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
+        self.many, self.looks_again, self.wish = many, many, ""   # wish: 이번에 녹화하려는 배치 (MANY)
+        self.alone = mode != "fetch" and not many          # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
     def _old_spots(self) -> list:
         return [json.loads((d / "meta.json").read_text(encoding="utf-8"))["xy"] for d in usable(self.root)]
@@ -408,16 +436,36 @@ class Station:
                 return why
         return ""
 
+    looks_again = False                                    # True면 가는 길에 멈출 때마다 잡을 물건과 옆 물건을 다시 잰다 (again.py)
+    moved = staticmethod(lambda label, old, new: None)     # 그때 옮겨진 것마다 부른다 (again.Again)
+
+    def equip(self, run):
+        """run에 이 Station의 설정을 붙인다."""
+        run.rescue = getattr(self, "rescue", False)                    # tools/integrated만 켠다
+        if self.looks_again and self.mode != "mock":
+            from again import Again
+            run.anew, run.hops = Again(self, self.moved), self.cfg["side"]["hops"]
+            if self.many:                                              # 시범은 전처럼 쉬지 않고 간다. 물건을 옮길 때만 멈춘다
+                run.hops, run.pause = (self.c["many"]["hops"], self._let_move) if self.wish == "moved" else (1, None)
+        return run
+
+    def looks(self) -> dict:
+        """가까이에서 다시 보는 방법들 (SideRun의 aim, ahead)."""
+        eyes = self.mode != "mock"                                     # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
+        return dict(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick and not self.cfg["side"].get("above") else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
+
     def runner(self, spot, plan, **kw):
         """이 물건을 이 길로 잡을 SideRun(옆) 또는 TopRun(위). policy가 있으면 가까이까지는 모델이 간다."""
-        self.spot, eyes = spot, self.mode != "mock"                    # 가짜 팔은 카메라를 옮기지 않아 가까이에서 다시 볼 수 없다
-        kw.update(aim=self.again if eyes else None, ahead=self.ahead if eyes and self.kind is side_pick and not self.cfg["side"].get("above") else None)      # 위에서 내려가는 것은 다시 잰 자리로 충분하다
+        self.spot = spot
+        kw.update(self.looks())
         kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
         if self.policy:
-            run = kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
-            run.rescue = getattr(self, "rescue", False)            # tools/integrated만 켠다
-            return run
-        return kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw)
+            return self.equip(kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw))
+        return self.equip(kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw))
+
+    def said_as(self) -> str:
+        """녹화에 적을 할 일 글."""
+        return self.c["many"]["task"].get(self.label, self.thing["task"]) if self.many else self.thing["task"]
 
     def once(self, spot, plan, goal=None) -> str:
         """한 번 잡아 올리고 제자리(goal이 있으면 그 자리)에 내려놓고 홈으로. 로봇이 멈춰 선 채로 끝났으면 이유."""
@@ -425,18 +473,22 @@ class Station:
         before = (lambda text: "" if wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if test and not self.go else (lambda text: "")
         say = (lambda s: None) if self.go else (lambda s: print("  " + s, flush=True))
         self.watch.why = ""
-        self.rec.begin(task=self.thing["task"], said="", object=self.label, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)], top_z=round(spot.top * 1000, 1),
+        self.rec.begin(task=self.said_as(), said="", object=self.label, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)], top_z=round(spot.top * 1000, 1),
                        angle=round(math.degrees(spot.yaw), 1), turn=round(math.degrees(plan.turn), 1), speed_tip=self.cfg["speed"]["tip"])
+        if self.many:
+            self.rec.meta.update(object=self.root.name, thing=self.label, arranged=self.wish, others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.cfg["others"]])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
         run = self.runner(spot, plan, watch=self.watch, say=say, before=before, rec=self.rec)
         t0, why = time.monotonic(), run.pick()
         ok, home_xy, spot, plan = not why, self.rec.meta["xy"], run.spot, run.p
         self.rec.meta.update(width_mm=round(run.r.widths[-1] * 1000, 1) if run.r.widths else None, why=why, home_xy=home_xy, xy=[round(spot.x * 1000, 1), round(spot.y * 1000, 1)],
                              top_z=round(spot.top * 1000, 1), angle=round(math.degrees(spot.yaw), 1), turn=round(math.degrees(plan.turn), 1), tilt=round(math.degrees(plan.tilt), 1))
+        if self.wish == "moved" and not run.shifted:
+            self.rec.meta["arranged"] = self.arranged_as          # 옮기지 않고 Enter를 눌렀다
         self.rec.end("test" if test and ok else "success" if ok else "fail")
         bad = check_episode(self.rec.last)
         took = time.monotonic() - t0
-        legs = [*["far"] * (len(run.r.trace) - 3), *side_pick.LEGS[1:]] if self.policy and ok else side_pick.LEGS      # 모델은 여러 번 나눠 간다
+        legs = [*["far"] * (len(run.r.trace) - 3), *side_pick.LEGS[1:]] if ok and (self.policy or len(run.r.trace) > 4) else side_pick.LEGS      # 높은 곳을 따로 갔거나 모델은 여러 번 나눠 간다
         force = ", ".join(f"{TEXT[n]} {s['push']:.0f}/{s['limit'][0]:.0f}N" for n, s in zip(legs, run.r.trace))
         if self.go:
             print(f"{josa(name, '을를')} 잡아 올렸습니다. 제자리에 놓습니다" if ok else "멈춤: " + why, flush=True)
@@ -461,6 +513,24 @@ class Station:
             if not back:
                 self.arm.open_gripper()
         return back
+
+    def _let_move(self, run) -> None:
+        """팔이 멈춘 동안 사람이 잡을 물건을 옮긴다. 녹화는 쉬고, 손을 뺀 것을 카메라로 확인한 뒤에만 이어 간다."""
+        run.pause, t0 = None, time.monotonic()                   # 한 번만
+        a, b = (round(v * 100) for v in self.c["many"]["push"])
+        self.rec.pause()
+        text = f"  ⚠ 팔이 멈췄습니다. {josa(self.thing['name'], '을를')} {a}~{b}cm 옮기고, 손과 몸을 팔에서 뺀 뒤 Enter (q = 그만)"
+        while True:
+            if wait(text) != "":
+                raise side_pick.Miss("사람이 그만둠")
+            why = run.watch()
+            if why:
+                raise Halt(why)
+            if not run.anew.hand(self.arm.joints(), run.spot, run.c.get("others", ())):
+                break
+            text = f"  {self.thing['name']} 옆에 손이나 모르는 물건이 보입니다. 치우고 Enter (q = 그만)"
+        self.rec.resume()
+        run.end += time.monotonic() - t0
 
     def _elsewhere(self, run, goal) -> str:
         """든 채로 goal로 옮기고, 거기서 내려놓도록 run을 바꾼다. 길이 없으면 그대로 둔다(제자리에 놓는다). 옮기다 멈췄으면 이유."""
@@ -510,7 +580,16 @@ class Station:
     def _next(self, rng, spot=None) -> tuple:
         """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay. spot: 이미 잰 자리."""
         spot, slow, why = spot or self.look(), slow_cfg(self.cfg), None
+        at, first = self.measure(spot=spot)                  # 집으러 갈 길부터 없으면 옮길 자리마다 다시 찾지 않고 바로 알린다
+        load = side_pick.held_by(first, at, self.thing, self.links)
         self.rest = self.goals(spot, rng)
+        for goal in self.rest[:self.c["auto"]["tries"]]:       # 가장 좋은 길로 집어 옮길 수 있는 자리부터. 자리마다 집는 길을 다시 찾으면 30초쯤 걸렸다
+            if not self.beside(goal):
+                try:
+                    put_back.plan(first.legs["up"][-1], first.tilt, goal, self.thing, slow, load)
+                    return at, first, goal
+                except side_pick.NoWay as e:
+                    why = e
         for goal in self.rest[:self.c["auto"]["tries"]]:
             def ready(at, plan) -> str:
                 try:
@@ -550,6 +629,10 @@ class Station:
                 break
             try:
                 spot, plan, goal = self._next(rng)
+                if self.many:                            # 다른 물건은 사람이 놓은 그대로다. 실제 배치대로 적는다
+                    self.wish = self.arranged_as = self.arranged_now(spot)
+                    if not self.wish:
+                        raise sp.NotYet(f"{name}만 보입니다. 다른 물건도 하나 이상 놓아 주세요")
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 blind += 1
                 print(f"  출발하지 않음 ({blind}/{a['looks']}): {e}", flush=True)
@@ -572,7 +655,7 @@ class Station:
             if reason and not miss or missed >= a["misses"]:
                 print(f"멈춥니다: {reason or '저장에 문제가 있어요'}. 원인을 보고 다시 시작하세요")
                 return 1
-        print(f"학습에 쓸 수 있는 녹화 {len(self._old_spots())}회 ({self.root})")
+        print(f"학습에 쓸 수 있는 녹화 {len(self._old_spots())}회 ({self.root})" + (": " + ", ".join(f"{MANY[k][0]} {n}" for k, n in self.counts().items()) if self.many else ""))
         return 0
 
     def _note(self, step: str, why: str) -> None:
@@ -590,6 +673,89 @@ class Station:
             f.write(json.dumps({"time": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "thing": self.key, "mode": self.mode, "ok": ok, "reason": why, "episode": str(self.rec.last), "bad": bad,
                                 "spot": [round(float(v), 4) for v in (spot.x, spot.y, spot.z, spot.yaw, spot.top)], "home_xy": self.rec.meta["home_xy"], "turn": round(plan.turn, 4), "tilt": round(plan.tilt, 4), "tip": self.cfg["speed"]["tip"],
                                 "peak_n": run.r.peak_n, "widths": run.r.widths, "trace": run.r.trace}, ensure_ascii=False) + "\n")
+
+    def arranged_now(self, spot) -> str:
+        """지금 배치가 어떤 것인지: 다른 물건이 없으면 "", 다른 물건 때문에 곧장 가는 길이 막히면 "blocked", 아니면 "free"."""
+        if not any(f.label != self.label for f in self.table):
+            return ""
+        try:
+            alone = self.kind.plan(spot, self.thing, {**self.cfg, "others": []})
+        except side_pick.NoWay:
+            return "free"
+        return "blocked" if side_pick._why_not(alone, side_pick.post_of(spot, self.thing), self.cfg) else "free"
+
+    def counts(self) -> dict:
+        got = [json.loads((d / "meta.json").read_text(encoding="utf-8")).get("arranged") for d in usable(self.root)]
+        return {k: got.count(k) for k in MANY}
+
+    def place(self, rng) -> tuple:
+        """다음에 놓을 곳 (x, y): 전에 놓은 자리에서 먼 곳부터 보아, 책상에 붙어 있는 것과 떨어져 있고 길이 있는 첫 곳. 늘 같은 자리면 물건이 아니라 자리를 외운다."""
+        m, th, area = self.c["many"], self.thing, self.cfg["side"]["area"]
+        side = {k: v for k, v in self.cfg["side"].items() if k != "shortest"}            # 길이 있는지만 본다
+        some = self.far_apart(rng, m, th.get("widest", th["half"]), lambda xy: not sp.move_hint(*xy, area))
+        for x, y in some[:m["looks"]]:
+            z = side_pick.grip_z(TABLE_Z, TABLE_Z + th["height"], th)
+            try:
+                self.kind.plan(side_pick.Spot(float(x), float(y), z, 0.0, TABLE_Z + th["height"], TABLE_Z), th, {**self.cfg, "side": side, "others": self.fixed})
+                return x, y
+            except side_pick.NoWay:
+                pass
+        return some[0]
+
+    def far_apart(self, rng, where: dict, half: float, ok) -> list:
+        """where의 x, y 안에서 전에 놓은 자리와 먼 것부터. half: 물건 가운데에서 겉면까지."""
+        been = np.array(self.spots or [[0, 0]]) / 1000
+        some = rng.uniform([where["x"][0], where["y"][0]], [where["x"][1], where["y"][1]], (300, 2))
+        clear = half + self.c["many"]["apart"]
+        some = [xy for xy in some if ok(xy) and all(body.distance(np.array([[*xy, 0.02]]), o)[0] > clear for o in self.fixed)]
+        return sorted(some, key=lambda xy: -np.linalg.norm(been - xy, axis=1).min())
+
+    def asks(self, rng) -> str:
+        """다음에 놓을 배치를 고르고, 사람에게 할 말을 준다. 가장 덜 모은 것부터."""
+        have, want = self.counts(), self.c["many"]["want"]
+        self.wish = max(MANY, key=lambda k: (want[k] - have[k]) / want[k])
+        x, y = self.place(rng)
+        side, name = "왼쪽" if y > 0 else "오른쪽", self.thing["name"]
+        return (f"[{', '.join(f'{MANY[k][0]} {have[k]}/{want[k]}' for k in MANY)}]\n  {josa(name, '을를')} 앞 {x * 100:.0f} {side} {abs(y) * 100:.0f}cm쯤에 놓고, {MANY[self.wish][1]}")
+
+    def many_loop(self, rng=None) -> int:
+        """여러 물건을 놓고 말한 것만 집는 녹화. 배치가 바랐던 것과 다르면 실제 배치로 적는다."""
+        name, rng = self.thing["name"], rng or np.random.default_rng()
+        if self.arm.width() < self.cfg["gripper"]["open_min"]:
+            print("그리퍼가 닫혀 있어 시작하지 않습니다")
+            return 1
+        if wait("비상정지 옆에 있고, 팔이 닿는 곳에 사람이 없습니까? 물건은 팔이 멈춰 있을 때만 만집니다. 맞은편에 앉아 있으면 얼굴이 찍히니 비켜 주세요 (Enter = 예, q = 아니오)") != "":
+            return 0
+        while True:
+            said = wait(f"{self.asks(rng)}\n  손을 뗀 뒤 Enter (q = 끝, 실패 = 방금 녹화를 뺌)")
+            if said == "q":
+                break
+            if said:
+                print("  방금 것을 뺐습니다" if said == "실패" and self.rec.mark("fail") else "  Enter, q, 실패 중에 하나를 눌러 주세요")
+                self.spots = self._old_spots()
+                continue
+            try:
+                spot, plan = self.measure()
+            except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
+                print(f"  출발하지 않음: {e}")
+                self._note("출발", str(e))
+                continue
+            real = self.arranged_as = self.arranged_now(spot)
+            if not real:
+                print(f"  {name}만 보입니다. 다른 물건도 하나 이상 놓아 주세요")
+                continue
+            if self.wish != "moved" and real != self.wish:
+                print(f"  이 배치는 '{MANY[real][0]}'입니다. 그렇게 적고 녹화합니다")
+                self.wish = real
+            print(f"  {name}: 앞으로 {spot.x * 100:.0f}, 왼쪽으로 {spot.y * 100:.0f}cm. 다른 물건: {', '.join(o.name for o in self.cfg['others'])}", flush=True)
+            why = self.once(spot, plan)
+            if why:
+                print(f"로봇이 서 있습니다: {why}. 더 움직이지 말고 알려 주세요")
+                return 1
+            if self.mode == "test":
+                return 0 if self.last[0] else 1
+        print(f"모은 것: {', '.join(f'{MANY[k][0]} {n}' for k, n in self.counts().items())} ({self.root})")
+        return 0
 
     def loop(self) -> int:
         name = self.thing["name"]
@@ -673,6 +839,7 @@ def main() -> int:
         ap.add_argument(k, action="store_true")
     ap.add_argument("--go", action="store_true", help="묻지 않고 한 번만 (--test, --mock과 함께)")
     ap.add_argument("--auto", type=int, default=0, metavar="N", help="녹화가 모두 N회가 될 때까지 물건을 다른 자리로 옮겨 놓으며 스스로 되풀이한다")
+    ap.add_argument("--many", action="store_true", help="여러 물건을 놓고 말한 것만 집는 녹화. 배치는 프로그램이 알려 준다")
     ap.add_argument("--near", action="store_true", help="힘 한계를 fetch_server.py(사람에게 건네기)와 같게 낮춘다")
     ap.add_argument("--thing", default="bottle")
     a = ap.parse_args()
@@ -681,6 +848,8 @@ def main() -> int:
         raise SystemExit("--go는 --test나 --mock과 함께 씁니다")
     if a.auto and mode != "record":
         raise SystemExit("--auto는 다른 방식과 함께 쓰지 않습니다")
+    if a.many and (mode not in ("record", "test") or a.go):
+        raise SystemExit("--many는 --test나 --auto하고만 함께 씁니다")
     from fetch_server import zones
 
     def config(label: str) -> dict:
@@ -688,6 +857,9 @@ def main() -> int:
             cfg = top_pick.setup(*(load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")), label, moves=mode not in ("check", "mock"))
         except (KeyError, top_pick.NotApproved) as e:
             raise SystemExit(e.args[0]) from e
+        cfg["side"]["shortest"] = cfg["record"]["shortest"] and mode != "vla"
+        if mode == "record":
+            quicker(cfg)
         zones(cfg, "mock" if mode == "mock" else "real")     # 벽·기기 자리. 2026-12-24 19:19에 실물에서 46N, 118N으로 부딪힌 것이 이 프로그램이다
         if a.near:
             from fetch_thing import near_people
@@ -716,6 +888,8 @@ def main() -> int:
         print(f"카메라 {1 / gap:.0f}장/초, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s, 내려갈 때 힘 한계 {cfg['force']['down']:.0f}N")
         if gap > 0.045 and mode in ("test", "record", "vla"):
             raise SystemExit("카메라가 느립니다. 녹화하려면 30장/초로 다시 켜 주세요: CAM_FPS=30 tools/robot/camera_topic.sh")
+        if mode in ("test", "record", "vla"):
+            right_camera(cam, cfg["record"])
         eyes = open_eyes(settings()["eyes"])
         if mode == "mock":
             from bedside_robot.act_mock import MockJointArm
@@ -729,7 +903,12 @@ def main() -> int:
             if mode != "check":
                 from bedside_vla.stream import RobotStream
                 stream = RobotStream(real["arm"]["id"], cfg["record"]["force_hz"])
-        st = Station(arm, cam, eyes, cfg, a.thing, stream, root, mode, policy)
+        st = Station(arm, cam, eyes, cfg, a.thing, stream, root, mode, policy, a.many)
+
+        if a.many:
+            sys.path.insert(0, str(ROOT / "tools"))
+            from integrated.table import desk
+            st.fixed = [*st.fixed, *desk()]
 
         def fit(st: Station) -> Station:
             """서 있는지 누워 있는지 보고 그 자세를 잡는 방법으로 바꾼 것. 못 봤으면 그대로 (이유는 잴 때 나온다)."""
@@ -765,8 +944,10 @@ def main() -> int:
                     print(f"홈으로 못 갔습니다: {why}")
                     st._note("홈으로", why)
                     return 1
+            if a.many and not a.auto:
+                return st.many_loop()
             if a.auto:
-                if wait(f"비상정지에 손이 닿고, 테이블에 {st.thing['name']}만 있고, 팔이 닿는 곳에 아무도 없습니까? 모두 {a.auto}회까지 스스로 움직입니다. 말로는 멈추지 않습니다 (Enter = 시작, q = 그만)") != "":
+                if wait(f"비상정지에 손이 닿고, 테이블에 {st.thing['name']}{'과 다른 물건 1~3개가' if a.many else '만'} 있고, 팔이 닿는 곳에 아무도 없습니까? 모두 {a.auto}회까지 스스로 움직입니다. 말로는 멈추지 않습니다 (Enter = 시작, q = 그만)") != "":
                     return 0
                 return st.auto(a.auto)
             return (fit(st) if a.go else st).loop()

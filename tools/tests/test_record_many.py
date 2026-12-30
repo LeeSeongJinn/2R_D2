@@ -1,0 +1,225 @@
+"""가는 길에 다시 재기(again.py), 막히면 돌아가기, 여러 물건을 놓은 녹화(record_pick.py --many). 가짜 팔과 만들어 낸 사진, 로봇을 움직이지 않는다."""
+import json
+import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "act"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_scene as fs  # noqa: E402
+import record_pick as rp  # noqa: E402
+from again import Again  # noqa: E402
+from bedside_core.safety import body, joint_path  # noqa: E402
+from bedside_vla.record import check_episode  # noqa: E402
+from test_vla_scene import HAND, START, TCP, config, sp  # noqa: E402
+
+
+def rig(monkeypatch, tmp_path, bodies, nudge=None, label="cup", many=False, **kw):
+    cfg = config(label)
+    links = cfg["limits"]["links"]
+    w = fs.FakeWorld(cfg["start_joints"], links, bodies, **kw)
+    pose = lambda q: sp.camera_pose(q, links, HAND, TCP)  # noqa: E731
+    monkeypatch.setattr(rp, "LOG", tmp_path / "log.jsonl")
+    monkeypatch.setattr(rp.rt.Watch, "__call__", lambda self: (nudge and nudge(w)) or self.why)
+    st = rp.Station(w, fs.FakeCamera(w, pose, w.scene), fs.FakeEyes(w, pose, w.scene), cfg, label, rp.MockStream(w), tmp_path / "rec", "record" if many else "fetch", None, many)
+    st.looks_again = True
+    st.go = True
+    return st, w
+
+
+def once(did, far=0.15):
+    """홈에서 far(rad)보다 떠났을 때 한 번만 did()를 한다."""
+    done = []
+
+    def nudge(w):
+        if not done and np.abs(w.joints() - START).max() > far:
+            done.append(1)
+            did()
+    return nudge
+
+
+def room(run, cfg, post) -> float:
+    """지나온 길에서 빈 손이 post에 가장 가까웠던 거리."""
+    links, least = cfg["limits"]["links"], math.inf
+    parts = np.concatenate([np.concatenate([body.skin(b, 0.015) for b in boxes]) for boxes in cfg["body"].values()])
+    gone = [np.radians(q) for s in run.r.trace for q in s["path"]]              # 실제로 보낸 길
+    for q in joint_path.split(gone[0], gone[1:], 0.05):
+        p, r = joint_path.frame(q, links)
+        least = min(least, float(body.distance(parts @ r.T + p, post).min()))
+    return least
+
+
+@pytest.mark.parametrize("dx,dy", [(-0.03, -0.09), (0.02, 0.10)])
+def test_follows_a_cup_moved_on_the_way(monkeypatch, tmp_path, dx, dy):
+    b = fs.cup(0.62, 0.0)
+    st, w = rig(monkeypatch, tmp_path, [b], once(lambda: (setattr(b, "x", b.x + dx), setattr(b, "y", b.y + dy))))
+    spot, plan = st.measure()
+    said = []
+    run = st.runner(spot, plan, watch=st.watch, say=said.append)
+    assert run.pick() == "" and run.shifted, said
+    assert any("옮겨졌어요" in t for t in said) and w.got and w.got[0] is b
+    assert run.leave() == "" and np.abs(w.joints() - START).max() < 0.01
+    assert math.hypot(b.x - 0.62 - dx, b.y - dy) < 0.012
+
+
+@pytest.mark.parametrize("again", [True, False])
+def test_goes_around_what_was_put_in_the_way(monkeypatch, tmp_path, again):
+    """출발한 뒤 가는 길 바로 앞에 갑을 놓는다. 다시 보지 않으면 그 길로 부딪힌다 (시험이 진짜로 막는지)."""
+    cup, box = fs.cup(0.62, 0.10), fs.tissue_box(0.45, -0.28)
+    st, w = rig(monkeypatch, tmp_path, [cup, box], once(lambda: (setattr(box, "x", 0.60), setattr(box, "y", -0.03))))
+    st.looks_again = again
+    spot, plan = st.measure()
+    said = []
+    run = st.runner(spot, plan, watch=st.watch, say=said.append)
+    why = run.pick()
+    near = room(run, st.cfg, body.Post("갑", box.x, box.y, 0.060, 0.0, 0.113, 0.0585))
+    if again:
+        assert any("티슈" in t or "휴지" in t for t in said) and near > 0.010, (near, said, why)
+        assert why == "" or isinstance(run.why, rp.side_pick.Miss)
+        assert run.leave() == "" and np.abs(w.joints() - START).max() < 0.01
+    else:
+        assert near < 0.010
+
+
+@pytest.mark.parametrize("cup,at", [((0.664, -0.090), (0.519, -0.076)), ((0.596, -0.155), (0.415, -0.177))])
+def test_finds_another_way_from_where_it_stands(monkeypatch, tmp_path, cup, at):
+    """가는 길 한가운데로 병이 옮겨졌지만 돌아갈 길은 있는 배치. 끝까지 가서 잡는다."""
+    b, bottle = fs.cup(*cup), fs.bottle(0.60, 0.22, 0.0)
+    st, w = rig(monkeypatch, tmp_path, [b, bottle], once(lambda: (setattr(bottle, "x", at[0]), setattr(bottle, "y", at[1]))))
+    spot, plan = st.measure()
+    said = []
+    run = st.runner(spot, plan, watch=st.watch, say=said.append)
+    why = run.pick()
+    stands = body.Post("병", *at, 0.030, 0.0, 0.185, 0.030)
+    old = [q for n in ("far", "front", "near") for q in plan.legs[n]]
+    assert rp.side_pick.guard(old[0], old[1:], {**st.cfg, "others": [stands]}), "처음 길 그대로면 부딪히는 배치여야 한다"
+    assert why == "" and w.got[0] is b, (why, said)
+    assert room(run, st.cfg, stands) > 0.010
+    assert run.leave() == "" and np.abs(w.joints() - START).max() < 0.01
+
+
+def test_only_what_is_seen_is_changed(monkeypatch, tmp_path):
+    cup, bottle = fs.cup(0.62, 0.0), fs.bottle(0.60, 0.20, 0.3)
+    st, w = rig(monkeypatch, tmp_path, [cup, bottle])
+    st.look()
+    was, told = list(st.cfg["others"]), []
+    see = Again(st, lambda *a: told.append(a))
+    assert see.others(START, was, "cup") == (was, []) and not told
+    hidden = body.Post("충전기", 0.30, 0.60, 0.035, 0.0, 0.02, 0.02)          # 화면 밖
+    bottle.y = 0.10
+    out, said = see.others(START, [*was, hidden], "cup")
+    assert hidden in out and len(out) == len(was) + 1 and len(said) == 1 and told[0][0] == "bottle"
+    assert abs(next(o for o in out if o.name == was[0].name).y - 0.10) < 0.012
+    w.bodies.append(fs.charger(0.45, -0.12))
+    out, said = see.others(START, was[:0] + out, "cup")
+    assert any("새로 보여요" in t for t in said) and len(out) == len(was) + 2 - (0 if any(o is hidden for o in out) else 1)
+
+
+@pytest.mark.parametrize("wish", ["free", "moved"])
+def test_many_records_what_was_really_arranged(monkeypatch, tmp_path, wish):
+    cup = fs.cup(0.62, 0.0)
+    st, w = rig(monkeypatch, tmp_path, [cup, fs.bottle(0.55, 0.24, 0.2)], many=True, fast=8.0)
+    spot, plan = st.measure()
+    st.wish, st.arranged_as = wish, st.arranged_now(spot)
+    assert st.arranged_as == "free"
+    monkeypatch.setattr(check_episode, "__defaults__", (3.0,))                      # 가짜 사진을 그리는 것이 느리다. 끊김은 아래 시험이 따로 본다
+    asked = []
+
+    def wait(text, show=None):
+        asked.append(text)
+        assert "멈췄습니다" in text and not w.moving()
+        cup.y -= 0.07
+        return ""
+    monkeypatch.setattr(rp, "wait", wait)
+    assert st.once(spot, plan) == "" and len(asked) == (wish == "moved")
+    d = st.rec.last
+    m = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    assert m["result"] == "success" and m["arranged"] == wish and m["object"] == "cup_many" and d.parent.name == "cup_many" and m["others"]
+    assert check_episode(d) == [] and st.counts()[wish] == 1
+    if wish == "moved":
+        ev = {e["name"]: e["t"] for e in map(json.loads, (d / "events.jsonl").read_text(encoding="utf-8").splitlines())}
+        assert not [f for f in map(json.loads, (d / "frames.jsonl").read_text(encoding="utf-8").splitlines()) if ev["pause"] + 0.1 < f["t"] < ev["resume"]]
+
+
+def test_a_hand_left_beside_the_cup_keeps_the_arm_still(monkeypatch, tmp_path):
+    cup = fs.cup(0.62, 0.0)
+    st, w = rig(monkeypatch, tmp_path, [cup, fs.bottle(0.55, 0.24, 0.2)], many=True, fast=8.0)
+    spot, plan = st.measure()
+    st.wish, st.arranged_as, hand, asked = "moved", "free", fs.Body("", 0.62, -0.17, 0.0, [("box", 0.03, 0.03, 0.0, 0.10, (120, 150, 200))]), []
+
+    def wait(text, show=None):
+        asked.append(text)
+        if len(asked) == 1:
+            cup.y -= 0.06
+            w.bodies.append(hand)
+        else:
+            w.bodies.remove(hand)
+        return ""
+    monkeypatch.setattr(rp, "wait", wait)
+    assert st.once(spot, plan) == "" and len(asked) == 2 and "손이나 모르는 물건" in asked[1]
+
+
+def test_a_real_break_in_the_video_is_still_a_problem(tmp_path):
+    (tmp_path / "frames").mkdir()
+    (tmp_path / "depth").mkdir()
+    t = [*np.arange(0, 2, 0.1), *np.arange(12, 14, 0.1)]
+    rows = lambda n, x: (tmp_path / n).write_text("".join(json.dumps(r) + "\n" for r in x))  # noqa: E731
+    rows("frames.jsonl", [{"t": a, "i": i} for i, a in enumerate(t)])
+    rows("states.jsonl", [{"t": a, "joint": [0] * 6} for a in t])
+    rows("synced.jsonl", [{"i": i, "t": a, "joint": [0] * 6, "tcp": [0] * 6, "width": 100} for i, a in enumerate(t)])
+    for i in range(len(t)):
+        (tmp_path / "frames" / f"{i:06d}.jpg").touch()
+        (tmp_path / "depth" / f"{i:06d}.png").touch()
+    (tmp_path / "meta.json").write_text(json.dumps({"camera_clock": "capture"}))
+    done = {"t": 13.0, "name": "close_done"}
+    rows("events.jsonl", [done])
+    assert any("끊김" in b for b in check_episode(tmp_path))
+    rows("events.jsonl", [{"t": 2.0, "name": "pause"}, {"t": 11.9, "name": "resume"}, done])
+    assert check_episode(tmp_path) == []
+    rows("events.jsonl", [{"t": 5.0, "name": "pause"}, {"t": 6.0, "name": "resume"}, done])
+    assert any("끊김" in b for b in check_episode(tmp_path))
+
+
+def test_the_first_try_on_the_real_desk_stops_after_one(monkeypatch, tmp_path):
+    """--many --test: 늘 있는 것을 알고 가며, 한 번 하고 끝난다. 학습에는 안 쓴다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.62, 0.0), fs.bottle(0.55, -0.24, 0.2)], many=True, fast=8.0)
+    st.mode, asked = "test", []
+    monkeypatch.setattr(check_episode, "__defaults__", (3.0,))
+    monkeypatch.setattr(rp, "wait", lambda text, show=None: asked.append(text) or "")
+    st.asks = lambda rng: setattr(st, "wish", "free") or "놓으세요"
+    assert st.many_loop(np.random.default_rng(0)) == 0 and len(asked) == 2
+    assert json.loads((st.rec.last / "meta.json").read_text(encoding="utf-8"))["result"] == "test" and not st.spots
+    assert np.abs(w.joints() - START).max() < 0.01
+
+
+def test_it_moves_the_cup_by_itself_among_other_things(monkeypatch, tmp_path):
+    """--many --auto: 컵만 다른 자리로 옮기며 되풀이한다. 병과 갑은 그 자리에 그대로 있다."""
+    bottle, box = fs.bottle(0.48, 0.22, 0.2), fs.tissue_box(0.72, 0.16, 0.0)
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), bottle, box], many=True, fast=20.0)
+    monkeypatch.setattr(rp, "wait", lambda text, *_: pytest.fail("물었다: " + text))
+    monkeypatch.setattr(rp, "check_episode", lambda d: [])
+    monkeypatch.setattr(rp, "usable", lambda root: sorted(p.parent for p in Path(root).glob("*/meta.json")))
+    st.c["auto"] = {**st.c["auto"], "wait_s": 0.02}
+    st.cfg["give"] = {**st.cfg["give"], "tip_max": 1e9}            # 가짜 팔은 20배로 움직인다
+    before, runs, runner = [(b.x, b.y) for b in (bottle, box)], [], st.runner
+    monkeypatch.setattr(st, "runner", lambda *a, **k: runs.append(runner(*a, **k)) or runs[-1])
+    assert st.auto(3, np.random.default_rng(0)) == 0
+    xy = np.array(st.spots) / 1000
+    assert len(xy) == 3 and min(np.linalg.norm(a - b) for i, a in enumerate(xy) for b in xy[:i]) > 0.05, xy
+    assert [(b.x, b.y) for b in (bottle, box)] == before and np.abs(w.joints() - START).max() < 0.01
+    metas = [json.loads(p.read_text(encoding="utf-8")) for p in st.root.glob("*/meta.json")]
+    assert len(metas) == 3 and all(m["result"] == "success" and m["arranged"] in ("free", "blocked") and len(m["others"]) >= 2 for m in metas)
+    for r in runs:                                                # 든 컵을 옮기는 길까지 통틀어 다른 물건과 떨어져 간다
+        assert room(r, st.cfg, body.Post("병", *before[0], 0.030, 0.2, 0.185, 0.030)) > 0.008
+        assert room(r, st.cfg, body.Post("갑", *before[1], 0.0605, 0.0, 0.113, 0.0585)) > 0.008
+
+
+def test_by_itself_needs_other_things_on_the_desk(monkeypatch, tmp_path):
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0)], many=True)
+    st.c["auto"] = {**st.c["auto"], "wait_s": 0.0, "looks": 1}
+    monkeypatch.setattr(st, "once", lambda *a: pytest.fail("출발했다"))
+    assert st.auto(3, np.random.default_rng(0)) == 1

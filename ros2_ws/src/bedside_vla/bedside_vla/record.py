@@ -73,7 +73,7 @@ class Recorder:
         self.dir, self.meta = d, {"started": time.strftime("%F %T"), **self.info, **meta}
         self.n_depth, self.t0 = 0, self.clock()
         self.frames, self.states, self.events, self.error = [], [], [], None
-        self._stop = threading.Event()
+        self._stop, self._hold, self._from = threading.Event(), False, 0.0
         self._th = threading.Thread(target=self._grab, daemon=True)
         self._th.start()
 
@@ -85,6 +85,9 @@ class Recorder:
             while not self._stop.is_set():
                 color, depth, *stamp = self.read()
                 t = stamp[0] if stamp else self.clock()
+                if self._hold or t < self._from:                             # 사진은 계속 받아 버린다. 사람 손이 찍히는 동안이다
+                    nxt = t
+                    continue
                 if t < nxt - 0.01:                         # 카메라 한 칸(33ms)보다 작은 흔들림으로 건너뛰지 않게
                     continue
                 nxt = max(nxt + self.dt, t - self.dt)
@@ -100,6 +103,15 @@ class Recorder:
                 self.frames.append({"t": round(t, 4), "i": i})
         except Exception as e:                             # 녹화가 실패해도 로봇 동작은 건드리지 않는다
             self.error = f"{type(e).__name__}: {e}"
+
+    def pause(self) -> None:
+        """팔이 서 있는 동안 사진을 남기지 않는다 (사람이 물건을 옮긴다)."""
+        self._hold = True
+        self.event("pause")
+
+    def resume(self) -> None:
+        self.event("resume")
+        self._from, self._hold = self.clock(), False       # 쉬는 동안 찍힌 사진이 늦게 와도 버린다
 
     def width(self, mm: float) -> None:
         """그리퍼가 움직이는 동안 잰 폭."""
@@ -180,7 +192,8 @@ def check_episode(d, max_gap_s: float = 0.4) -> list:
         bad.append("그림에 찍힌 시각이 없음 (받은 시각만 있음)")
     if len(list((d / "depth").glob("*.png"))) != len(fr):
         bad.append("깊이 수가 그림 수와 다름")
-    gap = max(b["t"] - a["t"] for a, b in zip(fr, fr[1:]))
+    held = list(zip(*([e["t"] for e in ev if e["name"] == n] for n in ("pause", "resume"))))       # 일부러 멈춘 동안 (Recorder.pause)
+    gap = max(b["t"] - a["t"] - sum(max(0.0, min(b["t"], z) - max(a["t"], s)) for s, z in held) for a, b in zip(fr, fr[1:]))
     if gap > max_gap_s:
         bad.append(f"영상이 {gap:.1f}초 끊김")
     if st[-1]["t"] - fr[-1]["t"] > max_gap_s:

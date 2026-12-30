@@ -249,9 +249,35 @@ def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, a
                 far.append(p)
             else:
                 yield p
-        if not old:
+        if not old and not short:
             yield from by_detour(far, post_of(spot, thing), cfg)
-    return choose(found(), whys, thing["name"], cfg, ok, avoid, None if old else lambda p: _why_not(p, post_of(spot, thing), cfg, LEGS[:1]))
+    short = cfg["side"].get("shortest", False)
+    ready = by_length(found(), [] if old else far, spot, thing, cfg) if short else found()
+    return choose(ready, whys, thing["name"], cfg, ok, avoid, None if old else lambda p: _why_not(p, post_of(spot, thing), cfg, LEGS[:1]))
+
+
+def length(p: Plan) -> float:
+    """홈에서 잡는 자리까지 관절이 도는 양 (rad): 점마다 가장 많이 도는 관절을 더한 것."""
+    q = np.concatenate([np.array(p.legs[n], float) for n in ("far", "front", "near")])
+    return float(np.abs(np.diff(q, axis=0)).max(1).sum())
+
+
+def by_length(found, blocked: list, spot: Spot, thing: dict, cfg: dict):
+    """되는 길을 짧은 것부터 (side.shortest, 녹화에서 켠다). blocked: found를 다 보는 동안 채워지는 막힌 길들.
+    네모난 물건은 똑바로 잡는 것이 먼저다: 길이만 보면 2~5% 줄자고 병을 25도 비뚤게 잡았다 (계산 2026-12-30). 둥근 컵은 21% 줄었다."""
+    post, quarter = post_of(spot, thing), math.pi / 2
+
+    def key(p) -> tuple:
+        off = (spot.yaw - math.atan2(spot.y, spot.x) - p.turn + quarter / 2) % quarter - quarter / 2
+        return 0 if thing.get("round") else round(abs(off) / math.radians(5)), length(p)
+    ready = sorted(found, key=key)
+    blocked = sorted((p for p in blocked if p), key=key)
+    if ready and thing.get("round"):                             # 돌아가도 더 짧을 수 있는 것만 돌아가 본다
+        best = length(ready[0])
+        ready = sorted([*ready, *by_detour([p for p in blocked if length(p) < best], post, cfg, best)], key=key)
+    yield from ready
+    if not ready:
+        yield from sorted(by_detour(blocked, post, cfg), key=key)
 
 
 class Avoid(list):
@@ -321,15 +347,15 @@ def detours(p: Plan, cfg: dict):
         yield q
 
 
-def by_detour(plans, post, cfg: dict):
-    """홈에서 다가가는 구간만 막힌 길들(plans)을, 다른 관절 자세를 거쳐 돌아가서 되는 길로 바꾼 것들."""
+def by_detour(plans, post, cfg: dict, most: float = math.inf):
+    """홈에서 다가가는 구간만 막힌 길들(plans)을, 다른 관절 자세를 거쳐 돌아가서 되는 길로 바꾼 것들. most보다 긴 길은 보지 않는다."""
     tried = []
     for p in plans:
         end = p and np.asarray(p.legs["near"][-1], float)
         if p is None or any(np.abs(end - x).max() < cfg["side"]["other"] for x in tried) or _why_not(p, post, cfg, LEGS[1:]):
             continue
         tried.append(end)
-        good = next((d for d in detours(p, cfg) if not _why_not(d, post, cfg, LEGS[:1])), None)
+        good = next((d for d in itertools.takewhile(lambda d: length(d) < most, detours(p, cfg)) if not _why_not(d, post, cfg, LEGS[:1])), None)
         if good:
             yield good
 
@@ -464,6 +490,12 @@ class SideRun(ActRun):
         self.load = None                                                        # 쥔 물건의 점들 (옆의 다른 물건과 부딪히는지 볼 때)
         self.leg, self.held, self.lost, self.why = "", False, False, None      # 지금 있는 구간, 쥐고 있는지, 올리다 놓쳤는지, 멈춘 이유
 
+    # 가는 길에 다시 보기 (2026-12-30 사용자: 잰 뒤에 옮긴 물건도 따라가고 피해야 한다). 켜지 않으면 전과 똑같이 홈에서 잰 자리로 간다
+    anew = None                                                # anew(관절, 옆 물건들, Spot) → (잡을 물건의 새 자리 또는 None, 옆 물건들, 알릴 글들). tools/act/again.py
+    hops = 1                                                   # 물건 쪽으로 가는 길(far)을 이만큼에 나눠 가며, 멈출 때마다 다시 본다
+    pause = None                                               # pause(run): 나눠 가다 멈췄을 때 부른다 (사람이 물건을 옮기는 녹화)
+    shifted = False                                            # 출발한 뒤에 잡을 물건이 옮겨졌다
+
     short = False                                              # 놓고 나서 홈까지 가지 않고 높은 곳(far의 끝)에서 멈춘다. False로 바꿔 leave()를 다시 부르면 온 길로 홈까지 간다
 
     def pick(self) -> str:
@@ -503,7 +535,24 @@ class SideRun(ActRun):
         why = guard(now, points, c, None if self.held else self.post, self.load if self.held else None)
         if why:
             raise Halt(why)
-        super()._move(now, points)
+        for part in self._high_apart(now, points):
+            super()._move(now, part)
+            now = np.asarray(self.arm.joints(), float)
+
+    def _high_apart(self, now, points) -> list:
+        """side.high_first: 길의 앞이나 뒤가 낮은 곳(speed.low.below)보다 높으면 거기를 따로 떼어 제 속도로 간다. 지나는 자리는 같다. 쥐고 있거나 닿은 채면 나누지 않는다."""
+        points, low = list(points), self.c["speed"]["low"]["below"] + 0.005
+        if not self.c["side"].get("high_first") or self.held or self.pressed or len(points) < 2:
+            return [points]
+        tips = np.array([self._tip(q)[0] for q in [now, *points]])
+        dip = np.flatnonzero(tips[:, 2] < low)
+        cuts = [i for i in (dip[0] - 1, dip[-1] + 1) if 0 < i < len(points)] if len(dip) else []
+        out, at = [], 0
+        for i in [*cuts, len(points)]:
+            if np.linalg.norm(np.diff(tips[at:i + 1], axis=0), axis=1).sum() > 0.05 and (i == len(points) or np.linalg.norm(np.diff(tips[i:], axis=0), axis=1).sum() > 0.05):
+                out.append(points[at:i])                         # 5cm도 안 되는 토막은 떼지 않는다
+                at = i
+        return [*out, points[at:]] if at < len(points) else out
 
     def _to(self, name: str, text: str, look=None) -> None:
         """look: 움직이기 직전에 할 확인. 사람에게 묻는 동안에도 물건이 움직일 수 있어서, 묻고 나서 보고 바로 간다."""
@@ -517,6 +566,10 @@ class SideRun(ActRun):
                 self._stop_if()
                 self.before = lambda text: ""
             self.leg = name
+            if name == "far" and self.anew and self.hops > 1:
+                points, self.p = self.p.legs["far"], copy.copy(self.p)
+                self.p.legs = {**self.p.legs, "far": [np.asarray(points[0], float)]}      # 온 길로 돌아갈 때 쓴다. 가다가 멈춰도 여기까지는 남는다
+                return self._follow(points[1:], self.p.legs["far"], text)
             self._go(self.p.legs[name][1:], text)
         finally:
             self.before = ask
@@ -525,8 +578,68 @@ class SideRun(ActRun):
         """다시 잰 자리로, 지금까지 온 길에서 이어 가는 길."""
         return plan(spot, self.thing, self.c, self.p, self.ok, self.avoid)
 
+    def _plan_from(self, spot: Spot, cfg: dict) -> Plan:
+        """cfg의 start_joints에서 잡을 때까지의 길 전부."""
+        return plan(spot, self.thing, cfg, None, self.ok, self.avoid)
+
+    def _refresh(self) -> bool:
+        """멈춰 선 자리에서 잡을 물건과 옆 물건을 다시 본다. 바뀐 것이 있으면 True. 쥔 뒤에는 쥔 것이 가려 보지 않는다."""
+        if not self.anew or self.held:
+            return False
+        self._stop_if()
+        try:
+            spot, others, told = self.anew(self.arm.joints(), self.c.get("others", ()), self.spot)
+        except RuntimeError as e:                                # 카메라가 끊겼다. 모르고 더 가지 않는다
+            raise Halt(str(e)) from e
+        self.c = {**self.c, "others": others}
+        if spot is not None:
+            self.spot = self.fresh = spot
+            self.post, self.shifted = post_of(spot, self.thing), True
+        for t in told:
+            self.say(t)
+        if told:
+            self._event("moved", mine=spot is not None, told=told)
+        return bool(told)
+
+    def _reroute(self, gone: list) -> list:
+        """지금 자리에서 잡을 때까지의 길을 새로 만든다. 다시 재는 자리까지 더 갈 점들을 준다. gone: 홈에서 지금까지 온 길. 길이 없으면 Miss (아직 아무것도 안 건드렸다)."""
+        now, was = np.asarray(self.arm.joints(), float), self.p
+        try:
+            p = self._plan_from(self.spot, {**self.c, "start_joints": now})
+            more = [np.asarray(q, float) for q in p.legs["far"][1:]]
+        except NoWay as e:                                       # 이미 물건 가까이 와 있으면 여기서 바로 이어 간다
+            self.p = copy.copy(was)
+            self.p.legs = {**was.legs, "far": [*gone, now]}
+            try:
+                p, more = self._plan(self.spot), []
+            except NoWay:
+                raise Miss(f"가는 길이 막혀 돌아갈 길을 찾았지만 없어요: {e}") from e
+            finally:
+                self.p = was
+        self.p = copy.copy(p)
+        self.p.legs = {**p.legs, "far": gone}
+        return more
+
+    def _follow(self, points: list, gone: list, text: str) -> None:
+        """다시 재는 자리까지 hops번에 나눠 간다. 멈출 때마다 다시 보고, 잡을 물건이 옮겨졌거나 남은 길이 막혔으면 길을 새로 찾는다. 지나갈 점은 gone에 쌓는다."""
+        left, hops = [np.asarray(q, float) for q in points], max(1, self.hops)
+        while left:
+            k = max(1, math.ceil(len(left) / hops))
+            part, left, hops = left[:k], left[k:], max(1, hops - 1)
+            gone += part
+            self._go(part, text)
+            if not left:
+                return
+            if self.pause:
+                self.pause(self)
+            moved = self.spot
+            if self._refresh() and (self.spot is not moved or guard(self.arm.joints(), left, self.c, self.post)):
+                self.say("길을 새로 찾습니다")
+                left = self._reroute(gone)
+
     def _again(self) -> None:
         """티슈처럼, 가까이 와서 다시 재고 남은 길을 새로 만든다."""
+        self._refresh()
         if not self.aim:
             return
         try:
@@ -534,6 +647,17 @@ class SideRun(ActRun):
             p = self._plan(spot)
         except Halt:
             raise
+        except NoWay as e:
+            if not self.anew:
+                raise Miss(str(e)) from e
+            self.say(f"{e}. 다른 길을 찾습니다")               # 옆 물건이 옮겨져 막혔을 수 있다
+            self.spot, self.post = spot, post_of(spot, self.thing)
+            gone = list(self.p.legs["far"])
+            more = self._reroute(gone)
+            if more:
+                gone += more
+                self._go(more, f"{self.thing['name']} 쪽으로 돌아가기")
+            p = self.p
         except RuntimeError as e:              # 못 쟀거나 길이 없다. 아직 아무것도 건드리지 않았으니 온 길로 돌아가면 된다
             raise Miss(str(e)) from e
         moved = math.hypot(spot.x - self.spot.x, spot.y - self.spot.y)
@@ -567,6 +691,11 @@ class SideRun(ActRun):
             raise Halt("그리퍼가 열려 있지 않아요")
         self.force0 = np.asarray(self.arm.force(), float)
         self._to("far", f"{name} 쪽으로 가기")
+        self._finish()
+
+    def _finish(self) -> None:
+        """다시 재는 자리에서 잡아 올릴 때까지."""
+        name = self.thing["name"]
         self._to("front", f"{name} {self.FRONT}", self._again)
         self._to("near", self.NEAR, self._in_hand)
         self._rest()
