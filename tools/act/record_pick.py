@@ -172,7 +172,7 @@ class Station:
         self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
         self.rough = []                                          # 알아봤지만 크기를 못 잰 옆 물건의 겉면들 (--many)
         self.lumps = []                                          # 무엇인지 모르지만 솟아 있어 피해 갈 것들 (--many)
-        self.low = np.empty((0, 2))                              # 접시처럼 낮은 것이 덮은 책상 자리의 점들. 그 위에는 내려놓지 않는다 (go_around)
+        self.low = self.unseen = np.empty((0, 2))                              # 접시처럼 낮은 것이 덮은 책상 자리의 점들. 그 위에는 내려놓지 않는다 (go_around)
         self.sure = []                                           # 확실히 알아본 옆 물건들 (찾은 것, 그때의 깊이, 카메라 자세). _still
         self.remembers = self.goes = False                       # 이번 사진에서만 놓친 옆 물건을 기억으로 채운다 (_still) / 부딪히는 것 말고는 막지 않는다 (go_around)
         self.many, self.looks_again, self.wish = many, many, ""   # wish: 이번에 녹화하려는 배치 (MANY)
@@ -254,7 +254,7 @@ class Station:
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         self._around([] if self.alone else found, d, pose)
         if self.goes:                                          # 막지 않고 피해 간다 (2026-12-30 사용자: 녹화할 때 사람 손이 올 일이 없다)
-            self.low = sp.covered(img, now[0], self.k, pose, s.table, self.c)
+            self.low, self.unseen = sp.covered(img, now[0], self.k, pose, s.table, self.c)
             self.lumps = sp.lumps(now[0], d, self.k, pose, s, self.thing, self.c, self.cfg["others"])
             self.cfg["others"] = [*self.cfg["others"], *self.lumps]
             if self.lumps:
@@ -659,12 +659,13 @@ class Station:
         some = [xy for xy in rng.uniform([a["x"][0], a["y"][0]], [a["x"][1], a["y"][1]], (a["pick"], 2)) if not sp.move_hint(*xy, area)]
         some.sort(key=lambda xy: -np.linalg.norm(been - xy, axis=1).min())
         out = [replace(spot, x=float(x), y=float(y), yaw=0.0 if self.thing.get("round") else spot.yaw) for x, y in some]
-        return [g for g in out if self.sees(g) and not self._on_low(g) and not put_back.blocked(g, self.thing, self.cfg)]
+        out = [g for g in out if self.sees(g) and not self._on(g, self.low) and not put_back.blocked(g, self.thing, self.cfg)]
+        return sorted(out, key=lambda g: self._on(g, self.unseen))      # 바닥이 다 보인 자리부터. 물건에 가린 데는 접시가 있어도 모른다
 
-    def _on_low(self, at) -> bool:
-        """그 자리에 놓으면 접시처럼 낮은 것에 걸치는지. 접시 위에 놓은 컵이 넘어졌다 (실물 2026-12-30)."""
+    def _on(self, at, low) -> bool:
+        """그 자리에 놓으면 그 점들에 걸치는지. low: 접시처럼 낮은 것이 덮은 자리. 접시 위에 놓은 컵이 넘어졌다 (실물 2026-12-30)."""
         r = self.thing.get("widest", self.thing["half"]) * (1.0 if self.thing.get("round") else math.sqrt(2)) + self.c["bare"]["room"]
-        return bool(len(self.low)) and float(np.hypot(self.low[:, 0] - at.x, self.low[:, 1] - at.y).min()) < r
+        return bool(len(low)) and float(np.hypot(low[:, 0] - at.x, low[:, 1] - at.y).min()) < r
 
     def _apart(self, goals) -> list:
         """먼 것부터인 자리들에서 서로 auto.apart보다 떨어진 것 auto.tries곳. 그냥 앞에서부터 고르면 한 구석에 몰려,

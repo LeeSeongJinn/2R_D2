@@ -312,8 +312,9 @@ def beside_points(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) 
     return p[(np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
 
 
-def covered(img, mask, k, t, table: float, c: dict) -> np.ndarray:
-    """책상에서 나무색이 아닌 넓은 자리들의 점 (N, 2) m: 접시처럼 낮아서 깊이로는 못 보는 것. mask: 이미 아는 물건들의 픽셀 (빼고 본다).
+def covered(img, mask, k, t, table: float, c: dict) -> tuple:
+    """책상에서 나무색이 아닌 넓은 자리들의 점 (N, 2) m과, 물건에 가려 못 본 자리의 점. 접시처럼 낮아서 깊이로는 못 보는 것을 찾는다.
+    mask: 이미 아는 물건들의 픽셀. 거기 가린 자리는, 보이는 조각들을 이으면 접시일 데만 덮인 것으로 친다 (병에 가린 접시 위에 병을 놓았다. 실물 2026-12-30 13:31).
     그늘은 밝기만 바뀌므로 색조(Lab의 a, b)만 비교한다."""
     g = c["bare"]
     xy = np.stack(np.meshgrid(np.arange(*g["x"], g["cell"]), np.arange(-g["y"], g["y"], g["cell"]), indexing="ij"), -1)
@@ -321,17 +322,29 @@ def covered(img, mask, k, t, table: float, c: dict) -> np.ndarray:
     h, w = img.shape[:2]
     known = cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) > 0
     ok = (u[:, 0] >= 0) & (u[:, 0] < w) & (u[:, 1] >= 0) & (u[:, 1] < h)
+    inside_ = ok.copy()
     ok[ok] = ~known[u[ok, 1], u[ok, 0]]
+    behind = np.zeros(len(u), np.uint8)
     if not ok.any():
-        return np.empty((0, 2))
+        return np.empty((0, 2)), np.empty((0, 2))
     lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(float)[u[ok, 1], u[ok, 0], 1:]
     odd = np.zeros(len(u), np.uint8)
     odd[ok] = np.linalg.norm(lab - np.median(lab, 0), axis=1) > g["chroma"]
     n = max(1, round(g["thin"] / g["cell"]))
     odd = cv2.morphologyEx(odd.reshape(xy.shape[:2]), cv2.MORPH_OPEN, np.ones((n, n), np.uint8))
-    _, lab_, stats, _ = cv2.connectedComponentsWithStats(odd)
-    big = np.flatnonzero(stats[:, cv2.CC_STAT_AREA] * g["cell"] ** 2 > g["least"])
-    return xy[np.isin(lab_, big[big > 0])]
+    behind[inside_ & ~ok] = 1
+    behind = behind.reshape(odd.shape)
+    # 가린 자리를 건너 이어진 조각들은 한 물건으로 보고 넓이를 센다
+    count, group = cv2.connectedComponents(cv2.dilate(odd, np.ones((3, 3), np.uint8)) | behind)
+    out = np.zeros_like(odd)
+    for i in range(1, count):
+        part = (group == i) & (odd > 0)
+        if part.sum() * g["cell"] ** 2 <= g["least"]:
+            continue
+        hull = np.zeros_like(odd)
+        cv2.fillConvexPoly(hull, cv2.convexHull(np.argwhere(part)[:, ::-1].astype(np.int32).reshape(-1, 1, 2)), 1)
+        out |= part.astype(np.uint8) | (hull & behind)
+    return xy[out > 0], xy[(behind > 0) & (out == 0)]
 
 
 def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
