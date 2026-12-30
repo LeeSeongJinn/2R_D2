@@ -107,9 +107,25 @@ def inside(shape, keep_px, e: int) -> np.ndarray:
     return cv2.erode(cv2.copyMakeBorder(inner, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), np.ones((2 * e + 1, 2 * e + 1), np.uint8))[1:-1, 1:-1] > 0
 
 
+OFF = 0.05        # 테이블 구역(perception.yaml objects.area)에서 이만큼 넘게 벗어나야 다른 책상의 것이다
+
+
+def on_desk(found: list, depth_m, k, t, pcfg: dict) -> list:
+    """찾은 것들에서, 보이는 점이 거의 다 테이블 구역 밖에 있는 것(다른 책상의 컵)을 뺀 것. 거리를 모르거나 걸쳐 있으면 빼지 않는다.
+    뒤 책상의 빨간 컵이 화면 위 끝에 잘려 "옆에 있는 컵을 못 쟀어요"로 물을 세 번 거절했다 (실물 2026-12-30 21:04~21:09)."""
+    x1, y1, x2, y2 = pcfg["area"]
+
+    def away(f) -> bool:
+        p = _points(depth_m, np.asarray(f.mask).astype(bool), k, t)
+        out = (p[:, 0] < x1 - OFF) | (p[:, 0] > x2 + OFF) | (p[:, 1] < y1 - OFF) | (p[:, 1] > y2 + OFF)
+        return len(p) >= 50 and out.mean() > 0.95
+    return [f for f in found if not away(f)]
+
+
 def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_px, pcfg: dict, c: dict, yaw=None, alone: bool = True) -> Spot:
     """찾은 물건들(eyes.Seen) → 잡을 물건의 자리. 출발하면 안 되는 상황이면 NotYet. k: (fx, fy, cx, cy), t: camera_pose, c: side.yaml의 record.
     yaw: 몸통이 안 보여 방향을 못 잴 때 대신 쓸 값 (앞서 잰 것). 자리는 뚜껑으로 재므로 그래도 맞다. alone: 다른 물건이 보이면 출발하지 않는다 (시연 녹화)."""
+    found = on_desk(found, depth_m, k, t, pcfg)
     name, mine = thing["name"], [s for s in found if s.label == label]
     others = [names.get(s.label, s.label) for s in found if s.label != label]
     if not mine:
@@ -214,6 +230,7 @@ def still_there(depth_m, k, t, old: Spot, r: float = 0.045) -> bool:
 
 def table_of(found: list, depth_m, k, t, label: str, names: dict, pcfg: dict) -> list:
     """테이블에 있는 물건 모두 (objects.Found). 크기까지 재야 한다. label 말고 하나라도 못 재면 NotYet."""
+    found = on_desk(found, depth_m, k, t, pcfg)
     fx, fy, cx, cy = k
     try:
         got, skipped = objects.locate([(s.label, s.conf, np.asarray(s.mask)) for s in found], depth_m, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1]]), t, pcfg)
