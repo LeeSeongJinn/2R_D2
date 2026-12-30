@@ -247,3 +247,13 @@ def test_the_tissue_trial_asks_nothing(monkeypatch, tmp_path):
     monkeypatch.setattr(rp, "wait", lambda text, *_: pytest.fail("물었다: " + text))
     assert st.loop(np.random.default_rng(0)) == 0 and meta(st)["result"] == "test" and not st.spots
     assert rt.rt.at_home(w, st.act) and w.width() > 0.09
+
+
+def test_the_tissue_itself_is_not_an_unknown_thing_but_an_arm_over_the_box_is():
+    """실물 2026-12-30: 높이 솟은 휴지를 모르는 물건으로 보고 멈췄다. 사람 팔은 갑 밖으로 이어지므로 남아야 한다."""
+    from types import SimpleNamespace as NS
+    at = lambda *xy: [NS(x=x, y=y) for x, y in xy]  # noqa: E731
+    paper, arm = at((0.378, 0.073), (0.405, 0.066), (0.421, 0.061)), at(*[(0.38, 0.09 - 0.03 * k) for k in range(8)])
+    cup = at((0.60, -0.10))
+    assert rt.not_paper(paper + cup, (0.376, 0.089), 0.13) == cup
+    assert rt.not_paper(arm, (0.376, 0.089), 0.13) == arm and rt.not_paper([], (0, 0), 0.13) == []

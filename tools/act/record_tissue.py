@@ -114,6 +114,19 @@ class Pull(BoxRun):
         return True
 
 
+def not_paper(lumps: list, xy, reach: float, join: float = 0.045) -> list:
+    """모르는 덩어리에서 뽑을 휴지를 뺀 것. 이어진 조각들이 모두 갑 가운데(xy)에서 reach 안에 있으면 갑 위로 나온 휴지다.
+    사람 손이면 팔이 갑 밖으로 이어지므로 남는다 (실물 2026-12-30: 휴지를 모르는 물건으로 보고 2회 멈췄고, 1회는 진짜 사람 팔이었다)."""
+    at, group = np.array([[o.x, o.y] for o in lumps]).reshape(-1, 2), list(range(len(lumps)))
+    for i in range(len(lumps)):
+        for j in range(i):
+            if np.hypot(*(at[i] - at[j])) < join and group[i] != group[j]:
+                old, new = group[i], group[j]
+                group = [new if g == old else g for g in group]
+    far = {g for g, p in zip(group, at) if np.hypot(*(p - np.asarray(xy, float))) > reach}
+    return [o for o, g in zip(lumps, group) if g in far]
+
+
 class Station(rp.Station):
     """휴지 갑을 놓고 뽑기를 되풀이하며 녹화한다. 옆 물건을 재는 것은 record_pick과 같다."""
 
@@ -143,6 +156,7 @@ class Station(rp.Station):
         # 갑 옆에 모르는 것이 있어도 막지 않고 피해 간다 (2026-12-30 사용자). 갑과 그 위의 휴지는 뺀다
         near = side_pick.Spot(x, y, top, 0.0, top + self.c["paper"]["up"], rp.TABLE_Z)
         self.lumps = sp.lumps(self.views[0][0], d, self.k, pose, near, {"half": size * 0.7, "round": True}, self.c, self.cfg["others"])
+        self.lumps = not_paper(self.lumps, (x, y), self.c["many"]["box"]["paper"])
         self.cfg["others"] = [*self.cfg["others"], *self.lumps]
         return np.array([x, y])
 
