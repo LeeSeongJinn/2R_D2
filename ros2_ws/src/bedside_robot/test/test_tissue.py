@@ -66,3 +66,12 @@ def test_the_box_measured_from_home_is_found_beside_another_and_with_tissue_over
         find(p, T)
     g = find(p, T, near=(0.45, 0.02))
     assert np.hypot(g.x - want.x, g.y - want.y) < 0.01
+
+
+def test_a_box_split_in_two_by_the_shadow_of_standing_tissue_is_one_box():
+    p = scene(ridge=0.0)
+    p[(p[..., 1] > 0.021) & (p[..., 1] < 0.031), 2] = -1.0                                # 휴지 뒤로 깊이가 빈 띠
+    with pytest.raises(NoTissue):
+        find(p, T)
+    g, want = find(p, T, near=(0.45, 0.02)), find(scene(ridge=0.0), T)
+    assert np.hypot(g.x - want.x, g.y - want.y) < 0.006 and abs(g.top - want.top) < 0.002

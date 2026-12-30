@@ -147,6 +147,7 @@ class Station(rp.Station):
         q = np.asarray(self.arm.joints(), float)
         if not rt.at_home(self.arm, self.act):
             raise sp.NotYet("홈 자세가 아니에요")
+        self.box.near = None                                     # 홈에서는 새로 찾는다
         img, d, _ = self._new(time.monotonic())
         pose, self.table, self.views = sp.camera_pose(q, self.links, self.hand, self.tcp), [], []
         every = self.eyes.find(img)
@@ -215,7 +216,7 @@ class Station(rp.Station):
                        others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.cfg["others"]])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
         run = Pull(c, self.arm, self.cam, NoModel(), self.watch, lambda s: print("  " + s, flush=True), lambda text: "", self.box, self.aim, shape=self.shape())
-        self.aim.near = xy
+        self.aim.near = self.box.near = xy
         run.up = None if test else self.c["many"]["box_fast"]["up"]
         run.below, run.least = self.below, self.c["many"]["hang"]["least"]
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다

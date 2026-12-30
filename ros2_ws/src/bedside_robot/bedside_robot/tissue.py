@@ -53,7 +53,7 @@ def _cut(m) -> bool:
 
 
 EDGE = 30        # 화면 끝에서 이만큼 안쪽만 본다 [px] (임시값)
-NEAR = 0.10      # 홈에서 잰 갑 가운데에서 이만큼 안에 있는 덩어리만 그 갑으로 본다 [m] (임시값)
+NEAR = 0.08      # 홈에서 잰 갑 가운데에서 이만큼 안에 있는 덩어리만 그 갑으로 본다 [m] (임시값)
 
 
 def find(p: np.ndarray, t: dict, near=None) -> Grasp:
@@ -66,7 +66,9 @@ def find(p: np.ndarray, t: dict, near=None) -> Grasp:
     boxes = [m for m in (lab == i for i in range(1, n + 1)) if m.sum() >= 3000 and np.ptp(p[m][:, :2], axis=0).min() >= t["box_min_side"]]
     if near is not None:
         far = lambda m: float(np.hypot(*(np.median(p[m][:, :2], 0) - np.asarray(near, float))))  # noqa: E731
-        boxes = sorted((m for m in boxes if far(m) < NEAR), key=far)[:1]
+        # 똑바로 선 휴지는 뒤를 가려 갑 윗면이 깊이 사진에서 둘로 갈라진다 (실물 2026-12-30 16:56, 16:57). 그 둘레의 조각을 모두 합쳐 한 갑으로 본다
+        parts = [m for m in (lab == i for i in range(1, n + 1)) if m.sum() >= 300 and far(m) < NEAR]
+        boxes = [np.any(parts, axis=0)] if sum(int(m.sum()) for m in parts) >= 3000 else []
     if len(boxes) != 1:
         raise NoTissue("갑 전체가 안 보여요" if not boxes else f"갑만 한 것이 {len(boxes)}개 보여요")
     m = boxes[0]

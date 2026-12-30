@@ -144,8 +144,9 @@ def see_box(cam, det, gate: dict) -> list:
     return out
 
 
-def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict):
-    """깊이 그림에서 갑 윗면을 찾아 네 모서리(4x2 m)와 짧은 변 길이. 갑 같은 것이 없으면 None. k: (fx, fy, cx, cy)"""
+def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict, near=None):
+    """깊이 그림에서 갑 윗면을 찾아 네 모서리(4x2 m)와 짧은 변 길이. 갑 같은 것이 없으면 None. k: (fx, fy, cx, cy)
+    near: 홈에서 잰 갑 가운데 (x, y). 있으면 그 둘레의 조각을 합쳐 잰다 (선 휴지가 윗면을 둘로 가른다)"""
     import cv2
     g, low = cfg["gate"], cfg["limits"]["low"]
     p, r = joint_path.frame(q, cfg["limits"]["links"])
@@ -158,7 +159,13 @@ def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict):
     n, lab, stat, _ = cv2.connectedComponentsWithStats(ok.astype(np.uint8), connectivity=8)
     if n < 2:
         return None
-    rect = cv2.minAreaRect((pts[lab == 1 + int(np.argmax(stat[1:, 4]))][:, :2] * 1000).astype(np.float32))
+    top = lab == 1 + int(np.argmax(stat[1:, 4]))
+    if near is not None:
+        parts = [i for i in range(1, n) if stat[i, 4] >= 20 and np.hypot(*(np.median(pts[lab == i][:, :2], 0) - near)) < tissue.NEAR]
+        if not parts:
+            return None
+        top = np.isin(lab, parts)
+    rect = cv2.minAreaRect((pts[top][:, :2] * 1000).astype(np.float32))
     a, b = min(rect[1]) / 1000, max(rect[1]) / 1000
     return (cv2.boxPoints(rect) / 1000, a) if g["size_min"] <= a and b <= g["size_max"] else None
 
@@ -179,12 +186,15 @@ def box_finder(cam, cfg: dict):
     def find(q):
         end = time.monotonic() + 1.0
         while time.monotonic() < end:
-            got = measure_box(*cam.depth(), q, hand, tcp, cfg)
+            got = measure_box(*cam.depth(), q, hand, tcp, cfg, find.near)
             if got:
                 find.center = got[0].mean(0)
                 return outside(*got, cfg)
             time.sleep(0.05)
+        if find.near is not None:                          # 휴지가 가려 크기를 못 재면, 홈에서 잰 가운데에서 갑 반 폭의 원 안만 갑으로 본다 (네모보다 좁다)
+            return lambda xy, mid=np.array(find.near): max(0.0, float(np.hypot(*(np.asarray(xy[:2], float) - mid))) - cfg["gate"]["size"] / 2)
         return None
+    find.near = None                                       # 홈에서 잰 갑 가운데. 휴지 녹화가 적어 준다 (record_tissue.py)
     find.center = None                                     # 마지막으로 잰 갑 가운데 (x, y). 홈에서 잰 것은 ActRun이 갑을 놓쳤을 때 쓴다
     return find
 
