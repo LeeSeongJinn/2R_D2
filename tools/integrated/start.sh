@@ -14,7 +14,7 @@
 # ros2 launch로 묶지 않은 까닭: Ctrl+C가 드라이버에도 한꺼번에 가서, 움직이는 팔을 세우기 전에 드라이버가 꺼질 수 있다.
 cd "$(dirname "$0")/../.." || exit 1
 runs="$PWD/ros2_ws/src/bedside_robot/handover/data/act/runs"
-model="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"         # cup-pour-smolvla v1 (8792). 휴지, 컵, 물을 모두 이것으로 (2026-12-29). 다른 PC는 MLflow에서 받아 경로를 지정한다
+model="${CUP_MODEL:-$runs/all_1230_v1/checkpoints/020000/pretrained_model}"         # cup-pour-smolvla v3 (8792, 실물 시험 중. bedside_robot/config/act.yaml smolvla_pour와 같아야 한다). 휴지, 컵, 물을 모두 이것으로 (2026-12-29). 다른 PC는 MLflow에서 받아 경로를 지정한다
 logs="$PWD/logs/integrated"; pids="$logs/pids"; mkdir -p "$logs"
 
 port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
