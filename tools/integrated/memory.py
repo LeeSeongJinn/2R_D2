@@ -33,9 +33,10 @@ def _station(table, key: str):
     return table.cup if key == "cup" else table.bottle
 
 
-def remember(table, say) -> dict:
-    """홈에서 보이는 컵과 병의 자리 {이름: Spot}. 움직이지 않는다."""
-    table.survey([], ways=False)
+def remember(table, say, seen: bool = False) -> dict:
+    """홈에서 보이는 컵과 병의 자리 {이름: Spot}. 움직이지 않는다. seen: 방금 table.survey를 했다."""
+    if not seen:
+        table.survey([], ways=False)
     out = {}
     for key in NAMES:
         for left in (2, 1, 0):

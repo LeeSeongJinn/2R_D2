@@ -16,6 +16,7 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 ```
 
 이미 켜져 있는 것은 그대로 쓴다. 통합 프로그램을 `q`로 끝내면 `start.sh`로 켠 나머지도 모두 꺼진다. **로봇이 도중에 멈췄거나 오류로 끝나면 켜 둔다** (홈으로 보낼 때 드라이버가 필요하다). `--check`, `--prepare` 뒤에도 켜 둔다. 기록은 `logs/integrated/`에 남는다.
+통합 프로그램은 켜지면서 물건 자리를 한 번 재고, 그 자리로는 못 하는 일을 알린다 (홈에 있을 때만. 팔은 안 움직임).
 다른 PC에서는 모델을 MLflow에서 받아 `CUP_MODEL=<폴더>`를 앞에 붙인다 (cup-pour-smolvla v1).
 통합 프로그램만 따로 켜기: `tools/robot/arm_run.sh tools/integrated/run.py --voice`
 

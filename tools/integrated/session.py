@@ -185,15 +185,32 @@ class Session:
         print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
         return False
 
-    def keep(self, name: str = "") -> None:
-        """지금 컵과 병의 자리를 저장한다. 홈에서만 잴 수 있어, 홈이 아니면 먼저 홈으로 간다."""
+    def begin(self) -> None:
+        """켤 때 홈에서 한 번: 물건 자리를 재어 할 수 없는 일을 알리고, 그 자리를 저장한다. 팔은 움직이지 않는다."""
+        t = self.table
+        places = [st for st in (t.bottle, t.cup, t.charger) if st]
+        was = [st.search for st in places]
+        for st in places:
+            st.search = False                                     # 안 보여도 둘러보지 않는다 (둘러보면 팔이 돈다)
+        try:
+            bad = t.survey(JOBS)
+        finally:
+            for st, search in zip(places, was):
+                st.search = search
+        blocked = self.cfgs.get("charger", {}).get("blocked", "")
+        bad += [blocked] if blocked else []
+        print("\n".join(["지금 자리로는 할 수 없는 것 (일부러 안 놓은 물건이면 그대로 써도 됩니다):", *("  - " + b for b in bad)]) if bad else f"{', '.join(JOBS)} 모두 할 수 있는 자리입니다", flush=True)
+        self.keep(seen=True)
+
+    def keep(self, name: str = "", seen: bool = False) -> None:
+        """지금 컵과 병의 자리를 저장한다. 홈에서만 잴 수 있어, 홈이 아니면 먼저 홈으로 간다. seen: 홈에서 방금 탁자를 쟀다."""
         away = not rt.at_home(self.arm, self.act)
         if away:
             self.show("", "grasp", "running")
         why = self.jobs.home() if away else ""
         if away:
             self.show()
-        goals = {} if why else memory.remember(self.table, self.say)
+        goals = {} if why else memory.remember(self.table, self.say, seen)
         if goals:
             self.tell(tables.say_table(self.store.save(name, memory.pack(goals)), self.now()) + "로 기억했어요")
         else:

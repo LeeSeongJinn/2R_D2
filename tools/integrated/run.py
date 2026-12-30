@@ -165,8 +165,8 @@ def main() -> int:
         s.plugger = Plugger(arm, cfgs["adapter"], table, watch, say, lambda step: s.show("꽂기", step, "running"))
         signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
         if rt.at_home(arm, act):
-            print("지금 자리를 기억합니다 (안 움직임)", flush=True)
-            s.keep()
+            print("물건 자리를 재고 기억합니다 (안 움직임)", flush=True)
+            s.begin()
         if voice:
             print("음성 모델을 기다립니다", flush=True)
             if not voice.ready():

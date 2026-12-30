@@ -51,12 +51,12 @@ for o in "$@"; do      # 잘못 친 옵션으로 드라이버가 켜지지 않�
   case "$o" in --text|--check|--prepare|--voice|--heard|--measured|--step|휴지|컵|물|충전기) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
 done
 
-todo=("로봇 드라이버" "손목 카메라" "모델"); mark=(); now=0      # 할 일 목록과 표시: ▶ 지금, ✓ 됨, ! 됐지만 볼 것이 있음, ✗ 안 됨
+todo=("로봇 드라이버" "손목 카메라" "모델"); mark=(); now=0      # 할 일 목록과 표시: ▶ 지금, ✓ 됨, ✗ 안 됨
 alone=""; for o in "$@"; do case "$o" in --check|휴지|컵|물|충전기) alone=1;; esac; done
 case " $* " in
   *" --prepare "*) ;;
   *" --check "*) todo+=("물건 자리 재기 (안 움직임)");;
-  *) [ -n "$alone" ] || todo+=("환자 화면" "물건 자리 재기 (안 움직임)"); todo+=("통합 프로그램 (⚠ 팔이 움직임)");;
+  *) [ -n "$alone" ] || todo+=("환자 화면"); todo+=("통합 프로그램 (⚠ 팔이 움직임)");;
 esac
 board() {
   [ -n "$steps" ] || return 0
@@ -122,9 +122,7 @@ if [ -z "$alone" ] && ! screen; then      # 재기만 하거나 하나만 하고
 fi
 if [ -n "$steps" ] && [ -z "$alone" ]; then
   tick 3
-  pause 4 "물건 자리 재기 (팔은 안 움직임. 홈에 있어야 한다)"
-  tools/robot/arm_run.sh tools/integrated/run.py --check && tick 4 || { tick 4 !; echo "  위의 이유를 보세요. 일부러 안 놓은 물건이면 계속해도 됩니다"; }
-  pause 5 "⚠ 통합 프로그램 시작. 이제부터 시키면 팔이 움직인다. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인"
+  pause 4 "⚠ 통합 프로그램 시작 (켜지면서 물건 자리를 재고, 못 하는 일을 알린다). 그 뒤로 시키면 팔이 움직인다. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인"
 elif [ -n "$steps" ] && [[ " $* " != *" --check "* ]]; then
   pause 3 "⚠ 바로 팔이 움직인다: $*. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인" ask      # 시키지 않아도 켜자마자 움직이는 것은 늘 묻는다
 fi
