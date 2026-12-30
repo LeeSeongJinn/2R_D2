@@ -13,13 +13,28 @@ from ..safety.patient import Card, Item
 
 
 class FileStore:
-    def __init__(self, card_path, items_path, intake_path):
+    def __init__(self, card_path, items_path, intake_path, who=None, by_patient: str = ""):
+        """who: 지금 환자 (who.Who). 고른 환자가 있으면 by_patient("…/{id}") 폴더의 card.yaml과 intakes.jsonl을 쓴다."""
         self.card_path, self.items_path, self.intake_path = map(Path, (card_path, items_path, intake_path))
+        self.who, self.by_patient = who, by_patient
+
+    def _paths(self):
+        """(고른 환자 또는 "", 카드, 섭취 기록). 지금 환자를 알 수 없으면 None."""
+        chosen = self.who.id() if self.who else ""
+        if chosen is None:
+            return None
+        if not chosen:
+            return "", self.card_path, self.intake_path
+        folder = Path(self.by_patient.format(id=chosen))
+        return chosen, folder / "card.yaml", folder / "intakes.jsonl"
 
     def card(self) -> Optional[Card]:
         """매번 다시 읽는다. 못 읽으면 None."""
         try:
-            d = yaml.safe_load(self.card_path.read_text(encoding="utf-8"))
+            chosen, path, _ = self._paths()
+            d = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if chosen and d["patient"] != chosen:          # 다른 환자의 카드를 잘못 옮겨 둔 것
+                return None
             at = d["updated_at"]
             if not isinstance(at, datetime):
                 at = datetime.fromisoformat(at)
@@ -43,15 +58,21 @@ class FileStore:
 
     def used_ml(self, now: datetime) -> Optional[float]:
         """오늘 전달한 마실 것의 양. 기록을 못 읽으면 None."""
-        if not self.intake_path.exists():
+        paths = self._paths()
+        if paths is None:
+            return None
+        if not paths[2].exists():
             return 0
         try:
-            rows = [json.loads(x) for x in self.intake_path.read_text(encoding="utf-8").splitlines() if x]
+            rows = [json.loads(x) for x in paths[2].read_text(encoding="utf-8").splitlines() if x]
             return sum(r["ml"] for r in rows if r["ts"][:10] == now.date().isoformat())
         except Exception:
             return None
 
     def record_intake(self, label: str, ml: float, now: datetime) -> None:
-        self.intake_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.intake_path, "a", encoding="utf-8") as f:
+        paths = self._paths()
+        if paths is None:
+            raise OSError("지금 환자를 알 수 없어 섭취를 적지 못했어요")
+        paths[2].parent.mkdir(parents=True, exist_ok=True)
+        with open(paths[2], "a", encoding="utf-8") as f:
             f.write(json.dumps({"label": label, "ml": ml, "ts": now.isoformat()}, ensure_ascii=False) + "\n")

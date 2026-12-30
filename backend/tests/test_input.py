@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.input import deliver, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import allowed, deliver, eyes_pick, item_of, named, own_origins, pin_mock_env, same_page  # noqa: E402
 from backend.app.main import make_app  # noqa: E402
 from backend.app.state import State  # noqa: E402
 
@@ -40,11 +40,11 @@ def test_unknown_pick_sends_nothing():
 
 
 def test_other_page_is_rejected():
-    assert same_page(ORIGIN, "application/json", ORIGIN)
-    assert same_page(ORIGIN, "application/json; charset=utf-8", ORIGIN)
-    assert not same_page("http://evil.test", "application/json", ORIGIN)
-    assert not same_page(None, "application/json", ORIGIN)
-    assert not same_page(ORIGIN, "text/plain", ORIGIN)
+    assert same_page(ORIGIN, "application/json", (ORIGIN,))
+    assert same_page(ORIGIN, "application/json; charset=utf-8", (ORIGIN,))
+    assert not same_page("http://evil.test", "application/json", (ORIGIN,))
+    assert not same_page(None, "application/json", (ORIGIN,))
+    assert not same_page(ORIGIN, "text/plain", (ORIGIN,))
 
 
 def test_input_is_pinned_to_mock_domain():
@@ -73,8 +73,8 @@ def serve():
     import uvicorn
     servers = []
 
-    def start(sender, tracker=None, level="all", state=None):
-        app = make_app(state or State(CFG, ITEMS), CFG, True, sender=sender, tracker=tracker, level=level)
+    def start(sender, tracker=None, level="all", state=None, eye_pick=True):
+        app = make_app(state or State(CFG, ITEMS), CFG, True, sender=sender, tracker=tracker, level=level, eye_pick=eye_pick)
         server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
@@ -127,10 +127,17 @@ def test_state_says_whether_input_is_on(serve):
 
 class FakeGaze:
     def __init__(self):
-        self.asked = []
+        self.asked, self.running, self.starts = [], 0, 0
+
+    def start(self):
+        self.starts += not self.running          # 진짜처럼, 켜져 있으면 그대로
+        self.running = 1
+
+    def close(self):
+        self.running = 0
 
     def latest(self):
-        return {"type": "gaze", "face": True, "blink": False, "x": 0.5, "y": 0.5, "t": 1.0}
+        return {"type": "gaze", "face": True, "blink": False, "spot": [0.5, 0.5], "t": 1.0, "target": 0, "boxes": [{"n": 0, "label": "물병", "name": "bottle"}]}
 
     def request(self, cmd, timeout=5.0, **kw):
         self.asked.append((cmd, kw))
@@ -150,11 +157,12 @@ def test_calib_routes(serve):
     gaze = FakeGaze()
     url = serve(Recorder(), gaze)
     assert calib(url, "start")[0] == 200
-    assert calib(url, "collect", b'{"x":0.1,"y":0.9,"ms":99999}')[0] == 200
-    assert gaze.asked == [("start", {}), ("collect", {"x": 0.1, "y": 0.9, "ms": 3000})]
-    assert calib(url, "collect", b'{"x":"a"}')[0] == 400
+    points = {"corners": [[0.123456789, 0.123456789]] * 4, "grid": [45, 45], "eye": [55, 60]}
+    assert calib(url, "check", json.dumps({**points, "cmd": "x"}).encode())[0] == 200
+    assert gaze.asked == [("start", {}), ("check", points)]               # 정해 둔 것만 넘긴다
+    assert calib(url, "check", b'{"corners":"' + b"a" * 600 + b'"}')[0] == 400
     assert calib(url, "shutdown")[0] == 404
-    assert calib(url, "reset", origin="http://evil.test")[0] == 403
+    assert calib(url, "keep", origin="http://evil.test")[0] == 403
     assert len(gaze.asked) == 2
     with urllib.request.urlopen(f"{url}/api/calib", timeout=2) as r:
         assert json.load(r)["at"] == "2026-12-25 10:00"
@@ -163,10 +171,22 @@ def test_calib_routes(serve):
 def test_gaze_stream_and_state(serve):
     url = serve(Recorder(), FakeGaze())
     with urllib.request.urlopen(f"{url}/events/gaze", timeout=2) as r:
-        assert json.loads(r.readline().decode()[6:])["x"] == 0.5
+        g = json.loads(r.readline().decode()[6:])
+        assert g["spot"] == [0.5, 0.5] and g["target"] is None      # labels 설정이 없으면 "물병"이 무엇인지 모른다
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         v = json.load(r)
-        assert (v["gaze_url"], v["relock_s"]) == ("/events/gaze", 20)
+        assert v["gaze_url"] == "/events/gaze"
+
+
+def test_desk_items_become_our_items():
+    labels, items = {"bottle": "water", "cup": "cup"}, {"water": ["물", "물통"], "tissue": ["곽티슈", "휴지"]}
+    assert item_of({"name": "bottle", "label": "물병"}, labels, items) == "water"
+    assert item_of({"name": "tissue_box", "label": "휴지"}, labels, items) == "tissue"
+    assert item_of({"name": "cup", "label": "컵"}, labels, items) == ""          # 우리가 주는 물건이 아니다
+    g = {"target": 1, "boxes": [{"n": 0, "name": "bottle", "label": "물병"}, {"n": 1, "name": "cup", "label": "컵"}]}
+    out = named(g, labels, items, {"water": "물통"})
+    assert out["target"] is None and [(b["id"], b["name"]) for b in out["boxes"]] == [("water", "물통"), ("", "컵")]
+    assert named({**g, "target": 0}, labels, items, {})["target"] == "water" and g["target"] == 1
 
 
 def test_without_tracker_there_is_no_gaze(serve):
@@ -219,15 +239,19 @@ def test_safe_screen_cannot_start_the_arm(pick, screen):
     assert press(pick, screen, item="water", on="water") == (403, [], [])
 
 
-@pytest.mark.parametrize("pick,screen,said", [("cancel", "confirm", "취소"), ("cancel", "busy", "취소"), ("no", "confirm", "아니"),
-                                              ("nurse", "moving", "간호사 불러")])
-def test_safe_screen_can_back_out_and_call(pick, screen, said):
+@pytest.mark.parametrize("pick,screen,said", [("cancel", "confirm", "취소"), ("cancel", "busy", "취소"), ("no", "confirm", "아니")])
+def test_safe_screen_can_back_out(pick, screen, said):
     assert press(pick, screen) == (200, [said], [])
 
 
 @pytest.mark.parametrize("pick,screen", [("cancel", "moving"), ("cancel", "idle"), ("no", "idle"), ("water", "confirm"), ("yes", "idle")])
 def test_a_press_that_does_not_fit_the_screen_is_refused(pick, screen):
     assert press(pick, screen, level="all", item="water", on="water") == (409, [], [])
+
+
+def test_the_screen_has_no_nurse_button():
+    """말로만 부른다 (2026-12-29 사용자)."""
+    assert press("nurse", "idle", level="all") == (400, [], [])
 
 
 def test_stop_works_on_every_screen_at_every_level():
@@ -247,7 +271,7 @@ def test_route_checks_the_screen_and_tells_what_can_be_pressed(serve):
     url = serve(sender, level="safe")
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         d = json.load(r)
-    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "no", "nurse", "stop"]
+    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "full", "no", "stop"]
     assert post(url, b'{"pick":"water"}') == 403                    # 버튼을 숨겨도 서버가 막는다
     assert post(url, b'{"pick":"cancel"}') == 409                   # 소식이 없는 화면(offline)에는 취소할 것이 없다
     assert post(url, b'{"pick":"stop"}') == 200 and (sender.said, sender.stops) == ([], 1)
@@ -307,27 +331,29 @@ def gaze_mode(url, body, origin=ORIGIN):
     return post(url, body, origin, "/gaze-mode")
 
 
-class Tracker:
-    def __init__(self):
-        self.enabled = []
-
-    def set_enabled(self, on):
-        self.enabled.append(on)
-
-    def latest(self):
-        return None
-
-
 def state_of(url):
     return json.loads(urllib.request.urlopen(url + "/api/state").read())
 
 
 def test_gaze_toggle_tells_the_manager_and_the_camera(serve):
-    sender, tracker = Recorder(), Tracker()
+    sender, tracker = Recorder(), FakeGaze()
+    tracker.running = 1
     url = serve(sender, tracker=tracker, level="safe")
     assert state_of(url)["gaze_on"] is True and state_of(url)["gaze_toggle"] is True
     assert gaze_mode(url, b'{"on": false}') == 200
-    assert sender.gazes == [False] and tracker.enabled == [False] and state_of(url)["gaze_on"] is False
+    assert sender.gazes == [False] and tracker.running == 0 and state_of(url)["gaze_on"] is False
+
+
+def test_gaze_off_ends_the_eye_mode_stream(serve):
+    gaze = FakeGaze()
+    url = serve(Recorder(), gaze)
+    stream = urllib.request.urlopen(f"{url}/events/gaze", timeout=2)
+    stream.readline()
+    assert gaze_mode(url, b'{"on": false}') == 200
+    stream.read()                                # 끝나야 돌아온다
+    assert gaze.running == 0
+    time.sleep(0.2)
+    assert gaze.running == 0 and gaze.starts == 1
 
 
 def test_gaze_toggle_refuses(serve):
@@ -350,3 +376,143 @@ def test_nurse_page_lists_and_acknowledges_calls_even_without_input(serve):
     assert post(url, b'{"call_id":"a1"}', "http://evil.test", "/calls/ack") == 403
     assert post(url, b'{"call_id":"a1"}', path="/calls/ack") == 200
     assert post(url, b'{"call_id":"a1"}', path="/calls/ack") == 404
+
+
+# ── 눈으로 고르기 모드 ──
+@pytest.mark.parametrize("mock_input,touch,enabled,expected", [
+    (True, "", False, True),            # 모의
+    (False, "", True, False),           # 보기 전용
+    (False, "safe", True, False),       # 물건도 "예"도 못 고르는 화면
+    (False, "all", False, False),       # 실제 로봇: 재서 통과한 뒤 설정을 켜야 한다
+    (False, "all", True, True),
+])
+def test_eyes_cannot_start_the_real_arm_until_measured(mock_input, touch, enabled, expected):
+    assert eyes_pick(mock_input, touch, {"enabled": enabled}) is expected
+
+
+def test_practice_refuses_eye_picks_that_start_the_arm_but_not_stop(serve):
+    sender = Recorder()
+    url = serve(sender, FakeGaze(), eye_pick=False)
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        v = json.load(r)
+    assert v["gaze_url"] and v["eye_pick"] is False
+    for pick in ("water", "yes"):
+        assert post(url, json.dumps({"pick": pick, "by": "eyes"}).encode()) == 403
+    assert post(url, b'{"pick":"stop","by":"eyes"}') == 200
+    assert (sender.said, sender.stops) == ([], 1)
+
+
+def test_webcam_runs_only_while_a_screen_is_in_eye_mode(serve):
+    gaze = FakeGaze()
+    url = serve(None, gaze)
+    urllib.request.urlopen(f"{url}/api/state", timeout=2).read()
+    assert gaze.running == 0 and gaze.starts == 0
+    a, b = (urllib.request.urlopen(f"{url}/events/gaze", timeout=2) for _ in range(2))
+    a.readline(), b.readline()
+    assert (gaze.running, gaze.starts) == (1, 1)
+    a.close()
+    time.sleep(0.4)
+    assert gaze.running == 1
+    b.close()
+    for _ in range(50):
+        if not gaze.running:
+            break
+        time.sleep(0.05)
+    assert gaze.running == 0
+
+
+def test_other_page_cannot_turn_the_webcam_on(serve):
+    gaze = FakeGaze()
+    req = urllib.request.Request(f"{serve(None, gaze)}/events/gaze", headers={"Origin": "http://evil.test"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=2)
+    assert e.value.code == 403 and gaze.starts == 0
+
+
+def test_jobs_for_a_person_need_the_all_level():
+    """[충전기 꽂기]와 [과자]는 통합 프로그램의 화면에서만 누를 수 있다."""
+    picks = State(CFG, ITEMS, plug=True, feed=True).picks
+    for pick, said in (("plug", "충전기 꽂아 줘"), ("feed", "과자 줘")):
+        for things, level, want in ((picks, "all", 200), (picks, "safe", 403), (ITEMS, "all", 400)):
+            sent = []
+            assert deliver(pick, things, sent.append, lambda: None, screen="idle", level=level) == want and sent == ([said] if want == 200 else [])
+
+
+def test_with_eyes_on_a_safe_screen_only_things_picked_by_eye_start_the_arm(serve):
+    """통합 프로그램의 화면(--touch safe --eyes): 눈으로 고른 물건만 받는다. 누른 물건과 "예"는 전처럼 거절한다."""
+    sender = Recorder()
+    state = State(CFG, ITEMS)
+    seen = state.view
+    state.view = lambda: {**seen(), "screen": "idle"}             # 쉬는 화면
+    url = serve(sender, FakeGaze(), level="safe", state=state, eye_pick=True)
+    v = state_of(url)
+    assert v["eye_pick"] is True and v["picks"] == ["cancel", "no", "stop", "full"]
+    for body in ({"pick": "water"}, {"pick": "yes"}, {"pick": "yes", "by": "eyes"}, {"pick": ["water"], "by": "eyes"}):
+        assert post(url, json.dumps(body).encode()) in (400, 403), body
+    assert sender.said == []
+    assert post(url, b'{"pick":"water","by":"eyes"}') == 200 and len(sender.said) == 1
+
+
+def test_the_same_screen_opened_as_localhost_works_and_others_do_not(serve):
+    """localhost로 연 화면에서 [멈춤]도 고르기도 거절됐다 (2026-12-29 실물)."""
+    sender = Recorder()
+    url = serve(sender)
+    assert post(url, b'{"pick":"stop"}', origin="http://localhost:8000") == 200 and sender.stops == 1
+    for bad in ("http://localhost:5001", "http://localhost.evil.test:8000", "https://localhost:8000", "null"):
+        assert post(url, b'{"pick":"stop"}', origin=bad) == 403, bad
+    assert own_origins("192.168.1.5", 8000) == ("http://192.168.1.5:8000",)       # 밖에 연 화면은 그 주소만
+
+
+def test_plug_and_feed_start_by_hand_but_never_by_eye(serve):
+    """통합 프로그램의 화면(--touch all --eyes --plug --feed)."""
+    sender = Recorder()
+    state = State(CFG, ITEMS, plug=True, feed=True)
+    seen = state.view
+    state.view = lambda: {**seen(), "screen": "idle"}
+    url = serve(sender, FakeGaze(), level="all", state=state, eye_pick=True)
+    assert {"water", "plug", "feed"} <= set(state_of(url)["picks"])
+    for pick in ("plug", "feed"):
+        assert post(url, json.dumps({"pick": pick, "by": "eyes"}).encode()) == 403 and sender.said == []
+    assert post(url, b'{"pick":"plug"}') == 200 and post(url, b'{"pick":"feed"}') == 200
+    assert sender.said == ["충전기 꽂아 줘", "과자 줘"]
+
+
+def test_an_answer_is_only_for_the_question_on_the_screen(serve):
+    sender, state = Recorder(), State(CFG, ITEMS, plug=True)
+    url = serve(sender, state=state)
+    say = lambda **d: post(url, json.dumps(d).encode(), path="/answer")  # noqa: E731
+    assert say(id=3, ok=True) == 409
+    state.on_robot(False, False, "")
+    state.on_task(request_id="1", step="plug_check", result="running", item="plug", reason="3\n손이 없습니까?")
+    assert state_of(url)["ask"] == {"id": 3, "text": "손이 없습니까?"}
+    assert [say(id=2, ok=True), say(id="3", ok=True), say(id=3, ok="yes"), say(id=3)] == [409] * 4 and sender.said == []
+    assert post(url, b'{"id":3,"ok":true}', origin="http://evil", path="/answer") == 403
+    assert say(id=3, ok=True) == 200 and say(id=3, ok=False) == 200 and sender.said == ["확인 3", "아니오 3"]
+    assert post(serve(sender, state=state, level="safe"), b'{"id":3,"ok":true}', path="/answer") == 404
+
+
+# ── [멈춤] 뒤 쥔 것 놓기 ──
+class Holding(State):
+    held = True
+
+    def view(self):
+        return {**super().view(), "screen": "idle", "held": self.held}
+
+
+def test_while_holding_only_let_go_works(serve):
+    sender, state = Recorder(), Holding(CFG, ITEMS)
+    url = serve(sender, state=state)
+
+    def let_go(origin=ORIGIN):
+        req = urllib.request.Request(f"{url}/let-go", b"{}", {"Origin": origin, "Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(req, timeout=2).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        assert "water" not in json.load(r)["picks"]
+    assert post(url, b'{"pick":"water"}') == 403 and post(url, b'{"pick":"water","by":"eyes"}') == 403
+    assert post(url, '{"pick":"놓기"}'.encode()) == 400 and let_go("http://evil") == 403 and sender.said == []
+    assert let_go() == 200 and sender.said == ["놓기"]
+    state.held = False
+    assert let_go() == 409

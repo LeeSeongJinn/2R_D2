@@ -13,6 +13,7 @@ from pathlib import Path
 
 from bedside_core.config import config_path, load_config
 from bedside_core.env import load_env
+from bedside_core.safety.patient import too_old
 from bedside_core.store import make_store
 
 VALUES = {("workspace", "min"): "손끝이 다녀도 되는 가장 작은 [x, y, z]", ("workspace", "max"): "가장 큰 [x, y, z]",
@@ -43,7 +44,7 @@ def check(root: Path, ask=server) -> list:
     out.append(((root / cfg["human"]["file"]).is_file(), "고정 카메라 자리", "python tools/probe/fixed_camera.py --camera 번호 --lens"))
     out.append((True if (root / "logs/gaze/desk_to_robot.json").is_file() else None, "책상 자리 (\"저거\")", "python tools/probe/desk_to_robot.py"))
     card = make_store(cfg, root, "file").card()
-    old = card is not None and (datetime.now() - card.updated_at).total_seconds() > cfg["card_max_age_h"] * 3600
+    old = card is not None and too_old(card, datetime.now(), cfg["card_max_age_h"])
     out.append((card is not None and not old, "환자 카드", "오래됐어요. 간호사 화면에서 다시 확인하고 [저장]" if old else "python tools/patient_card.py"))
     out.append((True if os.environ.get("ANTHROPIC_API_KEY") else None, "ANTHROPIC_API_KEY", "없으면 짧은 말만 알아듣는다"))
     for f in ("side.yaml", "top.yaml"):

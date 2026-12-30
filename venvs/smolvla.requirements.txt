@@ -1,4 +1,4 @@
-# 가상환경 smolvla: SmolVLA 학습·채점용 (LeRobot). ACT 환경(venvs/act)과 따로 둔다: 그쪽은 로봇 시험의 모델 서버가 쓴다. 로봇을 움직이는 데 쓰지 않는다.
+# 가상환경 smolvla: SmolVLA 학습·채점용 (LeRobot). 로봇 시험의 모델 서버도 이것으로 켠다. 로봇을 움직이는 데 쓰지 않는다.
 # 만들기:
 #   env -u PYTHONPATH python3 -m venv --without-pip venvs/smolvla
 #   env -u PYTHONPATH ~/leash_venv/bin/python -m pip --python venvs/smolvla/bin/python install pip

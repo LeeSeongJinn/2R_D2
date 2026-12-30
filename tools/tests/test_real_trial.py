@@ -84,6 +84,7 @@ def _go(arm, monkeypatch, tmp_path, seen, ok=True):
     from types import SimpleNamespace
     waits, began, real_run, real_sleep = [], [], rt.ActRun, rt.time.sleep
     cfg = copy.deepcopy(CFG)
+    cfg["model"] = rt.pick_model(cfg)
 
     class Run:
         def __init__(self, cfg, arm, cam, policy, watch, *more):
@@ -182,10 +183,10 @@ def test_slow_only_lowers_the_speed():
     assert rt.joint_path.duration(a, b, CFG["limits"], s) > 1.9 * rt.joint_path.duration(a, b, CFG["limits"], v)
 
 
-def test_smolvla_changes_only_the_model_not_the_checks():
-    m = rt.pick_model(CFG, True)
-    assert m["name"] == "tissue-smolvla" and m["sha256"] != CFG["model"]["sha256"] and m["port"] != CFG["model"]["port"] and m["task"]      # 두 서버를 함께 켜 둔다
-    assert all(m[k] == CFG["model"][k] for k in ("answer", "host", "timeout_s", "chunk")) and rt.pick_model(CFG, False) == CFG["model"]
+def test_tissue_model_is_smolvla_and_keeps_the_shared_values():
+    m = rt.pick_model(CFG)
+    assert m["name"] == "tissue-smolvla" and len(m["sha256"]) == 64 and m["port"] != CFG["smolvla_pour"]["port"] and m["task"]      # 붓기 모델과 함께 켜 둔다
+    assert all(m[k] == CFG["model"][k] for k in ("host", "timeout_s", "chunk"))
 
 
 def test_broken_or_unknown_compressed_picture_is_refused():
@@ -195,3 +196,19 @@ def test_broken_or_unknown_compressed_picture_is_refused():
     for data, fmt in ((bytes(20), "16UC1; compressedDepth png"), (bytes(20), "16UC1; compressedDepth rvl"), (bytes(20), "32FC1; compressedDepth png")):
         with pytest.raises(ValueError):
             decode_depth(data, fmt)
+
+
+def test_without_the_window_nothing_is_drawn_and_other_stops_still_work(monkeypatch):
+    """통합 프로그램은 카메라 창을 띄우지 않는다. 말과 화면의 멈춤(ear)과 Ctrl+C는 그대로다."""
+    import signal
+    import cv2
+    monkeypatch.setattr(cv2, "imshow", lambda *a: pytest.fail("창을 띄움"))
+    w = rt.Watch(lambda: (np.zeros((4, 4, 3), np.uint8), 0.0))
+    w.window = False
+    assert w() == ""
+    w.ear = lambda: "사람이 말로 멈춤"
+    assert w() == "사람이 말로 멈춤"
+    w.why, w.ear = "", lambda: ""
+    with w:
+        signal.raise_signal(signal.SIGINT)
+        assert w() == "사람이 멈춤"

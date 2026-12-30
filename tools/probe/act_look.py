@@ -3,7 +3,7 @@
   (모델 서버와 로봇 브링업을 켠 뒤)  python tools/probe/act_look.py
   python tools/probe/act_look.py --show     찾은 물체를 표시한 카메라 창도 띄운다 (창에서 q로 끝)
   python tools/probe/act_look.py --home     로봇 없이: 로봇이 홈 자세라고 치고 카메라와 모델만 확인
-  --smolvla 를 붙이면 SmolVLA로 본다 (모델 서버도 SmolVLA로 켜 둔다)
+  모델은 늘 SmolVLA다 (모델 서버 8790). --smolvla는 받기만 한다
 사진은 저장하지 않는다. 끝내기: Ctrl+C
 """
 import argparse
@@ -133,8 +133,8 @@ def main() -> int:
     ap.add_argument("--count", type=int, default=0, help="이만큼만 보고 끝낸다")
     a = ap.parse_args()
     cfg, real = load_config(config_path(ROOT, "act.yaml")), load_config(config_path(ROOT, "real.yaml"))
-    cfg["model"] = pick_model(cfg, a.smolvla)
-    policy = PolicyClient(cfg["model"], cfg["limits"]["links"])
+    cfg["model"] = pick_model(cfg)
+    policy = PolicyClient(cfg["model"])
     if a.home:
         read = lambda: (np.array(cfg["start_joints"]), 0.1)  # noqa: E731
         print("로봇을 읽지 않습니다. 홈 자세라고 치고 봅니다")

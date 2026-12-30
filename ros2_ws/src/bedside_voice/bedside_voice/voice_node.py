@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import queue
 import re
 import threading
@@ -19,10 +20,11 @@ import rclpy
 import yaml
 from rclpy.node import Node
 
-from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact, wants_help
+from bedside_core.dialog.emergency_words import EMERGENCY, STOP, calls_nurse, classify, compact, stops, wants_help
 from bedside_core.dialog.commands import NO, points_at
 from bedside_core.dialog.fsm import is_yes
 from bedside_core.env import load_env
+from bedside_core.store.who import open_who
 from bedside_interfaces.msg import Emergency, Heartbeat, PatientPrompt, RobotStatus, Utterance
 
 from .mic import MicHealth
@@ -71,11 +73,11 @@ def own_part(said: str, prompt: str) -> int:
     return 0
 
 
-SHORT_YES = ("되돌려", "되돌려줘", "돌려", "돌려줘", "돌려놔", "해줘", "그렇게해", "저장해", "저장해줘")      # "되돌릴까요?"에 하는 짧은 승낙 (all_vla.py --voice)
+SHORT_YES = ("되돌려", "되돌려줘", "돌려", "돌려줘", "돌려놔", "해줘", "그렇게해", "저장해", "저장해줘")      # "되돌릴까요?"에 하는 짧은 승낙 (tools/integrated)
 
 
 def without_wake(cfg: dict) -> dict:
-    """호출어 없이 받는 설정. 등록한 목소리만 받을 때만 쓴다 (all_vla.py --voice, 2026-12-29 사용자 결정). 긴 말도 부른 말처럼 받는다."""
+    """호출어 없이 받는 설정. 등록한 목소리만 받을 때만 쓴다 (tools/integrated, 2026-12-29 사용자 결정). 긴 말도 부른 말처럼 받는다."""
     return {**cfg, "wake": {**cfg["wake"], "engine": "off"}, "stt": {**cfg["stt"], "max_command_chars": cfg["stt"]["max_called_chars"]}}
 
 
@@ -89,8 +91,9 @@ class VoiceNode(Node):
         self.gate, self.detect = Gate(cfg["wake"]), detect
         self.chime = chime or (lambda: None)
         self.voice_id = voice_id
-        self.quiet = False                      # True면 들은 말은 정지·긴급만 화면에 적는다. 받은 명령은 all_vla.py가 적는다
-        self.only_registered = False            # True면 목소리를 확인하지 못한 말도 버린다 (all_vla.py --voice). 정지어·긴급어는 그래도 누구 말이든 받는다
+        self.patient = lambda: ""               # 화면에서 고른 환자의 이름. ""이면 안 고름, None이면 알 수 없음 (bedside_core/store/who.py)
+        self.quiet = False                      # True면 들은 말은 정지·긴급만 화면에 적는다. 받은 명령은 통합 프로그램이 적는다
+        self.only_registered = False            # True면 목소리를 확인하지 못한 말도 버린다 (tools/integrated). 정지어·긴급어는 그래도 누구 말이든 받는다
         self.called_until = float("-inf")       # 호출어만 부른 뒤 다음 한 마디를 기다리는 시각
         self.speaking = False
         self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가
@@ -189,6 +192,12 @@ class VoiceNode(Node):
         heard = f"들음 '{text.strip()}' ({took}, 확신 {confidence:.2f}, 크기 {loud:.3f})"
         casual = self.cfg["stop"].get("moving_words", True)      # "잠깐"·"안돼"처럼 평소에도 쓰는 말로도 세우는가
         kind = classify(text, casual and self.moving and not speaking)       # 안내 음성에 섞인 말은 확실한 정지어만
+        if kind == EMERGENCY and self._others(audio):      # 다른 사람의 "아파". 같이 한 "멈춰"는 누구 말이든 듣는다
+            kind = STOP if stops(text, casual and self.moving and not speaking) else None
+            if kind is None:
+                if not peek:
+                    self.show(f"{self._hidden(heard)} → 버림: 다른 사람의 긴급한 말")
+                return
         if kind and self.peeked.get(kind, float("-inf")) > began:      # 말이 끝나기 전에 이미 보낸 것
             return
         if peek and not kind:
@@ -221,7 +230,11 @@ class VoiceNode(Node):
         if answer or over:
             text = reply
         if (speaking or laptop) and not (answer or over):      # 로봇 자기 목소리, 영상 소리
-            self.show(f"{heard} → 버림: {'안내 음성과' if speaking else '노트북에서 나는 소리와'} 겹침")
+            self.show(f"{self._hidden(heard)} → 버림: {'안내 음성과' if speaking else '노트북에서 나는 소리와'} 겹침")
+            return
+        # 등록한 목소리만 받을 때는 누구 말인지부터 본다. 다른 사람이 한 말은 내용을 보이지도 넘기지도 않는다 (2026-12-29 사용자). 정지·긴급은 위에서 이미 보냈다
+        anyone = wants_help(text) or calls_nurse(text) or "간호사" in compact(text)
+        if self.only_registered and not anyone and not self._mine(audio, text, heard):
             return
         if is_hotword_list(text, self.cfg["stt"].get("hotwords")):
             self.show(f"{heard} → 버림: 자주 쓰는 말 목록을 그대로 적음")
@@ -258,7 +271,7 @@ class VoiceNode(Node):
             if text and called:
                 self._retry()
             return
-        if not help_ and "간호사" not in compact(text) and not self._mine(audio, text, heard):
+        if not self.only_registered and not help_ and "간호사" not in compact(text) and not self._mine(audio, text, heard):
             return
         self.gate.close()                       # 한 마디를 받았으면 닫는다
         self.called_until = float("-inf")
@@ -269,25 +282,50 @@ class VoiceNode(Node):
         self._chime()
         self.show(f"{heard} → 보냄")
 
+    def _others(self, audio) -> bool:
+        """긴급어를 고른 사람(안 골랐으면 등록한 사람) 것만 받을 때, 다른 사람 말인지. 알 수 없으면(고장, 너무 짧음) 아니라고 본다: 선다."""
+        if not self.only_registered or self.cfg["stop"].get("emergency_anyone", True) or not self.voice_id:
+            return False
+        try:
+            who = self.patient()
+            if who is None:
+                return False
+            ok, score = self.voice_id.check(audio, True, only=who) if who else self.voice_id.check(audio, True)      # 아플 때는 목소리가 달라서 낮은 기준으로
+        except Exception:
+            return False
+        return not ok and score is not None
+
+    def _hidden(self, heard: str) -> str:
+        """등록한 목소리만 받을 때, 누구 말인지 모르거나 다른 사람 말이면 내용을 뺀다."""
+        return re.sub(r"^들음 '.*' \(", "들음 (내용 숨김, ", heard, flags=re.S) if self.only_registered else heard
+
     def _mine(self, audio, text: str, heard: str) -> bool:
-        """등록한 사람의 말인지. 확인이 고장 나면 받는다 (듣기가 멈추면 "멈춰"도 못 듣는다)."""
+        """등록한 사람(환자를 골랐으면 그 사람)의 말인지. 아무도 안 골랐을 때는 확인이 고장 나면 받는다. "멈춰"와 도와달라는 말은 여기 오지 않는다."""
+        hidden = self._hidden(heard)
+        who = self.patient()
+        if who is None:
+            self.show(f"{hidden} → 버림: 지금 환자를 알 수 없음. 화면에서 다시 골라 주세요")
+            return False
         if not self.voice_id:
+            if who and self.cfg["voice_id"]["enabled"]:       # 누구 목소리인지 모른 채 고른 환자의 말로 받지 않는다
+                self.show(f"{hidden} → 버림: {who} 님의 목소리를 확인할 수 없음 (등록이나 모델이 없음)")
+                return False
             return True
         said = compact(text)                    # 낮은 기준은 물은 뒤의 짧은 승낙·거절에만. "저거 줘" 같은 명령은 아니다
         short = (self.asking and len(said) <= self.cfg["voice_id"]["short_chars"]
                  and (is_yes(text) or any(w in said for w in NO) or self.only_registered and said in SHORT_YES))
         try:
-            ok, score = self.voice_id.check(audio, short)
+            ok, score = self.voice_id.check(audio, short, only=who) if who else self.voice_id.check(audio, short)
         except Exception as e:
-            if self.only_registered:
-                self.show(f"{heard} → 버림: 목소리를 확인하지 못함 ({type(e).__name__})")
+            if self.only_registered or who:
+                self.show(f"{hidden} → 버림: 목소리를 확인하지 못함 ({type(e).__name__})")
                 return False
             self.get_logger().error(f"화자 확인 실패. 이번 말은 그냥 받습니다: {type(e).__name__}")
             return True
         if ok:                                  # 통과한 점수도 보여야 기준값을 맞출 수 있다
             self.show(f"목소리 확인 통과 (점수 {score}, {'짧은 대답 기준' if short else '명령 기준'})")
         else:
-            self.show(f"{heard} → 버림: 등록한 목소리가 아님 (점수 {'없음' if score is None else score})")
+            self.show(f"{hidden} → 버림: {who + " 님의" if who else "등록한"} 목소리가 아님 (점수 {'없음' if score is None else score})")
         return ok
 
     def _chime(self) -> None:
@@ -374,6 +412,9 @@ def main() -> None:
     node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]),
                      (lambda: None) if no_wake else lambda: tts.chime(cfg["tts"]), voice_id)      # 호출어가 없으면 잡담마다 "띵" 하지 않게
     node.only_registered, node.quiet = only, quiet
+    who = open_who(Path("."), mock=os.environ.get("ROS_DOMAIN_ID") == "77")
+    if who:
+        node.patient = who.name
     node.show(f"화자 확인: {'등록한 목소리만 받음' if voice_id else '꺼짐 (누구 목소리든 받음)'}")
     threading.Thread(target=tts.warm, args=([cfg["wake"]["retry"], *cfg["tts"]["warm"]], cfg["tts"]), daemon=True).start()
     chunks: queue.Queue = queue.Queue()

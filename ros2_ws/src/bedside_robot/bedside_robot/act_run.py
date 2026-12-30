@@ -51,6 +51,9 @@ def choose(path: np.ndarray, grip: np.ndarray, now, closed: bool, c: dict) -> tu
     return out, shut
 
 
+ABOVE = 0.36      # 손끝이 이보다 낮으면 갑 위에 선 것으로 보고 다음 글(close)로 묻는다 [m]. 녹화는 34.5cm에 선다
+
+
 def over(now, g, cfg: dict):
     """티슈 바로 위로 옮기며 그리퍼를 수직으로, 손가락을 티슈에 직각으로 돌리는 점들. 갈 수 없으면 None."""
     return next(overs(now, g, cfg), None)
@@ -209,7 +212,9 @@ class ActRun:
         z0, z1 = self._tip(now)[0][2], min(self._tip(p)[0][2] for p in points)
         limit = f["down"] if z1 < z0 and z1 < c["speed"]["low"]["below"] else f["travel"]
         base = np.asarray(self.arm.force(), float)
-        fastest = joint_path.speed_for(now, points, c["limits"], c["speed"])["tip_max"]
+        zone = joint_path.speed_for(now, points, c["limits"], c["speed"])
+        fastest = zone["tip_max"]
+        self.arm.acc = None if getattr(self, "held", False) else zone.get("acc")      # 물건을 들었을 때는 늘 real.yaml의 가속도로
         seconds = joint_path.duration(now, points, c["limits"], c["speed"])
         self._stop_if()
         seg = {"to": [round(float(v), 3) for v in self._tip(points[-1])[0]], "s": round(seconds, 2), "push": 0.0, "total": 0.0, "tip": 0.0, "limit": [limit, f["total"], fastest],
@@ -217,8 +222,12 @@ class ActRun:
         self.r.trace.append(seg)
         if hasattr(self.arm, "trace"):
             self.arm.trace.append(seg)                   # 집기·건네기·돌아오기가 저마다 다른 ActRun이라, 한 번의 일을 통째로 남기려면 팔에 모은다
+        late = max(seconds * 2, 1.5 * self.arm.takes(now, points) if hasattr(self.arm, "takes") else 0.0) + c["loop"]["start_wait_s"]
         t0 = time.monotonic()
-        self.arm.start_path(points, seconds)
+        try:
+            self.arm.start_path(points, seconds)
+        finally:
+            self.arm.acc = None
         started, seen_t, seen_p = False, time.monotonic(), self._tip(now)[0]
         while True:
             moving = self.arm.moving()
@@ -250,7 +259,7 @@ class ActRun:
                 if v > fastest:
                     raise Halt(f"예상보다 빨리 움직여요 ({v * 1000:.0f}mm/s, 한계 {fastest * 1000:.0f})")
                 seen_t, seen_p = t, p
-            if time.monotonic() - t0 > seconds * 2 + c["loop"]["start_wait_s"]:
+            if time.monotonic() - t0 > late:
                 raise Halt("이동이 끝나지 않아요")
             time.sleep(c["loop"]["poll_s"])
         if not np.abs(np.asarray(self.arm.joints()) - points[-1]).max() <= c["loop"]["start_tol"]:      # NaN도 도착이 아니다
@@ -383,7 +392,10 @@ class ActRun:
                 if self._lifted():
                     return
                 continue
-            path, grip = self.policy.ask(img, now, self.arm.width())
+            policy = self.policy
+            if hasattr(policy, "step"):                          # 단계마다 글이 다른 모델 (tools/act/convert.py parts의 휴지)
+                policy = policy.step("lift" if closed else "reach" if self._tip(now)[0][2] > ABOVE else "close")
+            path, grip = policy.ask(img, now, self.arm.width())
             points, shut = plan(path, grip, now, closed, c, c["aim"]["turn_z"] if self.aim else 0.0)
             self.r.segments += 1
             if points:

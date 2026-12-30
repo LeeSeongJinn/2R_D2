@@ -1,6 +1,7 @@
 """tools/integrated: 휴지·컵·뚜껑 연 병을 함께 놓고 이어서 하기. 가짜 팔, 만들어 낸 사진, 가짜 모델. 로봇을 움직이지 않는다."""
 import copy
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace as N
 
@@ -14,6 +15,10 @@ from bedside_core.safety import joint_path as jp  # noqa: E402
 
 FILES = [jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
 SPOTS = {"box": (0.45, 0.20), "cup": (0.45, -0.20), "bottle": (0.62, 0.0)}          # 왼쪽 앞, 오른쪽 앞, 가운데 뒤
+BESIDE = (0.58, -0.04)                                            # 컵에서 20.6cm: 옆의 손을 보는 범위(22cm) 안
+
+
+THREE = ("휴지", "컵", "물")
 
 
 class Wrong:
@@ -34,7 +39,7 @@ def rig(monkeypatch, tmp_path):
             monkeypatch.setattr(jobs.pt, name, value)
         monkeypatch.setitem(jobs.HAND, "catch_s", 0.05)
         act = copy.deepcopy(FILES[0])
-        cfgs = {"cup": jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "cup", moves=False), "bottle_open": jobs.pt.config("mock", None, True)}
+        cfgs = {"cup": jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "cup", moves=False), "bottle_open": jobs.pt.config("mock", None, True), "charger": jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "charger", moves=False)}
         for c in (act, *cfgs.values()):
             c["loop"].update(settle_s=0.0, poll_s=0.002, start_wait_s=0.01)
             for v in (c["speed"], c["speed"]["low"]):
@@ -46,12 +51,13 @@ def rig(monkeypatch, tmp_path):
         x, y = spots["box"]
         bodies = [sc.tissue_box(x, y, 0.2), sc.Body("tissue", x, y, 0.9, [("box", 0.006, 0.035, 0.0, 0.040, (255, 255, 255))], up=0.118),
                   sc.cup(*spots["cup"]), sc.bottle_open(*spots["bottle"], 0.3)]
+        bodies += [sc.charger(*spots["charger"])] if "charger" in spots else []
         w = sc.FakeWorld(act["start_joints"], links, bodies, fast=200)
         pose = jobs.rp.eye_of(links)
         cam, eyes = sc.FakeCamera(w, pose, w.scene), sc.FakeEyes(w, pose, lambda: [b for b in w.scene() if b.label not in ("tissue", "arm")])
         over = np.radians([10.5, 13.1, 54.1, 0, 112.1, 107.1])
         policy = Wrong(over) if wrong else None
-        st = {k: stations.Station(w, cam, eyes, cfgs[k], k, None, tmp_path, "fetch", policy) for k in cfgs}
+        st = {k: stations.Station(w, cam, eyes, cfgs[k], k, None, tmp_path, "fetch", None if k == "charger" else policy) for k in cfgs}
         class Watch:
             why = ""
 
@@ -65,13 +71,13 @@ def rig(monkeypatch, tmp_path):
         said = []
         for s in st.values():
             s.watch, s.rescue = watch, True
-        table = desk.Table(st["bottle_open"], st["cup"])
+        table = desk.Table(st["bottle_open"], st["cup"], st["charger"])
         table.trial = stations.Trial(st["bottle_open"], lambda text: "", said.append, tmp_path)
         det = N(predict=lambda img, c: [[N(label="tissue_box", conf=0.9)]])
         do = jobs.Jobs(w, cam, det, act, cfgs, Wrong(over), table, watch, said.append, lambda text: "", 20, jobs.rt.box_finder(cam, act), jobs.rt.aimer(cam, act))
-        todo = {"휴지": do.pull, "컵": do.mug, "물": do.water}
-        return N(w=w, table=table, do=do, said=said, bodies=dict(zip(("box", "tissue", "cup", "bottle"), bodies)), watch=watch,
-                 run=lambda names=desk.JOBS: jobs.run_all(names, table, todo, said.append, lambda text: "", do.home))
+        todo = {"휴지": do.pull, "컵": do.mug, "물": do.water, "충전기": do.cable}
+        return N(w=w, table=table, do=do, said=said, bodies=dict(zip(("box", "tissue", "cup", "bottle", "charger"), bodies)), watch=watch,
+                 run=lambda names=THREE: jobs.run_all(names, table, todo, said.append, lambda text: "", do.home))
     return make
 
 
@@ -79,7 +85,7 @@ def rig(monkeypatch, tmp_path):
 def test_all_three_even_when_the_models_go_to_the_wrong_thing(rig, change):
     spots = {**SPOTS, **change}
     r = rig(spots)
-    assert r.table.survey(desk.JOBS) == []
+    assert r.table.survey(THREE) == []
     out = r.run()
     assert [v[0] for v in out.values()] == ["done", "done", "poured"], (out, r.said)
     assert jobs.rt.at_home(r.w, r.do.act) and r.w.width() > 0.08
@@ -92,7 +98,7 @@ def test_all_three_even_when_the_models_go_to_the_wrong_thing(rig, change):
 def test_missing_thing_is_told(rig):
     r = rig()
     r.w.bodies.remove(r.bodies["cup"])
-    assert any("컵" in b for b in r.table.survey(desk.JOBS))
+    assert any("컵" in b for b in r.table.survey(THREE))
     assert r.table.survey(["휴지"]) == []                         # 휴지는 다른 물건이 안 보여도 한다
 
 
@@ -122,7 +128,7 @@ def test_empty_hand_is_tried_again_without_the_model():
     assert jobs.twice(lambda: tries.append(1) or ("halted", "부딪힘"), st, lambda t: None)[0] == "halted" and len(tries) == 1
 
 
-@pytest.mark.parametrize("text,want", [("컵", ["컵"]), (" 물 ", ["물"]), ("물, 휴지", ["물", "휴지"]), ("컵 컵", ["컵"]), ("", []), ("컵 과자", []), ("ㅋ", [])])
+@pytest.mark.parametrize("text,want", [("컵", ["컵"]), (" 물 ", ["물"]), ("물, 휴지", ["물", "휴지"]), ("컵 컵", ["컵"]), ("충전기", ["충전기"]), ("", []), ("컵 과자", []), ("ㅋ", [])])
 def test_only_known_words_choose_a_job(text, want):
     assert jobs.chosen(text) == want
 
@@ -357,6 +363,193 @@ def test_the_model_sees_only_the_chosen_thing(rig, job, gone, left):
     assert len(r.table.others) == 2
 
 
+CHARGER = {**SPOTS, "charger": (0.38, 0.0, 0.4)}
+
+
+def test_the_charger_is_handed_without_touching_the_rest(rig):
+    """배운 모델 없이 위에서 집어 건넨다. 옆의 휴지 갑, 컵, 병은 그대로다."""
+    r, held = rig(CHARGER), []
+    r.do.hands, was = True, {k: (b.x, b.y) for k, b in r.bodies.items()}
+    shut = r.w.close_gripper
+    r.w.close_gripper = lambda: (shut(), held.append(r.w.got[0].label if r.w.got else None))
+    assert r.table.survey(["충전기"]) == [] and len(r.table.others) == 3
+    g, told = r.do.cfgs["charger"]["give"], r.do.say
+
+    def say(text):                                                # 건네러 출발하고 조금 뒤 사람이 위로 당긴다
+        told(text)
+        if "당기면" in text:
+            threading.Timer(0.5, lambda: setattr(r.w, "push", np.array([0, 0, (g["lift_n"] + 1) * g["up_sign"]], float))).start()
+    r.do.say = say
+    out = r.run(["충전기"])
+    assert held == ["charger"] and out["충전기"][0] == "done", (out, r.said)
+    assert jobs.rt.at_home(r.w, r.do.act) and r.w.width() > 0.08
+    assert np.hypot(r.bodies["charger"].x - was["charger"][0], r.bodies["charger"].y - was["charger"][1]) > 0.1
+    assert all(np.hypot(b.x - was[k][0], b.y - was[k][1]) < 0.01 for k, b in r.bodies.items() if k != "charger")
+
+
+def _pulls(r):
+    """건네러 가면 조금 뒤 사람이 위로 당긴다."""
+    g, told = r.do.cfgs["cup"]["give"], r.do.say
+    g["tip_max"] = 1e9                                            # 가짜 팔은 200배로 움직인다
+
+    def say(text):
+        told(text)
+        if "당기면" in text:
+            threading.Timer(0.5, lambda: setattr(r.w, "push", np.array([0, 0, (g["lift_n"] + 1) * g["up_sign"]], float))).start()
+    r.do.say = r.table.trial.say = say
+
+
+@pytest.mark.parametrize("model", [False, True])                 # True: 배운 구간은 모두 모델이 (기본), False: --measured
+@pytest.mark.parametrize("blocked", [False, True])
+def test_after_pouring_it_goes_straight_to_the_cup(rig, monkeypatch, blocked, model):
+    """따른 뒤 병을 제자리에 놓고 홈에 들르지 않고 컵을 집어 건넨다. 곧장 갈 길이 없으면 전처럼 홈에 들른다 (2026-12-29 사용자)."""
+    r, homes = rig(), []
+    r.do.hands = True
+    if model:
+        from fake_pour_model import FakeModel
+        whole(r)
+        Whole(r.table.bottle)
+        Whole(r.table.cup)
+        carry = FakeModel(r.table.trial)
+        r.table.trial.model = N(at=lambda name: carry.at("pour"))
+    _pulls(r)
+    if blocked:
+        monkeypatch.setattr(jobs.pour_record.PourRecording, "_across", staticmethod(lambda *a: (None, "막힘")))
+    home, was = r.do.home, (r.bodies["bottle"].x, r.bodies["bottle"].y)
+    r.do.home = lambda *a: homes.append(jobs.rt.at_home(r.w, r.do.act)) or home(*a)
+    assert r.table.survey(["물"]) == []
+    out = r.do.water()
+    assert out == ("poured", "따르고 컵을 건넸어요"), (out, r.said)
+    assert homes == ([True] if blocked else []) and jobs.rt.at_home(r.w, r.do.act)      # 홈에는 다 건넨 뒤에만. 막히면 병까지 온 길을 거꾸로 홈에 (낮은 자리라 go_home으로는 못 갈 수 있다)
+    assert np.hypot(r.bodies["bottle"].x - was[0], r.bodies["bottle"].y - was[1]) < 0.01 and r.table.trial.after is None
+    assert np.hypot(r.bodies["cup"].x - SPOTS["cup"][0], r.bodies["cup"].y - SPOTS["cup"][1]) > 0.1
+
+
+def _bottle_unseen(r, monkeypatch):
+    """컵을 볼 때와 탁자를 둘러볼 때 병을 못 알아본다 (실물 2026-12-29 21:25: 뚜껑 연 투명한 병). 병을 잡으러 갈 때는 알아본다."""
+    st, sense = r.table.cup, r.table._sense
+    st.eyes = N(find=lambda img, eyes=st.eyes, **kw: [f for f in eyes.find(img, **kw) if f.label != "bottle"])
+    monkeypatch.setattr(r.table, "_sense", lambda: {**sense(), "bottle": []})
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_the_bottle_it_just_used_is_not_taken_for_a_hand(rig, monkeypatch, blocked):
+    """병을 놓쳐도 로봇이 아는 병 자리는 손으로 세지 않는다. 곧장 갈 때도, 홈에 들를 때도 컵을 건넨다."""
+    r, homes = rig({**SPOTS, "bottle": BESIDE}), []
+    r.do.hands = True
+    _pulls(r)
+    _bottle_unseen(r, monkeypatch)
+    if blocked:
+        monkeypatch.setattr(jobs.pour_record.PourRecording, "_across", staticmethod(lambda *a: (None, "막힘")))
+    home = r.do.home
+    r.do.home = lambda *a: homes.append(1) or home(*a)
+    r.table.survey(["물"], ways=False)
+    out = r.do.water()
+    assert out == ("poured", "따르고 컵을 건넸어요"), (out, r.said)
+    assert len(homes) == blocked
+
+
+def test_a_hand_beside_the_cup_still_stops_it_when_the_bottle_is_known(rig, monkeypatch):
+    """아는 병 자리를 빼도, 그 옆의 손은 그대로 막는다."""
+    r = rig({**SPOTS, "bottle": BESIDE})
+    _bottle_unseen(r, monkeypatch)
+    r.table.survey(["물"], ways=False)
+    r.do._know_bottle(r.table.bottle.look())
+    r.table.cup.look()                                            # 손이 없으면 잰다
+    x, y = SPOTS["cup"]
+    r.w.bodies.append(sc.Body("hand", x + 0.02, y - 0.13, 0.0, [("box", 0.04, 0.04, 0.0, 0.12, (150, 170, 220))]))
+    r.table.cup.eyes = N(find=lambda img, eyes=r.table.cup.eyes, **kw: [f for f in eyes.find(img, **kw) if f.label != "hand"])
+    with pytest.raises(jobs.sp.NotYet, match="바로 옆에 손"):
+        r.table.cup.look()
+
+
+def test_a_size_read_wrong_from_depth_no_longer_stops_it(rig):
+    """투명한 병이 156mm로 재져도(실물 2026-12-29 21:37) 거절하지 않고, 잡는 높이는 자로 잰 값을 쓴다. 컵도 같다."""
+    r = rig()
+    for key, body, low in (("bottle", sc.Body("bottle", *SPOTS["bottle"], 0.3, [("box", 0.030, 0.030, 0.0, 0.121, (190, 170, 150)), ("round", 0.025, 0.025, 0.121, 0.156, (245, 245, 245))]), 0.156),
+                           ("cup", sc.Body("cup", *SPOTS["cup"], 0.0, [("cup", 0.034, 0.034, 0.0, 0.060, (40, 40, 210))]), 0.060)):
+        st = getattr(r.table, key)
+        old = jobs.rp.load_config(jobs.rp.config_path(stations.rp.ROOT, "perception.yaml"))["objects"]["sizes"][key]
+        assert low < old.get("standing", old)["height"][0]       # 전에는 거절하던 높이
+        r.w.bodies[r.w.bodies.index(r.bodies[key])] = body
+        s = st.look()
+        assert s.top - s.table == pytest.approx(st.all_things[st.key]["height"], abs=0.001)
+
+
+@pytest.mark.parametrize("yaw", np.arange(0, 6.2, 0.7).round(1).tolist())
+def test_a_fallen_bottle_is_still_refused_without_the_size_limits(rig, yaw):
+    r = rig()
+    r.w.bodies[r.w.bodies.index(r.bodies["bottle"])] = sc.bottle_lying(*SPOTS["bottle"], yaw)
+    with pytest.raises(jobs.sp.NotYet, match="누워"):
+        r.table.bottle.look()
+
+
+def test_a_hand_beside_the_cup_stops_the_straight_way():
+    """홈에 들르지 않아도 컵으로 내려가기 전에 새 사진으로 옆의 손을 본다."""
+    crowd = [True]
+    cfg = {"loop": {"settle_s": 0.0}, "others": [], "limits": {}}
+    st = N(arm=N(joints=lambda: np.zeros(6)), thing={"name": "컵"}, cfg=cfg, keep=None, k=None, links=None, hand=None, tcp=0.0,
+           _new=lambda since: (None, np.zeros((4, 4)), 0.0), _crowded=lambda *a: crowd[0], _cause=lambda *a: "솟은 점")
+    run = N(p=None, c={}, aim=lambda q: "다시 잰 자리")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(jobs, "replace", lambda p, **kw: N(**kw))
+        m.setattr(jobs.pour_record.PourRecording, "_across", staticmethod(lambda *a: ([np.zeros(6)], "")))
+        m.setattr(jobs.side_pick, "post_of", lambda *a: None)
+        m.setattr(jobs.sp, "inside", lambda *a: np.ones((4, 4), bool))
+        m.setattr(jobs.sp, "camera_pose", lambda *a: None)
+        run.p = N(legs={"far": []})
+        assert jobs.straight(st, run, None, [], lambda t: None) == ""
+        with pytest.raises(jobs.sp.NotYet, match="바로 옆에 손"):
+            run.aim(np.zeros(6))
+        crowd[0] = False
+        assert run.aim(np.zeros(6)) == "다시 잰 자리"
+
+
+def test_an_unapproved_charger_never_moves_the_arm(rig):
+    r = rig(CHARGER)
+    r.do.cfgs["charger"]["blocked"], n = "승인 전", len(r.w.log)
+    assert r.do.cable() == ("refused", "승인 전") and len(r.w.log) == n
+
+
+def test_run_py_blocks_the_charger_exactly_while_it_is_unapproved(monkeypatch):
+    """승인 표시(top.yaml)가 실제 실행의 설정에 그대로 이어진다."""
+    from integrated import run
+    monkeypatch.setattr(run.rt, "pick_model", lambda c, real: {})
+    things = jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, "top.yaml"))["things"]
+    ok = things["charger"]["approved"]
+    for check in (False, True):
+        assert bool(run.configs(N(check=check, step=False))[1]["adapter"].get("blocked")) is (things["adapter"]["approved"] is not True)
+        assert bool(run.configs(N(check=check, step=False))[1]["charger"].get("blocked")) is (ok is not True)
+
+
+def test_one_model_is_asked_for_all_three_in_the_words_it_learned(monkeypatch):
+    """휴지, 컵, 물을 모델 하나에. 글이 배울 때와 한 글자라도 다르면 엉뚱한 답이 온다."""
+    from integrated import run
+    sent, made = [], []
+
+    class Client:
+        m = {}
+
+        def ask(self, *a):
+            sent.append(self.m["task"])
+    monkeypatch.setattr(run.pt, "model", lambda cfg: made.append(cfg) or run.pt.Tasks(Client(), cfg["smolvla_pour"]["tasks"]))
+    act, cfgs = run.configs(N(check=True, step=False))
+    tasks = run.one_model(act, cfgs)
+    for name in ("tissue", "cup", "grasp", "tissue"):
+        tasks.at(name).ask(None, None, None)
+    learned = jobs.rp.load_config(jobs.ROOT / "tools/config/act.yaml")["many"]["things"]
+    words = [learned["tissue"]["task"], learned["cup"]["task"], learned["pour"]["parts"]["grasp"]]
+    assert sent == [*words, words[0]] and len(made) == 1
+
+
+def test_the_charger_is_kept_out_of_the_pictures_for_the_models(rig):
+    r = rig(CHARGER)
+    r.table.survey(["물"], ways=False)
+    for job in THREE:
+        a = r.table.alone(N(ask=lambda i, q, w: i), job)
+        assert any(o is r.table.got["charger"][0] for o in a.hide()), job
+
+
 def test_go_home_alone(rig, capsys):
     import go_home as gh
     r = rig()
@@ -398,6 +591,17 @@ def test_undo_moves_what_is_in_the_way(rig, saved, now):
         assert np.hypot(r.bodies[name].x - at[0], r.bodies[name].y - at[1]) < 0.03, (name, r.said)
 
 
+def test_saving_does_not_mind_an_unknown_thing_nearby_but_picking_does(rig):
+    """실물 2026-12-29 20:14: 저장만 하는데 컵 옆에 모르는 것이 있다며 저장하지 못했다."""
+    r = rig({"box": (0.349, 0.182), "cup": (0.55, -0.12), "bottle": (0.66, 0.06)}, wrong=False)
+    r.w.bodies.append(sc.Body("arm", 0.55, 0.03, 0.0, [("box", 0.03, 0.03, 0.0, 0.10, (240, 240, 240))]))
+    goals = memory.remember(r.table, lambda text: None)
+    assert set(goals) == {"cup", "bottle"} and np.hypot(goals["cup"].x - 0.55, goals["cup"].y + 0.12) < 0.01 and not r.w.log
+    for st in (r.table.cup, r.table.bottle):
+        with pytest.raises(memory.sp.NotYet, match="바로 옆에 손"):
+            st.look()
+
+
 def test_undo_leaves_a_thing_it_cannot_reach_and_says_so(rig):
     """병이 휴지 갑에 붙어 있어 어느 방향으로도 틈 15mm를 지키며 집을 수 없다 (방향 156가지 확인). 기준을 낮추지 않고, 건드리지 않고, 홈에서 알린다."""
     r = rig({"box": (0.36, -0.24), "cup": (0.715, -0.110), "bottle": (0.499, 0.171)}, wrong=False)
@@ -416,7 +620,7 @@ def test_undo_stops_where_it_is(rig):
 
 
 # --- 말 (integrated/voice.py) ---
-@pytest.mark.parametrize("said,want", [("휴지 줘", ["휴지"]), ("컵 갖다줘", ["컵"]), ("목말라", ["물"]), ("컵에 물 따라 줘", ["물"]), ("물컵 줘", ["컵"]), ("휴지랑 컵 줘", ["휴지", "컵"]),
+@pytest.mark.parametrize("said,want", [("휴지 줘", ["휴지"]), ("컵 갖다줘", ["컵"]), ("목말라", ["물"]), ("컵에 물 따라 줘", ["물"]), ("물컵 줘", ["컵"]), ("휴지랑 컵 줘", ["휴지", "컵"]), ("충전기 갖다줘", ["충전기"]), ("충전선 줘", ["충전기"]), ("충전기 치워 줘", []),
                                        ("컵 주지 마", []), ("컵 가져가", []), ("아까처럼 컵 놔 줘", []), ("저장해", []), ("점심 뭐 먹지", [])])
 def test_only_asking_words_move_the_arm(said, want):
     assert voice.wanted(said) == want
@@ -433,3 +637,262 @@ def test_a_cry_for_help_never_moves_the_arm():
     told = []
     s = N(tell=told.append)
     assert session.Session.once(s, "도와줘 컵 줘", True) is True and told
+
+
+# --- 환자 카드 (integrated/card.py) ---
+@pytest.fixture
+def ward(tmp_path, monkeypatch):
+    """승우(demo-02)는 금식, 선우(demo-01)는 한도 400ml. 파일 카드로."""
+    from bedside_core.config import config_path, load_config
+    from bedside_core.store import make_store
+    from integrated import card
+    import yaml
+    monkeypatch.setattr(card, "WAIT_S", 0.0)
+    cfg = load_config(config_path(jobs.ROOT, "common.yaml"), config_path(jobs.ROOT, "real.yaml"))
+    items = tmp_path / cfg["files"]["items"]
+    items.parent.mkdir(parents=True)
+    items.write_text((jobs.ROOT / cfg["files"]["items"]).read_text(encoding="utf-8"), encoding="utf-8")
+    for pid, npo in (("demo-01", False), ("demo-02", True)):
+        p = tmp_path / f"data/patient/{pid}/card.yaml"
+        p.parent.mkdir(parents=True)
+        p.write_text(yaml.safe_dump({"patient": pid, "npo": npo, "swallow": "normal", "head_up": True, "fluid_limit_ml": 400, "allergies": [], "forbidden": [],
+                                     "updated_at": __import__("datetime").datetime(2026, 12, 29)}), encoding="utf-8")
+    store = make_store(cfg, tmp_path)
+    gate = card.Card(store, cfg["card_max_age_h"], cfg["card_recheck_s"], card.LABELS)
+    did, told = [], []
+
+    def job(name, result):
+        return lambda: did.append(name) or result
+
+    class W:
+        why = ""
+        __enter__ = lambda self: self  # noqa: E731
+        __exit__ = lambda self, *a: None  # noqa: E731
+    do = N(pull=job("휴지", ("done", "")), mug=job("컵", ("done", "")), water=job("물", ("poured", "따르고 컵을 건넸어요")), cable=job("충전기", ("done", "")), home=lambda: "", _use=lambda *a: None)
+    desk_ = N(survey=lambda *a, **k: [], told=lambda: "", box=None)
+    arm = N(width=lambda: 0.1)
+    s = session.Session(arm, {"gripper": {"open_min": 0.08}}, {}, desk_, do, W(), told.append, lambda t: "", 20, card=gate)
+    s.tell = told.append
+    return N(s=s, who=store.who, store=store, did=did, told=told, do=do, day=__import__("datetime").datetime.now)
+
+
+def test_a_fasting_patient_gets_tissue_but_no_water(ward):
+    ward.who.choose("demo-02")
+    assert ward.s.once("물 휴지", False) is True and ward.did == ["휴지"]
+    assert any("승우 님, 지금은 금식 중이에요. 물은 가져다드릴 수 없어요" in t for t in ward.told)
+    ward.did.clear()
+    assert ward.s.fetch(["물"]) is True and ward.did == [] and not ward.s.ok      # run.py 물 (바로 실행)도 같은 길
+
+
+def test_the_charger_goes_to_a_fasting_patient_but_not_before_approval(ward):
+    ward.who.choose("demo-02")
+    ward.s.once("충전기", False)
+    assert ward.did == ["충전기"] and ward.store.used_ml(ward.day()) == 0
+    ward.s.cfgs = {"charger": {"blocked": "승인 전이에요"}}
+    ward.s.once("충전기", False)
+    assert ward.did == ["충전기"] and any("승인 전이에요. 충전기는 가져다드릴 수 없어요" in t for t in ward.told)
+
+
+def test_water_counts_until_the_limit(ward):
+    ward.who.choose("demo-01")
+    for _ in range(3):
+        ward.s.once("물", False)
+    assert ward.did == ["물", "물"] and ward.store.used_ml(ward.day()) == 400 and any("하루 한도" in t for t in ward.told)
+
+
+def test_the_limit_is_checked_again_between_two_drinks(ward):
+    """한 번에 시킨 것도 하나마다 본다: 200ml를 마신 뒤 물과 컵을 함께 시키면 물만."""
+    ward.who.choose("demo-01")
+    ward.s.once("물", False)
+    ward.did.clear()
+    ward.s.once("물 컵", False)
+    assert ward.did == ["물"] and not ward.s.ok
+
+
+def test_no_card_or_a_broken_choice_moves_nothing(ward):
+    ward.who.choose("demo-03")                                    # 카드가 없는 환자
+    ward.s.once("휴지", False)
+    ward.who.path.write_text("깨짐", encoding="utf-8")
+    ward.s.once("휴지", False)
+    assert ward.did == [] and sum("확인할 수 없어요" in t for t in ward.told) == 2
+
+
+def test_only_what_was_handed_is_counted(ward):
+    from integrated.card import given
+    ward.who.choose("demo-01")
+    ward.do.water = lambda: ("poured", "따랐지만 컵은 건네지 못함: 길이 없음")
+    ward.s.once("물", False)
+    assert ward.store.used_ml(ward.day()) == 0
+    assert given("halted", "멈춤 (단계: back, 놓음)") and not given("halted", "멈춤 (단계: there)") and not given("missed", "")
+    ward.do.water = lambda: ward.who.choose("demo-02") or ("poured", "따르고 컵을 건넸어요")      # 가는 사이에 화면에서 환자를 바꿨다
+    ward.s.once("물", False)
+    assert any("마신 양을 적지 못했어요" in t for t in ward.told) and ward.store.used_ml(ward.day()) == 0
+
+
+def test_refusals_can_be_spoken():
+    """로봇은 정지어가 든 글을 소리 내지 않는다 (voice.speak)."""
+    from bedside_core.dialog.emergency_words import classify
+    for why in ("지금은 금식 중이에요", "삼키기 어려운 상태예요", "환자 정보를 확인할 수 없어요", "오늘 400ml를 드셔서 하루 한도 400ml를 넘게 돼요"):
+        assert classify(f"승우 님, {why}. 물은 가져다드릴 수 없어요", True) is None
+
+
+class Seen:
+    """음성 자리에 넣어 화면에 알린 것만 적는다."""
+    def __init__(self):
+        self.shown, self.stop = [], ""
+        self.speak = self.aloud = lambda text: None
+        self.why = lambda: self.stop
+        self.soon = lambda text, s: not self.stop
+        self.asked, self.reply = [], True
+        self.sure = lambda text, names=(): self.asked.append(text) or self.reply
+
+    def show(self, item="", step="", result="idle", reason=""):
+        self.shown.append((item, step, result))
+
+
+def test_the_screen_follows_each_step(ward):
+    v = ward.s.voice = Seen()
+    ward.who.choose("demo-01")
+    ward.s.once("휴지 줘", True)
+    assert v.shown[:2] == [("tissue", "confirm", "running"), ("tissue", "find", "running")] and v.shown[-2:] == [("tissue", "grasp", "running"), ("tissue", "done", "done")]
+    v.shown.clear()
+    ward.who.choose("demo-02")                                    # 금식
+    ward.s.once("물 줘", True)
+    assert v.shown == [("water", "safety", "refused")]
+    v.shown.clear()
+    v.stop = "사람이 말로 멈춤"                                      # 출발하기 전에 멈춤이나 취소
+    ward.s.once("휴지 줘", True)
+    assert v.shown[-1] == ("tissue", "find", "cancelled") and ward.did == ["휴지"]
+
+
+def test_a_spoken_word_is_asked_about_first(ward):
+    """말은 누구 것이든 들어온다: 물건 이름이 들리면 묻고, 승낙해야 간다. 화면에서 고른 것은 묻지 않는다."""
+    v = ward.s.voice = Seen()
+    ward.who.choose("demo-01")
+    v.reply = False
+    ward.s.once("휴지 어디 있지", True)
+    assert v.asked == ["휴지 드릴까요?"] and ward.did == [] and v.shown[-1] == ("tissue", "confirm", "cancelled")
+    v.reply = True
+    ward.s.once("휴지 어디 있지", True)
+    assert ward.did == ["휴지"]
+    v.asked.clear()
+    ward.s.once("컵 줘", "screen")
+    assert v.asked == [] and ward.did == ["휴지", "컵"]
+    assert ward.s.once("선물 사러 가자", True) is None and v.asked == []
+    ward.who.choose("demo-02")                                    # 금식이면 묻지도 않는다
+    ward.s.once("물 줘", True)
+    assert v.asked == [] and ward.did == ["휴지", "컵"]
+
+
+@pytest.mark.parametrize("said,want", [("휴지 어디 있지", ["휴지"]), ("컵이랑 물", ["컵", "물"]), ("물컵은", ["컵"]), ("선물 샀어", []), ("물어보고 올게", []), ("휴지 필요없어", []), ("충전기 꽂았어?", []), ("밥 먹자", [])])
+def test_words_that_make_the_robot_ask(said, want):
+    assert voice.mentioned(said) == want
+
+
+@pytest.mark.parametrize("said,want", [("응", "yes"), ("응 휴지", "yes"), ("휴지 줘", "yes"), ("그래 갖다줘", "yes"), ("휴지", "unclear"), ("컵 줘", "unclear"), ("물어", "unclear"), ("아니", "no"), ("취소", "no"), ("휴지 안 줘도 돼", "no"), ("점심 뭐 먹지", "unclear")])
+def test_spoken_answers_stay_on_this_pc(monkeypatch, said, want):
+    monkeypatch.setattr(voice.understand, "agree", lambda *a: pytest.fail("LLM에 보냄"))
+    assert voice.answer(said, ["휴지"]) == want
+
+
+def test_many_ways_to_say_yes_and_talk_beside_the_bed_is_not_one(monkeypatch):
+    """"물 드릴까요?"에 "응"만이 아니라 흔한 승낙은 다 듣는다. 옆 대화와 로봇이 한 말은 승낙이 아니다 (2026-12-29 사용자)."""
+    monkeypatch.setattr(voice.understand, "agree", lambda *a: pytest.fail("LLM에 보냄"))
+    yes = "네|네네|넵|어|웅|그래|그럼요|좋아요|좋지|오케이|OK|콜|당연하지|물론이죠|줘|주세요|네, 주세요|좀 갖다주세요|가져와|응 가져다줘|부탁드려요|마실래|네 물 마실래요|목말라|필요해요|고마워|빨리 줘|아 네|내|물 좀 줘"
+    no = "아니|아뇨|괜찮아요|됐어|안 마실래|나중에|이따가 줘|별로|노|고마워 근데 안 마셔|안 필요해"
+    other = "네가 마셔|네 시에 와|어디 가|어제 봤어|누가 줘|뭐 줘|줄까 말까|물 드릴까요?|물 가져다드릴게요|물 가져왔어|점심 뭐 먹지|감사합니다|컵 줘|물|좋아하는 거 뭐야|예약했어|어머니"
+    for want, said in (("yes", yes), ("no", no), ("unclear", other)):
+        assert [t for t in said.split("|") if voice.answer(t, ["물"]) != want] == []
+
+
+def test_the_voice_program_hears_anyone_without_a_wake_word(tmp_path):
+    import yaml
+    from bedside_voice.voice_id import load_voice_id
+    from bedside_voice.wake import Gate
+    from bedside_voice import tts
+    to = tmp_path / "ros2_ws/src/bedside_voice/config"
+    to.mkdir(parents=True)
+    for f in ("voice.yaml", "echo.conf"):
+        (to / f).write_text((jobs.ROOT / "ros2_ws/src/bedside_voice/config" / f).read_text(encoding="utf-8"), encoding="utf-8")
+    path = voice.open_config(tmp_path)
+    c, was = yaml.safe_load(open(path, encoding="utf-8")), yaml.safe_load((to / "voice.yaml").read_text(encoding="utf-8"))
+    assert {"네", "줘", "넵"} <= set(c["stt"]["short_answers"]) and load_voice_id(c["voice_id"]) is None and not Gate(c["wake"]).on and c["stop"] == was["stop"] and c["mic"] == was["mic"]
+    assert tts.chime_wav(c["tts"]) and (tmp_path / "logs/integrated/echo.conf").exists()
+
+
+def test_a_halt_is_shown_as_stopped(ward):
+    v = ward.s.voice = Seen()
+    ward.who.choose("demo-01")
+    ward.do.pull = lambda: ("halted", "무언가에 닿은 것 같아요")
+    assert ward.s.once("휴지 줘", True) is False and v.shown[-1] == ("tissue", "grasp", "stopped")
+    ward.do.pull = lambda: ("missed", "빈손이에요")
+    ward.s.once("휴지 줘", True)
+    assert v.shown[-1] == ("tissue", "grasp", "failed")
+
+
+def test_screen_and_program_talk_to_each_other(monkeypatch):
+    """진짜 ROS로: 화면이 단계를 보이고, 화면의 [멈춤]과 [취소]가 팔을 세우는 곳까지 온다. 마이크와 로봇은 없다."""
+    rclpy = pytest.importorskip("rclpy")
+    pytest.importorskip("bedside_interfaces.msg")
+    import sys
+    import threading
+    import time
+    import yaml
+    from rclpy.context import Context
+    from rclpy.executors import SingleThreadedExecutor
+    from integrated import voice
+    sys.path.insert(0, str(jobs.ROOT))
+    from backend.app.ros_bridge import Bridge
+    from backend.app.ros_send import Sender
+    from backend.app.state import State
+    monkeypatch.setattr(voice.subprocess, "Popen", lambda *a, **k: N(poll=lambda: None, terminate=lambda: None, wait=lambda s: 0))
+    v = voice.Voice(jobs.ROOT)
+    v.beat = float("inf")
+    v.watch = watch = N(why="")
+    rclpy.init(args=["--ros-args", "-r", f"__ns:={voice.NAMESPACE}"])
+    ex = SingleThreadedExecutor()
+    try:
+        cfg = yaml.safe_load((jobs.ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
+        state = State(cfg, {k: [k] for k in ("water", "cup", "tissue", "charger")})
+        node = Bridge(state)
+        send = Sender(node)
+        ex.add_node(node)
+        threading.Thread(target=ex.spin, daemon=True).start()
+
+        def until(ok):
+            end = time.monotonic() + 8
+            while not ok() and time.monotonic() < end:
+                time.sleep(0.05)
+            assert ok(), state.view()
+        until(lambda: state.view()["screen"] == "idle" and state.view()["robot"])
+        v.mark()
+        v.busy = True
+        v.show("tissue", "find", "running")
+        until(lambda: state.view()["screen"] == "busy")
+        send.send("취소")
+        until(lambda: watch.why)
+        v.mark()
+        watch.why = ""
+        v.show("tissue", "grasp", "running")
+        until(lambda: state.view()["screen"] == "moving" and state.view()["done"] == 4)
+        v.aloud("  건네줄 곳으로 가요")
+        until(lambda: state.view()["done"] == 5)
+        send.send("휴지 줘")
+        send.stop()
+        until(lambda: watch.why == "사람이 화면에서 멈춤")
+        v.show("tissue", "grasp", "stopped")
+        until(lambda: state.view()["screen"] == "stopped" and "화면에서 멈춤을 눌렀어요" in state.view()["sub"])
+        v.busy = False
+        v.show("tissue", "done", "done")
+        until(lambda: state.view()["screen"] == "done")
+    finally:
+        ex.shutdown()
+        rclpy.shutdown()
+        v.node.context.shutdown()
+
+
+def test_only_here_a_fallen_cup_is_not_told_apart(rig):
+    """통합 프로그램은 누운 컵을 가리지 않는다. 크기로도 거절하지 않으므로 넘어진 컵도 선 컵으로 알고 갈 수 있다 (2026-12-29 사용자 결정). 다른 곳의 판정은 그대로다."""
+    r = rig()
+    assert all("lying" not in s.pcfg["sizes"]["cup"] for s in (r.table.cup, r.table.bottle, r.table.charger))
+    assert "lying" in jobs.rp.load_config(jobs.rp.config_path(stations.rp.ROOT, "perception.yaml"))["objects"]["sizes"]["cup"]

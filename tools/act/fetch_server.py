@@ -1,7 +1,7 @@
 """⚠ --real 일 때 이 프로그램은 로봇과 그리퍼를 움직인다. 사람이 비상정지 버튼 옆에서 직접 실행한다. 기본은 모의 (장비를 안 움직임).
 
-시선 화면(gaze_ui/web/fetch_app.py)이 환자의 '예'를 받은 뒤 보낸 물건을 환자에게 건넨다.
-티슈는 학습한 모델(ACT, --smolvla면 SmolVLA)로 뽑고, 병·컵·충전기·에어팟은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
+robot 노드(fetch_arm.py)가 맡긴 물건을 환자에게 건넨다. (전에는 시선 웹 gaze_ui도 불렀다. 2026-12-30에 지움)
+티슈는 학습한 모델(SmolVLA)로 뽑고, 병·컵·충전기·에어팟은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
 
   python tools/act/fetch_server.py                                  # 모의: 가짜 팔. 장비 없이 화면 흐름 시험 (127.0.0.1:8765)
   ROBOT_TOKEN=아무글자 python tools/act/fetch_server.py --host 0.0.0.0    # 다른 PC(시선 PC)에서 받는다. 토큰 필수
@@ -17,7 +17,7 @@
 사람 감시: 음성으로 온 일은 robot 노드가 본다. 화면으로 온 일은 --human을 붙였을 때만 본다 (기본은 안 봄, 2026-12-24 사용자 결정).
 금지 구역: act.yaml limits와 common.yaml forbidden_boxes를 합쳐, 손끝만이 아니라 팔 전체로 본다.
 
-HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
+HTTP (JSON. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
   GET  /state        → {"state": idle|working|handover|returning|stopping|stopped|error, "item", "message", "result", "seq", "items", "mode",
                         "undo": 되돌릴 수 있는 마지막 일 {"id", "name", "n": 몇 번까지} 또는 null,
                         "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지,
@@ -537,7 +537,7 @@ class RealBackend:
         from bedside_vla.client import PolicyClient
         self.rt, self.cfg = rt, cfg
         real = load_config(config_path(ROOT, "real.yaml"))
-        self.policy = PolicyClient(cfg["model"], cfg["limits"]["links"])
+        self.policy = PolicyClient(cfg["model"])
         rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
         node = rclpy.create_node("fetch_server")
         client = node.create_client(MoveStop, f"/{real['arm']['id']}/dsr_controller2/motion/move_stop")
@@ -730,7 +730,7 @@ class RealBackend:
         policy = None
         if label in cfg["smolvla"]["knows"]:             # 배운 물건이면 가까이까지 모델이 간다. 아니면 규칙이 간다
             try:
-                policy = PolicyClient(model_for(cfg, label, cfg["things"][label]["task"]), cfg["limits"]["links"])
+                policy = PolicyClient(model_for(cfg, label, cfg["things"][label]["task"]))
             except PolicyError as e:
                 return None, f"모델 서버를 쓸 수 없어요: {e}"
         self.eyes = self.eyes or open_eyes(settings()["eyes"])
@@ -1172,7 +1172,7 @@ def main() -> int:
     ap.add_argument("--patient", default="", help="neo4j의 환자. 비우면 설정값")
     ap.add_argument("--human", action="store_true", help="화면으로 온 일도 고정 카메라의 사람 감시를 받는다 (bedside_gaze/human_node.py를 먼저 켠다)")
     ap.add_argument("--go", action="store_true", help="켤 때 묻지 않는다. 몇 초 알린 뒤 켠다")
-    ap.add_argument("--smolvla", action="store_true", help="티슈를 ACT 대신 SmolVLA로 뽑는다 (모델 서버 8790)")
+    ap.add_argument("--smolvla", action="store_true", help="받기만 한다. 티슈는 늘 SmolVLA로 뽑는다 (모델 서버 8790)")
     a = ap.parse_args()
     token = os.environ.get("ROBOT_TOKEN", "")
     if a.host not in LOOPBACK and not token:
@@ -1185,7 +1185,7 @@ def main() -> int:
         return 1
     if a.real:
         import real_trial
-        cfg["model"] = real_trial.pick_model(cfg, a.smolvla)
+        cfg["model"] = real_trial.pick_model(cfg)
         print("⚠ 실제 팔을 씁니다. " + ("사람 감시가 끊기거나 사람이 가까우면 멈춥니다. 이불과 팔에 가린 손은 못 봅니다." if a.human else "사람 감시(HumanState)가 없어 사람 손을 보지 못합니다."))
         print(f"  모델 {cfg['model']['name']} v{cfg['model']['version']} (승인 전), 건네줄 곳 {[round(v * 1000) for v in cfg['give']['xyz']]}mm (★확인 전)")
         real_trial.warn_zones()

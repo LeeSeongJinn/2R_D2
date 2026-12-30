@@ -16,15 +16,27 @@ from .hide import Alone
 from .settings import C
 from .stations import Trial
 
-JOBS = ("휴지", "컵", "물")
+JOBS = ("휴지", "컵", "물", "충전기")
 SEE = C["see"]
 
 
-class Table:
-    """홈에서 잰 세 물건. 물건 하나를 끝낼 때마다 새로 잰다."""
+def fixtures() -> list:
+    """책상에 늘 붙어 있는 것들 (body.Post, config.yaml fixtures)."""
+    return [body.Post(o["name"], *o["at"], o["half"][0], o["yaw"], o["top"], o["half"][1]) for o in C["fixtures"] or []]
 
-    def __init__(self, bottle, cup):
-        """bottle, cup: record_pick.Station (mode "fetch")."""
+
+def desk() -> list:
+    """늘 있는 것 전부: 붙어 있는 것과 고정대에 세워 둔 충전기. 녹화할 때 손으로 세지 않고 피해 간다 (record_pick.py --many, record_tissue.py)."""
+    o = C.get("cable")
+    return [*fixtures(), *Table.stood(None, []), *([body.Post(o["name"], *o["at"], o["half"][0], o["yaw"], o["top"], o["half"][1])] if o else [])]
+
+
+class Table:
+    """홈에서 잰 물건들. 물건 하나를 끝낼 때마다 새로 잰다."""
+
+    def __init__(self, bottle, cup, charger=None):
+        """bottle, cup, charger: record_pick.Station (mode "fetch")."""
+        self.charger = charger
         self.bottle, self.cup, self.fixed = bottle, cup, list(bottle.fixed)
         self.trial = Trial(bottle, lambda text: "")
 
@@ -34,21 +46,35 @@ class Table:
         휴지는 막지 않는다: 가서 보고 집을 자리를 정하고, 없으면 홈으로 돌아온다 (2026-12-29 사용자 요청)."""
         b, c, bad = self.bottle, self.cup, []
         got = self._sense()
-        self.box, self.mug, self.at = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle"))
+        self.box, self.mug, self.at, self.plug = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle", "charger"))
         self.got, self.boxes = got, []
-        self.others = [*got["bottle"], *got["cup"]]               # 휴지를 뽑을 때 피해 갈 것
+        stood = self.stood(got["charger"])
+        self.others = [*got["bottle"], *got["cup"], *got["charger"], *stood, *self.fixed]  # 휴지를 뽑을 때 피해 갈 것
         paper = self.paper() if len(got["tissue_box"]) == 1 else None
         boxes = [body.Post("휴지 갑", o.x, o.y, o.half, o.yaw, o.top + (self.bottle.c["paper"]["up"] if paper is None else 0.0), o.half2, o.round) for o in got["tissue_box"]] + (paper or [])
         self.boxes = boxes
-        c.fixed = [*self.fixed, *got["bottle"], *boxes]           # 컵을 집을 때 피해 갈 것
-        b.fixed = [*self.fixed, *boxes]                           # 컵은 붓는 코드가 따로 잰다
-        for job, name, measure in (("컵", "컵", c.measure), ("물", "물", self.trial.measure)):
+        c.fixed = [*self.fixed, *got["bottle"], *got["charger"], *stood, *boxes]           # 컵을 집을 때 피해 갈 것
+        b.fixed = [*self.fixed, *got["charger"], *stood, *boxes]          # 컵은 붓는 코드가 따로 잰다
+        todo = [("컵", "컵", c.measure), ("물", "물", self.trial.measure)]
+        if self.charger:
+            self.charger.fixed = [*self.fixed, *got["bottle"], *got["cup"], *boxes]
+            todo.append(("충전기", "충전기", self.charger.measure))
+        for job, name, measure in todo:
             if ways and job in jobs:
                 try:
                     measure()
                 except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                     bad.append(("바로 옆에 손" in str(e) and self.long_paper()) or f"{name}: {e}")
         return bad
+
+    def stood(self, seen: list) -> list:
+        """고정대에 세워 둔 충전기 [body.Post] (config.yaml stood). 카메라가 알아봤으면(seen) 잰 것을 쓰고 [].
+        못 알아보면 고정대 위로 솟은 것을 손으로 보고 막혔다 (2026-12-30 실물: 점 896개, 1339개).
+        충전기를 집을 때는 피할 것에 넣지 않는다: 집을 물건이다."""
+        o = C.get("stood")
+        if not o or any(math.hypot(o["at"][0] - s.x, o["at"][1] - s.y) < 0.05 for s in seen):
+            return []
+        return [body.Post(o["name"], *o["at"], o["half"][0], o["yaw"], o["top"], o["half"][1])]
 
     def seek_box(self):
         """홈에서 안 보이는 휴지 갑을 1번 관절만 좌우로 돌려 찾는다 (side.glance). 볼 때마다 홈으로 돌아온다. 갑 가운데 (x, y), 없으면 None. 도는 중에 멈췄으면 rp.Stuck."""
@@ -64,7 +90,7 @@ class Table:
             time.sleep(st.cfg["loop"]["settle_s"])
             got = self._sense()
             st._turn(cfg, way, way[:-1][::-1], st.watch)
-            for k in ("bottle", "cup"):
+            for k in ("bottle", "cup", "charger"):
                 self.others += [o for o in got[k] if all(math.hypot(o.x - q.x, o.y - q.y) > 0.05 for q in self.others)]
             if got["tissue_box"]:
                 self.box, up = got["tissue_box"][0], st.c["paper"]["up"]
@@ -85,7 +111,7 @@ class Table:
         st, got = self.bottle, {k: [] for k in SEE["rough"]}
         img, d, _ = st._new(time.monotonic())
         pose = sp.camera_pose(st.arm.joints(), st.links, st.hand, st.tcp)
-        for f in (f for f in st.eyes.find(img) if f.label in got):
+        for f in (f for f in st.eyes.find(img) if f.label in got and not sp.standing_at(f.mask, d, st.k, pose, self.fixed)):
             try:
                 posts = sp.around(sp.table_of([f], d, st.k, pose, "", st.names, st.pcfg), "", st.names, st.all_things)
             except sp.NotYet:
@@ -151,9 +177,9 @@ class Table:
     def alone(self, policy, job: str):
         """그 일(job)에 쓰는 물건만 남긴 사진을 모델에 주는 policy."""
         mine = {"휴지": lambda: self.boxes, "컵": lambda: self.got["cup"], "물": lambda: [*self.got["bottle"], *self.got["cup"]]}[job]
-        hide = {"휴지": lambda: self.others, "컵": lambda: [*self.got["bottle"], *self.boxes], "물": lambda: self.boxes}[job]
+        hide = {"휴지": lambda: [o for o in self.others if o not in self.fixed], "컵": lambda: [*self.got["bottle"], *self.got["charger"], *self.boxes], "물": lambda: [*self.boxes, *self.got["charger"]]}[job]
         return Alone(policy, self.bottle, hide, mine)
 
     def told(self) -> str:
         where = lambda o: "안 보임" if o is None else f"앞 {o.x * 100:.0f} 왼쪽 {o.y * 100:.0f}cm"  # noqa: E731
-        return f"휴지 갑 {where(self.box)} / 컵 {where(self.mug)} / 병 {where(self.at)}"
+        return f"휴지 갑 {where(self.box)} / 컵 {where(self.mug)} / 병 {where(self.at)} / 충전기 {where(self.plug)}"

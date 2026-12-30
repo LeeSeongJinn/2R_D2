@@ -227,3 +227,50 @@ def test_the_bottle_is_never_put_where_it_hides_the_cup(tmp_path):
     assert job.hides(job.st, pr.replace(spot, x=0.50, y=0.06), "cup") and not job.hides(job.st, pr.replace(spot, x=0.60, y=-0.14), "cup")
     got = job.st.goals(spot, np.random.default_rng(0))
     assert got and not any(job.hides(job.st, g, "cup") for g in got)
+
+
+def test_many_goes_around_what_it_does_not_know_and_holds_the_open_bottle_slowly(tmp_path, monkeypatch):
+    """--many (2026-12-30 사용자): 모르는 것이 옆에 있어도 붓는다. 빈손일 때만 빠르고, 병을 들면 전과 같은 속도다."""
+    import fake_scene as fs
+    from bedside_robot import act_run
+    monkeypatch.setattr(pr.rp, "check_episode", lambda d: [])                # 가짜 팔은 너무 빨라 사진이 적다
+    job, w = pr.mock(False, tmp_path / "pour_many", many=True)
+    odd = fs.Body("", 0.62, -0.20, 0.0, [("box", 0.02, 0.02, 0.0, 0.10, (120, 150, 200))])
+    w.bodies.append(odd)
+    asked, real = {True: set(), False: set()}, act_run.ActRun._move
+    monkeypatch.setattr(act_run.ActRun, "_move", lambda self, now, points: asked[self.held].add(round(self.c["speed"]["joint"], 3)) or real(self, now, points))
+    assert job.auto(1, np.random.default_rng(0)) == 0 and len(job.st.spots) == 1
+    assert job.st.lumps and max(asked[False]) == 1.309 and max(asked[True]) <= 0.699
+    assert (odd.x, odd.y) == (0.62, -0.20)
+
+
+def test_many_waits_until_the_cup_is_back_then_warns(tmp_path, monkeypatch, capsys):
+    job, w = pr.mock(False, tmp_path / "pour_many", many=True)
+    cup = next(b for b in w.bodies if b.label == "cup")
+    w.bodies.remove(cup)
+    looks, real = [], job._freed
+
+    def freed():
+        looks.append(1)
+        if len(looks) == 3:
+            w.bodies.append(cup)
+        return real()
+    monkeypatch.setattr(job, "_freed", freed)
+    job.st.cfg["go_wait_s"] = 0.01
+    monkeypatch.setattr(job.trial, "once", lambda real=job.trial.once: real() if len(looks) < 3 else ("halted", "시험 끝"))
+    assert job.auto(1, np.random.default_rng(0)) == 2 and len(looks) == 3
+    assert capsys.readouterr().out.count("손을 빼 주세요") == 1
+
+
+def test_many_carries_faster_but_tilts_as_before_and_never_raises_a_stop_limit():
+    was = pr.pt.config("mock", None, True, slow=False)
+    c = pr.quick(pr.pt.config("mock", None, True, slow=False))
+    held = c["held_speed"]
+    assert c["tilt_speed"] == was["speed"] and held["low"]["tip"] > was["speed"]["low"]["tip"]
+    for v in (c["speed"], held):
+        assert v["tip_max"] == was["speed"]["tip_max"] and v["low"]["tip_max"] == was["speed"]["low"]["tip_max"] > v["low"]["tip"]
+    assert c["force"] == was["force"]
+    from bedside_robot.give import slow_cfg
+    slow = slow_cfg(c)
+    assert "held_speed" not in slow and "acc" not in {**slow["speed"], **slow["speed"]["low"]}
+    assert c["speed"]["margin"] == was["speed"]["margin"] and "acc" not in {**held, **held["low"], **c["tilt_speed"]}      # 계획 시간만 줄이면 헛멈춘다 (실물 2026-12-30)

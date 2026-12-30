@@ -68,6 +68,8 @@ def cup_spot(st) -> side_pick.Spot:
     got = [f for f in st.table if f.label == "cup"]
     if not got:
         raise sp.NotYet("컵이 안 보여요. 병에서 15cm 넘게 떨어뜨려 세워 주세요")
+    if len(got) > 1 and st.goes:
+        got = [max(got, key=lambda f: f.conf)]
     if len(got) > 1:
         raise sp.NotYet("컵이 여러 개 보여요. 하나만 두세요")
     f = got[0]
@@ -85,16 +87,18 @@ def on_table(cup: side_pick.Spot, thing: dict, table: float) -> side_pick.Spot:
 
 
 class Tasks:
-    """모델 하나에 할 일 글을 바꿔 가며 묻는다. at("grasp"), at("pour")가 PolicyClient와 같은 모양(ask)을 준다."""
+    """모델 하나에 할 일 글을 바꿔 가며 묻는다. at("grasp"), at("carry"), at("tilt"), at("upright")가 PolicyClient와 같은 모양(ask)을 준다.
+    붓기를 한 가지 글(pour)로 배운 모델(v1)에는 뒤의 셋을 모두 그 글로 묻는다."""
 
     def __init__(self, client, tasks: dict):
         self.client, self.tasks = client, tasks
 
     def at(self, name: str):
-        def ask(img, joints, width):
-            self.client.m = {**self.client.m, "task": self.tasks[name]}
+        def ask(img, joints, width, step: str = ""):
+            said = self.tasks.get(f"{name}_{step}") or self.tasks.get(name) or (self.tasks["pour"] if name in ("carry", "tilt", "upright") else self.tasks[name])
+            self.client.m = {**self.client.m, "task": said}
             return self.client.ask(img, joints, width)
-        return SimpleNamespace(ask=ask)
+        return SimpleNamespace(ask=ask, step=lambda step: SimpleNamespace(ask=lambda *a: ask(*a, step=step)))      # step: 집는 일 안의 단계 (vla_whole.py). 그 글을 안 배운 모델에는 한 가지 글로
 
     def close(self) -> None:
         self.client.close()
@@ -107,7 +111,7 @@ def model(cfg: dict) -> Tasks:
     if not m["sha256"]:
         raise SystemExit("붓기 모델이 아직 정해지지 않았습니다 (bedside_robot/config/act.yaml smolvla_pour.sha256)")
     try:
-        return Tasks(PolicyClient(m, cfg["limits"]["links"]), m["tasks"])
+        return Tasks(PolicyClient(m), m["tasks"])
     except PolicyError as e:
         raise SystemExit(f"{e} (포트 {m['port']})") from e
 
@@ -134,7 +138,7 @@ class Trial:
         self.st, self.ask, self.say, self.out = st, ask, say, out
         self.cup, self.thing = None, {**st.all_things["cup"]}
         self.after = None                                          # 붓고 병을 든 채 이어서 할 일 (run → 멈춘 이유). 없으면 제자리에 두고 홈으로. 있으면 녹화는 그 전에 끝난다
-        self.model = None                                          # Tasks가 있으면 든 병을 컵 옆까지 모델이 옮긴다 (vla_pour.py). 병까지 가는 것은 st.policy
+        self.model = None                                          # Tasks가 있으면 든 병을 모델이 옮기고, 기울이고, 세운다 (vla_pour.py). 병까지 가는 것은 st.policy
         self.rec, self.task, self.refusal = None, "", None          # rec: 학습용 녹화기 (pour_record.py). 없으면 저장하지 않는다. refusal: 출발하지 않은 이유(예외)
 
     def _pour_way(self, spot, plan):
@@ -204,7 +208,8 @@ class Trial:
         c, p = self.cup, self.st.cfg["side"]["pour"]
         self.rec.begin(task=self.task, said="", object="pour", bottle=self.st.key, xy=_mm(spot), home_xy=_mm(spot), cup_xy=_mm(c), top_z=round(spot.top * 1000, 1), cup_top_z=round(c.top * 1000, 1),
                        angle=round(math.degrees(spot.yaw), 1), turn=round(math.degrees(plan.turn), 1), tilt=round(math.degrees(plan.tilt), 1), pour_deg=round(math.degrees(p["angle"]), 1),
-                       hold_s=p["hold_s"], force_n=p["force_n"], speed_tip=self.st.cfg["speed"]["tip"])
+                       hold_s=p["hold_s"], force_n=p["force_n"], speed_tip=self.st.cfg["speed"]["tip"],
+                       others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.st.cfg.get("others", ())])
         self.rec.event("open_done", width=round(self.st.arm.width() * 1000, 1))
 
     def _once(self) -> tuple:
@@ -242,7 +247,7 @@ class Trial:
             self.pouring = pour.for_episode(run, run.spot, on_table(self.cup, self.thing, run.spot.table), self.thing, shots)
             if self.model:
                 axis = pour.mouth_in_hand(run.spot, run.p.legs["up"][0], st.links)[1]
-                self.pouring = vla_pour.VlaPouring(self.pouring, axis, st.cam, self.model.at("pour"))
+                self.pouring = vla_pour.VlaPouring(self.pouring, axis, st.cam, self.model.at("carry"), self.model.at("tilt"), self.model.at("upright"))
         except side_pick.NoWay as e:
             back = run.leave()
             return ("halted", f"{e}. 도로 내려놓다가 멈춤: {back}") if back else ("missed", f"부을 길이 없어 병을 도로 두었어요: {e}")
@@ -318,7 +323,7 @@ def main() -> int:
     ap.add_argument("--bottle", choices=["bottle_open", "bottle"], default="bottle_open", help="bottle_open: 뚜껑 연 병 (가까이에서는 깊이로만 찾는다), bottle: 흰 뚜껑 닫은 파란 병")
     ap.add_argument("--no-taught", action="store_true", help="직접교시한 값을 쓰지 않고 계산한 자세로")
     ap.add_argument("--vla", action="store_true", help="병까지 가기를 배운 모델이 한다. 집기, 옮기기, 기울이기는 잰 자리에 맞춘다")
-    ap.add_argument("--vla-carry", action="store_true", help="--vla에 더해, 든 병을 컵 옆으로 옮기는 것도 모델이 한다 (새 모델을 시험할 때만)")
+    ap.add_argument("--vla-carry", action="store_true", help="--vla에 더해, 든 병을 컵 옆으로 옮기고, 기울이고, 세우는 것도 모델이 한다")
     a = ap.parse_args()
     a.vla = a.vla or a.vla_carry
     if a.vla:
@@ -352,6 +357,9 @@ def main() -> int:
         real["gripper"]["force_n"] = cfg["side"]["pour"]["force_n"]      # 붓기는 30N (2026-12-28 사용자). 병만 집을 때의 things.*.force_n(40N)과 다르다
         arm = rt.connect(cfg, real)
         st = rp.Station(arm, cam, eyes, cfg, a.bottle, None, ROOT / "logs/pour", "fetch", tasks and tasks.at("grasp"))
+        sys.path.insert(0, str(ROOT / "tools"))
+        from integrated.table import desk
+        st.go_around(desk())                                      # 부딪히는 것 말고는 막지 않는다. 손도 막지 않는다 (2026-12-30 사용자)
         trial = Trial(st, ask)
         trial.model = tasks if a.vla_carry else None
         if mode == "check":

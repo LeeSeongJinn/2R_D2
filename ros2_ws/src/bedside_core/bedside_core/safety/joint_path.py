@@ -97,19 +97,6 @@ def line(q, target, links, step: float = 0.01, turn: float = 0.0):
     return out
 
 
-def follow(q, moves, links) -> np.ndarray:
-    """손끝에서 본 움직임들(앞 자세 기준 옮김 3 m, 돌림 3 rad)을 이어 간 관절 길 [n, 6]. 닿지 않는 곳부터는 nan (check가 거부한다)."""
-    p, r = frame(q, links)
-    out = np.full((len(moves), 6), np.nan)
-    for i, d in enumerate(np.asarray(moves, float)):
-        p, r = p + r @ d[:3], r @ _turn(d[3:6])
-        q = reach(q, p, r, links)
-        if q is None:
-            break
-        out[i] = q
-    return out
-
-
 def _turn(v) -> np.ndarray:
     a = float(np.linalg.norm(v))
     if a < 1e-12:
@@ -172,7 +159,8 @@ def speed_for(now, points, c: dict, speed: dict) -> dict:
 
 def even(now, points, c: dict, speed: dict, every: float = 0.1, most: int = 60) -> list:
     """같은 길을, 지나는 데 걸리는 시간이 고른 점들로 다시 나눈다. 끝점은 그대로.
-    점 간격이 들쭉날쭉하면 로봇이 넓은 칸에서 빨라진다 (2026-12-24 실물: 26mm를 1.17초에 가는 구간에서 250mm/s로 추정)."""
+    점 간격이 들쭉날쭉하면 로봇이 넓은 칸에서 빨라진다 (2026-12-24 실물: 26mm를 1.17초에 가는 구간에서 250mm/s로 추정).
+    speed에 few가 있으면 관절이 한 칸에 few.step보다 덜 도는 가장 적은 점(few.least 이상)으로. 제어기는 점이 많을수록 느려진다 (2026-12-30 드라이버 로그)."""
     speed = speed_for(now, points, c, speed)
     q = split(now, points, c["check_step"])
     tips = np.array([pose(x, c["links"])[0] for x in q])
@@ -181,8 +169,14 @@ def even(now, points, c: dict, speed: dict, every: float = 0.1, most: int = 60) 
     if at[-1] <= 0:
         return [np.asarray(points[-1], float)]
     n = min(max(1, math.ceil(at[-1] / every)), most)
-    want = at[-1] * np.arange(1, n + 1) / n
-    out = [np.array([np.interp(w, at, q[:, k]) for k in range(q.shape[1])]) for w in want]
+
+    def spread(n: int) -> list:
+        return [np.array([np.interp(w, at, q[:, k]) for k in range(q.shape[1])]) for w in at[-1] * np.arange(1, n + 1) / n]
+
+    few = speed.get("few")
+    if few:
+        n = next((k for k in range(min(few["least"], n), n) if np.abs(np.diff([q[0], *spread(k)], axis=0)).max() <= few["step"]), n)
+    out = spread(n)
     out[-1] = np.asarray(points[-1], float)
     return out
 

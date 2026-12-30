@@ -1,4 +1,4 @@
-"""휴지·컵·물 가져다주기(VLA), 저장·되돌리기, 음성, LLM을 한 프로그램으로. 켜는 파일은 run.py, 나눈 까닭과 파일별 일은 README.md."""
+"""휴지·컵·물(VLA)·충전기 가져다주기, 저장·되돌리기, 음성, LLM을 한 프로그램으로. 켜는 파일은 run.py, 나눈 까닭과 파일별 일은 README.md."""
 import sys
 from pathlib import Path
 

@@ -101,6 +101,9 @@ def test_all_filled_in(root, monkeypatch):
     assert missing(ready.check(root, lambda url: {**IDLE, "mode": "mock"})) == ["로봇 서버"]
     t["updated_at"] = datetime.now() - timedelta(hours=13)
     card.write_text(yaml.safe_dump(t, allow_unicode=True))
+    assert missing(ready.check(root, lambda url: IDLE)) == []            # card_max_age_h: null이면 나이를 보지 않는다 (2026-12-29)
+    d["card_max_age_h"] = 12
+    p.write_text(yaml.safe_dump(d, allow_unicode=True))
     assert missing(ready.check(root, lambda url: IDLE)) == ["환자 카드"]
 
 

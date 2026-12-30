@@ -1,7 +1,7 @@
-"""ACT와 SmolVLA를 같은 장면, 같은 자로 비교한다. 이 스크립트는 로봇을 움직이지 않는다.
-  venvs/smolvla/bin/python tools/act/compare.py --name ACT --out act.json <pretrained_model 폴더>
+"""배운 SmolVLA들을 같은 장면, 같은 자로 비교한다. 이 스크립트는 로봇을 움직이지 않는다.
+  venvs/smolvla/bin/python tools/act/compare.py --name v1 --out v1.json <pretrained_model 폴더>
   venvs/smolvla/bin/python tools/act/compare.py --tune --name SmolVLA --out tune.json <폴더>   답을 다듬는 방법들을 한꺼번에 (모델에는 장면마다 한 번만 묻는다)
-  venvs/smolvla/bin/python tools/act/compare.py --speed --name ACT --out act_speed.json <폴더>     답하는 시간과 메모리 (GPU가 놀 때만)
+  venvs/smolvla/bin/python tools/act/compare.py --speed --name v1 --out v1_speed.json <폴더>     답하는 시간과 메모리 (GPU가 놀 때만)
 녹화 사진을 보여 주고 잰 값이다. 실제 성공률이 아니다. 안 배운 회는 5회뿐이라 작은 차이는 뜻이 없다.
 """
 import argparse
@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from convert import ROOT, _frame, _links, settings, vectors  # noqa: E402
+from convert import ROOT, _frame, settings, vectors  # noqa: E402
 
 for p in ("bedside_core", "bedside_robot"):
     sys.path.insert(0, str(ROOT / "ros2_ws/src" / p))
@@ -62,10 +62,8 @@ class Asked:
         from policies import combine
         many, smooth, zero = self.way
         if key not in self.seen:
-            n = 1 if self.kind == "act" else SEEDS * MANY
-            smol = self.kind != "act"
-            self.seen[key] = (self.net.answers(im(), state, self.task, n) if self.all or not (smol and zero) else None,
-                              self.net.answers(im(), state, self.task, 1, zero=True) if smol and (self.all or zero) else None)
+            self.seen[key] = (self.net.answers(im(), state, self.task, SEEDS * MANY) if self.all or not zero else None,
+                              self.net.answers(im(), state, self.task, 1, zero=True) if self.all or zero else None)
         got, still = self.seen[key]
         return combine(still if zero else got[seed * MANY: seed * MANY + many], smooth)
 
@@ -83,7 +81,7 @@ def quality(net, c, sp, which, robot) -> dict:
         for i in sorted({*range(0, s, 8), *(s - b for b in (10, 20, 40) if s >= b)}):
             got = []
             z = _frame(np.radians(state[i][:6]))[0][2]
-            for seed in range(SEEDS if net.kind != "act" and not net.way[2] else 1):
+            for seed in range(SEEDS if not net.way[2] else 1):
                 a = net((e, i), lambda: photo(i), state[i], seed)
                 t = tips(a)
                 got.append(t)
@@ -126,31 +124,6 @@ def quality(net, c, sp, which, robot) -> dict:
                 g = np.array(got)[:, 44]
                 r["spread"].append(np.linalg.norm(g - g.mean(0), axis=1).max() * 1000)
     return {**{k: mm(v) for k, v in r.items()}, "far": int(far), "paths": ask, "paths_ok": ok, "why": why}
-
-
-def recover(net, c, sp, which) -> dict:
-    """갑 위에서 3cm 벗어난 합성 장면: 얼마나 되돌아오나 (100%면 제자리)."""
-    import cv2
-    from bedside_core.safety.joint_path import line
-    from offsets import Scene, places
-    back, left = [], []
-    for e in which:
-        d = ROOT / c["raw"] / sp["source"][e]["name"]
-        sc = Scene(d, c)
-        can, box, st = places(sc, c), sc.box(), vectors(sc.rows, c)[0]
-        for i in can[:: max(1, len(can) // 3)][:3]:
-            q = np.radians(sc.rows[i]["joint"])
-            for a in np.arange(4) * np.pi / 2 + 0.4:
-                off = 0.03 * np.array([np.cos(a), np.sin(a)])
-                q2 = line(q, _frame(q)[0] + np.r_[off, 0], _links())
-                if q2 is None:
-                    continue
-                y = net((e, i, float(a)), lambda: cv2.cvtColor(sc.draw(i, off, box), cv2.COLOR_BGR2RGB), np.float32([*np.degrees(q2[-1]), st[i][6]]))
-                shut = np.flatnonzero(y[:, 6] < 0.5)
-                miss = (tips(y)[int(shut[0]) if len(shut) else -1] - sc.tip[sc.shut][0])[:2]
-                left.append(np.linalg.norm(miss) * 1000)
-                back.append(100 * (1 - miss @ off / (off @ off)))
-    return {"back_percent": mm(back), "left_mm": mm(left)}
 
 
 def speed(net, path, c, sp) -> dict:
@@ -201,8 +174,6 @@ def main() -> int:
         for name, way in (WAYS if a.tune else {"": (min(a.many, MANY), a.smooth, a.zero)}).items():
             asked.way = way
             one = {"val": quality(asked, c, sp, sp["val"], robot), "train": quality(asked, c, sp, sp["train"][::9], robot)}
-            if not a.tune:
-                one["val_3cm"] = recover(asked, c, sp, sp["val"])
             out = {**out, name: one} if a.tune else one
             if a.tune and not kept.exists():
                 asked.save(kept)

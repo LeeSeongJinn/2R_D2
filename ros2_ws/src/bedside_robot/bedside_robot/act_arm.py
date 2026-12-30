@@ -15,6 +15,14 @@ from .real_arm import RobotError
 
 class ActArm:
     holding = False                      # 그리퍼를 닫은 뒤 아직 열지 않았다 (로봇 서버가 알린다)
+    acc = None                                 # 이번 구간의 가속도 (rad/s^2). None이면 real.yaml의 joint_acc
+
+    def takes(self, now, points) -> float:
+        """제어기가 이 길에 적어도 쓰는 시간 (초). 가속도를 지키려고 보낸 시간보다 늘린다 (드라이버 로그 finalTime).
+        가속도를 50, 100도/s^2로 올려 보내도 시간은 그대로였다 (실물 휴지 2026-12-30, 같은 길 6.3초). 줄 것으로 보고 짧게 기다리다 세 번 멈췄다. 그래서 늘 joint_acc로 센다
+        시간 = 점 수 * sqrt(계수 * 가장 큰 칸 / 가속도). 계수는 실물 77구간에서 0.31~0.55, 붓기 녹화 3구간에서 0.41~0.61로 어림해 0.65를 쓴다 (2026-12-30)."""
+        step = np.abs(np.diff(np.array([now, *points], float), axis=0)).max()
+        return len(points) * float(np.sqrt(0.65 * step / self.arm.a["joint_acc"]))
 
     def __init__(self, arm, gripper, speed: dict):
         """arm: RealArm (정지와 멈춤 확인을 쓴다), gripper: Rg2."""
@@ -69,7 +77,7 @@ class ActArm:
         self.goal = [np.array(p, float) for p in points]
         d, a = self.dr, self.arm.a
         pts = [d.posj(*[float(v) for v in np.degrees(p)]) for p in points]
-        vel, acc = math.degrees(self.speed["joint"]), math.degrees(a["joint_acc"])
+        vel, acc = math.degrees(self.speed["joint"]), math.degrees(self.acc or a["joint_acc"])
         self.start_by = time.monotonic() + a["start_wait_s"]
         if len(pts) == 1:
             ret = d.amovej(pts[0], vel=vel, acc=acc, time=float(seconds))

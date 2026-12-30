@@ -1,6 +1,6 @@
 """탁자의 컵과 병 자리를 기억(저장)하고, 그때처럼 되돌린다. session.py가 쓴다.
 
-저장은 재기만 한다 (안 움직인다). 되돌리기는 fetch_thing.put_back을 물건마다 하나씩 부른다. 모델은 쓰지 않는다. 실물 확인 2026-12-29 (사용자, undo_trial.py).
+저장은 재기만 한다 (안 움직인다). 되돌리기는 fetch_thing.put_back을 물건마다 하나씩 부른다. 모델은 쓰지 않는다. 실물 확인 2026-12-29 (사용자).
 저장 파일은 data/tables/*.json (물건 자리와 시각만, 사진 없음).
 """
 from __future__ import annotations
@@ -33,14 +33,15 @@ def _station(table, key: str):
     return table.cup if key == "cup" else table.bottle
 
 
-def remember(table, say) -> dict:
-    """홈에서 보이는 컵과 병의 자리 {이름: Spot}. 움직이지 않는다."""
-    table.survey([], ways=False)
+def remember(table, say, seen: bool = False) -> dict:
+    """홈에서 보이는 컵과 병의 자리 {이름: Spot}. 움직이지 않는다. seen: 방금 table.survey를 했다."""
+    if not seen:
+        table.survey([], ways=False)
     out = {}
     for key in NAMES:
         for left in (2, 1, 0):
             try:
-                out[key] = s = _station(table, key).look()
+                out[key] = s = _station(table, key).look(moves=False)      # 되돌릴 때는 출발 전에 옆의 손을 다시 본다
                 say(f"{NAMES[key]}: 앞 {s.x * 100:.1f}, 왼쪽 {s.y * 100:.1f}cm")
                 break
             except (sp.NotYet, RuntimeError) as e:

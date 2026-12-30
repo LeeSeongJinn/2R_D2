@@ -32,8 +32,12 @@ class GiveResult:
 def slow_cfg(cfg: dict) -> dict:
     """사람 쪽으로 갈 때 쓸 설정. 속도와 힘 한계를 give 값으로 낮춘다 (높이지는 않는다)."""
     g, c = cfg["give"], copy.deepcopy(cfg)
+    for k in ("held_speed", "tilt_speed"):                   # 이보다 느린 give의 속도를 쓴다
+        c.pop(k, None)
     s, f = c["speed"], c["force"]
     s["joint"] = min(s["joint"], g["joint"])
+    for k in (s, s["low"]):                                  # 빈손일 때만 올린 가속도 (side.yaml record.speed)
+        k.pop("acc", None)
     for k in (s, s["low"]):
         k["tip"], k["tip_max"] = min(k["tip"], g["tip"]), min(k["tip_max"], g["tip_max"])
     for k in ("down", "travel", "total"):

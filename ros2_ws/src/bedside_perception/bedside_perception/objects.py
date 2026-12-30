@@ -184,7 +184,9 @@ def _done(label, conf, xy, size, yaw, top, plane, limits, posture="standing") ->
 
 def _round_top(label: str, h, plane, cfg, limits, view) -> tuple:
     """둥근 윗면 → (중심, 지름, 높이). 높이가 틀리면 중심도 밀리므로, 재 둔 실제 높이가 있으면 그것을 쓴다."""
-    _check(label, "높이가", float(np.percentile(h, 90)), limits["height"])     # 다른 물건 위에 있거나 다른 물건이다
+    # 다른 물건 위에 있거나 다른 물건이면 여기서 걸린다. 컵은 위에서 보면 점 대부분이 안쪽이라 테두리만 남는 98%로 본다:
+    # 안쪽이 번들거리는 컵은 90%가 58mm까지 내려갔고 98%는 82~88mm였다 (실물 2026-12-29, 실제 94mm)
+    _check(label, "높이가", float(np.percentile(h, 98 if label == "cup" else 90)), limits["height"])
     top = limits.get("true_height") or float(np.percentile(h, 98))
     c, r, err, seen = far_circle(*view, plane, top)
     if err > cfg["max_rim_error_m"] or seen < cfg["min_rim_deg"]:

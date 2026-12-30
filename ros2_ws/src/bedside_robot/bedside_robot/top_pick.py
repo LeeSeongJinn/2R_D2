@@ -117,6 +117,9 @@ class TopRun(SideRun):
     def _plan(self, spot: Spot) -> Plan:
         return plan(spot, self.thing, self.c, self.p, self.ok, self.avoid)
 
+    def _plan_from(self, spot: Spot, cfg: dict) -> Plan:
+        return plan(spot, self.thing, cfg, None, self.ok, self.avoid)
+
 
 class VlaTopRun(TopRun, VlaSideRun):
     """가까이까지는 모델이, 위에서 다시 재고 잡는 것은 TopRun이 한다."""

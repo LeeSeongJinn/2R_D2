@@ -8,6 +8,7 @@ class FakeModel:
     def __init__(self, trial, off: float = 0.0, bend=None):
         """off: 길에서 벗어나는 만큼 (rad). bend(할 일, 답 길, 답 그리퍼): 답을 망가뜨린다."""
         self.trial, self.off, self.bend, self.plan, self.asked = trial, off, bend, None, []
+        self.up = False                                    # 다 기울인 뒤에는 세운다
 
     def use(self) -> "FakeModel":
         st, make = self.trial.st, self.trial.st.runner
@@ -29,7 +30,10 @@ class FakeModel:
         if name == "grasp":
             whole = [q for n in ("far", "front", "near") for q in self.plan.legs[n]]
         else:
-            whole = self.trial.pouring.p.there()
+            p = self.trial.pouring.p
+            f = (now[5] - p.tilt[0][5]) / (p.tilt[-1][5] - p.tilt[0][5])
+            self.up = f > 0.99 or self.up and f > 0.01
+            whole = p.tilt[::-1] if self.up else p.there()
         q = np.array(joint_path.even(whole[0], whole[1:], c["limits"], c["speed"], most=400))
         i = int(np.abs(q - now).max(1).argmin())
         path = q[np.minimum(np.arange(i + 1, i + 51), len(q) - 1)] + self.off

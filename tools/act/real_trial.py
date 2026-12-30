@@ -9,7 +9,7 @@
   python tools/act/real_trial.py --open        팔은 그대로 두고 그리퍼만 연다 (--go가 쥐고 온 티슈를 받을 때. 로봇 서버는 열려 있어야 일을 받는다)
 
   python tools/act/real_trial.py --model-only  마지막 맞추기도 모델에 맡긴다 (비교용. 옆을 집을 수 있다)
-  --smolvla 를 붙이면 ACT 대신 SmolVLA로 한다 (모델 서버도 SmolVLA로 켜 둔다)
+  모델은 늘 SmolVLA다 (모델 서버 8790). --smolvla는 예전 명령을 그대로 쓰라고 받기만 한다
   --slow    를 붙이면 절반 속도로 간다. 처음 해 보는 모델은 이것부터
 기본은 갑 위까지 모델이 가고, 집기는 깊이로 잰 티슈에 맞춘다.
 
@@ -93,6 +93,7 @@ class Watch:
 
     def __init__(self, cam):
         self.cam, self.why, self.text = cam, "", ""
+        self.window = True                    # 카메라 창("ACT trial")을 띄운다. False면 창도, 창에서 누르는 멈춤도 없다 (tools/integrated)
         self.ear = lambda: ""                 # 말로 멈추라고 했는지 (tools/integrated --voice)
 
     def __enter__(self):
@@ -112,7 +113,9 @@ class Watch:
     def __call__(self) -> str:
         import cv2
         img = self.cam()[0]
-        if img is not None:
+        if not self.window:
+            time.sleep(0.001)                 # 창이 있을 때 waitKey가 쉬던 만큼
+        elif img is not None:
             img = img.copy()
             cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 0, 0), 4)
             cv2.putText(img, "SPACE = STOP   " + self.text, (12, 28), 0, 0.7, (0, 255, 255), 2)
@@ -141,8 +144,9 @@ def see_box(cam, det, gate: dict) -> list:
     return out
 
 
-def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict):
-    """깊이 그림에서 갑 윗면을 찾아 네 모서리(4x2 m)와 짧은 변 길이. 갑 같은 것이 없으면 None. k: (fx, fy, cx, cy)"""
+def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict, near=None):
+    """깊이 그림에서 갑 윗면을 찾아 네 모서리(4x2 m)와 짧은 변 길이. 갑 같은 것이 없으면 None. k: (fx, fy, cx, cy)
+    near: 홈에서 잰 갑 가운데 (x, y). 있으면 그 둘레의 조각을 합쳐 잰다 (선 휴지가 윗면을 둘로 가른다)"""
     import cv2
     g, low = cfg["gate"], cfg["limits"]["low"]
     p, r = joint_path.frame(q, cfg["limits"]["links"])
@@ -155,7 +159,13 @@ def measure_box(depth_m, k, q, hand, tcp: float, cfg: dict):
     n, lab, stat, _ = cv2.connectedComponentsWithStats(ok.astype(np.uint8), connectivity=8)
     if n < 2:
         return None
-    rect = cv2.minAreaRect((pts[lab == 1 + int(np.argmax(stat[1:, 4]))][:, :2] * 1000).astype(np.float32))
+    top = lab == 1 + int(np.argmax(stat[1:, 4]))
+    if near is not None:
+        parts = [i for i in range(1, n) if stat[i, 4] >= 20 and np.hypot(*(np.median(pts[lab == i][:, :2], 0) - near)) < tissue.NEAR]
+        if not parts:
+            return None
+        top = np.isin(lab, parts)
+    rect = cv2.minAreaRect((pts[top][:, :2] * 1000).astype(np.float32))
     a, b = min(rect[1]) / 1000, max(rect[1]) / 1000
     return (cv2.boxPoints(rect) / 1000, a) if g["size_min"] <= a and b <= g["size_max"] else None
 
@@ -176,12 +186,15 @@ def box_finder(cam, cfg: dict):
     def find(q):
         end = time.monotonic() + 1.0
         while time.monotonic() < end:
-            got = measure_box(*cam.depth(), q, hand, tcp, cfg)
+            got = measure_box(*cam.depth(), q, hand, tcp, cfg, find.near)
             if got:
                 find.center = got[0].mean(0)
                 return outside(*got, cfg)
             time.sleep(0.05)
+        if find.near is not None:                          # 휴지가 가려 크기를 못 재면, 홈에서 잰 가운데에서 갑 반 폭의 원 안만 갑으로 본다 (네모보다 좁다)
+            return lambda xy, mid=np.array(find.near): max(0.0, float(np.hypot(*(np.asarray(xy[:2], float) - mid))) - cfg["gate"]["size"] / 2)
         return None
+    find.near = None                                       # 홈에서 잰 갑 가운데. 휴지 녹화가 적어 준다 (record_tissue.py)
     find.center = None                                     # 마지막으로 잰 갑 가운데 (x, y). 홈에서 잰 것은 ActRun이 갑을 놓쳤을 때 쓴다
     return find
 
@@ -207,9 +220,9 @@ def aimer(cam, cfg: dict):
             warnings.simplefilter("ignore", RuntimeWarning)       # 다섯 장 모두 못 잰 점
             d = np.nan_to_num(np.nanmedian(ds, 0))
         p, r = joint_path.frame(q, cfg["limits"]["links"])
-        aim.points = tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3])      # 다른 집을 자리를 찾을 때 쓴다 (all_vla.py)
-        return tissue.find(aim.points, cfg["tissue"])
-    aim.points = None
+        aim.points = tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3])      # 다른 집을 자리를 찾을 때 쓴다 (tools/integrated)
+        return tissue.find(aim.points, cfg["tissue"], aim.near)
+    aim.points, aim.near = None, None                           # near: 홈에서 잰 갑 가운데 (x, y). 휴지 녹화가 적어 준다 (record_tissue.py)
     return aim
 
 
@@ -422,10 +435,10 @@ def main() -> int:
     say = (lambda text: None) if (a.go or a.open) and not a.check else print      # --go는 티슈 뽑기에 필요한 말만 한다 (2026-12-26 사용자 요청)
     if say is print:
         warn_zones()
-    cfg["model"] = pick_model(cfg, a.smolvla)
+    cfg["model"] = pick_model(cfg)
     cfg["speed"] = pick_speed(cfg["speed"], a.slow)
     say(f"모델 {cfg['model']['name']} v{cfg['model']['version']}, 속도 {cfg['speed']['tip'] * 1000:.0f}mm/s")
-    policy = None if a.stop_test or a.open else PolicyClient(cfg["model"], cfg["limits"]["links"])
+    policy = None if a.stop_test or a.open else PolicyClient(cfg["model"])
     with contextlib.redirect_stdout(sys.stdout if say is print else sys.stderr):      # 두산 라이브러리가 찍는 이름들
         arm = connect(cfg, real)
     if a.open:                                                 # 카메라 없이도 연다 (실물 2026-12-29: 카메라가 안 잡혀 그리퍼를 못 열었다)

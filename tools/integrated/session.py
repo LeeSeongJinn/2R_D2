@@ -6,23 +6,40 @@ from dataclasses import replace
 import record_pick as rp
 from bedside_core.memory import tables
 
-from . import memory, understand, voice as ears
+from . import feeding, memory, understand, voice as ears
+from .card import LABELS, given
 from .jobs import chosen, run_all
+from .plugging import QUIT
 from .settings import C
 from .table import JOBS
 
 rt, THIN = rp.rt, C["hand"]["thin"]
-SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
-TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
+SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 충전기 줘 / 충전기 꽂아 줘 / 과자 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
+TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 충전기 / 꽂기 / 과자 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
+TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은", "충전기": "충전기는", "과자": "과자는"}
 STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
 
 
+
+def ended(result: str, why: str) -> tuple:
+    """일의 결과 → 화면의 (단계, 결과, 이유)."""
+    if result == "halted":
+        return "grasp", "stopped", ""
+    if result == "refused":
+        return "safety", "refused", why
+    return ("done", "done", "") if given(result, why) else ("grasp", "failed", why)
+
+
 class Session:
-    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None):
-        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables)."""
+    def __init__(self, arm, act: dict, cfgs: dict, table, jobs, watch, say, ask, grip: float, voice=None, store=None, *, card, screen=None, plugger=None, feeder=None):
+        """jobs: jobs.Jobs. voice: voice.Voice, 없으면 글로만. store: 저장한 탁자들 (tables.Tables). card: 고른 환자의 카드 (card.Card).
+        screen: 글로 켰을 때의 환자 화면 (voice.Screen). plugger: 충전기 꽂기 (plugging.Plugger). feeder: 과자 먹여주기 (feeding.Feeding)."""
         self.arm, self.act, self.cfgs, self.table, self.jobs, self.watch = arm, act, cfgs, table, jobs, watch
         self.say, self.ask, self.grip, self.voice, self.store = say, ask, grip, voice, store
+        self.card, self.screen, self.plugger, self.feeder = card, screen, plugger, feeder
         self.ok = False                                           # 마지막으로 가져다준 일이 다 됐는지
+        self.halt = ""                                            # 팔이 멈춰 선 이유
+        self.away = self.held = False                             # 화면의 [멈춤]으로 선 자리에 있는지, 그때 무언가를 쥐고 있는지
 
     def tell(self, text: str) -> None:
         """화면에도 쓰고 소리로도 말한다."""
@@ -30,19 +47,41 @@ class Session:
         if self.voice:
             self.voice.speak(text)
 
+    def show(self, name: str = "", step: str = "", result: str = "idle", reason: str = "") -> None:
+        """환자 화면에 단계를 알린다."""
+        if self.link:
+            self.link.show({"꽂기": "plug", "과자": "feed"}.get(name) or LABELS.get(name, ""), step, result, reason)
+
+    def confirm(self, text: str) -> bool:
+        """로봇 옆 사람의 확인: 환자 화면이나 터미널에서."""
+        return self.link.confirm(text) if self.link else rt.ask(text)
+
+    @property
+    def link(self):
+        """환자 화면과 이어진 것: 음성으로 켰으면 voice, 글로 켰으면 screen."""
+        return self.voice or self.screen
+
     def now(self):
         return self.store.clock().replace(tzinfo=None)
 
     # --- 팔이 움직이는 일 ---
     def _start(self) -> bool:
         """새로 시킨 일을 시작해도 되는지. 시킨 뒤에 말로 멈추라고 했으면 시작하지 않는다."""
-        self.watch.why = self.voice.why() if self.voice else ""
+        self.watch.why = self.link.why() if self.link else ""
         if self.watch.why:
             self.say(f"{self.watch.why}. 시작하지 않았습니다")
         return not self.watch.why
 
     def _open(self) -> bool:
-        """그리퍼를 연다. 컵이나 병을 쥐고 있으면 떨어뜨리지 않게 열지 않고 False."""
+        """그리퍼를 연다. 컵이나 병을 쥐고 있으면 떨어뜨리지 않게 열지 않고 False. 화면의 [멈춤]으로 선 자리면 먼저 홈으로 간다."""
+        self.halt = ""
+        if self.away and not rt.at_home(self.arm, self.act):
+            self.tell("먼저 홈으로 가요. 팔 근처를 비워 주세요")
+            self.halt = self.jobs.home()
+            if self.halt:
+                self.say(f"홈으로 가지 못함: {self.halt}")
+                return False
+        self.away = False
         if self.arm.width() < THIN:                               # 빈손이거나 휴지다 (컵과 병은 이보다 두껍다). 떨어뜨려도 되니 열고 시작한다 (2026-12-29 사용자 요청)
             self.say("그리퍼가 닫혀 있어 엽니다")
             self.jobs._use(self.act, self.grip)
@@ -52,51 +91,286 @@ class Session:
             return False
         return True
 
+    def cancel(self) -> bool:
+        """팔이 멈춰 선 뒤: 화면의 [멈춤] 때문이고 정말 섰으면 하던 일만 취소하고 True (2026-12-30 사용자). 다른 이유면 False (프로그램을 끝낸다).
+        팔은 선 자리에 있다. 다음 일을 시키면 홈부터 간다."""
+        if not self.link or not self.link.by_screen or ears.Screen.STOPPED not in self.halt:
+            return False
+        try:
+            self.arm.stop()                                       # 다시 보내고 멈춘 것을 확인한다. 확인하지 못하면 예외
+            if hasattr(self.arm, "ready"):
+                self.arm.ready()                                  # 로봇이 스스로 멈춘 상태(충돌 감지 등)면 예외
+            self.held = THIN <= self.arm.width() < self.act["gripper"]["open_min"]
+        except Exception as e:
+            print(f"  멈춘 것을 확인하지 못했습니다: {e}", flush=True)
+            return False
+        if self.feeder and self.feeder.standing:                  # 얼굴 앞일 수 있다. 다음 일을 골라도 저절로 홈으로 가지 않게, 먼저 물러난다
+            return self.step_back()
+        self.away = True
+        self.link.show("", "", "cancelled", "화면 정지")
+        self.tell("하던 일을 취소했어요. 팔은 이 자리에 있어요")
+        if self.held:
+            self.link.holds()
+            self.tell("쥔 것을 손으로 받치고 화면의 놓기를 눌러 주세요")
+        return True
+
+    def step_back(self) -> bool:
+        """먹이다가 화면의 [멈춤]으로 선 뒤: 옆 사람이 확인할 때까지 기다렸다가 온 길로 홈에 간다. 다른 까닭으로 또 서면 False (프로그램을 끝낸다)."""
+        self.tell("멈췄어요. 옆 사람이 화면에서 확인하면 물러날게요")
+        while True:
+            self.link.mark()                                      # 이제부터의 [멈춤]만 물러나는 것을 세운다
+            self.link.busy, self.watch.why = True, ""
+            with self.watch:
+                if self.feeder.recover():
+                    self.show("", "", "cancelled", "화면 정지")
+                    self.tell("홈으로 물러났어요")
+                    return True
+                why = self.watch()
+            if why and not self.link.by_screen or not why and not self.feeder.no:      # 말, Ctrl+C, 힘, 오류
+                self.halt = why or "온 길로 돌아가지 못했어요"
+                self.show("과자", "back", "stopped")
+                print(f"{self.halt}. {STANDING}", flush=True)
+                return False
+
+    def let_go(self) -> None:
+        """사람이 받친 것을 놓는다. 그리퍼만 연다."""
+        if not self.held:
+            return
+        self.jobs._use(self.act, self.grip)
+        self.arm.open_gripper()
+        self.held = self.arm.width() < self.act["gripper"]["open_min"]
+        if self.held:
+            self.tell("그리퍼가 다 열리지 않았어요. 다시 눌러 주세요")
+            return
+        self.show()
+        self.tell("놓았어요. 필요한 것을 다시 골라 주세요")
+
+    def allowed(self, names) -> list:
+        """고른 환자에게 줘도 되는 것만. 안 되는 것은 이유를 말한다."""
+        out, who = [], self.card.name()
+        for n in names:
+            why = self.card.refuse(n) or (n == "충전기" and self.cfgs.get("charger", {}).get("blocked", ""))
+            if why:
+                self.tell(f"{who + ' 님, ' if who else ''}{why}. {TOPIC[n]} 가져다드릴 수 없어요")
+                self.show(n, "safety", "refused", why)
+            else:
+                out.append(n)
+        return out
+
+    def _checked(self, name: str, todo):
+        """todo 바로 앞에서 카드를 다시 보고, 건넨 마실 것은 마신 양에 적는다."""
+        def run() -> tuple:
+            whose, why = self.card.patient(), self.card.refuse(name)
+            if why:
+                self.show(name, "safety", "refused", why)
+                return "refused", why
+            self.show(name, "grasp", "running")
+            got = todo()
+            self.show(name, *ended(*got))
+            lost = self.card.record(name, whose) if given(*got) else ""
+            if lost:
+                self.tell(f"마신 양을 적지 못했어요. 직접 적어 주세요 ({lost})")
+            return got
+        return run
+
     def fetch(self, names) -> bool:
         """고른 것을 차례로 가져다준다. 로봇이 멈춰 섰으면 False."""
         self.ok = False
+        asked, names = names, self.allowed(names)
+        if not names:
+            return True
+        self.show(names[0], "find", "running")
         with self.watch:
             if not self._start():
+                self.show(names[0], "find", "cancelled")
                 return True
             if not self._open():
+                self.show(names[0], "grasp", "stopped")
                 return False
             j = self.jobs
-            out = run_all(names, self.table, {"휴지": j.pull, "컵": j.mug, "물": j.water}, self.say, self.ask, j.home)
+            out = run_all(names, self.table, {n: self._checked(n, f) for n, f in (("휴지", j.pull), ("컵", j.mug), ("물", j.water), ("충전기", j.cable))}, self.say, self.ask, j.home)
             bad = any(r == "halted" for r, _ in out.values())
             why = "" if bad else j.home()
         if bad or why:
+            self.halt = why or out[list(out)[-1]][1]
+            self.show(list(out)[-1], "grasp", "stopped")
             print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
             return False
-        self.ok = len(out) == len(names) and all(r in ("done", "poured") for r, _ in out.values())
+        self.ok = len(out) == len(asked) and all(r in ("done", "poured") for r, _ in out.values())
         if self.voice:
             self.voice.speak("다 했어요" if self.ok else "가져오지 못했어요. 화면에 이유가 있어요")
+        return True
+
+    def insert(self, spoken: bool = False) -> bool:
+        """충전기를 멀티탭에 꽂는다. 환자에게 건네는 것이 없어 카드는 보지 않는다. 로봇이 멈춰 섰으면 False."""
+        self.ok = False
+        if not self.plugger:
+            self.tell("여기서는 충전기를 꽂지 못해요")
+            return True
+        if spoken is True and not self.sure("충전기 꽂을까요?", ["충전기"]):      # 화면에서 눌렀으면 바로 옆 사람 확인으로
+            return True
+        self.show("꽂기", "find", "running")
+        if spoken and not self.link.soon("충전기를 꽂을게요. 옆 사람이 화면에서 확인해 주세요", 0):
+            self.say(f"{self.link.why()}. 시작하지 않았습니다")
+            self.show("꽂기", "find", "cancelled")
+            return True
+        with self.watch:
+            if not self._start():
+                self.show("꽂기", "find", "cancelled")
+                return True
+            if not self._open():
+                self.show("꽂기", "find", "stopped")
+                return False
+            why = self.jobs.home()
+            result, why = ("halted", f"홈으로 가지 못함: {why}") if why else self.plugger.do()
+        if result == "halted":
+            self.halt = why
+            self.show("꽂기", self.plugger.step, "stopped")
+            print(f"{why}. {STANDING}", flush=True)
+            return False
+        self.ok = result == "done"
+        if self.ok:
+            self.show("꽂기", "done", "done")
+            self.tell("충전기를 꽂았어요")
+        elif result == "refused" and (why == QUIT or self.watch.why):
+            self.show("꽂기", "find", "cancelled")
+            self.tell("충전기를 꽂지 않았어요")
+        else:
+            self.show("꽂기", *(("find", "refused") if result == "refused" else (self.plugger.step, "failed")), why)
+            self.tell(f"충전기를 꽂지 못했어요: {why}")
+        return True
+
+    def feed(self, spoken=False) -> bool:
+        """과자를 먹여 준다. 출발 전에 환자 카드와 옆 사람의 확인을 거친다. 로봇이 멈춰 섰으면 False."""
+        self.ok = False
+        if not self.feeder:
+            self.tell("여기서는 과자를 먹여 드리지 못해요")
+            return True
+        if not self.allowed(["과자"]) or spoken is True and not self.sure("과자 드릴까요?"):
+            return True
+        self.show("과자", "find", "running")
+        if spoken and not self.link.soon("과자를 드릴게요. 옆 사람이 화면에서 확인해 주세요", 0):
+            self.say(f"{self.link.why()}. 시작하지 않았습니다")
+            self.show("과자", "find", "cancelled")
+            return True
+        with self.watch:
+            if not self._start():
+                self.show("과자", "find", "cancelled")
+                return True
+            if not self._open():
+                self.show("과자", "find", "stopped")
+                return False
+            why = self.jobs.home()
+            result, why = ("halted", f"홈으로 가지 못함: {why}") if why else self.feeder.do()
+        if result == "halted":
+            self.halt = why
+            self.show("과자", self.feeder.step, "stopped")
+            print(f"{why}. {STANDING}", flush=True)
+            return False
+        self.ok = result == "done"
+        if self.ok:
+            self.show("과자", "done", "done")
+            self.tell("맛있게 드세요")
+        elif result == "refused" and (why == QUIT or self.watch.why) or result == "missed" and self.link and self.link.full:
+            self.show("과자", self.feeder.step, "cancelled")
+            self.tell("과자를 접시에 두었어요" if result == "missed" else "과자를 드리지 않았어요")
+        else:
+            self.show("과자", *(("find", "refused") if result == "refused" else (self.feeder.step, "failed")), why)
+            self.tell(f"과자를 드리지 못했어요: {why}")
         return True
 
     def back(self, entry: dict) -> bool:
         """저장한 자리로 되돌린다. 로봇이 멈춰 섰으면 False."""
         with self.watch:
-            if not self._start() or not self._open():
+            if not self._start():
                 return True
+            self.show("", "grasp", "running")                     # 되돌리는 동안에도 팔이 움직인다: 화면에 "손은 가만히"와 [멈춤]
+            if not self._open():
+                self.show("", "grasp", "stopped" if self.halt else "cancelled")
+                return not self.halt
             why = self.jobs.home()
             force = {self.table.cup: self.cfgs["cup"]["things"]["cup"]["force_n"], self.table.bottle: self.cfgs["bottle_open"]["side"]["pour"]["force_n"]}
             if not why and memory.undo(self.table, memory.unpack(entry["objects"]), lambda st: self.jobs._use(st.cfg, force[st]), self.say):
+                self.show()
                 return True
+            self.halt = why or self.watch.why
+        self.show("", "grasp", "stopped")
         print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
         return False
 
-    def keep(self, name: str = "") -> None:
-        """지금 컵과 병의 자리를 저장한다. 홈에서만 잴 수 있어, 홈이 아니면 먼저 홈으로 간다."""
-        why = "" if rt.at_home(self.arm, self.act) else self.jobs.home()
-        goals = {} if why else memory.remember(self.table, self.say)
+    def homeward(self) -> bool:
+        """켤 때 홈이 아니면 알리고 바로 홈으로 간다 (2026-12-30 사용자. 기다리지 않는다). 가다가 섰거나 갈 수 없으면 False.
+        이미 멈추라고 했거나 무언가를 쥐고 있으면 움직이지 않고 True."""
+        if rt.at_home(self.arm, self.act):
+            return True
+        if THIN <= self.arm.width() < self.act["gripper"]["open_min"]:      # 컵이나 병. 물이 들었을 수 있다
+            self.tell("그리퍼가 무언가를 쥐고 있어 홈으로 가지 않아요. 쥔 것을 먼저 받아 주세요")
+            return True
+        link = self.link
+        if link:
+            link.mark()                                           # 이보다 앞의 "멈춰"는 지난 일이다
+            link.busy = True                                      # 움직이는 동안: 말이 끝나기 전에도 "멈춰"를 찾고, 음성이 끊기면 선다
+        try:
+            with self.watch:
+                self.watch.why = ""
+                if feeding.MARK.exists():                         # 먹이다가 끝났다. 얼굴 앞일 수 있다
+                    self.show("과자", "back_check", "running")
+                    if not self.confirm(feeding.AGAIN):
+                        self.halt = self.watch() or "먹이다가 멈춘 자리에서 확인을 받지 못했어요"
+                        self.show("과자", "back", "stopped")
+                        print(f"홈으로 가지 않았습니다. {STANDING}", flush=True)
+                        return False
+                    self.show("과자", "back", "running")
+                self.tell("지금 홈으로 가요. 팔 근처를 비워 주세요")
+                if self.watch():
+                    self.tell("홈으로 가지 않았어요")
+                    return True
+                why = self.jobs.home()
+        finally:
+            if link:
+                link.busy = False
+        self.halt = why
+        if not why and feeding.MARK.exists():
+            feeding.MARK.unlink()
+            self.show()
+        print(f"홈으로 가지 못함: {why}. {STANDING}" if why else "홈에 왔습니다", flush=True)
+        return not why
+
+    def begin(self) -> None:
+        """켤 때 홈에서 한 번: 물건 자리를 재어 할 수 없는 일을 알리고, 그 자리를 저장한다. 팔은 움직이지 않는다."""
+        t = self.table
+        places = [st for st in (t.bottle, t.cup, t.charger) if st]
+        was = [st.search for st in places]
+        for st in places:
+            st.search = False                                     # 안 보여도 둘러보지 않는다 (둘러보면 팔이 돈다)
+        try:
+            bad = t.survey(JOBS)
+        finally:
+            for st, search in zip(places, was):
+                st.search = search
+        blocked = self.cfgs.get("charger", {}).get("blocked", "")
+        bad += [blocked] if blocked else []
+        print("\n".join(["지금 자리로는 할 수 없는 것 (일부러 안 놓은 물건이면 그대로 써도 됩니다):", *("  - " + b for b in bad)]) if bad else f"{', '.join(JOBS)} 모두 할 수 있는 자리입니다", flush=True)
+        self.keep(seen=True)
+
+    def keep(self, name: str = "", seen: bool = False) -> None:
+        """지금 컵과 병의 자리를 저장한다. 홈에서만 잴 수 있어, 홈이 아니면 먼저 홈으로 간다. seen: 홈에서 방금 탁자를 쟀다."""
+        away = not rt.at_home(self.arm, self.act)
+        if away:
+            self.show("", "grasp", "running")
+        why = self.jobs.home() if away else ""
+        if away:
+            self.show()
+        goals = {} if why else memory.remember(self.table, self.say, seen)
         if goals:
             self.tell(tables.say_table(self.store.save(name, memory.pack(goals)), self.now()) + "로 기억했어요")
         else:
             self.tell(f"저장하지 못했어요{': ' + why if why else ''}")
 
     # --- 대화 ---
-    def sure(self, text: str) -> bool:
-        """LLM이 알아들은 것은 틀릴 수 있어, 움직이기 전에 한 번 묻는다."""
-        return self.voice.sure(text) if self.voice else rp.wait(f"  {text} (Enter = 네, q = 아니오)") in ("", "네", "응", "예")
+    def sure(self, text: str, names=()) -> bool:
+        """잘못 알아들었을 수 있어, 움직이기 전에 한 번 묻는다."""
+        return self.voice.sure(text, names) if self.voice else rp.wait(f"  {text} (Enter = 네, q = 아니오)") in ("", "네", "응", "예")
 
     def told(self, when) -> None:
         """저장한 것이 있는지, 언제 것인지 알려 준다."""
@@ -123,7 +397,7 @@ class Session:
 
     def meant(self, text: str, spoken: bool) -> tuple:
         """(가져다줄 것들, 저장·되돌리기 쪽 뜻). 로봇에게 한 말이 아니면 (None, None)."""
-        names = ears.wanted(text) if spoken else chosen(text)
+        names = (ears.wanted(text) or (ears.mentioned(text) if spoken is True else [])) if spoken else chosen(text)
         if names:
             return names, None
         if spoken and not ears.about_table(text):                 # 호출어 없이 들으므로 잡담도 온다. LLM에 보내지도, 되묻지도 않는다
@@ -134,18 +408,51 @@ class Session:
         return (None, None) if spoken and want.kind == "unknown" and not want.why else ([], want)
 
     def once(self, text: str, spoken: bool) -> bool | None:
-        """말 하나를 한다. 로봇이 멈춰 섰으면 False, 로봇에게 한 말이 아니면 None."""
-        if spoken and ears.helps(text):                           # 목소리를 확인하지 않고 온 말이다
+        """말 하나를 한다. spoken: True면 말 (묻고 나서 움직인다), "screen"이면 화면에서 고른 것 (알리고 바로), False면 친 글. 로봇이 멈춰 섰으면 False, 로봇에게 한 말이 아니면 None."""
+        if spoken and ears.helps(text):                           # 물건 이름이 섞여 있어도 가져다주지 않는다
             self.tell("여기서는 간호사를 부르지 못해요. 옆 사람을 직접 불러야 해요")
             return True
+        if text == ears.RELEASE and spoken is not True:           # 화면의 [놓기]나 친 글만. 옆 사람의 말로는 놓지 않는다
+            self.let_go()
+            return True
+        if self.held:                                             # 쥔 채로는 어떤 일도 시작하지 않는다
+            if spoken and not (ears.wanted(text) or ears.plugs(text) or ears.feeds(text) or ears.about_table(text)):
+                return None
+            self.tell("아직 물건을 쥐고 있어요. 손으로 받치고 화면의 놓기를 눌러 주세요")
+            self.link.holds()
+            return True
+        if ears.feeds(text):
+            if spoken:
+                print(f"  들음: {text}", flush=True)
+            if any(w in ears.compact(text) for words in ears.ITEMS.values() for w in words):
+                self.tell("과자는 따로 시켜 주세요")
+                return True
+            return self.feed(spoken)
+        if ears.plugs(text):
+            if spoken:
+                print(f"  들음: {text}", flush=True)
+            if any(w in ears.compact(text) for job, words in ears.ITEMS.items() if job != "충전기" for w in words):
+                self.tell("충전기 꽂기는 따로 시켜 주세요")
+                return True
+            return self.insert(spoken)
         names, want = self.meant(text, spoken)
         if names is None:
             return None
         if spoken:
             print(f"  들음: {text}", flush=True)
         if names:
-            if spoken and not self.voice.soon(f"{', '.join(names)} 가져다드릴게요", ears.SAY_S):
-                self.say(f"{self.voice.why()}. 시작하지 않았습니다")
+            names = self.allowed(names)                           # 가져다드린다고 말하기 전에
+            if not names:
+                return True
+            if spoken is True:                                    # 누구 목소리인지 가리지 않으므로 묻는다 (2026-12-29 사용자)
+                self.show(names[0], "confirm", "running")
+                if not self.sure(f"{', '.join(names)} 드릴까요?", names):
+                    self.show(names[0], "confirm", "cancelled")
+                    return True
+            self.show(names[0], "find", "running")
+            if spoken and not self.link.soon(f"{', '.join(names)} 가져다드릴게요", 0 if spoken is True else ears.SAY_S):
+                self.say(f"{self.link.why()}. 시작하지 않았습니다")
+                self.show(names[0], "find", "cancelled")
                 return True
             return self.fetch(names)
         if want.why:
@@ -158,7 +465,7 @@ class Session:
         elif want.kind in ("undo", "load"):
             return self.undo(want, spoken or text != "되돌리기")
         else:
-            self.say("저장이나 되돌리기로 알아듣지 못했어요. 움직이지 않았습니다 (휴지, 컵, 물은 그 글자 그대로 쳐 주세요)")
+            self.say("저장이나 되돌리기로 알아듣지 못했어요. 움직이지 않았습니다 (휴지, 컵, 물, 충전기는 그 글자 그대로 쳐 주세요)")
         return True
 
     def run(self) -> int:
@@ -168,12 +475,14 @@ class Session:
                 if self.voice:
                     self.voice.forget()                           # 움직이는 동안 들은 말로 또 움직이지 않는다
                     text, spoken = self.voice.hear(SPEAK if again else "")
+                elif self.screen:
+                    text, spoken = self.screen.hear(TYPE)         # 환자 화면에서 눈으로 고른 것도 온다
                 else:
                     text, spoken = rp.wait(TYPE).strip(), False   # 움직이는 동안 미리 친 글은 버린다
                 if text in ("q", "Q"):
                     return 0
                 done = self.once(text, spoken) if text else True
-                if done is False:
+                if done is False and not self.cancel():
                     return 1
                 again = done is not None
             except KeyboardInterrupt:

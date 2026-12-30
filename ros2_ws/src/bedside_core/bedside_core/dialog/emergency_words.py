@@ -31,7 +31,12 @@ def classify(text: Optional[str], moving: bool = False) -> Optional[str]:
         t = t.replace(w, "")
     if any(w in t for w in EMERGENCY_WORDS) or CRY.search(text or ""):
         return EMERGENCY
-    return STOP if any(w in t for w in STOP_WORDS + (MOVING_STOP_WORDS if moving else ())) else None
+    return STOP if stops(t, moving) else None
+
+
+def stops(text: Optional[str], moving: bool = False) -> bool:
+    """정지어가 있는지. 긴급어는 보지 않는다."""
+    return any(w in compact(text) for w in STOP_WORDS + (MOVING_STOP_WORDS if moving else ()))
 
 
 def wants_help(text: Optional[str]) -> bool:

@@ -1,17 +1,20 @@
-"""가져다주기: 휴지 뽑기, 컵 건네기, 물 따라서 건네기. 끝나면 홈으로. 다가가기는 배운 모델(SmolVLA)이 한다."""
+"""가져다주기: 휴지 뽑기, 컵 건네기, 물 따라서 건네기, 충전기 건네기. 끝나면 홈으로. 다가가기는 배운 모델(SmolVLA)이 하고, 충전기만 잰 자리로 간다 (배운 모델이 없다)."""
 from __future__ import annotations
 
 import copy
 import json
+import math
 import time
+from dataclasses import replace
 
 import numpy as np
 
 import go_home
+import pour_record
 import pour_trial as pt
 import record_pick as rp
 import spot as sp
-from bedside_robot import give, side_pick
+from bedside_robot import give, side_pick, top_pick
 from bedside_robot.act_run import ActRun, Halt
 from bedside_robot.side_give import Sideways
 from bedside_robot.tissue import nearer
@@ -69,20 +72,52 @@ def twice(todo, st, say) -> tuple:
     return result, why
 
 
-def hand_over(st, say, ask) -> tuple:
-    """컵을 집어 건네고, 당기면 놓고, 홈으로 (give.py). 건넬 길이 없으면 제자리에 내려놓는다. 결과는 lift와 같다."""
-    hand = Sideways()
+def straight(st, run, spot, came, say) -> str:
+    """run을 홈이 아니라 지금 선 자리(방금 놓은 물건 위, came: 홈에서 거기까지 온 길)에서 출발하게 바꾼다. 갈 길이 없으면 이유 (아직 움직이지 않았다)."""
+    now = np.asarray(st.arm.joints(), float)
+    way, why = pour_record.PourRecording._across(now, came, run.p.legs["far"], st.cfg, side_pick.post_of(spot, st.thing))
+    if way is None:
+        return why
+    run.p, run.c = replace(run.p, legs={**run.p.legs, "far": way}), {**run.c, "start_joints": now}
+    if run.aim:
+        again = run.aim
+
+        def aim(q):                                               # 홈에서 하던 손 확인을, 내려가기 전 여기서. 홈에서 본 지 1분이 넘었다
+            _, d, _ = st._new(time.monotonic() + st.cfg["loop"]["settle_s"])
+            view = ~sp.inside(d.shape, st.keep, 0), d, sp.camera_pose(q, st.links, st.hand, st.tcp)
+            known = [side_pick.post_of(spot, st.thing), *st.cfg["others"]]
+            if st._crowded(spot, [view], known):
+                say(f"원인: {st._cause(spot, view, [], known)}")
+                raise sp.NotYet(f"{st.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
+            return again(q)
+        run.aim = aim
+    return ""
+
+
+def hand_over(st, say, ask, there=None, came=None) -> tuple | None:
+    """there, came이 있으면 홈에 들르지 않고 지금 자리에서 곧장 (there: 앞서 홈에서 잰 자리). 그럴 길이 없으면 움직이지 않고 None.
+    컵이나 충전기를 집어 건네고, 당기면 놓고, 홈으로 (give.py). 건넬 길이 없으면 제자리에 내려놓는다. 결과는 lift와 같다."""
+    hand = give.Straight() if st.kind is top_pick else Sideways()
 
     def ready(spot, plan) -> str:
         hand.held = side_pick.held_by(plan, spot, st.thing, st.links)
-        why = hand.lifted(plan, give.slow_cfg(st.cfg))
+        slow = give.slow_cfg(st.cfg)
+        why = hand.ready(slow) or hand.lifted(plan, slow)
         return f"집어도 건네줄 수 없는 자리예요: {why}" if why else ""
     try:
-        spot, plan = st.measure(ok=ready)
+        spot, plan = st.measure(ok=ready, spot=there)
     except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
+        if there:
+            say(f"곧장 집을 수 없어 홈에 들릅니다: {e}")
+            return None
         return "refused", str(e)
     run = st.runner(spot, plan, watch=st.watch, say=say, before=lambda text: ask(text) if text.endswith("(모델)") else "")
     run.ok, run.avoid = (lambda p: ready(run.fresh, p)), st.avoid
+    if there:
+        why = straight(st, run, spot, came, say)
+        if why:
+            say(f"곧장 가는 길이 없어 홈에 들릅니다: {why}")
+            return None
     why = run.pick()
     if why and (not isinstance(run.why, side_pick.Miss) or run.lost):
         return "halted", why
@@ -140,10 +175,10 @@ def run_all(jobs, table: Table, todo: dict, say, ask, home) -> dict:
 class Jobs:
     hands = False                                                 # True면 집은 것을 사람에게 건네고 홈으로 (main에서 켠다)
 
-    """세 가지 일. 팔과 카메라는 밖에서 받는다 (시험에서는 가짜)."""
+    """네 가지 일. 팔과 카메라는 밖에서 받는다 (시험에서는 가짜)."""
 
     def __init__(self, arm, cam, det, act: dict, cfgs: dict, tissue, table: Table, watch, say, ask, grip: float, box, aim):
-        """act: 휴지 설정. cfgs: {"cup", "bottle_open"}. tissue: 휴지 모델. grip: 휴지를 쥐는 힘 [N]. box, aim: real_trial.box_finder, aimer"""
+        """act: 휴지 설정. cfgs: {"cup", "bottle_open", "charger"}. tissue: 휴지 모델. grip: 휴지를 쥐는 힘 [N]. box, aim: real_trial.box_finder, aimer"""
         self.arm, self.cam, self.det, self.act, self.cfgs, self.tissue, self.table = arm, cam, det, act, cfgs, tissue, table
         self.watch, self.say, self.ask, self.grip, self.box, self.aim = watch, say, ask, grip, box, aim
 
@@ -234,20 +269,96 @@ class Jobs:
             got = todo()
         return ("halted", st.stuck) if st.stuck else got
 
+    def cable(self) -> tuple:
+        """충전기를 위에서 집어 건넨다. 모델 없이 잰 자리로."""
+        c, st = self.cfgs["charger"], self.table.charger
+        if c.get("blocked"):
+            return "refused", c["blocked"]
+        self._use(c, c["things"]["charger"]["force_n"])
+        st.stuck = ""
+        got = hand_over(st, self.say, self.ask)
+        if self.search and got[0] == "missed" and not self.watch():
+            self.say(f"{got[1]}. 홈에서 다시 찾아 한 번 더 합니다")
+            got = hand_over(st, self.say, self.ask)
+        return ("halted", st.stuck) if st.stuck else got
+
     def water(self) -> tuple:
         c = self.cfgs["bottle_open"]
         self._use(c, c["side"]["pour"]["force_n"])
         self.table.bottle.stuck = ""
-        got = self.table.trial.once() if self.whole else twice(self.table.trial.once, self.table.bottle, self.say)
+        trial, cup = self.table.trial, self.table.cup
+        there = self._cup_first() if self.hands else None        # 모델이 다 하는 방식에서도 곧장 간다 (2026-12-30 사용자)
+
+        def set_down(run) -> str:                                 # 병을 제자리에 놓고 그 위에서 멈춘다. 컵으로 곧장 간다 (2026-12-29 사용자: 홈에 왜 들르나)
+            run.short = True
+            return run.leave()
+        trial.after = set_down if there else None
+        try:
+            got = trial.once() if self.whole else twice(trial.once, self.table.bottle, self.say)
+        finally:
+            trial.after = None
         pt.note(*got, self.table.trial, c["side"]["pour"]["angle"])
         if self.table.bottle.stuck:
             return "halted", self.table.bottle.stuck
         if not self.hands or got[0] != "poured":
             return got
-        why = self.home()                                         # 따른 컵을 이어서 건넨다 (2026-12-29 사용자 요청)
+        if there:
+            self.say("따랐어요. 이제 컵을 건넵니다")
+            gave = self._cup_straight(there, trial.run)
+            if gave and gave[0] == "done":
+                return "poured", "따르고 컵을 건넸어요"
+            if gave and gave[0] == "halted":
+                return gave
+            if gave:
+                self.say(f"{gave[1]}. 홈에서 다시 찾아 한 번 더 합니다")
+        why = self._back_from(trial.run) if there else ""
+        why = why or self.home()                                  # 따른 컵을 이어서 건넨다 (2026-12-29 사용자 요청)
         if why:
             return "halted", f"따랐지만 홈으로 가지 못함: {why}"
-        self.say("따랐어요. 이제 컵을 건넵니다")
+        if not there:
+            self.say("따랐어요. 이제 컵을 건넵니다")
         self.table.survey(["컵"], ways=False)
+        self._know_bottle(trial.run.spot)
         result, why = self.mug()
         return ("poured", "따르고 컵을 건넸어요") if result == "done" else ("halted", why) if result == "halted" else ("poured", f"따랐지만 컵은 건네지 못함: {why}")
+
+    def _back_from(self, run) -> str:
+        """병을 놓고 물러난 자리에 서 있으면 병까지 온 길을 거꾸로 홈까지. 낮은 자리라 go_home으로는 못 갈 수 있다. 못 간 이유, 없으면 ""."""
+        c = self.cfgs["bottle_open"]
+        if np.abs(np.asarray(self.arm.joints(), float) - run.p.legs["far"][-1]).max() > c["loop"]["start_tol"]:
+            return ""                                             # 다른 자리다 (이미 홈이거나). home()이 검사하고 간다
+        self._use(c, c["side"]["pour"]["force_n"])
+        run.short = False
+        return run.leave()
+
+    def _know_bottle(self, spot):
+        """병 자리(spot)를 컵이 피해 갈 것으로 등록한다. 컵을 보는 사진에서 뚜껑 연 병을 놓치면 병을 손으로 세어 출발하지 않았다 (실물 2026-12-29 21:25).
+        손을 보는 범위와 점의 수(side.yaml around, around_points)는 그대로다."""
+        post, cup = side_pick.post_of(spot, self.table.bottle.thing), self.table.cup
+        if all(math.hypot(o.x - post.x, o.y - post.y) > 0.05 for o in cup.fixed):
+            cup.fixed = [*cup.fixed, post]
+
+    def _cup_first(self):
+        """따르러 가기 전에 홈에서 잰 컵 자리. 못 재면 None (따른 뒤 홈에 들러 다시 본다)."""
+        if not self.table.got["bottle"]:                          # 둘러볼 때 병을 놓쳤다. 병부터 잰다
+            try:
+                self._know_bottle(self.table.bottle.look())
+            except (sp.NotYet, RuntimeError):
+                pass                                              # 못 재면 컵은 그대로 본다. 병은 따르러 갈 때 다시 재고, 거기서도 안 되면 출발하지 않는다
+        try:
+            return self.table.cup.look()
+        except (sp.NotYet, RuntimeError) as e:
+            self.say(f"컵 자리를 미리 재지 못해, 따른 뒤 홈에 들릅니다: {e}")
+            return None
+
+    def _cup_straight(self, there, before) -> tuple | None:
+        """병을 놓은 자리 위에서 곧장 컵으로 가서 건넨다. 결과는 hand_over와 같다. 곧장 갈 수 없으면 움직이지 않고 None.
+        다가가기를 배운 모델은 홈에서 출발하는 것만 배웠으므로 여기서는 잰 자리로 간다."""
+        c, st, put = self.cfgs["cup"], self.table.cup, before.spot
+        st.cfg["others"] = [*sp.around(st.table, st.label, st.names, st.all_things), *st.fixed, side_pick.post_of(put, self.table.bottle.thing)]      # 방금 놓은 병도 피해서
+        self._use(c, c["things"]["cup"]["force_n"])
+        st.stuck, was, st.policy = "", st.policy, None
+        try:
+            return hand_over(st, self.say, self.ask, there, before.p.legs["far"])
+        finally:
+            st.policy = was

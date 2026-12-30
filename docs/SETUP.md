@@ -68,34 +68,11 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 환자 카드, 사람 감시, 정지 유지는 robot 노드가 그대로 본다. 서버 주소와 물건 이름은 `common.yaml`의 `fetch_link`.
 실제 팔은 아래 "실제 로봇"을 본다.
 
-## 시선 화면에서 manager로 (2026-12-29, 실제 로봇 미확인)
-`gaze_ui` 화면을 환자 화면으로 쓴다. 확인한 뒤 "○○ 줘"와 "응"을 manager에 보내고, 환자 카드·안전 판단은 그대로 거친다. 도메인은 60(실제 로봇)이고, 모의는 `ROS_DOMAIN_ID=77`을 준다.
-
-모의:
-```
-# 터미널 1
-cd ros2_ws && source /opt/ros/jazzy/setup.bash && source install/setup.bash
-ROS_DOMAIN_ID=77 ros2 launch bedside_bringup mock.launch.py
-# 터미널 2 (저장소 맨 위). 가짜 물건과 사람 감시 신호
-source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
-ROS_DOMAIN_ID=77 ros2 run bedside_bringup fake_inputs
-# 터미널 3 (저장소 맨 위). 실제 시선은 GPU 환경에서, --mouse를 빼고
-source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
-ROS_DOMAIN_ID=77 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager --mouse
-```
-실제 로봇 (**사람이 비상정지 옆에서 직접 실행.** 아래 "실제 로봇" 절의 준비를 먼저 하고, 로봇 서버와 `real.launch.py`를 켠 뒤, 저장소 맨 위에서):
-```
-source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash
-ROS_DOMAIN_ID=60 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager
-```
-- 화면이 3초 넘게 조용하면 진행 중인 일을 `Emergency STOP`으로 세운다. 화면 프로그램 자체가 죽으면 못 막는다.
-- 답은 예/아니오 카드 응시뿐이다 (고개짓·음성 답은 끔). 되돌리기는 아직 안 된다. 물 따르기 대신 병을 가져다준다.
-
 ## 환자 화면 (실제 로봇)
 
     pm2 start backend/ecosystem.config.js --only bed-screen      # http://192.168.1.5:8000, --touch safe
 
-`safe`는 취소·아니오·멈춤·간호사만 누를 수 있다. 물건과 "예"까지 누르려면 **사람이 비상정지 옆에서** `pm2 stop bed-screen` 뒤 터미널에서 직접 켠다. 누르면 팔이 움직인다.
+`safe`는 취소·아니오·멈춤만 누를 수 있다. 물건과 "예"까지 누르려면 **사람이 비상정지 옆에서** `pm2 stop bed-screen` 뒤 터미널에서 직접 켠다. 누르면 팔이 움직인다.
 
     venvs/bedside/bin/python backend/app/main.py --host 192.168.1.5 --touch all
 
@@ -107,19 +84,37 @@ ROS_DOMAIN_ID=60 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager
 
 "멈춰" 뒤에는 정지가 유지된다. 다시 하려면 launch를 다시 켠다.
 
-화면 위의 `시선 켬/끔`은 음성+시선과 음성만을 바꾼다 (입력을 켠 화면에서만, 눌러서). 끄면 눈으로 고르기와 "저거"의 책상 시선을 쓰지 않는다. 다시 켜면 처음은 항상 켬.
+화면 위의 `시선 끔`을 누르면 `시선 켬`이 되고, 같은 화면에서 물건 칸 자리가 책상·로봇 카메라로 바뀐다 ([눈으로 고르기] 칸과 같다. 입력을 켠 화면에서만). 다시 누르면 물건 칸으로 돌아오고 "저거"의 책상 시선도 꺼진다. backend를 막 켰을 때는 "저거"의 책상 시선만 켜져 있고 칩은 끔으로 보인다. 시선 프로그램이 없는 PC에서는 칩이 "저거"의 책상 시선만 켜고 끈다.
 
 `시선 켬`이고 카메라 영상이 들어오면 대기·완료 화면은 물건 타일 대신 로봇 카메라를 보여 주고, 거기 보이는 물건을 고른다. 영상이 없으면 타일이 나온다. 모의에는 영상이 없어 타일이 나온다.
 
-눈으로 고르기 (모의, `screen:=true`면 같이 켜진다. `venvs/gaze`와 얼굴 웹캠이 있어야 한다):
+### 환자 고르기
 
-1. http://127.0.0.1:8000 을 열고 F11(전체 화면).
-2. 위쪽 [시선] 칩을 눌러 "맞추기 시작" (약 45초).
-3. 위쪽 큰 글씨를 0.5초 본 다음 타일을 3초(예·아니오 2초) 본다. [멈춤]은 1초.
+위의 [환자 고르기]에서 고르면 **그 사람의 목소리만** 명령으로 받고, 환자 카드도 그 사람 것으로 바뀐다. "멈춰"·"아파"와 도와달라는 말은 누가 말해도 받는다. 입력을 켠 화면에서, 로봇이 쉴 때만 바꿀 수 있다. 눈으로는 못 고른다.
 
-설정은 `backend/config/backend.yaml`의 `gaze:`. `gaze_ui` 웹 화면과는 웹캠을 같이 못 쓴다.
+- 고를 사람은 `common.yaml`의 `patients`. `name`은 목소리를 등록한 이름과 같아야 한다 (`tools/voice_id/enroll.py --name`).
+- 카드는 환자마다 따로 적는다. 없으면 전달을 거부한다. 오래된 카드도 그대로 쓰므로 (2026-12-29, `card_max_age_h: null`) 상태가 바뀌면 바로 고친다: `venvs/bedside/bin/python tools/patient_card.py --for demo-01 --by 이름 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""`
+- 고른 것은 `data/patient/who.json`에 남아 다시 켜도 그대로다. 지우면 아무도 안 고른 것이 된다 (등록한 누구의 말이든 받고, 카드는 `data/patient/card.yaml`).
+- `store:=neo4j`면 같은 id의 DB 카드를 쓴다. 화면에서 고른 것이 `patient_id:=`보다 앞선다.
+- 통합 프로그램(`tools/integrated`)도 출발 전에 고른 환자의 DB 카드를 본다 (2026-12-29, 실물 미확인). DB를 못 읽으면 거부한다. `tools/integrated/README.md`
 
-카메라 없이 고르기 규칙만 볼 때는 `http://127.0.0.1:8000/#gaze=mouse` (마우스 위치를 시선으로 본다).
+### 눈으로 고르기 모드
+
+책상의 **실제 물건**을 바라보면 고른다. 왼쪽에 책상 카메라, 오른쪽에 로봇 카메라(보기만)가 뜬다. 시선 가상환경(`~/gaze_gpu_env`), 얼굴 웹캠, 책상 카메라(C270)가 있어야 한다. 설계: `docs/superpowers/specs/2026-12-29-eye-mode-desk-design.md`
+
+1. 메인 화면의 파란 [눈으로 고르기] 칸을 누른다. 위의 `시선 끔`을 눌러도 같다. 얼굴·책상 카메라가 켜진다 (끄면 꺼진다).
+2. 사람이나 자세, 카메라 위치가 바뀌었으면 위의 [시선 맞추기]를 누른다 (저절로 뜨지 않는다). 새 창이 아니라 같은 화면의 책상 사진 자리에서 한다. 물건이 "찍어 둔 점 밖"이면 [점 다시 찍기]. 흐린 점은 예시 자리다. 책상 점을 1 → 3 → 9 → 7번 순서로 누르고(환자가 앉은 자리에서 본 방향), 거리 4개를 자로 잰 값으로 고친 뒤 [시선 맞추기 시작]. 말하는 점을 눈으로만 본다 (약 50초). 끝나면 점마다 오차가 나오고, 평균 6도 안이어야 저절로 저장된다.
+3. 물건을 3초 본다. 확인 질문에는 말하거나, 누르거나, 책상의 1번 점(예)·2번 점(아니오)을 2초 본다. 멈춤은 "멈춰"라고 말하거나 누른다 (눈으로는 못 한다).
+
+모의(`screen:=true`)에서는 고르면 바로 보낸다. 실제 로봇 화면에서는 **연습**으로 열린다: 고르는 것은 보이지만 물건과 "예"를 보내지 않는다 (아니오는 보낸다). 아래로 재서 **20번 중 18번 이상 맞은 뒤** `backend.yaml`의 `gaze.enabled`를 true로 하고, 사람이 비상정지 옆에서 `--touch all`로 켜면 실제로 가져온다.
+
+재기 (보기만 하는 화면이라 팔이 움직이지 않는다. 물건을 두 개 이상 놓는다):
+
+    tools/robot/eye_test.sh
+
+설정은 `backend/config/backend.yaml`의 `gaze:`. `tools/robot/gaze.sh`와는 카메라를 같이 못 쓴다.
+
+시선 없이 흐름만 볼 때는 `http://127.0.0.1:8000/#gaze=mouse` (책상 영상 위의 마우스를 시선으로 본다. 책상 카메라는 있어야 한다).
 
 ## DB의 환자 상태로 실행 (팔은 가짜)
 `.env`에 `NEO4J_PASSWORD`가 있어야 하고 `neo4j` 드라이버가 필요하다 (`venvs/bedside.requirements.txt`).
@@ -128,7 +123,7 @@ ROS_DOMAIN_ID=60 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager
     ros2 launch bedside_bringup mock.launch.py store:=neo4j patient_id:=demo-02  # 금식: "물 줘" → 거부 (간호사 호출은 "간호사 불러"라고 할 때)
 
 주소는 `bedside_bringup/config/common.yaml`의 `db`, 바꾸려면 `.env`의 `NEO4J_URI`, `POSTGRES_HOST`.
-시연 데이터는 12시간이 지나면 거부되므로 `tools/seed/demo_patients.cypher`를 다시 넣는다.
+시연 데이터는 `tools/seed/demo_patients.cypher`. 오래된 카드도 거부하지 않는다 (`card_max_age_h: null`).
 
 ## Claude로 해석하기
 `.env`의 `ANTHROPIC_API_KEY=` 뒤에 키를 넣고 실행한다 (패키지는 `venvs/bedside.requirements.txt`). 모델은 `common.yaml`의 `llm.claude_model`.
@@ -144,7 +139,7 @@ ROS_DOMAIN_ID=60 venvs/gaze/bin/python gaze_ui/web/fetch_app.py --manager
 
     venvs/bedside/bin/python tools/patient_card.py --by 이름 --patient demo-01 --npo no --swallow normal --head-up yes --fluid-limit 1500 --allergies ""
 
-- 카드가 없거나 12시간이 지났거나 필요한 칸이 '모름'이면 로봇이 거부한다
+- 카드가 없거나 필요한 칸이 '모름'이면 로봇이 거부한다
 - 간호사 호출("간호사 불러", "아파")은 **호출 알림 화면**에서 받는다: 환자 화면 주소 뒤에 `/nurse` (실물 `http://192.168.1.5:8000/nurse`, 모의 `http://127.0.0.1:8000/nurse`). 열고 [알림 시작]을 눌러야 소리가 난다. 확인할 때까지 3초마다 울린다
 - [알림 시작]을 누른 화면이 없으면 환자 화면은 "호출을 보냈어요" 대신 "침대 호출벨을 눌러 주세요"라고 한다. **말("간호사를 부를게요")은 그대로다**
 - 환자 화면 서버(`bed-screen`)가 꺼져 있으면 알림도 없다. 병상의 호출 버튼을 대신하지 않는다
@@ -155,7 +150,7 @@ mock launch와 `tools/robot/start.sh`는 시선 입구(`bedside_gaze`)도 켠다
 
     tools/robot/gaze.sh                    # 처음 한 번은 tools/robot/gaze.sh --setup --calib (책상 점 45x45, 9점 보정)
 
-- 엔진 `gazetorch_vit`(GPU), 물건 찾기는 학습한 RF-DETR(책상 영상, `gaze_ui/web/desk_seg.py`), 보낼 곳 `http://127.0.0.1:8766`
+- 엔진 `gazetorch_vit`(GPU), 물건 찾기는 학습한 RF-DETR(책상 영상, `backend/gaze/desk_seg.py`), 보낼 곳 `http://127.0.0.1:8766`
 - 켤 때마다 책상 가운데 점(5번)을 2초쯤 보게 해서 그 사람에 맞춘다 (C 키와 같은 계산, 8도 넘게 어긋나면 고치지 않음, 저장 안 함). 건너뛰기 `--no-align`
 - 책상 영상은 `perception.yaml`의 `desk.url`(다른 PC의 `cam_stream.py`), 토큰은 `.env`의 `GAZE_CAM_TOKEN`. 가상환경은 `GAZE_ENV` 또는 `~/gaze_gpu_env` (torch, timm 1.x, scikit-image)
 
@@ -223,7 +218,7 @@ flowchart LR
   MAN -. "store:=neo4j일 때만" .-> DB
 ```
 
-두 PC의 ROS는 모두 도메인 60이다. 저장소는 하나이고, PC마다 켜는 프로그램이 다르다 (2026-12-26에 켜져 있던 구성). 화면에서는 기본(`--touch safe`)으로 취소·아니오·멈춤·간호사만 누를 수 있다.
+두 PC의 ROS는 모두 도메인 60이다. 저장소는 하나이고, PC마다 켜는 프로그램이 다르다 (2026-12-26에 켜져 있던 구성). 화면에서는 기본(`--touch safe`)으로 취소·아니오·멈춤만 누를 수 있다.
 
 | | 로봇 PC (192.168.1.2) | 다른 PC (192.168.1.5) |
 |---|---|---|
@@ -348,4 +343,4 @@ docker compose down       # 끄기 (데이터는 남는다. -v를 붙이면 지�
 | MLflow | 5500 |
 | MinIO | 9000 (S3), 9001 (화면) |
 
-시연용 환자 데이터: `tools/seed/demo_patients.cypher` (가짜 데이터, 12시간 지나면 거부되므로 다시 넣는다).
+시연용 환자 데이터: `tools/seed/demo_patients.cypher` (가짜 데이터).

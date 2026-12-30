@@ -1,4 +1,4 @@
-# 가상환경 gaze: 시선 웹(gaze_ui) 실행용, Python 3.12. UniGaze는 빠져 있다
+# 가상환경 gaze: 책상 카메라 보내기(backend/cam_stream.py, pm2 bed-cam)용, Python 3.12. 시선 계산은 ~/gaze_gpu_env (backend/gaze/setup_gpu.sh)
 absl-py==2.5.1
 blinker==1.9.0
 certifi==2026.11.20

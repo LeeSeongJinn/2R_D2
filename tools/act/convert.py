@@ -1,8 +1,6 @@
 """녹화를 LeRobot 형식으로 바꾼다. 이 스크립트는 로봇을 움직이지 않는다. 원본은 고치지 않는다.
-  venvs/act/bin/python tools/act/convert.py          관절각을 보고 관절각을 답한다
+  venvs/smolvla/bin/python tools/act/convert.py          티슈 녹화만
   venvs/smolvla/bin/python tools/act/convert.py --many   여러 물건의 녹화를 하나로 합친다 (SmolVLA용. act.yaml many). 한 회마다 할 일 글이 다르다
-  venvs/act/bin/python tools/act/convert.py --view   관절각을 주지 않는다. 사진만 보고 '손끝에서 본 방향'으로 얼마나 옮길지 답한다
---view를 만든 이유: 2026-12-24 실물에서 갑이 옆에 보이는데도 외운 자리로 내려가 약 15cm 빗나갔다 (사진을 따르는 정도가 출발 때 95%, 5초 뒤 25%).
 입력: 손목 컬러 그림, 관절 6개(도)와 그리퍼 폭(0~1).  답: 다음 장의 관절 6개(도)와 그리퍼 명령(1 = 열기, 0 = 닫기).
 """
 import json
@@ -18,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from episodes import usable  # noqa: E402
 
 NAMES = [f"joint{i}" for i in range(1, 7)]
-MOVES = ["x", "y", "z", "rx", "ry", "rz"]          # 한 장 사이에 손끝이 옮긴 거리(m)와 돈 각도(rad), 앞 장의 손끝 기준
 
 
 def settings() -> dict:
@@ -39,13 +36,34 @@ def until_level(rows: list, events: list, deg: float = 1.0) -> list:
     raise SystemExit("병을 다시 세운 순간을 찾지 못했습니다")
 
 
-def parts(rows: list, events: list) -> dict:
-    """붓기 녹화 한 회를 하는 일로 나눈다 (2026-12-28 사용자: 글을 나눠 기능마다 부른다). grasp: 홈에서 병을 들어 올릴 때까지, pour: 든 병을 붓고 다시 세울 때까지. 그 뒤는 쓰지 않는다."""
-    rows = until_level(rows, events)
-    up = max((e["t"] for e in events if e["name"] == "lift_done"), default=None)
-    if up is None:
-        raise SystemExit("병을 들어 올린 시각이 없는 녹화입니다")
-    return {"grasp": [r for r in rows if r["t"] <= up], "pour": [r for r in rows if r["t"] > up]}
+def parts(rows: list, events: list, near: float = 0.275, over: float = 0.03, above: float = 0.36) -> dict:
+    """녹화 한 회를 하는 일로 나눈다. 로봇이 모델에 묻는 단계와 같아야 한다 (vla_whole.py, vla_pour.py).
+    reach: 손끝이 물건에서 near(m, side.yaml look)에 들 때까지, close: 다가가 닫을 때까지, lift: 들어 올릴 때까지 (2026-12-30 사용자: 더 세분화)
+    close는 near보다 over만큼 먼저 시작해 reach와 조금 겹친다. 로봇이 near 바로 앞에 서도 다음 글을 배운 자리에 있게.
+    붓기는 이어서 carry: 든 병을 컵 옆까지, tilt: 기울여 붓기, upright: 다시 세우기.
+    grasp(앞의 셋)와 pour(뒤의 셋)는 합친 것이다. cup-pour-smolvla v1이 그렇게 배웠다."""
+    t = {e["name"]: e["t"] for e in events}
+    if "lift_done" not in t and "look" not in t and "close_done" in t:      # 휴지. reach: 손끝이 above(m) 아래, 곧 갑 위에 설 때까지. close, lift는 같다 (로봇: act_run.py)
+        z = [r["tcp"][2] / 1000 for r in rows]
+        there, soon = (next((i for i, v in enumerate(z) if v < h), None) for h in (above, above + over))
+        if there is None:
+            raise SystemExit("갑 위까지 내려온 적이 없는 녹화입니다")
+        return {"reach": rows[:there + 1], "close": [r for r in rows[soon:] if r["t"] <= t["close_done"]], "lift": [r for r in rows if r["t"] > t["close_done"]]}
+    if "lift_done" not in t:
+        raise SystemExit("물건을 들어 올린 시각이 없는 녹화입니다")
+    pours = "pour_tilt" in t
+    rows, up = until_level(rows, events) if pours else rows, t["lift_done"]
+    got = {"grasp": [r for r in rows if r["t"] <= up]}
+    if "close" in t and "close_done" in t:
+        at = np.array(min(rows, key=lambda r: abs(r["t"] - t["close"]))["tcp"][:3])
+        far = [float(np.linalg.norm(np.array(r["tcp"][:3]) - at)) / 1000 for r in got["grasp"]]
+        first = lambda d: next(i for i, v in enumerate(far) if v < d)  # noqa: E731
+        got.update(reach=got["grasp"][:first(near) + 1], close=[r for r in got["grasp"][first(near + over):] if r["t"] <= t["close_done"]],
+                   lift=[r for r in got["grasp"] if r["t"] > t["close_done"]])
+    if pours:
+        held, tilt, back = [r for r in rows if r["t"] > up], t["pour_tilt"], t["pour_upright"]
+        got.update(pour=held, carry=[r for r in held if r["t"] <= tilt], tilt=[r for r in held if tilt < r["t"] <= back], upright=[r for r in held if r["t"] > back])
+    return got
 
 
 def split_up(eps: list, val: list, c: dict) -> tuple:
@@ -67,7 +85,7 @@ def steps(c: dict) -> int:
             continue
         for d in episodes(one, thing):
             rows, events = ([json.loads(x) for x in (d / f).read_text(encoding="utf-8").splitlines()] for f in ("synced.jsonl", "events.jsonl"))
-            for name, got in parts(rows, events).items():
+            for name, got in ((k, v) for k, v in parts(rows, events).items() if k in one["parts"]):
                 lines.append({"episode": d.name, "thing": thing, "step": name, "task": one["parts"][name], "from": got[0]["i"], "to": got[-1]["i"],
                               "seconds": round(got[-1]["t"] - got[0]["t"], 1)})
                 n[one["parts"][name]] += 1
@@ -96,18 +114,6 @@ def vectors(rows: list, c: dict) -> tuple:
     return s, np.array([[*r["joint"], float(r["grip_cmd"] != "close")] for r in nxt], np.float32)
 
 
-def moves(q) -> np.ndarray:
-    """관절각(rad) 여러 줄 → 줄마다 다음 줄까지의 손끝 움직임 6개. 마지막 줄은 0."""
-    return frame_moves([_frame(x) for x in q])
-
-
-def frame_moves(f) -> np.ndarray:
-    """손끝 (위치, 방향) 여러 개 → 다음 것까지의 움직임."""
-    import cv2
-    out = [np.r_[a[1].T @ (b[0] - a[0]), cv2.Rodrigues(a[1].T @ b[1])[0][:, 0]] for a, b in zip(f, f[1:])]
-    return np.array(out + [np.zeros(6)], np.float32)
-
-
 def _frame(q):
     from bedside_core.safety.joint_path import frame
     return frame(q, _links())
@@ -125,18 +131,11 @@ _LINKS = None
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
 
-def view_vectors(rows: list) -> tuple:
-    """(상태, 답). 상태는 그리퍼를 (닫았는지, 열었는지)뿐이다: 어디 있는지는 사진으로만 알게 한다.
-    한 칸이면 LeRobot이 묶음 모양을 잘못 읽어 두 칸으로 쓴다."""
-    s = np.array([[float(r["grip_cmd"] == "close"), float(r["grip_cmd"] != "close")] for r in rows], np.float32)
-    nxt = rows[1:] + rows[-1:]
-    return s, np.c_[moves(np.radians([r["joint"] for r in rows])), [float(r["grip_cmd"] != "close") for r in nxt]].astype(np.float32)
-
-
 def episodes(c: dict, thing: str = "") -> list:
     """쓸 수 있는 녹화 폴더들. thing을 주면 meta에 다른 물건이라고 적힌 회는 뺀다."""
     eps = [d for d in usable(ROOT / c["raw"]) if d.name >= c["since"]]
-    return [d for d in eps if _meta(d).get("object", thing) == thing] if thing else eps
+    want = c.get("object", thing)                      # 폴더 이름과 녹화에 적힌 이름이 다를 때 (pour_many에는 pour라고 적혀 있다)
+    return [d for d in eps if _meta(d).get("object", want) == want] if thing else eps
 
 
 def _meta(d: Path) -> dict:
@@ -169,12 +168,11 @@ def held_out(eps: list, c: dict) -> list:
     return sorted(order[c["val_every"] // 2::c["val_every"]])
 
 
-def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: bool = False) -> int:
+def main(many: bool = False, synthetic: bool = False) -> int:
     import cv2
     from lerobot.datasets import LeRobotDataset
     c, out = settings(), None
-    view = view or fix
-    out = ROOT / (c["many"]["out"] if many else c["out_fix" if fix else "out_view" if view else "out"])
+    out = ROOT / (c["many"]["out"] if many else c["out"])
     if out.exists():
         print(f"이미 있습니다: {out}\n다시 만들려면 이 폴더를 다른 이름으로 옮기세요")
         return 1
@@ -192,8 +190,8 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
     vec = {"dtype": "float32", "shape": (7,)}
     ds = LeRobotDataset.create(repo_id="local/many" if many else "local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, image_writer_threads=4, features={
         "observation.images.wrist": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channels"]},
-        "observation.state": {**vec, "names": [*NAMES, "width"]} if not view else {"dtype": "float32", "shape": (2,), "names": ["closed", "open"]},
-        "action": {**vec, "names": [*(MOVES if view else NAMES), "open"]}})
+        "observation.state": {**vec, "names": [*NAMES, "width"]},
+        "action": {**vec, "names": [*NAMES, "open"]}})
     src, n0 = [], 0
     for thing, d, task, part in eps:
         rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -202,26 +200,14 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
         if part:
             rows = parts(rows, [json.loads(x) for x in (d / "events.jsonl").read_text(encoding="utf-8").splitlines()])[part]
         rows = moving_rows(rows, c)
-        for r, s, a in zip(rows, *(view_vectors(rows) if view else vectors(rows, c))):
+        for r, s, a in zip(rows, *vectors(rows, c)):
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
             ds.add_frame({"observation.images.wrist": im, "observation.state": s, "action": a, "task": task})
         ds.save_episode()
         src.append({"name": d.name, "frames": [r["i"] for r in rows], **({"thing": thing, "raw": os.path.relpath(d.parent, ROOT), "task": task} if many else {})})
         print(f"{len(src)}/{len(eps)} {thing} {d.name} {len(rows)}장", flush=True)
-    made = []
-    if fix:
-        from offsets import make
-        for i, (_, d, _, _) in enumerate(eps):
-            if i in val:
-                continue
-            for ims, s, a in make(d, c, seed=i):
-                for x, y, z in zip(ims, s, a):
-                    ds.add_frame({"observation.images.wrist": x, "observation.state": y, "action": z, "task": c["task"]})
-                ds.save_episode()
-                made.append(len(eps) + len(made))
-            print(f"벗어난 장면 {len(made)}개 ({d.name})", flush=True)
     ds.finalize()
-    (out / "split.json").write_text(json.dumps({"train": [i for i in range(len(eps)) if i not in val] + made, "val": val, "source": src}), encoding="utf-8")
+    (out / "split.json").write_text(json.dumps({"train": [i for i in range(len(eps)) if i not in val], "val": val, "source": src}), encoding="utf-8")
     print(f"끝: {len(eps)}회, 그림 {n0} → {ds.num_frames}장, 확인용 {val}")
     if many:
         n = {t: sum(len(x["frames"]) for x in src if x["thing"] == t) for t in dict.fromkeys(x["thing"] for x in src)}
@@ -234,4 +220,4 @@ def main(view: bool = False, fix: bool = False, many: bool = False, synthetic: b
 if __name__ == "__main__":
     if "--steps" in sys.argv:
         sys.exit(steps(settings()))
-    sys.exit(main("--view" in sys.argv, "--fix" in sys.argv, "--many" in sys.argv, "--allow-synthetic" in sys.argv))
+    sys.exit(main("--many" in sys.argv, "--allow-synthetic" in sys.argv))

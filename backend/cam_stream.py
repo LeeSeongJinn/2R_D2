@@ -3,8 +3,7 @@
     CAM_TOKEN=<정한값> python cam_stream.py --host 0.0.0.0      # 책상 카메라(C270) → http://<이PC>:8770/desk.mjpg
     python cam_stream.py --cams desk,face                         # 얼굴 카메라도 보낼 때 (/face.mjpg)
 받는 PC(GPU 노트북)에서:
-    GAZE_DESK_CAM=http://<이PC>:8770/desk.mjpg GAZE_CAM_TOKEN=<같은값> ./run_gpu.sh --engine gaze3d
-gaze_ui/README.md "GPU 노트북에서 시선 계산"
+    GAZE_DESK_CAM=http://<이PC>:8770/desk.mjpg GAZE_CAM_TOKEN=<같은값> tools/robot/gaze.sh
 
 - 영상은 메모리에서 최신 한 장만 들고 보낸다. 파일로 저장하지 않는다 (얼굴 영상 저장 금지 규칙).
 - 기본은 이 PC 안(127.0.0.1)에서만 받는다. 네트워크로 열려면(--host 0.0.0.0) CAM_TOKEN을 정해야 하고,
@@ -17,8 +16,8 @@ from urllib.parse import parse_qs, urlparse
 import cv2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "gaze_ui", "gaze"))     # 카메라 고르기는 시선 프로그램의 것을 쓴다
-from common import FACE, desk_cam, desk_flip, fix_desk  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "gaze"))     # 카메라 고르기는 시선 프로그램의 것을 쓴다
+from cams import FACE, desk_cam, desk_flip, fix_desk  # noqa: E402
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 BOUNDARY = "frame"

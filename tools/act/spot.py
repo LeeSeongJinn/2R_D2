@@ -155,6 +155,10 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     LAST.clear()
     LAST.update(body=None if seen is None else (seen, miss), top=top, points=(len(part), None))
     side_ok, top_ok = seen is not None and miss <= c["yaw_miss"], top is not None and top[1] <= c["top_miss"]
+    if c.get("loose"):                                       # 녹화 (Station.go_around): 방향이 애매해도 덜 어긋난 쪽으로 간다. 앞에 가서 다시 잰다 (2026-12-30 사용자)
+        both = [(m / c[k], a) for k, a, m in (("yaw_miss", seen, miss), ("top_miss", *(top or (None, 0.0)))) if a is not None]
+        yaw = min(both)[1] if both else 0.0 if yaw is None else yaw
+        return Spot(f.x, f.y, grip_z(table, table + height, thing), yaw, table + height, table)
     if top_ok and side_ok and turn_gap(top[0], seen) > c["yaw_agree"]:      # 둘 다 잘 맞는데 서로 다르면 어느 쪽도 믿지 않고 다시 잰다
         raise NotYet(f"{name} 윗면과 옆면으로 잰 방향이 달라요 ({math.degrees(turn_gap(top[0], seen)):.0f}도). 다시 잴게요")
     if top_ok:
@@ -263,11 +267,15 @@ def tall(depth_m, k, t, x: float, y: float, r: float):
 
 
 def standing_at(mask, depth_m, k, t, posts: list) -> bool:
-    """찾은 물건이 자리를 이미 아는 것(posts) 가운데 하나인지."""
+    """찾은 물건이 자리를 이미 아는 것(posts) 가운데 하나인지. 그보다 높이 솟은 것은 그 위에 놓인 다른 물건이다."""
     if not posts:
         return False
     p = _points(depth_m, np.asarray(mask).astype(bool), k, t)
-    return len(p) > 0 and any(np.hypot(*(np.median(p[:, :2], axis=0) - [o.x, o.y])) < o.half + 0.03 for o in posts)
+    if not len(p):
+        return False
+    at = np.array([[*np.median(p[:, :2], axis=0), 0.0]])              # 가운데가 그 자리 바로 위인지. 긴 멀티탭을 원으로 보면 옆의 휴지 갑까지 멀티탭이 된다
+    high = float(np.percentile(p[:, 2], 95))
+    return any(float(body.distance(at, o)[0]) < 0.03 and high < o.top + 0.02 for o in posts)
 
 
 def paper(found: list, depth_m, k, t, names: dict, pcfg: dict, c: dict) -> np.ndarray:
@@ -304,7 +312,82 @@ def beside_points(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) 
     return p[(np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
 
 
-def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:
+def covered(img, mask, k, t, table: float, c: dict) -> tuple:
+    """책상에서 나무색이 아닌 넓은 자리들의 점 (N, 2) m과, 물건에 가려 못 본 자리의 점. 접시처럼 낮아서 깊이로는 못 보는 것을 찾는다.
+    mask: 이미 아는 물건들의 픽셀. 거기 가린 자리는, 보이는 조각들을 이으면 접시일 데만 덮인 것으로 친다 (병에 가린 접시 위에 병을 놓았다. 실물 2026-12-30 13:31).
+    그늘은 밝기만 바뀌므로 색조(Lab의 a, b)만 비교한다."""
+    g = c["bare"]
+    xy = np.stack(np.meshgrid(np.arange(*g["x"], g["cell"]), np.arange(-g["y"], g["y"], g["cell"]), indexing="ij"), -1)
+    u = np.round(pixels(np.c_[xy.reshape(-1, 2), np.full(xy[..., 0].size, table)], k, t)).astype(int)
+    h, w = img.shape[:2]
+    known = cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) > 0
+    ok = (u[:, 0] >= 0) & (u[:, 0] < w) & (u[:, 1] >= 0) & (u[:, 1] < h)
+    inside_ = ok.copy()
+    ok[ok] = ~known[u[ok, 1], u[ok, 0]]
+    behind = np.zeros(len(u), np.uint8)
+    if not ok.any():
+        return np.empty((0, 2)), np.empty((0, 2))
+    lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(float)[u[ok, 1], u[ok, 0], 1:]
+    odd = np.zeros(len(u), np.uint8)
+    odd[ok] = np.linalg.norm(lab - np.median(lab, 0), axis=1) > g["chroma"]
+    n = max(1, round(g["thin"] / g["cell"]))
+    odd = cv2.morphologyEx(odd.reshape(xy.shape[:2]), cv2.MORPH_OPEN, np.ones((n, n), np.uint8))
+    behind[inside_ & ~ok] = 1
+    behind = behind.reshape(odd.shape)
+    # 가린 자리를 건너 이어진 조각들은 한 물건으로 보고 넓이를 센다
+    count, group = cv2.connectedComponents(cv2.dilate(odd, np.ones((3, 3), np.uint8)) | behind)
+    out = np.zeros_like(odd)
+    for i in range(1, count):
+        part = (group == i) & (odd > 0)
+        if part.sum() * g["cell"] ** 2 <= g["least"]:
+            continue
+        hull = np.zeros_like(odd)
+        cv2.fillConvexPoly(hull, cv2.convexHull(np.argwhere(part)[:, ::-1].astype(np.int32).reshape(-1, 1, 2)), 1)
+        out |= part.astype(np.uint8) | (hull & behind)
+    return xy[out > 0], xy[(behind > 0) & (out == 0)]
+
+
+def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
+    """책상에서 솟아 있는데 무엇인지 모르는 덩어리들 (body.Post). 잡을 물건(s)과 known(자리를 아는 것들)은 뺀다. 덩어리는 block 크기의 네모 여러 개로 나눠, 솟은 점이 있는 데만 덮는다."""
+    g, me = c["lumps"], body.Post("", s.x, s.y, thing.get("widest", thing["half"]) * (1.0 if thing.get("round") else math.sqrt(2)), 0.0, s.top, round=True)
+    p = _points(depth_m, cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) == 0, k, t)
+    (x0, x1), wide, cell = g["x"], g["y"], g["cell"]
+    p = p[(p[:, 0] > x0) & (p[:, 0] < x1) & (np.abs(p[:, 1]) < wide) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
+    for o in (*known, me):
+        p = p[body.distance(p, o) > 0.015]
+    if len(p) <= c["around_points"]:
+        return []
+    ij = ((p[:, :2] - [x0, -wide]) / cell).astype(int)
+    grid = np.zeros((int((x1 - x0) / cell) + 2, int(2 * wide / cell) + 2), np.uint8)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    n, lab = cv2.connectedComponents(cv2.morphologyEx(grid, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)))
+    out, at = [], lab[ij[:, 0], ij[:, 1]]
+    for i in range(1, n):
+        q = p[at == i]
+        if len(q) <= c["around_points"]:
+            continue
+        out += pieces(q, g["block"], "모르는 물건")
+    return out
+
+
+def pieces(q, block: float, name: str) -> list:
+    """점들 (N, 3)을 block 크기의 네모 여러 개(body.Post)로 덮은 것. 전체를 네모 하나로 싸면 휜 덩어리가 옆의 컵까지 덮었다 (실물 2026-12-30 12:02, 틈 -5mm)."""
+    out, box = [], np.floor(q[:, :2] / block).astype(int)
+    for b in np.unique(box, axis=0):
+        r = q[(box == b).all(1)]
+        lo, hi = r[:, :2].min(0), r[:, :2].max(0)
+        out.append(body.Post(name, *((lo + hi) / 2).tolist(), max(float(hi[0] - lo[0]) / 2, 0.002), 0.0, float(r[:, 2].max()), max(float(hi[1] - lo[1]) / 2, 0.002)))
+    return out
+
+
+def surface(f, depth_m, k, t, table: float, block: float, name: str) -> list:
+    """무엇인지는 알지만 크기를 못 잰 물건(f): 보이는 겉면 그대로를 덮은 것 (body.Post). 보이는 점이 적으면 []."""
+    p = _points(depth_m, cv2.erode(np.asarray(f.mask).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
+    p = p[(p[:, 2] > table + 0.02) & (p[:, 2] < table + 0.40)]
+    return pieces(p, block, name) if len(p) >= 150 else []
+
+
+def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0, fingers: float = 0.0) -> tuple:
     """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다.
     others: 이미 재어 둔 옆 물건들(body.Post). 그 자리에서 near 안의 점은 뺀다. 손가락이 그것에 닿는지는 길 검사가 따로 본다."""
     p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
@@ -313,6 +396,15 @@ def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: flo
         p = p[body.distance(p, o) > near]
     q = (p - tip) @ r
     x = q[(q[:, 2] > 0.005) & (q[:, 2] < 0.10) & (np.abs(q[:, 0]) < 0.12), 0]
+    # 손가락 밖(fingers)에 떨어져 있는 옆 물건은 이 물건이 아니다. 갑이 13~19cm 옆에 있으면 가운데 있는 병을 27~45mm 벗어났다고 했다 (실물 2026-12-30, 7회).
+    # 손가락 안쪽에 있거나 물건과 이어져 있는 것은 빼지 않는다. 자리를 아는 옆 물건에 손가락이 닿는지는 길 검사가 본다
+    count, edge = np.histogram(x, np.arange(-0.12, 0.1201, 0.005))
+    empty = count <= 0.05 * count.max(initial=0)
+    for sign in (1, -1) if fingers else ():                  # 녹화만 (Station.goes). 다른 프로그램에서는 옆에 온 손일 수 있어 전처럼 넣고 잰다
+        far = np.flatnonzero(empty & (sign * (edge[:-1] + 0.0025) > fingers - 0.010))
+        if len(far):
+            cut = sign * float(min(sign * (edge[far] + 0.0025)))
+            x = x[sign * x < max(sign * cut, 0.0)]
     return (len(x), *np.percentile(x, [1, 99]).tolist()) if len(x) else (0, 0.0, 0.0)
 
 
@@ -325,6 +417,12 @@ def steady(spots: list, same: float, fold: int = 4) -> Spot:
     turn = np.exp(1j * fold * np.array([s.yaw for s in spots])).mean()          # 90도(긴 물건은 180도)마다 같은 방향
     z, top, table = (float(np.mean([getattr(s, k) for s in spots])) for k in ("z", "top", "table"))
     return Spot(*xy.mean(0).tolist(), z, float(np.angle(turn) / fold % (2 * math.pi / fold)), top, table)
+
+
+def typical(spots: list, n: int) -> list:
+    """가운데 값에 가장 가까운 n개. 잴 때마다 조금씩 달라도 튄 것을 빼고 쓸 때."""
+    xy = np.array([[s.x, s.y] for s in spots])
+    return [spots[i] for i in np.argsort(np.linalg.norm(xy - np.median(xy, 0), axis=1))[:n]]
 
 
 def move_hint(x: float, y: float, area: dict) -> str:

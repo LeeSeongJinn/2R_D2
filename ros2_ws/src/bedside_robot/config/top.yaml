@@ -26,7 +26,7 @@ record:
   table_z: [-0.022, 0.015]
 things:
   charger:                     # 1단계: 이미 꽂힌 충전선의 끝을 거치대에 두고 집는다. 2단계의 어댑터도 같은 방법으로 집는다
-    approved: false            # ★확인
+    approved: true             # 2026-12-29 사용자 승인: 손끝이 테이블 위 1cm까지 내려가고, 15N으로 쥐고, 내려가다 8N이면 멈춘다. ★확인: 실물 결과
     name: 충전기
     task: pick up the charger
     from: top

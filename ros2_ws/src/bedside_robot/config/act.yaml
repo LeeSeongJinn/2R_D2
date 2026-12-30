@@ -1,14 +1,9 @@
-# 학습한 모델(ACT)로 티슈 뽑기. 길이 m, 각도 rad, 힘 N. 실물 미검증.
-model:
-  name: tissue-act             # MLflow 이름과 버전. 로봇은 approve한 버전만 쓴다 (아직 승인 전)
-  version: 1
-  sha256: a0ec18745e23dd0c899982f9c0a4291a1dde3f60a919ed3bb14c80cb26cb1ef5   # 다른 파일이면 실행하지 않는다
-  answer: joints               # joints: 관절각으로 답하는 모델(v1), moves: 손끝 움직임으로 답하는 모델(convert.py --view)
+# 학습한 모델(SmolVLA)로 티슈 뽑기와, 물건을 잡는 여러 프로그램이 함께 쓰는 한계값. 길이 m, 각도 rad, 힘 N. (파일 이름의 act는 처음 쓰던 모델 이름. docs/ACT.md)
+model:                         # 모델이 무엇이든 같은 값. 이름·버전·파일은 아래 smolvla, smolvla_pour
   host: 127.0.0.1
-  port: 8791                   # policy_server.py --port 8791로 켠다. SmolVLA(8790)와 함께 켜 두려고 나눔 (2026-12-24 사용자 요청)
   timeout_s: 1.0               # 답이 이보다 늦으면 멈춘다
   chunk: 50                    # 0.1초 간격으로 5초
-smolvla:                       # --smolvla를 붙이면 위 model에서 이것만 바꿔 쓴다. 검사·속도·힘 한계와 마지막 맞추기는 ACT와 같다. 실물 시험 전, 승인 전
+smolvla:                       # 티슈를 뽑는 모델. 2026-12-29 사용자 승인 (docs/MODELS.md)
   name: tissue-smolvla
   version: 1
   port: 8790

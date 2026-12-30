@@ -21,40 +21,44 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
-from backend.app.input import allowed, deliver, pin_mock_env, same_page  # noqa: E402
-from backend.app.state import State  # noqa: E402
+from backend.app.input import HANDS, SAFE, allowed, answer_text, deliver, eyes_level, eyes_pick, named, own_origins, pin_mock_env, same_page  # noqa: E402
+from backend.app.state import NAMES, State  # noqa: E402
 
-BODY_MAX = 200
+BODY_MAX, CALIB_MAX = 200, 600
 NO_CACHE = {"Cache-Control": "no-cache"}
 
 
-def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all"):
+def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all", eye_pick: bool = False, patients=None):
     """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다.
     level: 누를 수 있는 범위 safe | all (input.py).
-    tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다."""
+    tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다. 눈으로 고르기 모드인 화면이 있는 동안만 켠다 (웹캠도 그때만).
+    eye_pick: 눈으로 고른 물건과 "예"를 받는다. False면 연습.
+    patients: 환자 고르기 (patients.Patients). 없으면 화면에 없다."""
     from fastapi import FastAPI
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
     from fastapi.staticfiles import StaticFiles
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     web = ROOT / "frontend" / "patient"
-    origin = f"http://{cfg['host']}:{cfg['port']}"
+    origins = own_origins(cfg["host"], cfg["port"])
+    labels = (cfg.get("gaze") or {}).get("labels") or {}
     gaze_on, switching = True, asyncio.Lock()     # 화면의 시선 켬/끔. 저장하지 않는다
 
     @app.get("/api/state")
     def get_state():
-        return {**state.view(), "mock": mock, "input": sender is not None, "picks": allowed(level if sender else "", state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "",
+        now = state.view()
+        return {**now, "mock": mock, "input": sender is not None, "picks": allowed("" if not sender else "safe" if now["held"] else level, state.picks), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "", "eye_pick": eye_pick and sender is not None,
                 "gaze_on": gaze_on, "gaze_toggle": sender is not None,
-                "relock_s": (cfg.get("gaze") or {}).get("relock_s", 20)}
+                "patient": patients.view() if patients else None, "patient_free": sender is not None and state.resting()}
 
-    async def read_json(request: Request):
+    async def read_json(request: Request, most: int = BODY_MAX):
         """같은 화면의 작은 JSON만 받는다. (본문, None) 또는 (None, 거절 응답)."""
-        if not same_page(request.headers.get("origin"), request.headers.get("content-type"), origin):
+        if not same_page(request.headers.get("origin"), request.headers.get("content-type"), origins):
             return None, Response(status_code=403)
         body = b""
         async for chunk in request.stream():
             body += chunk
-            if len(body) > BODY_MAX:
+            if len(body) > most:
                 return None, Response(status_code=400)
         try:
             data = json.loads(body)
@@ -62,29 +66,54 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
             data = None
         return (data, None) if isinstance(data, dict) else (None, Response(status_code=400))
 
+    watching, switch = set(), threading.Lock()
+
+    def turn_off() -> None:
+        with switch:
+            if not watching:
+                tracker.close()
+
     @app.get("/events/gaze")
     async def gaze_events(request: Request):
         if tracker is None:
             return Response(status_code=404)
+        if request.headers.get("origin") not in (None, *origins):      # 다른 웹 페이지가 웹캠을 켜지 못하게
+            return Response(status_code=403)
 
         async def lines():
-            last = None
-            while not await request.is_disconnected():
-                g = tracker.latest()
-                if g and g["t"] != last:
-                    last = g["t"]
-                    yield f"data: {json.dumps(g)}\n\n"
-                await asyncio.sleep(0.02)
+            last, me = None, object()
+            watching.add(me)
+            try:
+                while not await request.is_disconnected():
+                    if not gaze_on:                        # 시선 끔: 자식을 다시 켜지 않는다
+                        break
+                    tracker.start()                        # 이미 켜져 있으면 그대로. 막 꺼지던 참이면 다시 켠다
+                    g = tracker.latest()
+                    if g and g["t"] != last:
+                        last = g["t"]
+                        yield f"data: {json.dumps(named(g, labels, state.items, NAMES))}\n\n"
+                    await asyncio.sleep(0.02)
+            finally:
+                watching.discard(me)                       # 마지막 화면이 모드를 껐거나 닫혔으면 끈다
+                threading.Thread(target=turn_off, daemon=True).start()
         return StreamingResponse(lines(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
-    @app.get("/api/face")
-    async def face():
-        """맞추기 화면의 웹캠 미리보기 한 장. 저장하지 않는다."""
-        got = await run_in_threadpool(tracker.request, "frame", 1.0) if tracker else {}
+    async def picture(cmd: str):
+        got = await run_in_threadpool(tracker.request, cmd, 1.0) if tracker else {}
         if not got.get("jpeg"):
             return Response(status_code=404)
         return Response(base64.b64decode(got["jpeg"]), media_type="image/jpeg",
                         headers={"Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin"})
+
+    @app.get("/api/face")
+    async def face():
+        """맞추기 화면의 웹캠 미리보기 한 장. 저장하지 않는다."""
+        return await picture("frame")
+
+    @app.get("/api/desk")
+    async def desk():
+        """책상 카메라 최신 한 장. 눈으로 고르기 모드인 동안만 있다. 저장하지 않는다."""
+        return await picture("desk")
 
     @app.get("/api/calib")
     async def calib_status():
@@ -94,19 +123,13 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
 
     @app.post("/api/calib/{cmd}")
     async def calib(cmd: str, request: Request):
-        if tracker is None or cmd not in ("start", "collect", "finish", "reset"):
+        """시선 맞추기 (desk_child.py). 값이 맞는지는 자식이 본다."""
+        if tracker is None or cmd not in ("check", "points", "start", "keep", "cancel"):
             return Response(status_code=404)
-        data, refused = await read_json(request)
+        data, refused = await read_json(request, CALIB_MAX)
         if refused:
             return refused
-        kw, timeout = {}, 10.0
-        if cmd == "collect":
-            try:
-                kw = {"x": float(data["x"]), "y": float(data["y"]), "ms": min(3000, int(data["ms"]))}
-            except (KeyError, TypeError, ValueError):
-                return Response(status_code=400)
-            timeout = kw["ms"] / 1000 + 3
-        return JSONResponse(await run_in_threadpool(tracker.request, cmd, timeout, **kw))
+        return JSONResponse(await run_in_threadpool(tracker.request, cmd, 10.0, **{k: data[k] for k in ("corners", "grid", "eye") if k in data}))
 
     @app.post("/pick")
     async def pick(request: Request):
@@ -115,13 +138,57 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         data, refused = await read_json(request)
         if refused:
             return refused
+        if data.get("by") == "eyes" and not eye_pick and data.get("pick") not in SAFE:
+            return Response(status_code=403)
+        if data.get("by") == "eyes" and data.get("pick") in HANDS:
+            return Response(status_code=403)
         now = state.view()
-        return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
-                                            screen=now["screen"], level=level, item=now["item"], on=data.get("item")))
+        reach = eyes_level(level, data.get("pick"), state.items, data.get("by") == "eyes", eye_pick)
+        if now["held"]:                            # 쥔 것을 놓기 전에는 아무것도 시킬 수 없다 (눈으로도)
+            reach = "safe"
+        return Response(status_code=deliver(data.get("pick"), state.picks, sender.send, sender.stop,
+                                            screen=now["screen"], level=reach, item=now["item"], on=data.get("item")))
+
+    @app.post("/let-go")
+    async def let_go(request: Request):
+        """[멈춤] 뒤 쥐고 있는 것을 놓는다 (통합 프로그램만). 누르기만 된다: 눈으로 고르는 /pick에는 없다."""
+        if sender is None or level != "all":
+            return Response(status_code=404)
+        _, refused = await read_json(request)
+        if refused:
+            return refused
+        if not state.view()["held"]:
+            return Response(status_code=409)
+        sender.send("놓기")
+        return Response(status_code=200)
+
+    @app.post("/answer")
+    async def answer(request: Request):
+        """로봇 옆 사람의 확인 (통합 프로그램만). 팔이 움직인다. 누르기만 된다: 눈으로 고르는 /pick에는 없다. 지금 묻는 질문의 번호가 아니면 409."""
+        if sender is None or level != "all":
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        text = answer_text(data, state.view()["ask"])
+        if not text:
+            return Response(status_code=409)
+        sender.send(text)
+        return Response(status_code=200)
+
+    @app.post("/patient")
+    async def choose_patient(request: Request):
+        """환자 고르기. 팔을 움직이지 않으므로 safe에서도 된다. 로봇이 쉴 때만."""
+        if sender is None or patients is None:
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        return Response(status_code=patients.choose(data.get("id"), state.resting()))
 
     @app.post("/gaze-mode")
     async def gaze_mode(request: Request):
-        """음성+시선 ↔ 음성만. 팔을 움직이지 않으므로 safe에서도 된다."""
+        """음성+시선 ↔ 음성만. 팔을 움직이지 않으므로 safe에서도 된다. 끄면 눈으로 고르기도 끝나고 웹캠을 놓는다."""
         nonlocal gaze_on
         if sender is None:
             return Response(status_code=404)
@@ -134,8 +201,8 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         async with switching:                       # 빨리 두 번 눌러도 차례로
             gaze_on = on
             sender.gaze(on)
-            if tracker:
-                await run_in_threadpool(tracker.set_enabled, on)
+            if tracker and not on:
+                await run_in_threadpool(tracker.close)
         return Response(status_code=200)
 
     @app.post("/release")
@@ -196,41 +263,54 @@ def main() -> None:
 
     from backend.app.ros_bridge import Bridge
     from bedside_core.config import config_path, load_config
+    from backend.app.patients import Patients
     from bedside_core.store import make_store
+    from bedside_core.store.who import make_who
     ap = argparse.ArgumentParser()
     ap.add_argument("--store", default="file")
     ap.add_argument("--patient", default="")
     ap.add_argument("--input", action="store_true", help="화면에서 누른 것을 보낸다 (모의 전용, 도메인 77 고정)")
     ap.add_argument("--host", default="", help="여는 주소. 비우면 backend.yaml의 host (이 PC 안에서만)")
-    ap.add_argument("--touch", choices=["safe", "all"], default="", help="실제 로봇에서 누르기. safe: 취소·아니오·멈춤·간호사, all: 물건과 예까지 (input.py)")
+    ap.add_argument("--touch", choices=["safe", "all"], default="", help="실제 로봇에서 누르기. safe: 취소·아니오·멈춤, all: 물건과 예까지 (input.py)")
+    ap.add_argument("--eyes", action="store_true", help="--touch safe여도 눈으로 고른 물건은 받는다. 팔이 출발한다 (통합 프로그램의 화면에서만 쓴다)")
+    ap.add_argument("--plug", action="store_true", help="[충전기 꽂기] 칸. 누르면 옆 사람 확인을 거쳐 팔이 움직인다 (통합 프로그램의 화면에서만 쓴다)")
+    ap.add_argument("--feed", action="store_true", help="[과자] 먹여주기 칸 (--plug와 같다)")
     a, _ = ap.parse_known_args()
     if a.input and a.touch:
         ap.error("--input(모의)과 --touch(실제)는 같이 못 쓴다")
+    if a.eyes and not a.touch:
+        ap.error("--eyes는 --touch와 같이 쓴다")
     if a.input:
         pin_mock_env(os.environ)          # rclpy.init 전에 해야 한다
     cfg = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))
     cfg["host"] = a.host or cfg["host"]
-    core = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))
-    store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록만 읽는다
-    state = State(cfg, {k: v.names for k, v in store.items().items()})
+    mock = os.environ.get("ROS_DOMAIN_ID") == "77"
+    core = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml" if mock else "real.yaml"))
+    store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록과, 고른 환자에게 카드가 있는지만 읽는다
+    voice = yaml.safe_load((ROOT / "ros2_ws/src/bedside_voice/config/voice.yaml").read_text(encoding="utf-8"))["voice_id"]
+    who = make_who(core, ROOT)
+    patients = Patients(who, store, ROOT / voice["voiceprint"], core["card_max_age_h"]) if who else None
+    state = State(cfg, {k: v.names for k, v in store.items().items()}, plug=a.plug, feed=a.feed)
     rclpy.init()
     node = Bridge(state, cfg.get("camera_topic", ""))
     sender = None
     if a.input or a.touch:
         from backend.app.ros_send import Sender
         sender = Sender(node)
-    # 시선은 입력을 켤 때만 (보기 전용 backend가 gaze_ui가 쓸 웹캠을 잡지 않게)
     tracker, gaze = None, cfg.get("gaze") or {}
-    if (a.input or a.touch == "all") and gaze.get("enabled"):      # 눈으로는 물건을 고르므로 all일 때만
+    python = ROOT / os.path.expanduser(gaze.get("python") or "none")
+    if python.exists():
         from backend.app.gaze_proc import GazeProcess
-        env = {"GAZE_FACE_CAM": str(gaze["camera"])} if str(gaze.get("camera", "")) else {}
-        tracker = GazeProcess([str(ROOT / gaze["python"]), str(ROOT / "backend/app/gaze_child.py")], env, gaze["restart_s"])
-        tracker.start()
+        env = {k: str(gaze[v]) for k, v in (("GAZE_FACE_CAM", "camera"), ("GAZE_DESK_CAM", "desk_camera")) if str(gaze.get(v, ""))}
+        if a.eyes:
+            env["GAZE_CARDS"] = "0"          # 묻지 않으므로 예·아니오 점이 필요 없다. 켜 두면 그 옆의 컵과 병이 빠진다 (2026-12-29)
+        tracker = GazeProcess([str(python), str(ROOT / "backend/app/desk_child.py"), gaze["engine"]], env, gaze["restart_s"])
+        perception = yaml.safe_load((ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml").read_text(encoding="utf-8"))
+        gaze["labels"] = perception["node"]["labels"]
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
-    mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)
     try:
-        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all"), host=cfg["host"], port=cfg["port"], log_level="warning",
+        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all", a.eyes or eyes_pick(a.input, a.touch, gaze), patients), host=cfg["host"], port=cfg["port"], log_level="warning",
                     timeout_graceful_shutdown=1)     # 열려 있는 시선 연결 때문에 안 꺼지지 않게
     finally:
         if tracker:

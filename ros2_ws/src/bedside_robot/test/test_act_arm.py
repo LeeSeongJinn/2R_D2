@@ -97,3 +97,15 @@ def test_moving_and_stop_ask_the_driver():
     assert len(halted) == 1 and halted[0] >= t + 0.5                          # 출발이 늦을 수 있는 동안은 계속 서 있는지 본다
     arm.close_gripper()
     assert grips == ["close"]
+
+
+def test_it_knows_how_long_the_controller_stretches_a_path():
+    """실물 2026-12-30 12:57: 4.17초로 보낸 33칸(가장 큰 칸 약 2.1도)을 제어기가 8.6초로 늘렸고, 두 배를 넘었다며 멈췄다."""
+    arm, dr, _, _ = rig()
+    arm.arm.a["joint_acc"] = np.radians(20)
+    path = [np.full(6, np.radians(2.14 * k)) for k in range(1, 34)]
+    assert 8.6 < arm.takes(np.zeros(6), path) < 9.5
+    arm.acc = np.radians(30)
+    assert 8.6 < arm.takes(np.zeros(6), path) < 9.5                 # 가속도를 올려도 제어기의 시간은 줄지 않았다 (실물 2026-12-30)
+    arm.start_path(path, 4.0)
+    assert np.isclose(dr.sent[-1][3], 30)

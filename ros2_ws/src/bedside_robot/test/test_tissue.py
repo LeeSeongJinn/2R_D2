@@ -48,3 +48,30 @@ def test_nearer_places_stay_on_tissue_that_stands_high_enough():
     g = find(p, T)
     got = list(nearer(p, g, (0.55, 0.0), T))
     assert got and all(h.x < g.x and h.peak - h.top >= T["min_rise"] and h.z <= h.peak for h in got) and min(h.x for h in got) > 0.58
+
+
+def test_the_box_measured_from_home_is_found_beside_another_and_with_tissue_over_the_screen_edge():
+    """실물 2026-12-30: 충전기와 선을 두 번째 갑으로 세거나, 늘어진 휴지가 화면 끝에 닿았다고 6회 거절했다."""
+    p = scene()
+    p[(abs(p[..., 0] - 0.62) < 0.05) & (abs(p[..., 1] + 0.12) < 0.05), 2] = 0.10      # 갑만 한 다른 것
+    with pytest.raises(NoTissue, match="2개"):
+        find(p, T)
+    g, want = find(p, T, near=(0.45, 0.02)), find(scene(), T)
+    assert np.allclose([g.x, g.y, g.z], [want.x, want.y, want.z], atol=0.003)
+    with pytest.raises(NoTissue):
+        find(p, T, near=(0.30, -0.15))                                                  # 잰 자리에 갑이 없다
+    p = scene()
+    p[(abs(p[..., 0] - 0.45) < 0.03) & (p[..., 1] > 0.05), 2] = 0.12                    # 화면 끝까지 늘어진 휴지. 솟은 끝은 화면 안
+    with pytest.raises(NoTissue, match="화면 끝"):
+        find(p, T)
+    g = find(p, T, near=(0.45, 0.02))
+    assert np.hypot(g.x - want.x, g.y - want.y) < 0.01
+
+
+def test_a_box_split_in_two_by_the_shadow_of_standing_tissue_is_one_box():
+    p = scene(ridge=0.0)
+    p[(p[..., 1] > 0.021) & (p[..., 1] < 0.031), 2] = -1.0                                # 휴지 뒤로 깊이가 빈 띠
+    with pytest.raises(NoTissue):
+        find(p, T)
+    g, want = find(p, T, near=(0.45, 0.02)), find(scene(ridge=0.0), T)
+    assert np.hypot(g.x - want.x, g.y - want.y) < 0.006 and abs(g.top - want.top) < 0.002

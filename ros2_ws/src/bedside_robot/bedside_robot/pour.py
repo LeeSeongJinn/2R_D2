@@ -202,6 +202,7 @@ class Pouring:
 
     def __init__(self, run: SideRun, p: Pour, hold_s: float, rec=None):
         self.run, self.p, self.hold_s, self.rec = run, p, hold_s, rec
+        self.cup = None                                    # 컵 (body.Post). for_episode가 넣는다
         self.path = [np.asarray(q, float) for q in p.there()]
 
     def _event(self, name: str, **kw) -> None:
@@ -223,15 +224,22 @@ class Pouring:
             raise Halt("들어 올린 자리가 아니에요")
         run._go(self.p.carry[1:], "컵 옆으로 옮기기")
         self._event("pour_tilt")
-        run._go(self.p.tilt[1:], "병 기울이기")
+        self._tilt(self.p.tilt[1:], "병 기울이기")
         end = time.monotonic() + self.hold_s
         while time.monotonic() < end:
             run._stop_if()
             time.sleep(run.c["loop"]["poll_s"])
         self._event("pour_upright")
-        run._go(self.p.tilt[-2::-1], "병 세우기")
+        self._tilt(self.p.tilt[-2::-1], "병 세우기")
         run._go(self.p.carry[-2::-1], "들어 올린 자리로")
         self._event("pour_done")
+
+    def _tilt(self, points, text: str) -> None:
+        self.run.tilting = True
+        try:
+            self.run._go(points, text)
+        finally:
+            self.run.tilting = False
 
     def _back(self) -> None:
         now = np.asarray(self.run.arm.joints(), float)
@@ -240,15 +248,18 @@ class Pouring:
             raise Halt("붓는 길에서 벗어나 있어요. 직원이 확인해 주세요")
         back = self.path[:k][::-1]
         if back:
-            self.run._go(back, "붓는 길을 거꾸로")
+            self._tilt(back, "붓는 길을 거꾸로")
 
 
 def for_episode(run: SideRun, bottle: Spot, cup_spot: Spot, cup_thing: dict, rec=None) -> Pouring:
     """잡아 올린 run에서 붓기 준비. 길이 없으면 NoWay."""
     c, links = run.c, run.c["limits"]["links"]
     grasp_q = run.p.legs["up"][0]
-    p = plan(run.arm.joints(), run.load, mouth_in_hand(bottle, grasp_q, links), cup_of(cup_spot, cup_thing), c)
-    return Pouring(run, p, c["side"]["pour"]["hold_s"], rec)
+    cup = cup_of(cup_spot, cup_thing)
+    p = plan(run.arm.joints(), run.load, mouth_in_hand(bottle, grasp_q, links), cup, c)
+    out = Pouring(run, p, c["side"]["pour"]["hold_s"], rec)
+    out.cup = cup
+    return out
 
 
 __all__ = ["Pour", "Pouring", "NoWay", "cup_of", "for_episode", "lean", "mouth_in_hand", "plan", "turn_for"]

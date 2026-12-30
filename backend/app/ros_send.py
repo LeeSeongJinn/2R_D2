@@ -38,7 +38,9 @@ class Sender:
 
     def send(self, text: str) -> None:
         self.node.get_logger().info(f"화면에서: {text}")
-        self.pub.publish(Utterance(request_id=uuid.uuid4().hex, text=text, confidence=1.0))
+        m = Utterance(request_id=uuid.uuid4().hex, text=text, confidence=1.0)
+        m.header.frame_id = "screen"      # 말이 아니라 화면에서 고른 것 (통합 프로그램은 말로 한 것만 되묻는다)
+        self.pub.publish(m)
 
     def stop(self) -> None:
         self.node.get_logger().warn("화면에서: 멈춤")

@@ -20,6 +20,12 @@ class Alone:
         """st: 카메라 자세를 아는 Station. hide(), mine(): 지울 것과 남길 것 [body.Post], 홈에서 잰 자리."""
         self.policy, self.st, self.hide, self.mine = policy, st, hide, mine
 
+    def __getattr__(self, name):
+        """step(단계): 단계마다 글이 다른 모델이면 그 단계로 묻되, 사진은 똑같이 지운다 (vla_whole.py). 단계를 모르는 모델이면 없는 것."""
+        if name != "step" or not hasattr(self.__dict__.get("policy"), "step"):
+            raise AttributeError(name)
+        return lambda step: Alone(self.policy.step(step), self.st, self.hide, self.mine)
+
     def ask(self, img, now, width):
         if width > HAND["open"]:                                          # 쥔 뒤에는 든 물건이 화면에서 움직이므로 지우지 않는다
             img = self.clean(img, now)

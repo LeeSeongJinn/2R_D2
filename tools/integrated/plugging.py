@@ -1,0 +1,118 @@
+"""충전기를 고정대에서 집어 멀티탭에 끝까지 꽂기. 순서, 사람 확인, 힘 한계는 tools/act/plug_trial.py --press 그대로다 (기존 방식만, 강화학습 모델은 승인 전).
+
+확인은 로봇 옆 사람이 환자 화면이나 터미널에서 한다. 사람이 '예'라고 하기 전에는 이 파일이 팔을 움직이지 않는다.
+"""
+from __future__ import annotations
+
+import plug_push as pp
+import plug_trial as pl
+import record_pick as rp
+from bedside_core.safety import body
+from bedside_robot import plug, side_pick
+
+rt, QUIT, NEAR = rp.rt, "사람이 그만둠", 0.06
+START = ("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 책상에는 고정대에 세운 충전기와 빈 멀티탭만 있고, 멀티탭 플러그가 벽에서 빠져 있고, 다른 PC의 로봇 서버를 껐습니까?",
+         "펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰고, 멀티탭이 테이프로 붙어 있고, 끝나면 그 영역을 끌 것입니까? 마지막에 위에서 40N까지 누릅니다")
+UPRIGHT = "충전기가 구멍에 곧게 서 있고, 벌린 손가락에서 떨어져 있고, 근처에 손이 없습니까? 이제 손가락을 닫고 위에서 누릅니다 (기울었으면 q)"
+
+
+def posts(thing: dict) -> list:
+    """고정대의 충전기, 멀티탭, 꽂힌 충전기 (body.Post). 꽂기를 시키는 동안에는 있는 것이다."""
+    return plug.fixed({**thing, "plug": {**thing["plug"], "use": True}})
+
+
+class Plugger:
+    def __init__(self, arm, cfg: dict, table, watch, say, show=lambda step: None, ask=rt.ask, tell=pp.answer):
+        """cfg: fetch_server.thing_config("adapter"). blocked가 있으면 하지 않는다. show(단계): 화면에 알린다. ask, tell: 옆 사람에게 묻기 (session.confirm)."""
+        self.arm, self.cfg, self.table, self.watch, self.say = arm, cfg, table, watch, say
+        self.show, self.human, self.tell = show, ask, tell
+        self.step = self.after = "find"
+
+    def _to(self, step: str) -> None:
+        self.step = step
+        self.show(step)
+
+    def _ask(self, text: str) -> bool:
+        """묻는 동안 멈추라고 했으면 Enter를 눌러도 아니오다."""
+        self._to("plug_check")
+        ok = self.human(text) and not self.watch()
+        self._to(self.after)
+        return ok
+
+    def _others(self) -> str:
+        """고정대와 멀티탭 말고 보이는 것들. 꽂는 길은 다른 물건을 피해 가지 않는다."""
+        import numpy as np
+        self.table.survey([], ways=False)
+        known, names = posts(self.cfg["things"]["adapter"]), []
+        for label, seen in self.table.got.items():
+            for o in seen:                                        # 눈은 고정대의 충전기와 멀티탭을 충전기나 휴지 갑으로 볼 수 있다. 컵과 병은 가까이 있어도 봐주지 않는다
+                mine = label in ("charger", "tissue_box") and min(float(np.min(body.distance(np.array([[o.x, o.y, o.top]]), k))) for k in known) < NEAR
+                if not mine:
+                    names.append(o.name)
+        return ", ".join(dict.fromkeys(names))
+
+    def do(self) -> tuple:
+        """("done" | "refused" 출발 안 함 | "missed" 홈에 돌아왔지만 안 됨 | "halted" 그 자리에 섬, 이유). 홈에서, 그리퍼를 연 채로 부른다."""
+        c = self.cfg
+        self.after = "find"
+        self._to("find")
+        if c.get("blocked"):
+            return "refused", c["blocked"]
+        full = pl.last_full()
+        if full is None:
+            return "refused", "끝까지 꽂았을 때의 높이를 아직 재지 않았어요 (tools/act/plug_push.py --touch)"
+        try:
+            run = pl.hover(pl.make(c, self.arm, "rule", self.watch, self.say))
+        except side_pick.NoWay as e:
+            return "refused", str(e)
+        others = self._others()
+        if others:
+            return "refused", f"꽂을 때는 책상에 고정대와 멀티탭만 있어야 해요. 보이는 것: {others}"
+        if not all(self._ask(t) for t in START):
+            return "refused", QUIT
+        self.table.fixed = [*self.table.fixed, *(p for p in posts(c["things"]["adapter"]) if p not in self.table.fixed)]      # 있다고 사람이 확인했다. 이제 다른 일도 피해 간다
+        old, self.arm.speed = self.arm.speed, c["speed"]
+        if hasattr(self.arm, "g"):
+            self.arm.g.g["force_n"] = c["things"]["adapter"]["force_n"]
+        real = getattr(getattr(self.arm, "arm", None), "a", None) or {"joint_acc": 0.0}
+        acc = real["joint_acc"]
+        real["joint_acc"] = min(acc, c["things"]["adapter"]["plug"]["acc"])      # 꽂는 동안만 부드럽게 출발한다 (plug_trial.py와 같다)
+        try:
+            return self._go(run, full)
+        finally:
+            self.arm.speed, real["joint_acc"] = old, acc
+
+    def _go(self, run, full: float) -> tuple:
+        self.after = "plug"
+        self._to("grasp")
+        res, msg = pl.trial(run, "rule", self._ask)
+        pl.save(run, "rule", res, msg, self.tell("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): "))
+        if res != "ok":
+            return res, msg
+        self.say(msg)
+        self.after = "press"
+        if not self._ask(UPRIGHT):
+            return "halted", self.watch() or "누르지 않았어요. 로봇이 충전기 위에 서 있어요 (홈으로: tools/act/go_home.py)"
+        p, before = self.pusher(run), len(pp.notes())
+        code = pp.top(p, self._ask, self.tell, steps=pl.PRESS, keep=True, full=full) or pp.back(p, self._ask, True)
+        if code or self.watch():
+            return "halted", self.watch() or "위에서 누르다가 멈췄어요"
+        if not pp.at_home(p):
+            return "halted", "누르기를 마치고 홈으로 가지 않았어요"
+        left = self._left(pp.notes()[before:], full)
+        if left is None:
+            return "missed", "위에서 누르지 않아 끝까지 꽂히지 않았어요"
+        return ("done", "충전기를 끝까지 꽂았어요") if left <= 0.001 else ("missed", f"{left * 1000:.1f}mm 덜 들어갔어요")
+
+    def pusher(self, run):
+        """위에서 누르는 것 (시험에서는 가짜 팔이 따로 있다)."""
+        return pp.Push(run.c, self.arm, self.watch, self.say)
+
+    @staticmethod
+    def _left(notes: list, full: float):
+        """마지막으로 눌렀을 때 덜 들어간 깊이 (m). 누른 적이 없으면 None."""
+        note = next((n for n in reversed(notes) if n.get("way") == "top" and n["legs"]), None)
+        if note is None:
+            return None
+        end = note["legs"][-1]["rows"][-1]
+        return pp.level(end[1], end[2:5], note["zero"]) - full

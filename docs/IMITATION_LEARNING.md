@@ -15,8 +15,8 @@
 |---|---|---|
 | 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병·컵·충전기·에어팟: `tools/act/record_pick.py --thing` (실물 확인 전) |
 | 2. 변환 | 문제 있는 녹화를 빼고 학습 형식(LeRobot)으로 바꿈 | `tools/act/episodes.py`, `tools/act/convert.py` |
-| 3. 학습 | 45회로 배우고 5회는 확인용으로 남김 | `tools/act/train.py` (ACT), `tools/act/train_smolvla.py` |
-| 4. 채점 | 안 배운 5회로 오차를 잼 | `tools/act/evaluate.py`, `tip_error.py`, `compare.py` |
+| 3. 학습 | 45회로 배우고 5회는 확인용으로 남김 | `tools/act/train_smolvla.py` |
+| 4. 채점 | 안 배운 5회로 오차를 잼 | `tools/act/score_things.py`, `compare.py` |
 | 5. 등록 | MLflow에 버전으로 올림 | `tools/model_register.py`, 기록은 [모델 변경 기록](MODELS.md) |
 | 6. 모의 | 가짜 팔로 처음부터 끝까지 | `tools/act/mock_run.py` |
 | 7. 실물 | 사람이 비상정지 옆에서 실행 | `tools/act/real_trial.py` |
@@ -68,7 +68,7 @@
 - 안 배운 5회의 저장된 사진으로 계산한 값이다. 실물 성공률이 아니다. 5회뿐이라 몇 mm 차이는 뜻이 없다.
 - 조건이 완전히 같지는 않다. ACT는 학습 때 사진을 밀고 돌리는 변형을 켰고 SmolVLA는 껐다.
 - SmolVLA는 답을 만들 때 무작위 대신 0에서 시작하게 했다. 같은 사진이면 같은 답이 나오고 떨림이 줄었다 (8.5 → 0.7mm).
-- 물건이 여럿이라 **SmolVLA로 가기로 했다.** ACT는 말을 받지 않으므로 VLA가 아니다.
+- 물건이 여럿이라 **SmolVLA로 가기로 했다.** ACT는 말을 받지 않으므로 VLA가 아니다. ACT 코드는 지웠고 기록은 [ACT 기록](ACT.md)에 있다.
 
 ## 6. 로봇에서 돌리는 방법 (티슈)
 

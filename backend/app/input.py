@@ -3,22 +3,49 @@
 로봇에 직접 명령하지 않는다: manager의 확인과 안전 판단을 그대로 거친다. "멈춤"만 정지(Emergency STOP)로 보낸다.
 켜는 방법은 둘이다 (main.py):
   --input            모의 전용. backend 전체를 도메인 77, 이 PC 안으로 고정하고 모두 누를 수 있다.
-  --touch safe|all   실제 로봇 (2026-12-26 사용자 요청). safe는 팔을 출발시키지 못하는 것(취소, 아니오, 멈춤, 간호사)만.
+  --touch safe|all   실제 로봇 (2026-12-26 사용자 요청). safe는 팔을 출발시키지 못하는 것(취소, 아니오, 멈춤)만.
                      all은 물건과 "예"까지다. 화면에 로그인이 없어 주소에 닿는 누구나 팔을 출발시킬 수 있다.
 """
 from __future__ import annotations
 
 
-FIXED = {"yes": "응", "no": "아니", "cancel": "취소", "nurse": "간호사 불러"}
-SAFE = ("cancel", "no", "nurse", "stop")          # 팔을 출발시키지 못하는 것
-# 누른 것이 통하는 화면. 여기 없는 것(물건)은 ITEM_SCREENS. 멈춤과 간호사는 어느 화면에서나
-SCREENS = {"yes": ("confirm",), "no": ("confirm",), "cancel": ("busy", "confirm", "choose")}
+FIXED = {"yes": "응", "no": "아니", "cancel": "취소", "full": "다 먹었어"}      # full: 입 앞에서 기다릴 때 그만 먹기. 과자를 접시에 도로 둔다
+HANDS = ("plug", "feed")                 # 옆 사람이 손으로만 시작하는 일. 눈으로 고른 것은 받지 않는다
+SAFE = ("cancel", "no", "stop", "full")          # 팔을 출발시키지 못하는 것
+# 누른 것이 통하는 화면. 여기 없는 것(물건)은 ITEM_SCREENS. 멈춤은 어느 화면에서나
+SCREENS = {"yes": ("confirm",), "no": ("confirm",), "cancel": ("busy", "confirm", "choose"), "full": ("eating",)}
 ITEM_SCREENS = ("idle", "done", "choose")
 
 
 def allowed(level: str, items: dict) -> list:
     """이 화면에서 누를 수 있게 켠 것. level: "" (보기만) | safe | all."""
     return [] if not level else list(SAFE) if level == "safe" else [*SAFE, "yes", *items]
+
+
+def eyes_level(level: str, pick, items: dict, by_eyes: bool, eye_pick: bool) -> str:
+    """받을 범위. 눈으로 고른 물건을 받기로 했으면 (--eyes), 누르기가 safe여도 그 물건만은 받는다. "예"는 열지 않는다."""
+    return "all" if by_eyes and eye_pick and isinstance(pick, str) and pick in items else level
+
+
+def eyes_pick(mock_input: bool, touch: str, gaze: dict) -> bool:
+    """눈으로 고른 물건과 "예"를 받을까. 아니면 연습이다 (화면에서 고르는 것만 보인다).
+    실제 로봇에서는 얼마나 맞는지 재서 통과한 뒤 backend.yaml의 gaze.enabled를 켜야 한다."""
+    return mock_input or touch == "all" and bool(gaze.get("enabled"))
+
+
+def item_of(box: dict, labels: dict, items: dict) -> str:
+    """책상 카메라가 찾은 물건 → 물건 id. labels: 모델 이름 → id (perception.yaml). 우리가 주는 물건이 아니면 ""."""
+    found = labels.get(box["name"], "")
+    if found in items:
+        return found
+    return next((i for i, names in items.items() if box["label"] in names), "")
+
+
+def named(gaze: dict, labels: dict, items: dict, names: dict) -> dict:
+    """시선 한 줄에 물건 id와 화면 이름을 붙인다. target도 id로 바꾼다 (모르는 물건을 보고 있으면 None)."""
+    boxes = [{**b, "id": (i := item_of(b, labels, items)), "name": names.get(i) or b["label"]} for b in gaze["boxes"]]
+    target = next((b["id"] for b in boxes if b["n"] == gaze["target"]), "")
+    return {**gaze, "boxes": boxes, "target": target or None}
 
 
 def phrase(pick, items: dict) -> str:
@@ -30,9 +57,14 @@ def phrase(pick, items: dict) -> str:
     return f"{items[pick][0]} 줘" if pick in items else ""
 
 
-def same_page(origin_header, content_type, origin: str) -> bool:
+def own_origins(host: str, port: int) -> tuple:
+    """우리 화면의 주소들. 이 PC 안에서만 열었으면 localhost로 열어도 같은 화면이다 (2026-12-29: localhost로 연 화면의 고르기와 [멈춤]이 모두 거절됐다)."""
+    return tuple(f"http://{h}:{port}" for h in ((host, "localhost") if host == "127.0.0.1" else (host,)))
+
+
+def same_page(origin_header, content_type, origins: tuple) -> bool:
     """다른 웹 페이지가 몰래 보내지 못하게: 우리 화면의 Origin과 JSON만 받는다."""
-    return origin_header == origin and (content_type or "").split(";")[0].strip() == "application/json"
+    return origin_header in origins and (content_type or "").split(";")[0].strip() == "application/json"
 
 
 def deliver(pick, items: dict, send, stop, screen: str | None = None, level: str = "all", item: str = "", on=None) -> int:
@@ -52,6 +84,14 @@ def deliver(pick, items: dict, send, stop, screen: str | None = None, level: str
         return 400
     send(text)
     return 200
+
+
+def answer_text(data: dict, ask: dict | None) -> str:
+    """옆 사람 확인에 누른 것 → 통합 프로그램에 보낼 글. 지금 묻고 있는 질문의 답이 아니면 ""."""
+    n, ok = data.get("id"), data.get("ok")
+    if ask is None or type(n) is not int or n != ask["id"] or not isinstance(ok, bool):
+        return ""
+    return f"{'확인' if ok else '아니오'} {n}"
 
 
 def pin_mock_env(env) -> None:
