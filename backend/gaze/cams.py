@@ -1,10 +1,8 @@
-"""gaze_select.py와 desk_select.py가 같이 쓰는 부분."""
+"""얼굴·책상 카메라 고르기와 읽기 (이 PC의 카메라 또는 다른 PC의 cam_stream.py 영상). 영상은 저장하지 않는다."""
 import os
 import time
 import cv2
 import numpy as np
-from eyetrax import GazeEstimator, run_9_point_calibration
-from eyetrax.constants import LEFT_EYE_INDICES, RIGHT_EYE_INDICES, MUTUAL_INDICES
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = os.path.join(HERE, "models")
@@ -37,7 +35,6 @@ def fix_desk(frame, mode):
     if mode == "180":
         return cv2.rotate(frame, cv2.ROTATE_180)
     return frame
-MODEL = os.path.join(MODELS, "gaze_model_flip.pkl")   # 좌우반전 영상으로 보정한 모델
 
 
 def is_url(i):
@@ -85,76 +82,6 @@ def desk_cam():
     DESK는 못 찾으면 2번으로 바뀌는데, 노트북에서는 2번이 얼굴 카메라라 둘이 한 카메라를 서로 차지하게 된다."""
     n = cam_from_env("GAZE_DESK_CAM", "C270", None)
     return None if n is None or n == FACE else n
-
-
-class MirroredEstimator(GazeEstimator):
-    """얼굴 영상을 좌우반전한 뒤 눈 특징을 뽑는다.
-    보정(run_9_point_calibration)도 이 함수를 거치므로 보정과 사용이 항상 같은 영상을 본다."""
-    def extract_features(self, image):
-        return super().extract_features(cv2.flip(image, 1))
-
-
-class _Tap:
-    """얼굴 인식기를 감싸서 마지막 인식 결과(얼굴 점 478개)를 남겨 둔다."""
-    def __init__(self, lm):
-        self.lm, self.last = lm, None
-
-    def detect_for_video(self, *a, **k):
-        self.last = self.lm.detect_for_video(*a, **k)
-        return self.last
-
-    def close(self):
-        self.lm.close()
-
-
-
-# 입을 벌리거나 입술·볼이 움직이면 같이 움직이는 얼굴 점. 시선과 상관없어서 뺀다.
-#   152 턱 끝, 58/288 턱선, 111·117~121·128 / 340·346~350·357 눈 밑 광대(웃거나 말할 때 움직임)
-MOUTH_MOVES = {152, 58, 288, 111, 117, 118, 119, 120, 121, 128, 340, 346, 347, 348, 349, 350, 357}
-_SUBSET = LEFT_EYE_INDICES + RIGHT_EYE_INDICES + MUTUAL_INDICES   # eyetrax 특징 순서 (점마다 x,y,z 3칸)
-KEEP_COLS = np.array([k * 3 + j for k, i in enumerate(_SUBSET) if i not in MOUTH_MOVES for j in range(3)]
-                     + [len(_SUBSET) * 3 + j for j in range(3)])            # 끝의 머리 각도 3칸은 유지
-FEATURE_VERSION = 2      # 특징 구성이 바뀌면 올림 → 예전 보정은 쓰지 않고 다시 보정
-
-
-class HeadPoseEstimator(MirroredEstimator):
-    """눈 특징 + 머리 자세(방향, 위치, 거리).
-
-    eyetrax 특징은 눈 중심 기준으로 맞춘 값이라 몸을 옆으로 옮기거나 앞뒤로 움직여도
-    거의 같아 보인다. 그래서 머리 위치(cx, cy)와 거리(scale: 두 눈 사이 길이, 클수록 가까움)를
-    더해 준다. 끝 6칸 = [yaw, pitch, roll, cx, cy, scale]."""
-
-    def __init__(self, **kw):
-        super().__init__(**kw)
-        self._face_landmarker = _Tap(self._face_landmarker)
-
-    def extract_features(self, image):
-        feat, blink = super().extract_features(image)            # 좌우반전 포함
-        if feat is None:
-            return None, blink
-        feat = feat.copy()
-        # eyetrax의 roll(실제로는 끄덕임)은 정면일 때 약 ±π라 조금만 움직여도 +π↔-π로 뒤집힌다.
-        # 정면이 0이 되도록 옮겨서 값이 연속되게 한다.
-        feat[-1] = (feat[-1] + 2 * np.pi) % (2 * np.pi) - np.pi
-        feat = feat[KEEP_COLS]                                    # 입·턱·볼 점 빼기
-        lm = self._face_landmarker.last.face_landmarks[0]
-        l, r = lm[33], lm[263]                                    # 두 눈 바깥 끝
-        cx, cy = (l.x + r.x) / 2, (l.y + r.y) / 2
-        scale = ((r.x - l.x) ** 2 + (r.y - l.y) ** 2) ** 0.5
-        return np.concatenate([feat, [cx, cy, scale]]), blink
-
-
-def load_estimator(calib=False):
-    """저장된 보정을 읽고, 없거나 calib=True면 9점 보정을 새로 한다."""
-    est = MirroredEstimator()
-    if os.path.exists(MODEL) and not calib:
-        est.load_model(MODEL)
-        return est
-    run_9_point_calibration(est, camera_index=FACE)
-    if not hasattr(est.model.scaler, "mean_"):        # 보정이 중간에 끊김
-        raise SystemExit("보정이 끝나지 않았어요. 다시 실행하세요")
-    est.save_model(MODEL)
-    return est
 
 
 class NetCam:
@@ -240,5 +167,5 @@ def open_cam(i):
     c.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     c.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
     if not c.isOpened():
-        raise SystemExit(f"카메라 {i}번이 안 열려요. two_cams.py로 번호를 확인하세요")
+        raise SystemExit(f"카메라 {i}번이 안 열려요. v4l2-ctl --list-devices로 번호를 확인하세요")
     return c

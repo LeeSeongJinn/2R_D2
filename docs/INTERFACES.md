@@ -50,9 +50,9 @@
 - `--touch safe|all`(실제 로봇, 2026-12-26)도 `POST /pick`을 받는다. `safe`는 취소·아니오·멈춤만(팔을 출발시키지 못한다), `all`은 물건과 "예"까지. 로그인이 없어 주소에 닿는 누구나 누를 수 있다. 지금 화면에 맞지 않으면 409, 켜지 않은 것은 403. `yes`는 보였던 물건 id를 `item`에 함께 보낸다. `/api/state`의 `picks`가 누를 수 있는 것의 목록이다.
 - `POST /release {}`: 정지 해제 (`release_stop` 서비스). 입력을 켰을 때만, 멈춤 화면에서만(아니면 409). 번호를 받지 않아 화면에 닿는 누구나 풀 수 있다. 답은 `{"ok", "reason"}`.
 - 환자 고르기 (2026-12-29): `POST /patient` `{"id": "demo-02"}`. 로봇이 쉴 때만 (아니면 409). `/api/state`의 `patient`는 `{id, name, people, problem}`. 토픽이 아니라 파일(`files.who`)에 적고, voice·manager·robot이 매번 읽는다 (`bedside_core/store/who.py`). 파일이 깨졌거나 모르는 환자면 전달과 음성 명령을 거부한다. 정지·긴급·도움은 그대로다.
-- 눈으로 고르기 (책상의 실제 물건, 2026-12-29. `backend.yaml gaze.python`이 있으면 언제나): `GET /events/gaze`(SSE)가 이어져 있는 동안만 얼굴·책상 카메라와 시선 프로그램이 돈다. 눈으로 고른 것은 `POST /pick`에 `"by": "eyes"`를 붙이고, `/api/state`의 `eye_pick`이 false면(연습) 물건과 `yes`를 403으로 거절한다. `eye_pick`은 모의이거나, `--touch all`이고 `backend.yaml gaze.enabled`일 때만 true. 계산은 backend가 띄우는 자식 `app/desk_child.py`가 `gaze_ui/web`의 코드로 한다. 이 시선은 `Heartbeat`를 내지 않는다 (사람 감시와 다른 것).
+- 눈으로 고르기 (책상의 실제 물건, 2026-12-29. `backend.yaml gaze.python`이 있으면 언제나): `GET /events/gaze`(SSE)가 이어져 있는 동안만 얼굴·책상 카메라와 시선 프로그램이 돈다. 눈으로 고른 것은 `POST /pick`에 `"by": "eyes"`를 붙이고, `/api/state`의 `eye_pick`이 false면(연습) 물건과 `yes`를 403으로 거절한다. `eye_pick`은 모의이거나, `--touch all`이고 `backend.yaml gaze.enabled`일 때만 true. 계산은 backend가 띄우는 자식 `app/desk_child.py`가 `backend/gaze`의 코드로 한다. 이 시선은 `Heartbeat`를 내지 않는다 (사람 감시와 다른 것).
   - `/events/gaze` 한 줄: `spot`(시선이 닿는 곳), `boxes`(`id`가 ""이면 주지 않는 물건), `target`(8도 안의 가장 가까운 물건 id), `cards`(1번·2번 점), `card`(`yes`/`no`), `cam`, `desk`, `face`, `blink`, `ready`, `aspect`, `t`. 좌표는 책상 영상에 대한 비율.
-  - `GET /api/desk`(책상 영상 한 장), `GET /api/face`, `GET /api/calib`(맞춤 상태), `POST /api/calib/{check,points,start,keep,cancel}` `{"corners": 1·3·9·7번 점, "grid": [cm, cm], "eye": [cm, cm]}`. 보정 파일은 `gaze_ui` 시선 웹과 같이 쓴다.
+  - `GET /api/desk`(책상 영상 한 장), `GET /api/face`, `GET /api/calib`(맞춤 상태), `POST /api/calib/{check,points,start,keep,cancel}` `{"corners": 1·3·9·7번 점, "grid": [cm, cm], "eye": [cm, cm]}`. 보정 파일은 `tools/robot/gaze.sh`와 같이 쓴다 (`backend/gaze/models/`).
 
 - 환자 화면(`backend/app`)이 `/wrist_camera/color/image_raw/compressed`(sensor_msgs/CompressedImage)를 구독해 `GET /api/camera`로 보여 준다 (2026-12-25).
 - 음성: 명령은 호출어("귀요미")로 시작하거나 "물건 이름 + 달라는 말"이어야 `utterance`로 보낸다. 로봇이 물은 뒤 30초는 호출어 없이 받고, "멈춰"·"아파"는 항상 `emergency`로 보낸다 (`bedside_voice/config/voice.yaml`).
@@ -64,7 +64,7 @@
 `nurse_call`은 TRANSIENT_LOCAL(최근 10개)이라 늦게 켜진 backend도 받는다.
 
 ## 로봇 서버 (HTTP)
-`tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 시선 화면(`gaze_ui/web`)과 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
+`tools/act/fetch_server.py`가 `127.0.0.1:8765`에서 받는다. 부르는 쪽은 robot 노드(`arm:=fetch`, `fetch_arm.py`)다. 주소와 응답은 그 파일의 맨 위에 있다.
 화면에서 온 `POST /fetch`는 서버가 환자 카드를 검사하고 안 되면 403을 준다 (`tools/act/card_gate.py`). `who=robot`이면 robot 노드가 이미 검사했으므로 다시 보지 않는다.
 `POST /undo`는 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. 움직이기 전의 테이블과 한 일은 `logs/<mock|real>/scenes/*.json`, `episodes.jsonl`에 남는다 (사진과 환자 정보는 넣지 않는다).
 일을 맡긴 쪽(`who`)이 2초 넘게 `/state`를 묻지 않으면 서버가 스스로 멈춘다. 다른 쪽이 묻는 것은 치지 않는다.

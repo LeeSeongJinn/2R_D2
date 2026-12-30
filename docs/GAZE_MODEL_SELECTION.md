@@ -79,9 +79,11 @@
 
 ## 다음 할 일
 
+> 2026-12-30: 고른 엔진만 `backend/gaze`로 옮기고 `gaze_ui`와 비교 도구는 지웠다. 정확도는 `tools/robot/eye_test.sh`로 잰다. 아래 1, 2번 명령은 더 쓸 수 없다.
+
 1. **실제 고르기 확인:** `./run_real.sh --engine gazetorch_vit --dots`. 이어서 물건 2개 이상으로 `--test`.
 2. **지금 기본 엔진과 비교:** `./run_compare.sh --engines gazetorch_vit mobilegaze_resnet34`를 3번. 이겨야 기본 엔진을 바꿀 근거가 된다.
 3. **실제 자세로 확인:** 침대에 누운 자세와 다른 사람으로 다시 잰다. 13번 점의 위치도 자로 확인한다.
 4. **로봇에 쓰기 전:** 프로젝트 규칙대로 MLflow에 등록하고, 사람이 결과를 확인한 뒤 `approve`한다. 아직 하지 않았다.
 
-원본 점수는 측정한 PC의 `gaze_ui/gaze/models/compare.jsonl`에 있다 (git에 올라가지 않음).
+원본 점수는 측정한 PC의 `gaze_ui/gaze/models/compare.jsonl`에 있었다 (git에 올라가지 않음).

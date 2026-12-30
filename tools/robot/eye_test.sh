@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 눈으로 물건을 얼마나 맞게 고르는지 20번 잰다. 로봇을 움직이지 않는다: 화면이 보기 전용이라 아무것도 보내지 못한다
-#   tools/robot/eye_test.sh      끝낼 때는 Ctrl+C. 시선 웹(5001번)과 카메라를 같이 못 쓴다
+#   tools/robot/eye_test.sh      끝낼 때는 Ctrl+C. tools/robot/gaze.sh와 카메라를 같이 못 쓴다
 cd "$(dirname "$0")/../.." || exit 1
 source tools/robot/camera_env.sh || exit 1
 source ros2_ws/install/setup.bash

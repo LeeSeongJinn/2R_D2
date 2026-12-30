@@ -1,6 +1,6 @@
 """책상 시선 자식 프로그램. backend가 시선 가상환경의 파이썬으로 띄운다 (gaze_proc.py). 로봇에 아무것도 보내지 않는다.
 
-카메라, 물건 찾기, 시선, 보정은 gaze_ui/web/fetch_app.py의 것을 그대로 부른다 (화면 서버는 켜지 않는다).
+카메라, 물건 찾기, 시선, 보정은 backend/gaze/desk_loop.py의 것을 부른다.
   표준출력(한 줄에 JSON 하나): {"type":"gaze",...} (Worker.line) 또는 {"type":"reply","id",...}
   표준입력: {"id","cmd": "status"|"frame"|"desk"|"check"|"points"|"start"|"keep"|"cancel", "corners","grid","eye"}
 좌표는 모두 책상 영상에 대한 비율(0~1). 표준입력이 닫히면 끝난다. 영상은 저장하지 않는다.
@@ -15,11 +15,10 @@ import sys
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 
-LIMIT = 8.0              # 시선이 대상에서 이 각도(도) 안이면 그것을 보는 것 (gaze_ui/web/flow.py LIMIT와 같음)
+LIMIT = 8.0              # 시선이 대상에서 이 각도(도) 안이면 그것을 보는 것 (backend/gaze/desk_loop.py LIMIT와 같음)
 FACE_FRESH_S = 0.5       # 이보다 오래된 시선은 쓰지 않는다
 DESK_FRESH_S = 1.0
 ITEMS_FRESH_S = 3.0      # 이보다 오래전에 찾은 물건은 보이지도 고르지도 않는다 (임시값)
@@ -36,7 +35,7 @@ def nearest(angle, things, apart, limit=LIMIT):
 
 
 class Worker:
-    """지금 상태에서 내보낼 줄을 만든다. 카메라와 fetch_app을 모른다."""
+    """지금 상태에서 내보낼 줄을 만든다. 카메라와 desk_loop를 모른다."""
 
     def __init__(self, apart, card_apart):
         self.apart, self.card_apart = apart, card_apart
@@ -90,11 +89,11 @@ def to_pixels(corners, size):
 
 
 class Desk:
-    """fetch_app의 부품을 이어 붙인 것. main에서만 만든다 (카메라와 모델을 연다)."""
+    """desk_loop의 부품을 이어 붙인 것. main에서만 만든다 (카메라와 모델을 연다)."""
 
     def __init__(self, engine: str):
-        sys.path.insert(0, str(ROOT / "gaze_ui" / "web"))
-        import fetch_app as web
+        sys.path.insert(0, str(ROOT / "backend" / "gaze"))
+        import desk_loop as web
         self.web, self.gr, S = web, web.gr, web.S
         import yaml
         conf = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))["gaze"].get("min_conf") or {}
@@ -112,11 +111,8 @@ class Desk:
             calibrated = True
         except (OSError, ValueError, KeyError) as e:
             print("시선 보정이 없어요:", repr(e), flush=True)
-        # 확인과 로봇은 manager가 하므로 fetch_app의 흐름(flow) 자리에는 물건 목록만 둔다
-        flow = SimpleNamespace(items=[], skipped=[], lock=threading.RLock(), mode="gaze", align_at=None, state="idle")
-        S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=stricter(web.desk_seg.make("", os.path.join(web.MODELS, "web_items.json"), None), conf),
-                 mode="gaze", nod=False, voice_in=None, voice=None, want_cards=True, cards=None, other=True, snack=None, align=False,
-                 flow=flow, setup_note="", face=web.FaceLoop(est, 0.5), desk=web.DeskLoop())
+        S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=stricter(web.desk_seg.make(), conf),
+                 cards=None, items=[], skipped=[], face=web.FaceLoop(est, 0.5), desk=web.DeskLoop())
         S["calib"] = web.cb.Calib(self.gr.apart, web.say, self._use)
         self.S, self.items_at = S, 0.0
         self.worker = Worker(self.gr.apart, self.gr.APART)
@@ -125,12 +121,11 @@ class Desk:
             t.start()
 
     def _cards(self) -> None:
-        """예·아니오 점을 쓰면 그 옆의 물건을 빼게 한다 (fetch_app._find)."""
+        """예·아니오 점을 쓰면 그 옆의 물건을 빼게 한다 (desk_loop.find)."""
         t = self.S["table"]
         self.S["cards"] = True if t and use_cards(os.environ, self.gr.apart(*(t.angle(*c, self.gr.CARD_HEIGHT) for c in t.cards)), self.gr.APART) else None
 
     def _use(self, table, est) -> None:
-        self.S["cards"] = None                # use_table이 fetch_app의 확인 방법을 건드리지 않게
         self.web.use_calib(table, est)
         self._cards()
 
@@ -139,12 +134,12 @@ class Desk:
             at, table = time.time(), self.S["table"]
             if table is not None and not self.S["calib"].active:
                 try:
-                    items, skipped, err = self.web._find()
+                    items, skipped, err = self.web.find()
                 except Exception as e:                     # 한 장 실패로 멈추지 않는다
                     items, skipped, err = [], [], repr(e)
                 if self.S["table"] is table:               # 찾는 사이에 점이 바뀌었으면 버린다
-                    self.S["flow"].items = [] if err else items
-                    self.S["flow"].skipped = [] if err else skipped
+                    self.S["items"] = [] if err else items
+                    self.S["skipped"] = [] if err else skipped
                     self.items_at = at
             time.sleep(LOOK_S)
 
@@ -155,11 +150,11 @@ class Desk:
     def line(self) -> dict:
         S, now = self.S, time.time()
         table, face, desk, busy = S["table"], S["face"], S["desk"], S["calib"].active
-        g, items = face.gaze, list(S["flow"].items)
+        g, items = face.gaze, list(S["items"])
         ready = bool(table and S["calibrated"] and not busy)
         cards = [(table.px(*c), table.angle(*c, self.gr.CARD_HEIGHT)) for c in table.cards] if table and S["cards"] else []
-        spot = self.web.seen_at(table, g["angle"], S["flow"]) if ready and g.get("angle") else None
-        return self.worker.line(now, face.ok, g, desk.ok and now - desk.t < DESK_FRESH_S, self.size(), ready, items, self.items_at, cards, spot, list(S["flow"].skipped))
+        spot = self.web.seen_at(table, g["angle"]) if ready and g.get("angle") else None
+        return self.worker.line(now, face.ok, g, desk.ok and now - desk.t < DESK_FRESH_S, self.size(), ready, items, self.items_at, cards, spot, list(S["skipped"]))
 
     def _clicked(self, c):
         """(Table, 오류, 주의). 점을 보내지 않았으면 저장된 점."""
@@ -208,7 +203,6 @@ class Desk:
                 return {"ok": False, "msg": "시선 맞추기까지 해 주세요"}
             if [*old.grid, *old.eye_arg] != [*table.grid, *table.eye_arg]:
                 return {"ok": False, "msg": "거리가 바뀌면 시선도 다시 맞춰야 해요"}
-            S["cards"] = None
             self.web.use_table(table)
             self._cards()
             return {"ok": True}
@@ -219,7 +213,7 @@ class Desk:
 
 
 def main() -> None:
-    out = os.fdopen(os.dup(1), "w", buffering=1)      # 규약용. 라이브러리와 fetch_app의 출력은 stderr로 보낸다
+    out = os.fdopen(os.dup(1), "w", buffering=1)      # 규약용. 라이브러리와 desk_loop의 출력은 stderr로 보낸다
     os.dup2(2, 1)
     inbox: queue.Queue = queue.Queue()
 

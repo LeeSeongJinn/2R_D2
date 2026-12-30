@@ -108,7 +108,7 @@ colcon은 저장소 최상위에서 돌리지 않는다.
 
     tools/robot/eye_test.sh
 
-설정은 `backend/config/backend.yaml`의 `gaze:`. 시선 웹(`gaze_ui/run_fetch.sh`, 5001번)이나 `tools/robot/gaze.sh`와는 카메라를 같이 못 쓴다.
+설정은 `backend/config/backend.yaml`의 `gaze:`. `tools/robot/gaze.sh`와는 카메라를 같이 못 쓴다.
 
 시선 없이 흐름만 볼 때는 `http://127.0.0.1:8000/#gaze=mouse` (책상 영상 위의 마우스를 시선으로 본다. 책상 카메라는 있어야 한다).
 
@@ -144,7 +144,7 @@ mock launch와 `tools/robot/start.sh`는 시선 입구(`bedside_gaze`)도 켠다
 
     tools/robot/gaze.sh                    # 처음 한 번은 tools/robot/gaze.sh --setup --calib (책상 점 45x45, 9점 보정)
 
-- 엔진 `gazetorch_vit`(GPU), 물건 찾기는 학습한 RF-DETR(책상 영상, `gaze_ui/web/desk_seg.py`), 보낼 곳 `http://127.0.0.1:8766`
+- 엔진 `gazetorch_vit`(GPU), 물건 찾기는 학습한 RF-DETR(책상 영상, `backend/gaze/desk_seg.py`), 보낼 곳 `http://127.0.0.1:8766`
 - 켤 때마다 책상 가운데 점(5번)을 2초쯤 보게 해서 그 사람에 맞춘다 (C 키와 같은 계산, 8도 넘게 어긋나면 고치지 않음, 저장 안 함). 건너뛰기 `--no-align`
 - 책상 영상은 `perception.yaml`의 `desk.url`(다른 PC의 `cam_stream.py`), 토큰은 `.env`의 `GAZE_CAM_TOKEN`. 가상환경은 `GAZE_ENV` 또는 `~/gaze_gpu_env` (torch, timm 1.x, scikit-image)
 
