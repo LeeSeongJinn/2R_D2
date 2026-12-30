@@ -669,6 +669,9 @@ def main() -> int:
         if a.home:
             return home(run, rt.ask, True)
         if a.place:
+            if not PLACE.exists():
+                print("돌아갈 자리가 이 PC에 없어요 (전에 이 PC에서 --top이나 --touch를 한 자리다). 처음이면 사람이 팔을 손으로 끌어 충전기 위에 둡니다")
+                return 1
             goal = json.loads(PLACE.read_text(encoding="utf-8"))["joints"]
             goal = upright(goal, cfg["limits"]["links"]) if a.upright else goal
             if goal is None:
@@ -679,7 +682,11 @@ def main() -> int:
             return up(run, next((d for d in reversed(notes()) if "touch_z" in d), None), rt.ask)
         if a.touch:
             old = [d for d in notes() if d.get("way") in ("top", "sides") and d["legs"]]
-            return top(run, rt.ask, answer, steps=(), before=old[-1] if old else None) or back(run, rt.ask, True)
+            code = top(run, rt.ask, answer, steps=(), before=old[-1] if old else None)
+            if not code:
+                print("손으로 끝까지 꽂고 잰 것이면 위의 '충전기 윗면' 높이를 m로 top.yaml adapter.plug.full에 적으세요 (지금 "
+                      f"{cfg['things']['adapter']['plug'].get('full')}). 적기 전에는 plug_trial.py --press와 통합 프로그램이 전 값을 씁니다")
+            return code or back(run, rt.ask, True)
         if a.top:
             if a.find and not rt.ask("펜던트에서 멀티탭 둘레에만 충돌 감도 축소 영역을 켰고, 바꾸기 전 값을 적어 두었고, 끝나면 끌 것입니까?"):
                 return 0

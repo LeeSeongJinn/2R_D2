@@ -78,9 +78,9 @@ def hover(run):
 
 
 def last_full():
-    """손으로 끝까지 꽂아 잰 윗면 높이 (plug_push.py --touch). 없으면 None."""
-    import plug_push as pp
-    return next((d["flat_z"] for d in reversed(pp.notes()) if d.get("way") == "touch"), None)
+    """끝까지 꽂힌 충전기의 윗면 높이 (top.yaml adapter.plug.full). 비어 있으면 None. 전에는 logs/에서 읽어 잰 PC에서만 됐다."""
+    from bedside_core.config import config_path, load_config
+    return load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"]["plug"].get("full")
 
 
 def press(run, ask, tell, full, watch=lambda: "", say=lambda s: None, keep: bool = True) -> int:
@@ -249,13 +249,13 @@ def main() -> int:
         run.off = a.off
     full = last_full() if a.press else None
     if a.press and full is None:
-        print("출발하지 않음: 끝까지 꽂았을 때의 높이가 없어요 (plug_push.py --touch)")
+        print("출발하지 않음: 끝까지 꽂았을 때의 높이가 없어요 (plug_push.py --touch로 재어 top.yaml plug.full에 적는다)")
         return 1
     if a.check:
         print("자리와 길 검사 통과. 로봇은 움직이지 않았습니다")
         return 0
     if not rt.ask("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 책상에는 고정대에 세운 충전기와 빈 멀티탭만 있고, 다른 PC의 로봇 서버를 껐습니까? 자리를 재고 바로 출발합니다" if a.see else
-                  "비상정지 옆에 있고, 테이블 근처에 아무도 없고, 멀티탭 플러그가 벽에서 빠져 있고, 충전기가 거치대에 있고, 멀티탭이 비어 있고, 다른 PC의 로봇 서버를 껐습니까?"):
+                  "비상정지 옆에 있고, 테이블 근처에 아무도 없고, 멀티탭 플러그가 벽에서 빠져 있고, 충전기가 거치대에 있고, 충전선은 빠져 있고, 멀티탭이 비어 있고, 다른 PC의 로봇 서버를 껐습니까?"):
         return 0
     if a.press and not rt.ask("펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰고, 멀티탭이 테이프로 붙어 있고, 끝나면 그 영역을 끌 것입니까? 마지막에 위에서 40N까지 누릅니다"):
         return 0
