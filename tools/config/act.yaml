@@ -40,5 +40,6 @@ many:                           # 여러 물건을 SmolVLA 하나에 (convert.py
     bottle_open_many: {raw: data/vla/bottle_open_many, since: "", task: pick up the bottle}
     tissue_many: {raw: data/vla/tissue_many, since: "", task: pull a tissue out of the box}      # record_tissue.py
     pour: {raw: data/vla/pour, since: "", task: pour from the bottle into the cup, parts: {grasp: pick up the bottle, pour: pour from the bottle into the cup}}     # 붓기 (pour_record.py). side.yaml record.pour.task와 글자까지 같아야 한다
+    pour_many: {raw: data/vla/pour_many, since: "", task: pour from the bottle into the cup, parts: {grasp: pick up the bottle, pour: pour from the bottle into the cup}}      # 빠른 붓기 (pour_record.py --many, 2026-12-30). 글은 pour와 같다
     charger: {raw: data/vla/charger, since: "", task: pick up the charger}
     airpods: {raw: data/vla/airpods, since: "", task: pick up the earbuds case}     # 물체 인식이 케이스를 배운 뒤에 녹화할 수 있다 (top.yaml)
