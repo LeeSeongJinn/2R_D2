@@ -33,10 +33,23 @@ const cancelTile = () => only("cancel", answer("cancel", "취소", '<path d="M9 
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
   `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
-const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", plug: "꽂기" };
+const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", plug: "꽂기", feed: "과자" };
 
 // 고른 환자가 지금 받을 수 없는 물건은 흐리게, 이유와 함께. 누르면 manager가 이유를 말하며 거절한다
 const thing = (t, why) => tile(t.id, why ? "cannot" : "", `${figure(t.id)}${why ? `<i class="why">${esc(why)}</i>` : ""}<b>${esc(t.name)}</b>`);
+// 로봇 옆 사람의 확인. data-pick을 붙이지 않는다: 눈으로는 고를 수 없다. 질문이 막 바뀌었을 때 누른 것은 버린다 (두 번 누르기가 다음 질문까지 답하지 않게)
+let askId = 0, askAt = 0;
+const askPanel = a => `<div class="ask" role="group" aria-label="옆 사람 확인"><p>${esc(a.text)}</p><div class="row"><button type="button" class="main" data-answer="1">확인했어요</button><button type="button" data-answer="">아니오</button></div></div>`;
+async function reply(ok) {
+  if (performance.now() - askAt < 700) return;
+  askAt = performance.now();
+  try {
+    const r = await fetch("/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: askId, ok }) });
+    if (!r.ok && r.status !== 409) throw new Error(r.status);      // 409: 그 사이 질문이 바뀌었다. 새 질문이 곧 그려진다
+  } catch {
+    $("sub").textContent = "누른 것이 전달되지 않았어요. 다시 눌러 주세요";
+  }
+}
 const PICKVIEW = `<div class="live pickview"><div class="frame"><img alt="로봇 카메라 화면" hidden></div></div>`;
 // 시선 프로그램이 있는 PC에서는 첫 화면이 늘 물건 칸이고, 카메라는 눈으로 고르기에서 본다 (2026-12-29 사용자)
 const onCamera = v => !v.held && !v.gaze_url && (v.screen === "idle" || v.screen === "done") && !!v.camera && !!v.gaze_toggle && v.gaze_on !== false;
@@ -46,13 +59,15 @@ function body(v) {
   if (v.screen === "offline") return (eyeTest ? eyesTile() : "") + stopTile();      // 재기는 로봇 프로그램 없이도 한다
   if (v.held) return v.tiles.map(t => thing(t, "")).join("") + letGoTile();      // 놓기 전에는 물건을 고를 수 없다
   if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + cancelTile();
+  if (v.ask) return askPanel(v.ask) + stopTile();
+  if (v.screen === "eating") return live("그림", "") + only("full", answer("full", "그만 먹을래요", '<path d="M5 13l4 4L19 7"/>', "#475569")) + stopTile();
   // 시선을 켜면 물건 타일 대신 로봇 카메라에서 고른다. 영상이 없으면 타일 (빈 화면이면 고를 것이 없다)
   if (onCamera(v)) return PICKVIEW + eyesTile();
-  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.id])).join("") + eyesTile();
+  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.card || t.id])).join("") + eyesTile();
   // 취소는 팔이 물건을 가져가기 전에만 (움직이는 중의 팔은 취소해도 제자리로 못 돌아가고 선다. 그때는 멈춤)
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다. 꽂기는 확인하거나 누르는 동안 들고 있지 않아서 그리지 않는다)
-    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" && v.item !== "plug" ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile());
+    return live(v.screen === "stopped" ? "멈춤" : "그림", v.screen === "moving" && !["plug", "feed"].includes(v.item) ? THING[THING_KEY[v.item]] || "" : "") + (v.screen === "busy" ? cancelTile() : "") + (v.screen === "stopped" ? "" : stopTile());
   // 로봇 카메라 영상 위에 물건마다 고를 곳을 올린다. 상자는 placeBoxes가 따로 놓는다 (여기 넣으면 영상이 계속 다시 그려진다)
   if (v.screen === "choose") return PICKVIEW + cancelTile();
   return live("그림", "");                       // 거부, 실패. 누를 것은 없고 이유는 제목 아래에 나온다
@@ -65,9 +80,10 @@ const word = (id, text) => only(id, tile(id, id === "yes" ? "yes word" : "no wor
 function eyeBody(v) {
   if (v.held) return "";                         // [놓기]는 손으로만 누른다
   if (eyeTest) return DESKVIEW;
-  if (!["idle", "done", "choose", "confirm", "busy", "moving"].includes(v.screen)) return "";
+  if (v.ask) return "";                          // 옆 사람이 손으로 답한다
+  if (!["idle", "done", "choose", "confirm", "busy", "moving", "eating"].includes(v.screen)) return "";
   const asks = v.screen === "confirm" ? word("yes", "예") + word("no", "아니오") : "";
-  const cancel = ["choose", "confirm", "busy"].includes(v.screen) ? word("cancel", "취소") : "";
+  const cancel = ["choose", "confirm", "busy"].includes(v.screen) ? word("cancel", "취소") : v.screen === "eating" ? word("full", "그만 먹기") : "";
   return DESKVIEW + `<div class="eyeside">${ROBOTVIEW}${asks || cancel ? `<div class="eyerow">${asks}${cancel}</div>` : ""}<div class="eyebtns">${stopTile()}</div></div>`;        // 간호사 버튼은 두지 않는다 (2026-12-29 사용자). 말로는 부를 수 있다
 }
 const EYE_PROBLEM = { "끊김": "시선 프로그램을 켜고 있어요", "책상 카메라 없음": "책상 카메라가 안 보여요", "얼굴 카메라 없음": "얼굴 카메라가 안 보여요",
@@ -210,6 +226,7 @@ function render(v) {
   canInput = v.input;
   picks = v.picks || [];
   shown = v.item || "";
+  if ((v.ask?.id || 0) !== askId) { askId = v.ask?.id || 0; askAt = performance.now(); }
   gazeOn = v.gaze_on !== false;
   $("cGaze").hidden = !v.gaze_toggle && !eyes;
   const lit = eyes || (!v.gaze_url && gazeOn);        // 시선 켬 = 눈으로 고르기 (2026-12-29 사용자). 시선 프로그램이 없는 PC에서는 "저거"의 시선만 켜고 끈다
@@ -274,6 +291,8 @@ $("releaseNo").addEventListener("click", closeRelease);
 $("main").addEventListener("click", e => {
   if (e.target.closest("[data-release]")) return ($("release").hidden = false);
   if (e.target.closest("[data-letgo]")) return letGo();
+  const said = e.target.closest("[data-answer]");
+  if (said) return reply(!!said.dataset.answer);
   if (e.target.closest("[data-eyes]")) return setEyes(true);
   const b = e.target.closest("[data-pick]");
   if (b) pick(b.dataset.pick);
@@ -289,7 +308,7 @@ $("fix").addEventListener("click", () => canCalibrate && (Calib.open(Gaze.outsid
 $("eyeCalib").addEventListener("click", () => canCalibrate && (Calib.open(), render(last)));
 Gaze.onPick(id => {
   if (eyeTest) return eyeTest.picked(id);
-  if (last?.eye_pick || ["stop", "no", "cancel"].includes(id)) return pick(id, "eyes");
+  if (last?.eye_pick || ["stop", "no", "cancel", "full"].includes(id)) return pick(id, "eyes");
   practiced = Gaze.boxes().find(b => b.id === id)?.name || practiced;        // 연습: 보내지 않는다 (backend도 거절한다)
 });
 

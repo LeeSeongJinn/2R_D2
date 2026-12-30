@@ -183,3 +183,9 @@
   #who b { font-size: 4.6vh; } #who small { font-size: 2.2vh; color: var(--soft); font-weight: 600; }
   #who button[aria-pressed="true"] { border-color: var(--primary); background: #dbeffc; } #who button:disabled { opacity: .45; cursor: default; }
   #who p { flex-basis: 100%; font-size: 2.6vh; font-weight: 700; color: var(--soft); } #who p:empty { display: none; }
+  /* 로봇 옆 사람의 확인 (손으로만) */
+  .ask { flex: 2.6; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 2vh; padding: 3vh 2vw; background: var(--card); border: .5vh solid var(--primary); border-radius: 3vh; }
+  .ask p { overflow-y: auto; font-size: min(4.6vh, 2.9vw); font-weight: 700; line-height: 1.45; }
+  .ask .row { display: flex; gap: 1.4vw; }
+  .ask button { flex: 1; font: inherit; font-size: min(5vh, 3.2vw); font-weight: 800; padding: 2.6vh 1vw; border: .4vh solid var(--line); border-radius: 2.4vh; background: var(--card); color: var(--ink); cursor: pointer; }
+  .ask button.main { flex: 1.8; background: var(--ok); border-color: var(--ok); color: #fff; } .ask button:focus-visible { outline: .6vh solid var(--ink); }

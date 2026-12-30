@@ -18,7 +18,7 @@ import threading
 import time
 
 from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify, compact, wants_help
-from bedside_core.dialog.fsm import is_yes
+from bedside_core.dialog.fsm import FULL, is_yes
 
 from . import understand
 from .settings import C
@@ -70,12 +70,25 @@ def plugs(text: str) -> bool:
     return said == "꽂기" or (any(w in said for w in ("충전기", "충전선", "어댑터")) and not any(w in said for w in NOT) and bool(_PLUG.search(said)))
 
 
+def feeds(text: str) -> bool:
+    """과자를 먹여 달라는 말인지."""
+    said = compact(text)
+    return any(w in said for w in ("과자", "간식")) and not any(w in said for w in NOT + MEMORY) and (said in ("과자", "간식") or any(a in said for a in ASKS + ("먹여", "먹을래")))
+
+
+def ate(text: str) -> bool:
+    """입 앞에서 기다릴 때 그만 먹겠다는 말인지. "그만"은 정지어라 여기 오지 않는다 (팔이 그 자리에 선다)."""
+    return any(w in compact(text) for w in FULL + ("됐어", "취소"))
+
+
+_ANSWER = re.compile(r"(확인|아니오) (\d+)")      # 화면의 [확인했어요], [아니오]가 보내는 글 (backend/app/input.py answer_text)
 RELEASE, HOLDS = "놓기", "쥐고 섬"      # 화면의 [놓기]가 보내는 글, 물건을 쥔 채 선 것을 알리는 단계 (backend/app/state.py와 같은 글자)
 
 
 class Screen:
     """환자 화면과의 통로: 단계를 알리고, 화면의 [멈춤]과 출발 전 [취소]를 받는다. 마이크는 없다 (글로 켰을 때)."""
     STOPPED = "사람이 화면에서 멈춤"
+    asked, full = 0, False                                    # 확인 질문의 번호, 그만 먹겠다고 했는지
 
     def __init__(self):
         import rclpy
@@ -86,6 +99,7 @@ class Screen:
         from rclpy.signals import SignalHandlerOptions
         self.Prompt, self.Status, self.Task = PatientPrompt, RobotStatus, TaskStatus
         self.heard: queue.Queue = queue.Queue()
+        self.answers: queue.Queue = queue.Queue()             # 확인 질문에 화면에서 누른 답 (번호, 예인지)
         self.beat = self.stopped = self.marked = float("-inf")
         self.busy = False                                     # 로봇이 움직일 수 있는 동안. 말이 끝나기 전에도 "멈춰"를 찾는다
         self.watch = None
@@ -111,7 +125,7 @@ class Screen:
 
     def _other(self, text: str, how=True) -> None:
         """취소가 아닌 말. 마이크가 없으므로 환자 화면에서 눈으로 고른 물건("컵 줘")뿐이다. 움직이는 동안 고른 것은 버린다."""
-        if not self.busy and (wanted(text) or how == "screen" and text == RELEASE):
+        if not self.busy and (wanted(text) or how == "screen" and (text == RELEASE or plugs(text) or feeds(text))):
             self.heard.put((text, how))
 
     def forget(self) -> None:
@@ -138,6 +152,32 @@ class Screen:
             self.mark()                                       # 이제부터의 [멈춤]만 이 일의 것이다
             self.busy = True
             return got
+
+    def confirm(self, text: str) -> bool:
+        """로봇 옆 사람에게 묻고 답을 기다린다: 환자 화면의 단추나 터미널의 Enter. 말로는 확인할 수 없다. 묻는 동안 멈추라고 하면 False.
+        질문마다 번호가 다르다: 앞 질문에 누른 것이 이 질문의 답이 되지 않는다."""
+        self.asked += 1
+        while not self.answers.empty():
+            self.answers.get_nowait()
+        tty = sys.stdin.isatty()
+        if tty:
+            import termios
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)      # 미리 눌린 Enter가 답이 되지 않게
+        print(f"  {text} (Enter = 예, q = 아니오. 환자 화면에서 눌러도 됩니다)", flush=True)
+        self.task = {**self.task, "reason": f"{self.asked}\n" + re.sub(r"\bq\b", "[아니오]", text)}
+        try:
+            while not (self.watch or self.why)():
+                try:
+                    n, ok = self.answers.get_nowait()
+                    if n == self.asked:
+                        return ok
+                except queue.Empty:
+                    if tty and select.select([sys.stdin], [], [], 0)[0]:
+                        return sys.stdin.readline().rstrip(" ") == "\n"      # 끊긴 터미널("")은 예가 아니다
+                    time.sleep(0.03)
+            return False
+        finally:
+            self.task = {**self.task, "reason": ""}
 
     def soon(self, text: str, wait_s: float) -> bool:
         """움직이기 전에 알리고 잠깐 기다린다. 잘못 알아들었으면 "멈춰"로 그만둔다. 그만뒀으면 False."""
@@ -185,7 +225,12 @@ class Screen:
 
     def _hear(self, text: str, how=True) -> None:
         """들은 말과 화면에서 누른 것. 움직이는 동안의 말은 나중에 버리므로(forget), 바로 들어야 하는 것은 여기서 본다."""
-        if self.busy and compact(text) == "취소" and self.task["step"] == "find":      # 화면의 [취소]는 물건을 가지러 가기 전에만 있다
+        pressed = _ANSWER.fullmatch(text) if how == "screen" else None
+        if pressed:
+            self.answers.put((int(pressed[2]), pressed[1] == "확인"))
+        elif self.busy and self.task["step"] == "eat" and ate(text):
+            self.full = True
+        elif self.busy and compact(text) == "취소" and self.task["step"] == "find":      # 화면의 [취소]는 물건을 가지러 가기 전에만 있다
             self.stopped, self.by_screen = time.monotonic(), how == "screen"
             if self.watch is not None:
                 self.watch.why = self.watch.why or self.why()

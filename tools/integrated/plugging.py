@@ -1,6 +1,6 @@
 """충전기를 고정대에서 집어 멀티탭에 끝까지 꽂기. 순서, 사람 확인, 힘 한계는 tools/act/plug_trial.py --press 그대로다 (기존 방식만, 강화학습 모델은 승인 전).
 
-확인은 로봇 옆 사람이 터미널에서 Enter로 한다. 사람이 '예'라고 하기 전에는 이 파일이 팔을 움직이지 않는다.
+확인은 로봇 옆 사람이 환자 화면이나 터미널에서 한다. 사람이 '예'라고 하기 전에는 이 파일이 팔을 움직이지 않는다.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def posts(thing: dict) -> list:
 
 class Plugger:
     def __init__(self, arm, cfg: dict, table, watch, say, show=lambda step: None, ask=rt.ask, tell=pp.answer):
-        """cfg: fetch_server.thing_config("adapter"). blocked가 있으면 하지 않는다. show(단계): 화면에 알린다. ask, tell: 터미널에서 사람에게 묻기."""
+        """cfg: fetch_server.thing_config("adapter"). blocked가 있으면 하지 않는다. show(단계): 화면에 알린다. ask, tell: 옆 사람에게 묻기 (session.confirm)."""
         self.arm, self.cfg, self.table, self.watch, self.say = arm, cfg, table, watch, say
         self.show, self.human, self.tell = show, ask, tell
         self.step = self.after = "find"
