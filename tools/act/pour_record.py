@@ -530,6 +530,10 @@ class PourRecording:
                     blind, wary = 0, True
                     continue
                 print(f"  출발하지 않음 ({nowhere if no_way else blind}/{self.c['places'] if no_way else a['looks']}): {why}", flush=True)
+                if st.goes and nowhere >= self.c["places"]:
+                    print("  자리를 바꿔도 부을 길이 없습니다. 병이나 컵을 옮겨 주세요. 될 때까지 다시 봅니다", flush=True)
+                    nowhere, wary = 0, True
+                    continue
                 if blind >= a["looks"] or nowhere >= self.c["places"]:
                     print(f"멈춥니다. 원인: {why}", flush=True)
                     return 1
@@ -563,6 +567,9 @@ class PourRecording:
             print(f"  {'저장함' if not why else '못 쓰는 녹화: ' + why} ({time.monotonic() - t0:.0f}초, 사진 {len(st.rec.frames)}장)", flush=True)
             if why:
                 missed += 1
+                if st.goes:                                  # 끝내지 않고 다음 회로 (2026-12-30 사용자). 못 쓰는 녹화는 세지 않는다
+                    wary = not seen
+                    continue
                 if not seen or missed >= a["misses"]:
                     print(f"멈춥니다. 원인: {why} (못 쓰는 녹화 {missed}회 이어짐)", flush=True)
                     return 1

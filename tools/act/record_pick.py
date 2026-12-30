@@ -195,7 +195,7 @@ class Station:
         """홈에서 새 사진 몇 장으로 잰 (자리, 길). 출발하면 안 되면 NotYet이나 NoWay.
         first(자리): 길을 찾기 전에 볼 것, 안 되면 이유. ok(자리, 길): 집은 다음 할 일까지 되는지. 안 되면 다른 관절 자세를 찾는다. spot: 이미 잰 자리 (glance)."""
         s = spot or self.look()
-        hint = sp.move_hint(s.x, s.y, self.cfg["side"]["area"])
+        hint = "" if self.goes else sp.move_hint(s.x, s.y, self.cfg["side"]["area"])      # 녹화에서는 거리 표로 거절하지 않고 길을 찾아 본다 (2026-12-30 사용자)
         if hint:
             raise sp.NotYet(f"{josa(self.thing['name'], '을를')} {hint} 옮겨 주세요")
         why = first(s)
@@ -235,14 +235,16 @@ class Station:
                     mine = sorted((f for f in found if f.label == self.label), key=lambda f: -f.conf)
                     found = [f for f in found if f.label != self.label or f is mine[0]]
                     every = [f for f in every if not any(f is x for x in mine[1:])]
-                out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
+                out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, {**self.c, "loose": self.goes}, alone=self.alone))
                 if len(out) < self.c["frames"]:
                     continue
                 try:                                    # 한 장이 튀어도 이어서 잰다: 마지막 frames장이 서로 맞으면 된다
                     s = sp.steady(out[-self.c["frames"]:], self.c["same"], self.thing.get("fold", 2 if self.kind is top_pick else 4))
                 except sp.NotYet:
                     if len(out) >= self.c["most_frames"]:
-                        raise
+                        if not self.goes:
+                            raise
+                        s = sp.steady(sp.typical(out, len(out) // 3), math.inf, self.thing.get("fold", 2 if self.kind is top_pick else 4))      # 앞에 가서 다시 잰다
         if self.c["size_from_depth"] and self.kind is side_pick:       # 잰 높이로 길을 고른다
             self.thing = sp.sized(self.cfg["things"][self.key], s)
         before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
@@ -771,7 +773,7 @@ class Station:
                 return 1
             good, reason, miss = self.last
             missed = 0 if good else missed + 1
-            if reason and not miss or missed >= a["misses"]:
+            if reason and not miss or missed >= a["misses"] and not self.goes:      # 녹화에서는 못 집어도 이어 간다 (2026-12-30 사용자)
                 print(f"멈춥니다: {reason or '저장에 문제가 있어요'}. 원인을 보고 다시 시작하세요")
                 return 1
         print(f"학습에 쓸 수 있는 녹화 {len(self._old_spots())}회 ({self.root})" + (": " + ", ".join(f"{MANY[k][0]} {n}" for k, n in self.counts().items()) if self.many else ""))

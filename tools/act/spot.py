@@ -155,6 +155,10 @@ def look(found: list, depth_m, k, t, label: str, thing: dict, names: dict, keep_
     LAST.clear()
     LAST.update(body=None if seen is None else (seen, miss), top=top, points=(len(part), None))
     side_ok, top_ok = seen is not None and miss <= c["yaw_miss"], top is not None and top[1] <= c["top_miss"]
+    if c.get("loose"):                                       # 녹화 (Station.go_around): 방향이 애매해도 덜 어긋난 쪽으로 간다. 앞에 가서 다시 잰다 (2026-12-30 사용자)
+        both = [(m / c[k], a) for k, a, m in (("yaw_miss", seen, miss), ("top_miss", *(top or (None, 0.0)))) if a is not None]
+        yaw = min(both)[1] if both else 0.0 if yaw is None else yaw
+        return Spot(f.x, f.y, grip_z(table, table + height, thing), yaw, table + height, table)
     if top_ok and side_ok and turn_gap(top[0], seen) > c["yaw_agree"]:      # 둘 다 잘 맞는데 서로 다르면 어느 쪽도 믿지 않고 다시 잰다
         raise NotYet(f"{name} 윗면과 옆면으로 잰 방향이 달라요 ({math.degrees(turn_gap(top[0], seen)):.0f}도). 다시 잴게요")
     if top_ok:
@@ -391,6 +395,12 @@ def steady(spots: list, same: float, fold: int = 4) -> Spot:
     turn = np.exp(1j * fold * np.array([s.yaw for s in spots])).mean()          # 90도(긴 물건은 180도)마다 같은 방향
     z, top, table = (float(np.mean([getattr(s, k) for s in spots])) for k in ("z", "top", "table"))
     return Spot(*xy.mean(0).tolist(), z, float(np.angle(turn) / fold % (2 * math.pi / fold)), top, table)
+
+
+def typical(spots: list, n: int) -> list:
+    """가운데 값에 가장 가까운 n개. 잴 때마다 조금씩 달라도 튄 것을 빼고 쓸 때."""
+    xy = np.array([[s.x, s.y] for s in spots])
+    return [spots[i] for i in np.argsort(np.linalg.norm(xy - np.median(xy, 0), axis=1))[:n]]
 
 
 def move_hint(x: float, y: float, area: dict) -> str:

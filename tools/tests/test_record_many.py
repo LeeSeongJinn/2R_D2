@@ -396,3 +396,22 @@ def test_nothing_is_put_on_a_plate(monkeypatch, tmp_path):
     w.bodies.remove(plate)
     st.look()
     assert not len(st.low)                                                        # 빈 책상
+
+
+def test_a_near_thing_is_not_refused_by_the_distance_table(monkeypatch, tmp_path):
+    """로봇에서 멀리 3cm 옮겨 주세요 (실물 2026-12-30 13:25). 녹화에서는 거리로 거절하지 않고, 길이 있으면 간다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0)], many=True)
+    st.cfg["side"]["area"] = {"r": [0.70, 0.80], "y": 0.34}
+    assert st.measure()
+    st.goes = False
+    with pytest.raises(sp.NotYet, match="멀리"):
+        st.measure()
+
+
+def test_a_shaky_or_unclear_measurement_does_not_refuse_while_recording():
+    """몇 mm 흔들리거나 병 방향이 애매해도 녹화에서는 간다 (2026-12-30 사용자). 튄 것은 빼고 쓴다."""
+    s = [rp.side_pick.Spot(0.60 + 0.003 * (i % 3), 0.0, 0.1, 0.0, 0.19, 0.0) for i in range(27)] + [rp.side_pick.Spot(0.70, 0.1, 0.1, 0.0, 0.19, 0.0)] * 3
+    with pytest.raises(sp.NotYet):
+        sp.steady(s, 0.004)
+    got = sp.steady(sp.typical(s, 10), np.inf)
+    assert abs(got.x - 0.603) < 0.002 and abs(got.y) < 1e-6
