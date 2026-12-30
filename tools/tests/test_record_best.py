@@ -121,14 +121,15 @@ def meta(st) -> dict:
 
 def test_a_tissue_is_pulled_and_recorded(monkeypatch, tmp_path):
     st, w = tissue(monkeypatch, tmp_path, [fs.cup(0.62, -0.18)])
-    said = iter(["", "", "", "q"])                            # 시작, 출발, 휴지 잡고 열기, 끝
+    said = iter(["", "q"])                                    # 갑을 놓고 손을 뗐다, 끝
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
     asked = []
     monkeypatch.setattr(rp, "wait", lambda text, show=None: asked.append(text) or next(said))
     assert st.loop(np.random.default_rng(0)) == 0, asked
     m, d = meta(st), st.rec.last
     assert m["result"] == "success" and m["object"] == d.parent.name == "tissue_many" and m["task"] == ACT["smolvla"]["task"]
     assert check_episode(d) == [] and len(m["others"]) == 1 + len(st.fixed) and math.dist(m["xy"], (450, 0)) < 15
-    assert rt.rt.at_home(w, st.act) and w.width() > 0.09 and "그리퍼를 엽니다" in asked[2] and "[1/50]" in asked[3]
+    assert rt.rt.at_home(w, st.act) and w.width() > 0.09 and "[1/50]" in asked[1]
     rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows[-1]["grip_cmd"] == "close" and rows[-1]["tcp"][2] > 350            # 들어 올린 데까지 담긴다
     tip = np.array([r["tcp"][:3] for r in rows if r["grip_cmd"] != "close"])
@@ -199,3 +200,11 @@ def test_the_high_part_of_the_way_is_gone_apart(fast):
     assert all(np.abs(a[-1] - b[0]).max() < 0.002 for a, b in zip(gone, gone[1:])) and np.abs(w.joints() - cfg["start_joints"]).max() < 0.01
     lows = [min(joint_path.pose(q, cfg["limits"]["links"])[0][2] for q in g) for g in gone]
     assert (len(gone) > 8) == fast and sum(z >= 0.24 for z in lows) >= (4 if fast else 1)
+
+
+def test_the_tissue_trial_asks_nothing(monkeypatch, tmp_path):
+    st, w = tissue(monkeypatch, tmp_path, fast=30.0, mode="test")
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
+    monkeypatch.setattr(rp, "wait", lambda text, *_: pytest.fail("물었다: " + text))
+    assert st.loop(np.random.default_rng(0)) == 0 and meta(st)["result"] == "test" and not st.spots
+    assert rt.rt.at_home(w, st.act) and w.width() > 0.09

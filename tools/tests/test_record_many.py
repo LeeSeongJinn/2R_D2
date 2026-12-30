@@ -187,11 +187,10 @@ def test_a_real_break_in_the_video_is_still_a_problem(tmp_path):
 def test_the_first_try_on_the_real_desk_stops_after_one(monkeypatch, tmp_path):
     """--many --test: 늘 있는 것을 알고 가며, 한 번 하고 끝난다. 학습에는 안 쓴다."""
     st, w = rig(monkeypatch, tmp_path, [fs.cup(0.62, 0.0), fs.bottle(0.55, -0.24, 0.2)], many=True, fast=8.0)
-    st.mode, asked = "test", []
+    st.mode, st.go = "test", True
     monkeypatch.setattr(check_episode, "__defaults__", (3.0,))
-    monkeypatch.setattr(rp, "wait", lambda text, show=None: asked.append(text) or "")
-    st.asks = lambda rng: setattr(st, "wish", "free") or "놓으세요"
-    assert st.many_loop(np.random.default_rng(0)) == 0 and len(asked) == 2
+    monkeypatch.setattr(rp, "wait", lambda text, *_: pytest.fail("물었다: " + text))
+    assert st.many_loop(np.random.default_rng(0)) == 0
     assert json.loads((st.rec.last / "meta.json").read_text(encoding="utf-8"))["result"] == "test" and not st.spots
     assert np.abs(w.joints() - START).max() < 0.01
 

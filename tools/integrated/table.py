@@ -27,7 +27,8 @@ def fixtures() -> list:
 
 def desk() -> list:
     """늘 있는 것 전부: 붙어 있는 것과 고정대에 세워 둔 충전기. 녹화할 때 손으로 세지 않고 피해 간다 (record_pick.py --many, record_tissue.py)."""
-    return [*fixtures(), *Table.stood(None, [])]
+    o = C.get("cable")
+    return [*fixtures(), *Table.stood(None, []), *([body.Post(o["name"], *o["at"], o["half"][0], o["yaw"], o["top"], o["half"][1])] if o else [])]
 
 
 class Table:

@@ -14,7 +14,7 @@
 
   python tools/act/record_pick.py --thing cup --many        여러 물건을 놓고 말한 것만 집는 녹화. 배치는 프로그램이 알려 준다 (길 안 막힘 / 막힘 / 도중에 옮김).
                                                             도중에 옮길 때는 팔이 멈춰 기다린다. 그동안은 녹화하지 않는다. data/vla/<물건>_many에 저장
-                                                            처음에는 --many --test로 한 번, 천천히, 구간마다 Enter (학습에는 안 쓴다).
+                                                            처음에는 --many --test로 한 번, 천천히, 묻지 않고 몇 초 뒤 (학습에는 안 쓴다).
   python tools/act/record_pick.py --thing cup --many --auto 40      위와 같되 잡은 물건은 스스로 다른 빈 자리로 옮기며 모두 40회까지. 다른 물건은 피해 가고 건드리지 않는다.
                                                             도중에 옮기는 것(moved)은 하지 않으니 끝나고 --many로 마저 모은다
                                                             놓을 자리는 길이 있는 곳으로 권한다. 멀티탭·고정대는 그대로 두고 한다. 휴지는 record_tissue.py
@@ -724,10 +724,10 @@ class Station:
         if self.arm.width() < self.cfg["gripper"]["open_min"]:
             print("그리퍼가 닫혀 있어 시작하지 않습니다")
             return 1
-        if wait("비상정지 옆에 있고, 팔이 닿는 곳에 사람이 없습니까? 물건은 팔이 멈춰 있을 때만 만집니다. 맞은편에 앉아 있으면 얼굴이 찍히니 비켜 주세요 (Enter = 예, q = 아니오)") != "":
-            return 0
+        if not self.go:
+            print("⚠ 비상정지 옆에서 하세요. 물건은 팔이 멈춰 있을 때만 만집니다. 맞은편에 앉아 있으면 얼굴이 찍힙니다", flush=True)
         while True:
-            said = wait(f"{self.asks(rng)}\n  손을 뗀 뒤 Enter (q = 끝, 실패 = 방금 녹화를 뺌)")
+            said = "" if self.go else wait(f"{self.asks(rng)}\n  손을 뗀 뒤 Enter (q = 끝, 실패 = 방금 녹화를 뺌)")
             if said == "q":
                 break
             if said:
@@ -739,11 +739,17 @@ class Station:
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 print(f"  출발하지 않음: {e}")
                 self._note("출발", str(e))
+                if self.go:
+                    return 1
                 continue
             real = self.arranged_as = self.arranged_now(spot)
             if not real:
                 print(f"  {name}만 보입니다. 다른 물건도 하나 이상 놓아 주세요")
+                if self.go:
+                    return 1
                 continue
+            if self.go:
+                self.wish = real
             if self.wish != "moved" and real != self.wish:
                 print(f"  이 배치는 '{MANY[real][0]}'입니다. 그렇게 적고 녹화합니다")
                 self.wish = real
@@ -848,7 +854,8 @@ def main() -> int:
         raise SystemExit("--go는 --test나 --mock과 함께 씁니다")
     if a.auto and mode != "record":
         raise SystemExit("--auto는 다른 방식과 함께 쓰지 않습니다")
-    if a.many and (mode not in ("record", "test") or a.go):
+    a.go = a.go or a.many and mode == "test"                     # 여러 물건 시험은 묻지 않는다 (2026-12-30 사용자)
+    if a.many and mode not in ("record", "test"):
         raise SystemExit("--many는 --test나 --auto하고만 함께 씁니다")
     from fetch_server import zones
 
@@ -929,15 +936,16 @@ def main() -> int:
         if mode == "check":
             return check(fit(st), dr)
         st.go = a.go
-        if a.go:
-            print(f"⚠ {cfg['go_wait_s']}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 책상에는 {st.thing['name']}만, 로봇 앞과 오른쪽 50cm를 비우세요", flush=True)
+        ask_home = not (a.go or a.many or a.auto)                    # 이것들은 묻는 대신 알리고 몇 초 뒤에 간다
+        if a.go or a.auto or a.many and not rt.at_home(arm, cfg):
+            print(f"⚠ {cfg['go_wait_s']}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 책상에는 {st.thing['name']}{'과 다른 물건 1~3개' if a.many else ''}만, 로봇 앞과 오른쪽 50cm에는 사람이 없게 하세요", flush=True)
             try:
                 time.sleep(cfg["go_wait_s"])
             except KeyboardInterrupt:
                 return 0
         with st.watch:
             if not rt.at_home(arm, cfg):
-                if not st.go and wait("홈 자세가 아닙니다. 비상정지 옆에 있고, 주변에 아무도 없고, 테이블의 물건을 치웠습니까? 홈으로 갑니다 (Enter = 예, q = 아니오)") != "":
+                if ask_home and wait("홈 자세가 아닙니다. 비상정지 옆에 있고, 주변에 아무도 없고, 테이블의 물건을 치웠습니까? 홈으로 갑니다 (Enter = 예, q = 아니오)") != "":
                     return 0
                 why = st.home()
                 if why:
@@ -947,8 +955,6 @@ def main() -> int:
             if a.many and not a.auto:
                 return st.many_loop()
             if a.auto:
-                if wait(f"비상정지에 손이 닿고, 테이블에 {st.thing['name']}{'과 다른 물건 1~3개가' if a.many else '만'} 있고, 팔이 닿는 곳에 아무도 없습니까? 모두 {a.auto}회까지 스스로 움직입니다. 말로는 멈추지 않습니다 (Enter = 시작, q = 그만)") != "":
-                    return 0
                 return st.auto(a.auto)
             return (fit(st) if a.go else st).loop()
     finally:

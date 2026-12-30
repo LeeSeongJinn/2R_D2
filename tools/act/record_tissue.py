@@ -3,7 +3,7 @@
 휴지 뽑기 시범을 녹화한다 (2026-12-30 사용자: 컵, 병, 휴지를 모두 다시 녹화). 카메라 토픽이 켜져 있어야 한다: CAM_FPS=30 tools/robot/camera_topic.sh
 
   tools/robot/arm_run.sh tools/act/record_tissue.py --check   안 움직임: 갑과 옆 물건을 재고, 갑 위로 갈 길이 있는지 본다
-  tools/robot/arm_run.sh tools/act/record_tissue.py --test    한 번, 천천히, 구간마다 Enter. 처음에는 이것부터 (학습에는 안 쓴다)
+  tools/robot/arm_run.sh tools/act/record_tissue.py --test    한 번, 천천히, 묻지 않고 몇 초 뒤. 처음에는 이것부터 (학습에는 안 쓴다)
   tools/robot/arm_run.sh tools/act/record_tissue.py           녹화: 갑을 놓고 Enter → 뽑아 올린다 (여기까지 저장) → 홈에서 휴지를 놓는다
 
 모델 없이 간다: 홈에서 깊이로 갑을 재고, 갑 위까지 손끝이 곧장 가고, 거기서 휴지를 재어 뽑는다. 다른 물건이 길에 있으면 출발하지 않는다.
@@ -33,9 +33,10 @@ from bedside_robot import act_run, side_pick, top_pick  # noqa: E402
 from bedside_robot.act_run import Halt  # noqa: E402
 from bedside_vla.record import check_episode, usable  # noqa: E402
 from integrated.jobs import BoxRun  # noqa: E402
+from integrated.settings import C  # noqa: E402
 from integrated.table import desk  # noqa: E402
 
-ROOT, rt = rp.ROOT, rp.rt
+ROOT, rt, HAND = rp.ROOT, rp.rt, C["hand"]
 EMPTY = ("빈손이에요", "올리다가 놓쳤어요")
 
 
@@ -143,11 +144,10 @@ class Station(rp.Station):
         """한 번 뽑아 홈에서 놓는다. 로봇이 멈춰 선 채로 끝났으면 이유."""
         c, test = copy.deepcopy(self.act), self.mode == "test"
         self.arm.speed, self.watch.why = c["speed"], ""
-        before = (lambda text: "" if rp.wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if test else (lambda text: "")
         self.rec.begin(task=self.thing["task"], said="", object=self.root.name, thing=self.label, xy=np.round(xy * 1000, 1).tolist(), speed_tip=c["speed"]["tip"],
                        others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.cfg["others"]])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
-        run = Pull(c, self.arm, self.cam, NoModel(), self.watch, lambda s: print("  " + s, flush=True), before, self.box, self.aim, shape=self.shape())
+        run = Pull(c, self.arm, self.cam, NoModel(), self.watch, lambda s: print("  " + s, flush=True), lambda text: "", self.box, self.aim, shape=self.shape())
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다
         r = run.run()
         self.rec.meta.update(why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
@@ -163,16 +163,14 @@ class Station(rp.Station):
             run.far = self.arm.width() >= c["gripper"]["open_min"]
         if not r.ok and not run.far:
             return r.reason
-        if test and rp.wait("  홈으로 갑니다 (Enter = 예, q = 그대로 둠)") != "":
-            return "사람이 그만둠"
         why = rt.go_home(self.arm, {**c, "side": self.cfg["side"], "body": self.cfg["body"], "others": self.cfg["others"]}, self.watch)
         if why:
             return f"홈으로 가지 못함: {why}"
         return self.let_go() if r.ok else ""
 
     def let_go(self) -> str:
-        while rp.wait("  휴지를 손으로 잡고 Enter (그리퍼를 엽니다)") != "":
-            pass
+        print(f"  휴지를 받아 주세요. {HAND['catch_s']}초 뒤 놓습니다", flush=True)
+        time.sleep(HAND["catch_s"])
         self.arm.open_gripper()
         return ""
 
@@ -189,15 +187,15 @@ class Station(rp.Station):
         return xy, self.path_to(xy)
 
     def loop(self, rng=None) -> int:
+        test = self.mode == "test"
         rng, want = rng or np.random.default_rng(), self.c["many"]["box"]["want"]
         if self.arm.width() < self.act["gripper"]["open_min"]:
-            if rp.wait("그리퍼가 닫혀 있습니다. 벌어질 자리에 손이 없습니까? 열까요? (Enter = 예, q = 아니오)") != "":
-                return 0
-            self.arm.open_gripper()
-        if rp.wait("비상정지 옆에 있고, 팔이 닿는 곳에 사람이 없습니까? 물건은 팔이 홈에 있을 때만 만집니다. 맞은편에 앉아 있으면 얼굴이 찍히니 비켜 주세요 (Enter = 예, q = 아니오)") != "":
-            return 0
+            print("그리퍼가 닫혀 있어 시작하지 않습니다")
+            return 1
+        if not test:
+            print("⚠ 비상정지 옆에서 하세요. 물건은 팔이 홈에 있을 때만 만집니다. 맞은편에 앉아 있으면 얼굴이 찍힙니다", flush=True)
         while len(self.spots) < want or self.mode == "test":
-            said = rp.wait(f"{self.asks(rng)}\n  손을 뗀 뒤 Enter (q = 끝, 실패 = 방금 녹화를 뺌)", self.show)
+            said = "" if test else rp.wait(f"{self.asks(rng)}\n  손을 뗀 뒤 Enter (q = 끝, 실패 = 방금 녹화를 뺌)", self.show)
             if said == "q":
                 break
             if said:
@@ -208,6 +206,8 @@ class Station(rp.Station):
                 xy, way = self.look_once()
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 print(f"  출발하지 않음: {e}")
+                if test:
+                    return 1
                 continue
             near = ", ".join(o.name for o in self.cfg["others"])
             print(f"  휴지 갑: 앞으로 {xy[0] * 100:.0f}, 왼쪽으로 {xy[1] * 100:.0f}cm. 옆 물건: {near or '없음'}", flush=True)
@@ -233,8 +233,6 @@ def main() -> int:
     files = [rp.load_config(rp.config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
     act = zones(copy.deepcopy(files[0]), "real")
     act["speed"] = rt.pick_speed(act["speed"], a.test)
-    if a.test:
-        act["loop"]["max_s"] = 1800                              # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     cup = zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")
     rt.warn_zones()
     cam = rp.topic_camera()
@@ -261,8 +259,14 @@ def main() -> int:
                 return 1
             print(f"휴지 갑: 앞으로 {xy[0] * 100:.0f}, 왼쪽으로 {xy[1] * 100:.0f}cm. 갈 수 있습니다. 확인만 했고 움직이지 않았습니다")
             return 0
+        if a.test or not rt.at_home(arm, act):
+            print(f"⚠ {act['go_wait_s']}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 팔 근처를 비우세요", flush=True)
+            try:
+                time.sleep(act["go_wait_s"])
+            except KeyboardInterrupt:
+                return 0
         with st.watch:
-            if not rt.start_at_home(arm, act, st.watch):
+            if not rt.start_at_home(arm, act, st.watch, True):
                 return 1
             return st.loop()
     finally:
