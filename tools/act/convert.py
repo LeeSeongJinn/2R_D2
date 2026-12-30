@@ -36,13 +36,19 @@ def until_level(rows: list, events: list, deg: float = 1.0) -> list:
     raise SystemExit("병을 다시 세운 순간을 찾지 못했습니다")
 
 
-def parts(rows: list, events: list, near: float = 0.275, over: float = 0.03) -> dict:
+def parts(rows: list, events: list, near: float = 0.275, over: float = 0.03, above: float = 0.36) -> dict:
     """녹화 한 회를 하는 일로 나눈다. 로봇이 모델에 묻는 단계와 같아야 한다 (vla_whole.py, vla_pour.py).
     reach: 손끝이 물건에서 near(m, side.yaml look)에 들 때까지, close: 다가가 닫을 때까지, lift: 들어 올릴 때까지 (2026-12-30 사용자: 더 세분화)
     close는 near보다 over만큼 먼저 시작해 reach와 조금 겹친다. 로봇이 near 바로 앞에 서도 다음 글을 배운 자리에 있게.
     붓기는 이어서 carry: 든 병을 컵 옆까지, tilt: 기울여 붓기, upright: 다시 세우기.
     grasp(앞의 셋)와 pour(뒤의 셋)는 합친 것이다. cup-pour-smolvla v1이 그렇게 배웠다."""
     t = {e["name"]: e["t"] for e in events}
+    if "lift_done" not in t and "look" not in t and "close_done" in t:      # 휴지. reach: 손끝이 above(m) 아래, 곧 갑 위에 설 때까지. close, lift는 같다 (로봇: act_run.py)
+        z = [r["tcp"][2] / 1000 for r in rows]
+        there, soon = (next((i for i, v in enumerate(z) if v < h), None) for h in (above, above + over))
+        if there is None:
+            raise SystemExit("갑 위까지 내려온 적이 없는 녹화입니다")
+        return {"reach": rows[:there + 1], "close": [r for r in rows[soon:] if r["t"] <= t["close_done"]], "lift": [r for r in rows if r["t"] > t["close_done"]]}
     if "lift_done" not in t:
         raise SystemExit("물건을 들어 올린 시각이 없는 녹화입니다")
     pours = "pour_tilt" in t

@@ -91,3 +91,12 @@ def test_the_near_distance_is_where_the_robot_changes_the_words():
     import yaml
     side = yaml.safe_load((Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_robot/config/side.yaml").read_text(encoding="utf-8"))
     assert inspect.signature(m.parts).parameters["near"].default == side["side"]["look"]
+
+
+def test_a_tissue_is_split_where_the_robot_changes_the_words():
+    from bedside_robot.act_run import ABOVE
+    rows = [_row(i, z) for i, z in enumerate((498, 420, 385, 350, 345, 200, 150, 150, 260, 375))]
+    got = m.parts(rows, [{"name": n, "t": t} for n, t in (("open_done", 0.0), ("close", 6.0), ("close_done", 7.0))])
+    assert [[r["t"] for r in got[k]] for k in ("reach", "close", "lift")] == [[0, 1, 2, 3], [2, 3, 4, 5, 6, 7], [8, 9]]
+    import inspect
+    assert inspect.signature(m.parts).parameters["above"].default == ABOVE
