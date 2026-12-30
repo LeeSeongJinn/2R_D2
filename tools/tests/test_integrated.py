@@ -345,13 +345,14 @@ def test_whole_tissue(rig, wrong):
 
 
 @pytest.mark.parametrize("job,gone,left", [("휴지", ["cup", "bottle"], ["box"]), ("컵", ["box", "bottle"], ["cup"]), ("물", ["box"], ["cup", "bottle"])])
-def test_the_model_sees_only_the_chosen_thing(rig, job, gone, left):
+def test_the_model_sees_only_the_chosen_thing(monkeypatch, rig, job, gone, left):
     """셋을 다 놓아도 모델은 배운 장면처럼 시킨 물건만 본다. 원래 사진과 피해 갈 물건은 그대로다."""
     r = rig()
     r.table.survey([job], ways=False)
     st, seen = r.table.bottle, []
     img = st._new(0)[0]
     was, now = img.copy(), r.w.joints()
+    monkeypatch.setitem(desk.SEE, "hide", True)
     a = r.table.alone(N(ask=lambda i, q, w: seen.append(i)), job)
     a.ask(img, now, 0.1)
     a.ask(img, now, 0.03)
@@ -361,6 +362,13 @@ def test_the_model_sees_only_the_chosen_thing(rig, job, gone, left):
     assert all(same[k] < 0.05 for k in gone) and all(same[k] > 0.97 for k in left), same
     assert (img == was).all() and (seen[1] == was).all()          # 원래 사진은 안 바뀌고, 쥔 뒤에는 지우지 않는다
     assert len(r.table.others) == 2
+
+
+def test_the_model_gets_the_camera_picture_as_it_is(rig):
+    """여러 물건이 보이는 원래 사진으로 배운 모델이다 (2026-12-30 사용자: 사진을 바꾸지 마)."""
+    r = rig()
+    mine = N(ask=lambda i, q, w: i)
+    assert all(r.table.alone(mine, job) is mine for job in THREE)
 
 
 CHARGER = {**SPOTS, "charger": (0.38, 0.0, 0.4)}
@@ -542,10 +550,11 @@ def test_one_model_is_asked_for_all_three_in_the_words_it_learned(monkeypatch):
     assert sent == [*words, words[0]] and len(made) == 1
 
 
-def test_the_charger_is_kept_out_of_the_pictures_for_the_models(rig):
+def test_the_charger_is_kept_out_of_the_pictures_for_the_models(monkeypatch, rig):
     r = rig(CHARGER)
     r.table.survey(["물"], ways=False)
     for job in THREE:
+        monkeypatch.setitem(desk.SEE, "hide", True)
         a = r.table.alone(N(ask=lambda i, q, w: i), job)
         assert any(o is r.table.got["charger"][0] for o in a.hide()), job
 

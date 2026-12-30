@@ -175,7 +175,9 @@ class Table:
                 f"손이면 치워 주세요 ({most['up'] * 100:.0f}cm까지는 휴지로 봅니다)")
 
     def alone(self, policy, job: str):
-        """그 일(job)에 쓰는 물건만 남긴 사진을 모델에 주는 policy."""
+        """모델에 사진을 주는 policy. 카메라 사진 그대로 준다. config.yaml see.hide를 켜면 그 일(job)에 쓰는 물건만 남기고 지운다 (물건 하나씩 놓고 배운 v1용)."""
+        if not SEE["hide"]:
+            return policy
         mine = {"휴지": lambda: self.boxes, "컵": lambda: self.got["cup"], "물": lambda: [*self.got["bottle"], *self.got["cup"]]}[job]
         hide = {"휴지": lambda: [o for o in self.others if o not in self.fixed], "컵": lambda: [*self.got["bottle"], *self.got["charger"], *self.boxes], "물": lambda: [*self.boxes, *self.got["charger"]]}[job]
         return Alone(policy, self.bottle, hide, mine)
