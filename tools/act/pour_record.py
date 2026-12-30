@@ -570,6 +570,14 @@ class PourRecording:
                 missed += 1
                 if st.goes:                                  # 끝내지 않고 다음 회로 (2026-12-30 사용자). 못 쓰는 녹화는 세지 않는다
                     wary = not seen
+                    if result == "missed" and why.startswith("부을 길이 없어") and rt.at_home(st.arm, st.cfg):      # 같은 자리에서 네 번 되풀이했다 (실물 2026-12-30 15:05). 자리를 바꾼다
+                        halted, no = self.shuffle(rng)
+                        if halted:
+                            print(f"로봇이 서 있습니다 ({self.where}): {halted}. 더 움직이지 말고 알려 주세요", flush=True)
+                            return 2
+                        if no:
+                            print(f"  자리를 못 바꿨습니다: {no}. 병이나 컵을 조금 옮겨 주세요", flush=True)
+                            wary = True
                     continue
                 if not seen or missed >= a["misses"]:
                     print(f"멈춥니다. 원인: {why} (못 쓰는 녹화 {missed}회 이어짐)", flush=True)

@@ -235,6 +235,9 @@ def main() -> int:
     act = zones(copy.deepcopy(files[0]), "real")
     act["speed"] = rt.pick_speed(act["speed"], a.test)
     cup = zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")
+    if mode == "record":                                          # 컵, 병 녹화와 같은 속도로 (2026-12-30 사용자: 휴지도 빠르게). 멈추는 한계와 힘 한계는 그대로
+        rp.quicker(fast := {**cup, "speed": act["speed"]})
+        act["speed"] = fast["speed"]
     rt.warn_zones()
     cam = rp.topic_camera()
     if cam is None:
