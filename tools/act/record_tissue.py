@@ -50,6 +50,16 @@ class NoModel:
 class Pull(BoxRun):
     """그리퍼를 닫은 때를 녹화에 남기는 휴지 뽑기."""
     rec = way = None                                              # way: 갑 위까지 가는 점들
+    up = None                                                     # 낮은 곳에서 올라갈 때의 가속도. 내려갈 때는 힘 한계가 8N이라 올리지 않는다
+
+    def _move(self, now, points, easing: bool = False) -> None:
+        was = self.c
+        if self.up and self._tip(points[-1])[0][2] > self._tip(now)[0][2]:
+            self.c = {**was, "speed": {**was["speed"], "low": {**was["speed"]["low"], "acc": self.up}}}
+        try:
+            super()._move(now, points, easing)
+        finally:
+            self.c = was
 
     def _to_seen(self) -> bool:
         way, self.way = self.way, None
@@ -149,6 +159,7 @@ class Station(rp.Station):
                        others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.cfg["others"]])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
         run = Pull(c, self.arm, self.cam, NoModel(), self.watch, lambda s: print("  " + s, flush=True), lambda text: "", self.box, self.aim, shape=self.shape())
+        run.up = None if test else self.c["many"]["box_fast"]["up"]
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다
         r = run.run()
         self.rec.meta.update(why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
@@ -170,8 +181,9 @@ class Station(rp.Station):
         return self.let_go() if r.ok else ""
 
     def let_go(self) -> str:
-        print(f"  휴지를 받아 주세요. {HAND['catch_s']}초 뒤 놓습니다", flush=True)
-        time.sleep(HAND["catch_s"])
+        wait = HAND["catch_s"] if self.mode == "test" else self.c["many"]["box_fast"]["catch_s"]
+        print(f"  휴지를 받아 주세요. {wait:g}초 뒤 놓습니다", flush=True)
+        time.sleep(wait)
         self.arm.open_gripper()
         return ""
 
@@ -237,7 +249,7 @@ def main() -> int:
     cup = zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")
     if mode == "record":                                          # 컵, 병 녹화와 같은 속도로 (2026-12-30 사용자: 휴지도 빠르게). 멈추는 한계와 힘 한계는 그대로
         rp.quicker(fast := {**cup, "speed": act["speed"]})
-        act["speed"] = fast["speed"]
+        act["speed"] = {**fast["speed"], "acc": cup["record"]["many"]["box_fast"]["acc"]}
     rt.warn_zones()
     cam = rp.topic_camera()
     if cam is None:
