@@ -114,7 +114,7 @@ class Link:
 
 def talk(t, refuse=""):
     s = session.Session(t.arm, ACT, {}, None, N(home=lambda: "", _use=lambda *a: None), t.watch, lambda x: None, lambda x: "", 20,
-                        card=N(name=lambda: "", refuse=lambda n: refuse), screen=Link(), feeder=t.f)
+                        card=N(name=lambda: "", refuse=lambda n: refuse, note=lambda n: " 성분 모름"), screen=Link(), feeder=t.f)
     t.f.show = lambda step: s.show("과자", step, "running")
     return s
 
@@ -125,6 +125,7 @@ def test_pressing_the_tile_feeds_after_the_card(table):
     assert s.once("과자 줘", "screen") is True and t.asked == [] and s.link.shown[-1] == ("feed", "safety", "refused")
     s = talk(t)
     assert s.once("과자 줘", "screen") is True and s.ok and s.link.shown[-1] == ("feed", "done", "done")
+    assert t.asked[-1].endswith("성분 모름")                          # 옆 사람이 보고 정한다
 
 
 def test_the_stop_button_while_feeding_waits_for_a_person_then_goes_on(table):

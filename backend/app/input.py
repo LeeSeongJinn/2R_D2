@@ -10,7 +10,7 @@ from __future__ import annotations
 
 
 FIXED = {"yes": "응", "no": "아니", "cancel": "취소", "full": "다 먹었어"}      # full: 입 앞에서 기다릴 때 그만 먹기. 과자를 접시에 도로 둔다
-HANDS = ("plug", "feed")                 # 옆 사람이 손으로만 시작하는 일. 눈으로 고른 것은 받지 않는다
+EYE_JOBS = {"snack": "feed", "power_strip": "plug"}     # 책상 카메라가 본 것 → 그것을 보면 시작하는 일. 그 칸이 있는 화면에서만 (2026-12-30 사용자: 말로 되는 것은 눈으로도). 충전기를 보면 가져다주기, 멀티탭을 보면 꽂기. 옆 사람의 확인(/answer)은 손으로만
 SAFE = ("cancel", "no", "stop", "full")          # 팔을 출발시키지 못하는 것
 # 누른 것이 통하는 화면. 여기 없는 것(물건)은 ITEM_SCREENS. 멈춤은 어느 화면에서나
 SCREENS = {"yes": ("confirm",), "no": ("confirm",), "cancel": ("busy", "confirm", "choose"), "full": ("eating",)}
@@ -34,7 +34,10 @@ def eyes_pick(mock_input: bool, touch: str, gaze: dict) -> bool:
 
 
 def item_of(box: dict, labels: dict, items: dict) -> str:
-    """책상 카메라가 찾은 물건 → 물건 id. labels: 모델 이름 → id (perception.yaml). 우리가 주는 물건이 아니면 ""."""
+    """책상 카메라가 찾은 물건 → 물건 id. labels: 모델 이름 → id (perception.yaml). 우리가 주는 물건이 아니면 "".
+    items: 누를 수 있는 것 전부 (State.picks)."""
+    if box["name"] in EYE_JOBS:
+        return EYE_JOBS[box["name"]] if EYE_JOBS[box["name"]] in items else ""
     found = labels.get(box["name"], "")
     if found in items:
         return found

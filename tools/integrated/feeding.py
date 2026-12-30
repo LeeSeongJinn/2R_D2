@@ -46,6 +46,7 @@ class Feeding:
         self.arm, self.act, self.cam, self.table, self.watch = arm, act, cam, table, watch
         self.tell, self.show, self.human, self.hold = tell, show, ask, Hold(link)
         self.build, self.feeder, self.c, self.follow, self.measure = build or self._build, None, None, None, None
+        self.note = ""                                            # 확인할 때 덧붙일 말 (성분을 모르는 과자. card.note)
         self.step, self.no = "find", False                        # no: 마지막 물음에 사람이 아니라고 했다
 
     @property
@@ -133,7 +134,7 @@ class Feeding:
             feeder = self.build(c)
         except Exception as e:                                    # 얼굴 모델을 못 읽음 등. 아직 움직이지 않았다
             return "refused", f"먹여주기를 준비하지 못했어요: {e}"
-        if not self._ask(START.format(gap=c["stop"]["gap"] * 100), "feed_check", "pick"):
+        if not self._ask(START.format(gap=c["stop"]["gap"] * 100) + self.note, "feed_check", "pick"):
             return "refused", QUIT
         self.feeder = feeder
         MARK.parent.mkdir(parents=True, exist_ok=True)

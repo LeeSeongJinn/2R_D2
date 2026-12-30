@@ -111,7 +111,11 @@ class Desk:
             calibrated = True
         except (OSError, ValueError, KeyError) as e:
             print("시선 보정이 없어요:", repr(e), flush=True)
-        S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=stricter(web.desk_seg.make(), conf),
+        seg = stricter(web.desk_seg.make(), conf)
+        if os.environ.get("GAZE_STRIP") == "1":           # [충전기 꽂기]가 있는 화면 (main.py --plug)
+            import strip
+            seg = strip.added(seg)
+        S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=seg,
                  cards=None, items=[], skipped=[], face=web.FaceLoop(est, 0.5), desk=web.DeskLoop())
         S["calib"] = web.cb.Calib(self.gr.apart, web.say, self._use)
         self.S, self.items_at = S, 0.0

@@ -29,7 +29,7 @@ from desk_view import GREEN, WHITE, YELLOW, Desk, write
 # 물건 가운데의 높이(cm). 키 큰 물건은 시선이 물건 뒤쪽 책상에 닿으므로 꼭 필요하다
 HEIGHT = {"cup": 5, "bottle": 10, "eyeglasses": 2, "tissue box": 5,
           "cell phone": 0.5, "remote control": 1,
-          "휴지": 5, "티슈": 5, "곽티슈": 5, "화장지": 5, "컵": 5, "물통": 10, "안경": 2}   # 화면에 쓰는 이름
+          "휴지": 5, "티슈": 5, "곽티슈": 5, "화장지": 5, "컵": 5, "물통": 10, "안경": 2, "과자": 2, "멀티탭": 4}   # 화면에 쓰는 이름
 CARD_HEIGHT = 7      # 세워 둔 예/아니오 카드 가운데 높이(cm)
 ALIGN_MAX = 8.0      # 가운데 점으로 바로잡을 때 이보다 크게 어긋나면 고치지 않는다 (임시값, 실제 얼굴로 확인 전)
 SETUP = os.path.join(MODELS, "gaze_real_setup.json")

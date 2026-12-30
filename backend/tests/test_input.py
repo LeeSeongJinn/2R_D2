@@ -450,7 +450,7 @@ def test_the_same_screen_opened_as_localhost_works_and_others_do_not(serve):
     assert own_origins("192.168.1.5", 8000) == ("http://192.168.1.5:8000",)       # 밖에 연 화면은 그 주소만
 
 
-def test_plug_and_feed_start_by_hand_but_never_by_eye(serve):
+def test_feed_and_plug_start_by_eye_like_other_things(serve):
     """통합 프로그램의 화면(--touch all --eyes --plug --feed)."""
     sender = Recorder()
     state = State(CFG, ITEMS, plug=True, feed=True)
@@ -458,10 +458,27 @@ def test_plug_and_feed_start_by_hand_but_never_by_eye(serve):
     state.view = lambda: {**seen(), "screen": "idle"}
     url = serve(sender, FakeGaze(), level="all", state=state, eye_pick=True)
     assert {"water", "plug", "feed"} <= set(state_of(url)["picks"])
-    for pick in ("plug", "feed"):
-        assert post(url, json.dumps({"pick": pick, "by": "eyes"}).encode()) == 403 and sender.said == []
-    assert post(url, b'{"pick":"plug"}') == 200 and post(url, b'{"pick":"feed"}') == 200
-    assert sender.said == ["충전기 꽂아 줘", "과자 줘"]
+    for pick in (b'"plug"', b'"feed"'):
+        assert post(url, b'{"pick":' + pick + b',"by":"eyes"}') == 200 and post(url, b'{"pick":' + pick + b'}') == 200
+    assert sender.said == ["충전기 꽂아 줘"] * 2 + ["과자 줘"] * 2
+
+
+def test_feed_by_eye_is_refused_while_practicing_or_without_the_tile(serve):
+    for feed, eye_pick, want in ((True, False, 403), (False, True, 400)):
+        sender, state = Recorder(), State(CFG, ITEMS, feed=feed)
+        seen = state.view
+        state.view = lambda seen=seen: {**seen(), "screen": "idle"}
+        url = serve(sender, FakeGaze(), level="all", state=state, eye_pick=eye_pick)
+        assert post(url, b'{"pick":"feed","by":"eyes"}') == want and sender.said == []
+
+
+def test_snack_seen_on_the_desk_is_the_feed_tile():
+    """책상 카메라가 본 과자는 [과자] 칸과 같다. 그 칸이 없는 화면에서는 고를 수 없다."""
+    items = {**ITEMS, "snack": ("과자", "막대과자")}
+    box = {"n": 0, "name": "snack", "label": "과자"}
+    for feed, want in ((True, "feed"), (False, None)):
+        g = named({"boxes": [box], "target": 0}, {"bottle": "water"}, State(CFG, items, plug=True, feed=feed).picks, {})
+        assert g["target"] == want and g["boxes"][0]["id"] == (want or "") and g["boxes"][0]["name"] == "과자"
 
 
 def test_an_answer_is_only_for_the_question_on_the_screen(serve):

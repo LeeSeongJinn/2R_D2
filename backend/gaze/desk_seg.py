@@ -1,9 +1,9 @@
 """책상 웹캠(C270) 사진에서 물건 윤곽과 이름을 얻는다. 로봇을 움직이지 않는다. 사진은 저장하지 않는다.
 
 학습한 RF-DETR-Seg(objects-rfdetr)를 불러와 쓰기만 한다 (2026-12-24 사용자 결정, 채점은 vision 담당).
-폴더는 GAZE_SEG_RUN → pick.yaml의 eyes.rfdetr 폴더 (없으면 MLflow에서 받는다) → vision/runs/detect/의 가장 새 *_rfdetr_*
+폴더는 GAZE_SEG_RUN → pick.yaml의 eyes.desk_rfdetr 폴더 (없으면 MLflow에서 받는다) → vision/runs/detect/의 가장 새 *_rfdetr_*
 필요한 패키지: rfdetr==1.14.0 (venvs/detect.requirements.txt와 같은 판). 이 환경에 없으면 venvs/detect에서 따로 돌리고 답만 받는다 (Bridged)
-주의: 손목 D435 사진으로만 학습했고 책상 웹캠에서는 채점한 적이 없다 (2026-12-24).
+손목 카메라로 집는 쪽은 eyes.rfdetr를 쓴다. v4는 책상 웹캠 사진 41장도 배웠고 책상 웹캠에서 한 자리만 확인했다 (2026-12-30).
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
-LABELS = {"tissue_box": "휴지", "tissue box": "휴지", "cup": "컵", "bottle": "물통", "charger": "충전기"}   # 모델 이름 → 화면·로봇에 쓰는 이름
+LABELS = {"tissue_box": "휴지", "tissue box": "휴지", "cup": "컵", "bottle": "물통", "charger": "충전기", "snack": "과자", "power_strip": "멀티탭"}   # 모델 이름 → 화면·로봇에 쓰는 이름
 
 
 @dataclass
@@ -137,11 +137,11 @@ def settings() -> dict:
 
 
 def find_model() -> Path:
-    """GAZE_SEG_RUN → pick.yaml의 팀 모델 폴더 (MLflow에서 받은 것, vision 담당이 채점한 판) → vision/runs/detect/의 가장 새 *_rfdetr_*."""
+    """GAZE_SEG_RUN → pick.yaml의 책상 카메라용 모델 폴더 (MLflow에서 받은 것) → vision/runs/detect/의 가장 새 *_rfdetr_*."""
     env = os.environ.get("GAZE_SEG_RUN", "").strip()
     if env:
         return Path(env).expanduser()
-    got = REPO / settings()["rfdetr"]
+    got = REPO / settings()["desk_rfdetr"]
     sys.path.append(str(Path(__file__).resolve().parents[2] / "tools"))
     import model_fetch
     model_fetch.ensure(got, REPO)                                            # 없으면 MLflow에서 그 버전을 받는다

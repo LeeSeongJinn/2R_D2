@@ -248,6 +248,7 @@ class Session:
             return True
         if not self.allowed(["과자"]) or spoken is True and not self.sure("과자 드릴까요?"):
             return True
+        self.feeder.note = self.card.note("과자")
         self.show("과자", "find", "running")
         if spoken and not self.link.soon("과자를 드릴게요. 옆 사람이 화면에서 확인해 주세요", 0):
             self.say(f"{self.link.why()}. 시작하지 않았습니다")

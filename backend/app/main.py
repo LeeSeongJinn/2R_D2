@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
-from backend.app.input import HANDS, SAFE, allowed, answer_text, deliver, eyes_level, eyes_pick, named, own_origins, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import SAFE, allowed, answer_text, deliver, eyes_level, eyes_pick, named, own_origins, pin_mock_env, same_page  # noqa: E402
 from backend.app.state import NAMES, State  # noqa: E402
 
 BODY_MAX, CALIB_MAX = 200, 600
@@ -91,7 +91,7 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
                     g = tracker.latest()
                     if g and g["t"] != last:
                         last = g["t"]
-                        yield f"data: {json.dumps(named(g, labels, state.items, NAMES))}\n\n"
+                        yield f"data: {json.dumps(named(g, labels, state.picks, NAMES))}\n\n"
                     await asyncio.sleep(0.02)
             finally:
                 watching.discard(me)                       # 마지막 화면이 모드를 껐거나 닫혔으면 끈다
@@ -140,10 +140,8 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
             return refused
         if data.get("by") == "eyes" and not eye_pick and data.get("pick") not in SAFE:
             return Response(status_code=403)
-        if data.get("by") == "eyes" and data.get("pick") in HANDS:
-            return Response(status_code=403)
         now = state.view()
-        reach = eyes_level(level, data.get("pick"), state.items, data.get("by") == "eyes", eye_pick)
+        reach = eyes_level(level, data.get("pick"), state.picks, data.get("by") == "eyes", eye_pick)
         if now["held"]:                            # 쥔 것을 놓기 전에는 아무것도 시킬 수 없다 (눈으로도)
             reach = "safe"
         return Response(status_code=deliver(data.get("pick"), state.picks, sender.send, sender.stop,
@@ -288,6 +286,8 @@ def main() -> None:
         env = {k: str(gaze[v]) for k, v in (("GAZE_FACE_CAM", "camera"), ("GAZE_DESK_CAM", "desk_camera")) if str(gaze.get(v, ""))}
         if a.eyes:
             env["GAZE_CARDS"] = "0"          # 묻지 않으므로 예·아니오 점이 필요 없다. 켜 두면 그 옆의 컵과 병이 빠진다 (2026-12-29)
+        if a.plug:
+            env["GAZE_STRIP"] = "1"          # 멀티탭도 찾는다: 보면 충전기 꽂기
         tracker = GazeProcess([str(python), str(ROOT / "backend/app/desk_child.py"), gaze["engine"]], env, gaze["restart_s"])
         perception = yaml.safe_load((ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml").read_text(encoding="utf-8"))
         gaze["labels"] = perception["node"]["labels"]

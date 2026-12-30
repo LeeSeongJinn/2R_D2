@@ -30,10 +30,17 @@ def test_rfdetr_from_another_venv(monkeypatch, tmp_path):
     assert [(o.label, o.conf) for o in found] == [("휴지", 0.9)] and found[0].box == (300, 100, 399, 199)
 
 
+def test_snack_has_its_name_and_height():
+    """접시에 세운 과자는 4.5cm라 가운데가 약 2cm다 (feeding.yaml snack.length)."""
+    import gaze_real
+    assert desk_seg.label("snack") == "과자" and gaze_real.HEIGHT["과자"] == 2
+
+
 def test_default_folder_is_the_chosen_version(monkeypatch, tmp_path):
     monkeypatch.delenv("GAZE_SEG_RUN", raising=False)
     monkeypatch.setattr(desk_seg, "REPO", tmp_path)
-    for name in ("objects-rfdetr_v1", "objects-rfdetr_v2", "objects-yolo_v1"):
+    for name in ("objects-rfdetr_v1", "objects-rfdetr_v2", "objects-rfdetr_v4", "objects-yolo_v1"):
         (tmp_path / "vision/models" / name).mkdir(parents=True)
         (tmp_path / "vision/models" / name / "info.json").write_text("{}")
-    assert desk_seg.find_model().name == "objects-rfdetr_v2"
+    assert desk_seg.find_model().name == "objects-rfdetr_v4"
+    assert eyes.settings()["eyes"]["rfdetr"].endswith("objects-rfdetr_v2")   # 손목 카메라로 집는 쪽은 따로다

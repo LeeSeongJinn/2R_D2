@@ -54,7 +54,7 @@ STOP_WHY = (("긴급", "긴급 호출로 멈췄어요"), ("화면 정지", "화�
 
 class State:
     def __init__(self, cfg: dict, items: dict, clock=time.monotonic, plug: bool = False, feed: bool = False):
-        """items: label → 이름들. cfg: backend.yaml. plug, feed: [충전기 꽂기], [과자] 칸을 보인다. 손으로만 누를 수 있다 (통합 프로그램의 화면에서만)."""
+        """items: label → 이름들. cfg: backend.yaml. plug, feed: [충전기 꽂기], [과자] 칸을 보인다. 눈으로는 책상의 멀티탭(꽂기)이나 과자를 본다 (통합 프로그램의 화면에서만)."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.items = items
         self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]

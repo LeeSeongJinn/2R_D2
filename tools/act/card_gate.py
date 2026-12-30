@@ -15,9 +15,13 @@ class CardGate:
         self.store, self.max_age_h, self.every_s, self.labels, self.backend = store, max_age_h, every_s, labels, backend
         self.checked, self.why = 0.0, ""
 
+    def item(self, task: str):
+        """환자 쪽 물건 정보. 모르면 None."""
+        return self.store.items().get(self.labels.get(task))
+
     def refuse(self, task: str) -> str:
         """주면 안 되는 이유. 없으면 ""."""
-        item, now = self.store.items().get(self.labels.get(task)), datetime.now()
+        item, now = self.item(task), datetime.now()
         if item is None:
             return "환자에게 주어도 되는지 모르는 물건이에요"
         return check_delivery(self.store.card(), item, self.store.used_ml(now), now, self.max_age_h).reason

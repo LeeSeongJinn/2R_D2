@@ -40,6 +40,7 @@ voice:                          # 음성 (voice.py)
   answer_s: 30                  # 물은 뒤 대답을 기다리는 시간 (voice.yaml wake.answer_s와 같게)
 card:                           # 환자 카드 (card.py). 카드 규칙은 common.yaml과 bedside_core/safety/patient.py
   store: neo4j                  # neo4j: DB의 카드와 마신 양 (주소와 비밀번호는 .env) | file: 이 PC의 data/patient/. 읽지 못하면 가져다주지 않는다
+  unchecked_ok: [과자]          # 성분을 적지 않았어도 거절하지 않는다 (2026-12-30 사용자 결정: "성분은 일단 무시"). ⚠ 알레르기 성분을 맞춰 보지 못한다. 대신 옆 사람 확인에 환자의 알레르기를 보여 준다. 성분을 적으면 다시 맞춰 본다. 금식·삼킴·상체 확인은 그대로. 되돌리려면 []
   wait_s: 2.0                   # 못 읽었을 때 거절하기 전에 다시 읽어 보는 시간 (임시값. 와이파이에서 첫 조회 1.9초)
   write_s: 3.0                  # 마신 양이 적힌 것을 확인하는 시간 (임시값)
 llm:                            # 저장·되돌리기 말 (understand.py)

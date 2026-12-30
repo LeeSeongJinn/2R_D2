@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import datetime
 
 from card_gate import CardGate
@@ -13,9 +14,28 @@ from .settings import C
 
 LABELS = {"휴지": "tissue", "컵": "cup", "물": "water", "충전기": "charger", "과자": "snack"}         # 할 일 → 환자 쪽 물건 이름 (items.yaml, DB의 Product)
 WAIT_S, WRITE_S = C["card"]["wait_s"], C["card"]["write_s"]
+UNCHECKED_OK = C["card"]["unchecked_ok"]
 
 
 class Card(CardGate):
+    spare: dict = {}                                              # DB에 없는 물건을 찾을 items.yaml의 목록 (UNCHECKED_OK만)
+
+    def _known(self, task: str):
+        """성분을 적힌 그대로 둔 물건 정보."""
+        return super().item(task) or (self.spare.get(LABELS[task]) if task in UNCHECKED_OK else None)
+
+    def item(self, task: str):
+        item = self._known(task)
+        return replace(item, ingredients=()) if item and item.ingredients is None and task in UNCHECKED_OK else item
+
+    def note(self, task: str) -> str:
+        """성분을 모른 채 주는 것이면 옆 사람에게 보일 말. 아니면 ""."""
+        item, card = self._known(task), self.store.card()
+        if task not in UNCHECKED_OK or item is None or item.ingredients is not None or card is None:
+            return ""
+        avoid = ", ".join(dict.fromkeys([*(card.allergies or ()), *card.forbidden]))
+        return f" {task}의 성분은 확인하지 않았습니다. 드실 분이 피해야 하는 성분: {avoid or '카드에 없음'}"
+
     def name(self) -> str:
         """고른 환자의 이름. 아무도 안 골랐거나 모르면 ""."""
         who = getattr(self.store, "who", None)
@@ -61,4 +81,6 @@ def open_card(root) -> Card:
     from bedside_core.config import config_path, load_config
     from bedside_core.store import make_store
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, "real.yaml"))
-    return Card(make_store(cfg, root, C["card"]["store"]), cfg["card_max_age_h"], cfg["card_recheck_s"], LABELS)
+    card = Card(make_store(cfg, root, C["card"]["store"]), cfg["card_max_age_h"], cfg["card_recheck_s"], LABELS)
+    card.spare = make_store(cfg, root, "file").items()
+    return card
