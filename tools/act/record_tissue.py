@@ -50,7 +50,7 @@ class NoModel:
 class Pull(BoxRun):
     """그리퍼를 닫은 때를 녹화에 남기는 휴지 뽑기."""
     rec = way = None                                              # way: 갑 위까지 가는 점들
-    below, hangs, least = None, 0, 0                              # below(관절): 손끝 아래에 보이는 점의 수. least: 이만큼이면 휴지가 매달린 것
+    below, hangs, least = None, 0.0, 0.0                          # below(관절): 손끝 아래가 가려진 비율. least: 이만큼이면 휴지가 매달린 것
     up = None                                                     # 낮은 곳에서 올라갈 때의 가속도. 내려갈 때는 힘 한계가 8N이라 올리지 않는다
 
     def _move(self, now, points, easing: bool = False) -> None:
@@ -105,7 +105,7 @@ class Pull(BoxRun):
             return False
         self.r.widths.append(self.arm.width())
         self.hangs = self.below(q)
-        self.say(f"손끝 아래에 보이는 점 {self.hangs}개, 닫은 폭 {self.r.widths[-1] * 1000:.1f}mm")
+        self.say(f"손끝 아래가 가려진 비율 {self.hangs * 100:.0f}%, 닫은 폭 {self.r.widths[-1] * 1000:.1f}mm")
         if self.r.widths[-1] <= self.c["gripper"]["held_width"] and self.hangs < self.least:
             raise Halt(EMPTY[1])
         return True
@@ -199,7 +199,7 @@ class Station(rp.Station):
         run.below, run.least = self.below, self.c["many"]["hang"]["least"]
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다
         r = run.run()
-        self.rec.meta.update(hangs=run.hangs, why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
+        self.rec.meta.update(hangs=round(run.hangs, 2), why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
         self.rec.end("test" if test and r.ok else "success" if r.ok else "fail")
         bad = check_episode(self.rec.last)
         self.why = "" if r.ok else r.reason
@@ -217,12 +217,17 @@ class Station(rp.Station):
             return f"홈으로 가지 못함: {why}"
         return self.let_go() if r.ok else ""
 
-    def below(self, q) -> int:
-        """멈춰 선 손끝 바로 아래에 매달린 것의 깊이 점 수."""
+    def below(self, q) -> float:
+        """멈춰 선 손끝 바로 아래 화면에서, 가까운 것에 가렸거나 깊이가 빈 자리의 비율. 휴지는 카메라에 너무 가까워 깊이가 거의 비어 나온다."""
         h, d = self.c["many"]["hang"], self._new(time.monotonic() + self.cfg["loop"]["settle_s"])[1]
         p, r = joint_path.frame(q, self.links)
-        at = (sp._points(d, np.ones(d.shape, bool), self.k, sp.camera_pose(q, self.links, self.hand, self.tcp)) - p) @ r
-        return int(((np.abs(at[:, :2]) < h["side"]).all(1) & (at[:, 2] > 0.005) & (at[:, 2] < h["down"])).sum())
+        pose, ends = sp.camera_pose(q, self.links, self.hand, self.tcp), np.array([p + r[:, 2] * v for v in h["down"]])
+        u = sp.pixels(ends, self.k, pose)
+        far = float((np.linalg.inv(pose) @ np.r_[ends[-1], 1.0])[2])
+        x0, y0 = np.maximum(u.min(0) - h["pad"], 0).astype(int)
+        x1, y1 = int(u[:, 0].max() + h["pad"][0]), int(u[:, 1].max())
+        part = d[y0:y1, x0:x1]
+        return float((part < far).mean()) if part.size else 0.0             # 빈 깊이는 0이라 함께 세어진다
 
     def let_go(self) -> str:
         wait = HAND["catch_s"] if self.mode == "test" else self.c["many"]["box_fast"]["catch_s"]

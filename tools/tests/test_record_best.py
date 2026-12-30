@@ -172,6 +172,12 @@ def test_a_thin_tissue_is_pulled_though_the_width_says_empty(monkeypatch, tmp_pa
     monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
     real = w.width
     monkeypatch.setattr(w, "width", lambda: real() if real() > 0.05 else 0.0007)
+    paper, shut = next(b for b in w.bodies if b.label == "tissue"), w.close_gripper
+
+    def pull():                                               # 뽑힌 휴지는 갑 위로 나와 있던 것보다 길게 늘어진다
+        shut()
+        paper.parts = [("box", 0.006, 0.060, -0.090, 0.040, (255, 255, 255))]
+    monkeypatch.setattr(w, "close_gripper", pull)
     assert st.once(*st.look_once()) == "" and st.why == ""
     assert meta(st)["result"] == "success" and meta(st)["hangs"] >= st.c["many"]["hang"]["least"] and w.width() > 0.09
 
