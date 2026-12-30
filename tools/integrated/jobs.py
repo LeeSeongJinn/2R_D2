@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import time
 from dataclasses import replace
 
@@ -316,11 +317,24 @@ class Jobs:
         if not there:
             self.say("따랐어요. 이제 컵을 건넵니다")
         self.table.survey(["컵"], ways=False)
+        self._know_bottle(trial.run.spot)
         result, why = self.mug()
         return ("poured", "따르고 컵을 건넸어요") if result == "done" else ("halted", why) if result == "halted" else ("poured", f"따랐지만 컵은 건네지 못함: {why}")
 
+    def _know_bottle(self, spot):
+        """병 자리(spot)를 컵이 피해 갈 것으로 등록한다. 컵을 보는 사진에서 뚜껑 연 병을 놓치면 병을 손으로 세어 출발하지 않았다 (실물 2026-12-29 21:25).
+        손을 보는 범위와 점의 수(side.yaml around, around_points)는 그대로다."""
+        post, cup = side_pick.post_of(spot, self.table.bottle.thing), self.table.cup
+        if all(math.hypot(o.x - post.x, o.y - post.y) > 0.05 for o in cup.fixed):
+            cup.fixed = [*cup.fixed, post]
+
     def _cup_first(self):
         """따르러 가기 전에 홈에서 잰 컵 자리. 못 재면 None (따른 뒤 홈에 들러 다시 본다)."""
+        if not self.table.got["bottle"]:                          # 둘러볼 때 병을 놓쳤다. 병부터 잰다
+            try:
+                self._know_bottle(self.table.bottle.look())
+            except (sp.NotYet, RuntimeError):
+                pass                                              # 못 재면 컵은 그대로 본다. 병은 따르러 갈 때 다시 재고, 거기서도 안 되면 출발하지 않는다
         try:
             return self.table.cup.look()
         except (sp.NotYet, RuntimeError) as e:

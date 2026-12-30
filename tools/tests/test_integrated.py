@@ -15,6 +15,7 @@ from bedside_core.safety import joint_path as jp  # noqa: E402
 
 FILES = [jobs.rp.load_config(jobs.rp.config_path(jobs.ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml")]
 SPOTS = {"box": (0.45, 0.20), "cup": (0.45, -0.20), "bottle": (0.62, 0.0)}          # 왼쪽 앞, 오른쪽 앞, 가운데 뒤
+BESIDE = (0.58, -0.04)                                            # 컵에서 20.6cm: 옆의 손을 보는 범위(22cm) 안
 
 
 THREE = ("휴지", "컵", "물")
@@ -414,6 +415,65 @@ def test_after_pouring_it_goes_straight_to_the_cup(rig, monkeypatch, blocked):
     assert homes == ([False] if blocked else []) and jobs.rt.at_home(r.w, r.do.act)      # 홈에는 다 건넨 뒤에만
     assert np.hypot(r.bodies["bottle"].x - was[0], r.bodies["bottle"].y - was[1]) < 0.01 and r.table.trial.after is None
     assert np.hypot(r.bodies["cup"].x - SPOTS["cup"][0], r.bodies["cup"].y - SPOTS["cup"][1]) > 0.1
+
+
+def _bottle_unseen(r, monkeypatch):
+    """컵을 볼 때와 탁자를 둘러볼 때 병을 못 알아본다 (실물 2026-12-29 21:25: 뚜껑 연 투명한 병). 병을 잡으러 갈 때는 알아본다."""
+    st, sense = r.table.cup, r.table._sense
+    st.eyes = N(find=lambda img, eyes=st.eyes, **kw: [f for f in eyes.find(img, **kw) if f.label != "bottle"])
+    monkeypatch.setattr(r.table, "_sense", lambda: {**sense(), "bottle": []})
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_the_bottle_it_just_used_is_not_taken_for_a_hand(rig, monkeypatch, blocked):
+    """병을 놓쳐도 로봇이 아는 병 자리는 손으로 세지 않는다. 곧장 갈 때도, 홈에 들를 때도 컵을 건넨다."""
+    r, homes = rig({**SPOTS, "bottle": BESIDE}), []
+    r.do.hands = True
+    _pulls(r)
+    _bottle_unseen(r, monkeypatch)
+    if blocked:
+        monkeypatch.setattr(jobs.pour_record.PourRecording, "_across", staticmethod(lambda *a: (None, "막힘")))
+    home = r.do.home
+    r.do.home = lambda *a: homes.append(1) or home(*a)
+    r.table.survey(["물"], ways=False)
+    out = r.do.water()
+    assert out == ("poured", "따르고 컵을 건넸어요"), (out, r.said)
+    assert len(homes) == blocked
+
+
+def test_a_hand_beside_the_cup_still_stops_it_when_the_bottle_is_known(rig, monkeypatch):
+    """아는 병 자리를 빼도, 그 옆의 손은 그대로 막는다."""
+    r = rig({**SPOTS, "bottle": BESIDE})
+    _bottle_unseen(r, monkeypatch)
+    r.table.survey(["물"], ways=False)
+    r.do._know_bottle(r.table.bottle.look())
+    r.table.cup.look()                                            # 손이 없으면 잰다
+    x, y = SPOTS["cup"]
+    r.w.bodies.append(sc.Body("hand", x + 0.02, y - 0.13, 0.0, [("box", 0.04, 0.04, 0.0, 0.12, (150, 170, 220))]))
+    r.table.cup.eyes = N(find=lambda img, eyes=r.table.cup.eyes, **kw: [f for f in eyes.find(img, **kw) if f.label != "hand"])
+    with pytest.raises(jobs.sp.NotYet, match="바로 옆에 손"):
+        r.table.cup.look()
+
+
+def test_a_size_read_wrong_from_depth_no_longer_stops_it(rig):
+    """투명한 병이 156mm로 재져도(실물 2026-12-29 21:37) 거절하지 않고, 잡는 높이는 자로 잰 값을 쓴다. 컵도 같다."""
+    r = rig()
+    for key, body, low in (("bottle", sc.Body("bottle", *SPOTS["bottle"], 0.3, [("box", 0.030, 0.030, 0.0, 0.121, (190, 170, 150)), ("round", 0.025, 0.025, 0.121, 0.156, (245, 245, 245))]), 0.156),
+                           ("cup", sc.Body("cup", *SPOTS["cup"], 0.0, [("cup", 0.034, 0.034, 0.0, 0.060, (40, 40, 210))]), 0.060)):
+        st = getattr(r.table, key)
+        old = jobs.rp.load_config(jobs.rp.config_path(stations.rp.ROOT, "perception.yaml"))["objects"]["sizes"][key]
+        assert low < old.get("standing", old)["height"][0]       # 전에는 거절하던 높이
+        r.w.bodies[r.w.bodies.index(r.bodies[key])] = body
+        s = st.look()
+        assert s.top - s.table == pytest.approx(st.all_things[st.key]["height"], abs=0.001)
+
+
+@pytest.mark.parametrize("yaw", np.arange(0, 6.2, 0.7).round(1).tolist())
+def test_a_fallen_bottle_is_still_refused_without_the_size_limits(rig, yaw):
+    r = rig()
+    r.w.bodies[r.w.bodies.index(r.bodies["bottle"])] = sc.bottle_lying(*SPOTS["bottle"], yaw)
+    with pytest.raises(jobs.sp.NotYet, match="누워"):
+        r.table.bottle.look()
 
 
 def test_a_hand_beside_the_cup_stops_the_straight_way():
@@ -821,3 +881,10 @@ def test_screen_and_program_talk_to_each_other(monkeypatch):
         ex.shutdown()
         rclpy.shutdown()
         v.node.context.shutdown()
+
+
+def test_only_here_a_fallen_cup_is_not_told_apart(rig):
+    """통합 프로그램은 누운 컵을 가리지 않는다. 크기로도 거절하지 않으므로 넘어진 컵도 선 컵으로 알고 갈 수 있다 (2026-12-29 사용자 결정). 다른 곳의 판정은 그대로다."""
+    r = rig()
+    assert all("lying" not in s.pcfg["sizes"]["cup"] for s in (r.table.cup, r.table.bottle, r.table.charger))
+    assert "lying" in jobs.rp.load_config(jobs.rp.config_path(stations.rp.ROOT, "perception.yaml"))["objects"]["sizes"]["cup"]

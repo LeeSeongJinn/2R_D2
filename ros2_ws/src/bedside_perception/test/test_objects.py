@@ -214,3 +214,42 @@ def test_height_settles_what_wild_depth_at_the_mouth_confuses(monkeypatch, top, 
     c = CFG["sizes"]["cup"]
     assert cup_pose.decide(None, None, None, None, None, c["shape"], None, c["posture"])[0] == "lying"
     assert (cup_pose.decide(None, None, None, None, None, c["shape"], None, c["posture"], top)[0] or "standing") == pose
+
+
+# ── 세운 컵의 높이 (실물 2026-12-29: 안쪽이 번들거리는 컵이 35mm로 재져 건네지 못했다) ──
+def shiny_cup(keep):
+    """안쪽 벽의 깊이가 바닥 가까이로 낮게 재지고, 테두리는 keep만큼만 제 높이로 남은 세운 컵."""
+    depth, m = cup_scene("standing", 0.52, -0.12, 0.0)
+    d, o = rays(), T[:3, 3]
+    h = (o + d * depth[..., None])[..., 2] - ground(0.52, -0.12)
+    low = (ground(0.52, -0.12) + 0.030 - o[2]) / d[..., 2]
+    high = m & (h > 0.075)
+    cut = np.quantile(np.nonzero(high)[1], keep)
+    return np.where(m & ~(high & (np.mgrid[0:SHAPE[0], 0:SHAPE[1]][1] < cut)), low, depth), m
+
+
+def test_a_shiny_cup_is_measured_by_its_rim():
+    from bedside_perception import objects
+    depth, m = shiny_cup(0.35)
+    h = (T[:3, 3] + rays() * depth[..., None])[..., 2][m] - ground(0.52, -0.12)
+    assert np.percentile(h, 90) < 0.068 < np.percentile(h, 98)                       # 이 시험이 그 상황인지
+    cfg = {**CFG, "sizes": {**CFG["sizes"], "cup": {k: v for k, v in CFG["sizes"]["cup"].items() if k != "lying"}}}
+    (f,), skipped = locate([("cup", 0.9, m)], depth, K, T, cfg)
+    assert not skipped and f.posture == "standing" and np.hypot(f.x - 0.52, f.y + 0.12) < 0.008
+
+
+@pytest.mark.parametrize("height", [0.035, 0.055, 0.125])
+def test_a_thing_of_another_height_is_still_not_a_cup(height):
+    depth, dets = scene(("cup", disc(0.5, 0.0, 0.039), height))
+    found, skipped = locate(dets, depth, K, T, CFG)
+    assert not found and skipped
+
+
+@pytest.mark.parametrize("yaw", np.arange(0, 6.2, 0.7).round(1).tolist())
+@pytest.mark.parametrize("x,y", [(0.42, 0.12), (0.55, -0.10)])
+def test_without_the_lying_rule_a_fallen_cup_is_refused(x, y, yaw):
+    """통합 프로그램은 컵을 늘 세워진 것으로 본다 (stations.py). 넘어진 컵을 세운 컵으로 알고 잡으러 가면 안 된다."""
+    cfg = {**CFG, "sizes": {**CFG["sizes"], "cup": {k: v for k, v in CFG["sizes"]["cup"].items() if k != "lying"}}}
+    depth, m = cup_scene("lying", x, y, yaw)
+    found, skipped = locate([("cup", 0.9, m)], depth, K, T, cfg)
+    assert not found and skipped
