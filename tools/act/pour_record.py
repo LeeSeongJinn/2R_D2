@@ -4,12 +4,13 @@
 
     tools/robot/arm_run.sh tools/act/pour_record.py --mock --auto 2     # 안 움직임: 가짜 팔과 만들어 낸 사진. 임시 폴더에 저장
     tools/robot/arm_run.sh tools/act/pour_record.py --slow --auto 1     # ⚠ 움직임: 천천히 한 번. 처음에는 이것부터
+    tools/robot/arm_run.sh tools/act/pour_record.py --many --auto 50    # ⚠ 움직임: 빈손일 때 더 빠르게 (data/vla/pour_many에 따로)
     tools/robot/arm_run.sh tools/act/pour_record.py --auto 50           # ⚠ 움직임: 이번에 50회 스스로 (전에 모은 것은 세지 않는다)
 
 한 회: 홈에서 병과 컵을 재기 → 병 집기 → 붓기 → 제자리에 놓기 → 홈 (여기까지 pour에 저장)
 → (--give일 때만) 컵 집기 → 건네는 자리까지 뻗어 잠깐 들고 있기 (give에 따로 저장) → 컵과 병을 새 자리로 옮기기 (저장 안 함).
 저장하는 곳: data/vla/pour/<시각>/ (형식은 bedside_vla/record.py). 다시 실행하면 이어서 모은다.
-움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 스페이스나 글자 키. 사람 감시가 없으므로 팔이 닿는 곳에 아무도 없을 때만 쓴다.
+움직이는 동안 멈추기: 비상정지, Ctrl+C, 카메라 창에서 스페이스나 글자 키. 부딪히는 것 말고는 막지 않는다: 모르는 것은 피해 가고, 손이 있어도 멈추지 않는다 (2026-12-30 사용자). 사람 감시가 없으므로 팔이 닿는 곳에 아무도 없을 때만 쓴다.
 """
 from __future__ import annotations
 
@@ -44,6 +45,14 @@ def cup_config(mode: str, slow: bool) -> dict:
     cfg["speed"] = rt.pick_speed(cfg["speed"], slow)
     cfg["side"]["back"] = cfg["record"]["pour"]["cup_back"]
     cfg["record"]["auto"]["y"] = cfg["record"]["pour"]["cup_y"]
+    return cfg
+
+
+def quick(cfg: dict) -> dict:
+    """--many의 속도: 빈손일 때는 컵 녹화와 같게 (record.speed), 물건을 들면 전과 같게 (뚜껑 연 병이 쏟아지지 않게). 길은 가장 짧은 것. 멈추는 한계는 그대로다."""
+    cfg["held_speed"] = cfg["speed"]
+    rp.quicker(cfg)
+    cfg["side"]["shortest"] = cfg["record"]["shortest"]
     return cfg
 
 
@@ -203,7 +212,7 @@ class PourRecording:
         if not any(f.label == name for f in st.table):
             return None
         st.table = [replace(f, x=at.x, y=at.y, yaw=at.yaw) if f.label == name else f for f in st.table]      # 방금 놓은 자리
-        others = st.cfg["others"] = [*sp.around(st.table, st.label, st.names, st.all_things), *st.fixed]
+        others = st.cfg["others"] = [*sp.around(st.table, st.label, st.names, st.all_things), *st.fixed, *st.rough, *st.lumps]
         print(f"  {st.thing['name']}으로 갈 길을 찾습니다. 잠깐 서 있습니다", flush=True)
         try:
             st.measure(spot=spot)                              # 집을 수나 있는지부터. 아니면 놓을 자리마다 되풀이하느라 병 위에 1분 가까이 서 있었다 (실물 2026-12-28 12:53)
@@ -226,7 +235,7 @@ class PourRecording:
                 _, d, _ = st._new(time.monotonic() + st.cfg["loop"]["settle_s"])
                 view = ~sp.inside(d.shape, st.keep, 0), d, sp.camera_pose(q, st.links, st.hand, st.tcp)
                 known = [side_pick.post_of(spot, st.thing), *others]
-                if st._crowded(spot, [view], known):
+                if not st.goes and st._crowded(spot, [view], known):
                     print(f"  원인: {st._cause(spot, view, [], known)}", flush=True)
                     raise sp.NotYet(f"{st.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
                 got = again(q)
@@ -240,7 +249,7 @@ class PourRecording:
     def _after(self, run) -> str:
         """부은 병을 제자리에 두지 않고 바로 새 자리에 놓는다 (녹화는 끝났다. 2026-12-28 사용자). 멈춘 이유."""
         st, was = self.st, run.spot
-        st.rest = [g for g in st.goals(was, self.rng)[:st.c["auto"]["tries"]] if not st.beside(g)]
+        st.rest = st._apart(st.goals(was, self.rng))
         why = st._elsewhere(run, st.rest[0]) if st.rest else ""
         self.bottle_moved = math.hypot(run.spot.x - was.x, run.spot.y - was.y) >= 0.03
         run.short = self.bottle_moved and self.there is not None
@@ -451,10 +460,28 @@ class PourRecording:
         rec.meta.update(result="fail", why=why)
         rec._save(rec.last)
 
+    said = ""                                                  # 마지막으로 알린, 출발하지 않는 이유
+
+    def _freed(self) -> bool:
+        """막혔던 것이 풀렸는지. 풀렸으면 알리고 몇 초 기다린다 (그다음 once가 처음부터 다시 잰다). 자리만 바꾸면 되는 것(NoWay)도 팔이 움직이므로 알린다."""
+        try:
+            self.trial.measure(tries=1)
+        except side_pick.NoWay:
+            pass
+        except sp.NotYet as e:
+            if str(e) != self.said:
+                self.said = str(e)
+                print(f"  아직 못 갑니다: {e}", flush=True)
+            return False
+        self.said, rest = "", self.st.cfg["go_wait_s"]
+        print(f"⚠ 이제 갈 수 있습니다. {rest:g}초 뒤 출발합니다. 책상에서 손을 빼 주세요", flush=True)
+        return not self.st._pause(rest)
+
     def auto(self, count: int, rng=None) -> int:
         """쓸 수 있는 녹화를 이번에 count회 더 모을 때까지 (전에 모은 것은 세지 않는다. 2026-12-28 사용자). 0 끝남, 1 멈춤(홈), 2 로봇이 서 있음."""
         st, a, rng = self.st, self.st.c["auto"], rng or np.random.default_rng()
         blind = missed = nowhere = 0
+        wary = False                                           # 막혀 있었다: 사람이 물건을 만지던 중일 수 있어, 풀리면 알리고 몇 초 뒤에 간다
         self.where = ""
         old = len(st.spots)
         total = old + count
@@ -473,6 +500,9 @@ class PourRecording:
                 if why:
                     print(f"멈춥니다: {why}", flush=True)
                     return 1
+            if wary and not self._freed():
+                continue
+            wary = False
             print(f"[{len(st.spots) - old + 1}/{count}]", flush=True)
             t0 = time.monotonic()
             direct = self.c["direct"] and not self.handing
@@ -494,12 +524,20 @@ class PourRecording:
             if result == "refused":
                 no_way = isinstance(self.trial.refusal, side_pick.NoWay)      # 못 잰 것이 아니라, 재고 보니 여기서는 부을 수 없다
                 blind, nowhere = blind + (not no_way), nowhere + no_way
+                if st.goes and isinstance(self.trial.refusal, sp.NotYet):      # 될 때까지 다시 본다 (2026-12-30 사용자)
+                    print(f"  출발하지 않음 (될 때까지 다시 봅니다): {why}", flush=True)
+                    blind, wary = 0, True
+                    continue
                 print(f"  출발하지 않음 ({nowhere if no_way else blind}/{self.c['places'] if no_way else a['looks']}): {why}", flush=True)
                 if blind >= a["looks"] or nowhere >= self.c["places"]:
                     print(f"멈춥니다. 원인: {why}", flush=True)
                     return 1
                 if no_way:                                               # 자리를 바꿔 본다
                     halted, why = self.shuffle(rng)
+                    if why and not halted and st.goes:
+                        print(f"  자리를 못 바꿨습니다: {why}. 병이나 컵을 조금 옮겨 주세요. 될 때까지 다시 봅니다", flush=True)
+                        wary = True
+                        continue
                     if halted or why:
                         print(f"로봇이 서 있습니다: {halted}. 더 움직이지 말고 알려 주세요" if halted else f"멈춥니다. 원인: {why}. 병과 컵을 손으로 옮긴 뒤 다시 시작하세요", flush=True)
                         return 2 if halted else 1
@@ -541,6 +579,10 @@ class PourRecording:
             if halted:
                 print(f"로봇이 서 있습니다 ({self.where}): {halted}. 더 움직이지 말고 알려 주세요", flush=True)
                 return 2
+            if why and st.goes:
+                print(f"  새 자리로 못 옮겼습니다: {why}. 병이나 컵을 조금 옮겨 주세요", flush=True)
+                wary = True
+                continue
             if why:
                 print(f"멈춥니다. 원인: {why}. 병과 컵을 손으로 옮긴 뒤 다시 시작하세요", flush=True)
                 return 1
@@ -550,17 +592,25 @@ class PourRecording:
         return 0
 
 
-def mock(slow: bool, root: Path, bottle=(0.60, 0.0, 0.3), cup=(0.60, 0.20)) -> tuple:
+def mock(slow: bool, root: Path, bottle=(0.60, 0.0, 0.3), cup=(0.60, 0.20), many: bool = False) -> tuple:
     """가짜 팔의 (PourRecording, 가짜 세상)."""
-    st, w = pt.mock_station(pt.config("mock", None, True, slow=slow), bottle, cup)
-    cfg = cup_config("mock", slow)
+    one, cfg = pt.config("mock", None, True, slow=slow), cup_config("mock", slow)
+    if many:
+        one, cfg = quick(one), quick(cfg)
+        for c in (one, cfg):
+            c["held_speed"] = {**c["held_speed"], "tip_max": 1e9, "low": {**c["held_speed"]["low"], "tip_max": 1e9}}
+    st, w = pt.mock_station(one, bottle, cup)
     for v in (cfg["speed"], cfg["speed"]["low"], cfg["give"], st.cfg["give"]):
         v["tip_max"] = 1e9
     for c in (st.cfg, cfg):
         c["loop"].update(settle_s=0.0, poll_s=0.002, start_wait_s=0.01)
         c["record"]["auto"]["wait_s"] = 0.02
     st.rec.stream, st.watch = rp.MockStream(w), Quiet()
-    return PourRecording(st, rp.Station(w, st.cam, st.eyes, cfg, "cup", None, ROOT / "logs/mock", "fetch"), root, out=root.parent / "shots", note=None), w
+    mug = rp.Station(w, st.cam, st.eyes, cfg, "cup", None, ROOT / "logs/mock", "fetch")
+    for x in (st, mug):
+        x.go_around()
+        x.cfg["go_wait_s"] = 0.01
+    return PourRecording(st, mug, root, out=root.parent / "shots", note=None), w
 
 
 class Quiet:
@@ -575,15 +625,20 @@ def main() -> int:
     ap.add_argument("--auto", type=int, required=True, metavar="N", help="이번에 모을 횟수. 쓸 수 있는 녹화만 센다 (전에 모은 것은 세지 않는다)")
     ap.add_argument("--mock", action="store_true", help="가짜 팔")
     ap.add_argument("--slow", action="store_true", help="천천히 (붓기 시험 때의 속도). 녹화는 따로 data/vla/pour_slow에 둔다")
+    ap.add_argument("--many", action="store_true", help="빈손일 때 더 빠르게, 가장 짧은 길로. data/vla/pour_many에 따로")
     ap.add_argument("--give", action="store_true", help="부은 뒤 컵 건네기도 녹화한다 (실물 미확인). 없으면 붓기만")
     a = ap.parse_args()
+    if a.many and a.slow:
+        ap.error("--many와 --slow는 같이 못 씁니다")
     if a.mock:
-        job = mock(a.slow, Path(tempfile.mkdtemp(prefix="pour_record_")) / "pour")[0]
+        job = mock(a.slow, Path(tempfile.mkdtemp(prefix="pour_record_")) / "pour", many=a.many)[0]
         job.handing = a.give
         return job.auto(a.auto)
     if pt.TAUGHT.exists():
         print("직접교시한 값(pour_taught.yaml)은 녹화에 쓰지 않습니다. 계산한 자세로 붓습니다")
     cfg, cup_cfg = pt.config("real", None, True, slow=a.slow), cup_config("real", a.slow)
+    if a.many:
+        cfg, cup_cfg = quick(cfg), quick(cup_cfg)
     rt.warn_zones()
     cam = rp.topic_camera()
     if cam is None:
@@ -601,7 +656,13 @@ def main() -> int:
         stream = RobotStream(real["arm"]["id"], cfg["record"]["force_hz"])
         st = rp.Station(arm, cam, eyes, cfg, "bottle_open", stream, ROOT / cfg["record"]["dir"], "fetch")
         cup = rp.Station(arm, cam, eyes, cup_cfg, "cup", None, ROOT / cfg["record"]["dir"], "fetch")
-        job = PourRecording(st, cup, ROOT / cfg["record"]["dir"] / ("pour_slow" if a.slow else "pour"))
+        if a.many:
+            rp.right_camera(cam, cfg["record"])
+        sys.path.insert(0, str(ROOT / "tools"))
+        from integrated.table import desk
+        for one in (st, cup):                                  # 부딪히는 것 말고는 막지 않는다. --slow에서도 (2026-12-30 사용자)
+            one.go_around(desk())
+        job = PourRecording(st, cup, ROOT / cfg["record"]["dir"] / ("pour_slow" if a.slow else "pour_many" if a.many else "pour"))
         print(f"속도 {cfg['speed']['tip'] * 1000:.0f}mm/s, 병 쥐는 힘 {cfg['side']['pour']['force_n']}N, 컵 {cup.thing['force_n']}N. 지금까지 {len(st.spots)}회 ({st.root})", flush=True)
         with st.watch:
             if arm.width() < cfg["gripper"]["open_min"]:

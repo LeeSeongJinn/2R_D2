@@ -148,8 +148,6 @@ class Station:
 
     def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None, many: bool = False):
         """many: 여러 물건을 놓고 하는 녹화 (--many). label: side.yaml·top.yaml things의 이름. policy: PolicyClient가 있으면 물건 가까이까지는 모델이 데려간다 (vla_side.py)."""
-        if many:                                           # 옆 물건과의 틈. 가는 동안의 검사도 같은 값을 쓴다
-            cfg = {**cfg, "side": {**cfg["side"], "space": cfg["record"]["many"]["space"]}}
         self.policy, self.kind = policy, top_pick if top_pick.from_top(cfg["things"][label]) else side_pick
         self.arm, self.cam, self.eyes, self.cfg, self.key, self.thing, self.mode = arm, cam, eyes, cfg, label, cfg["things"][label], mode
         self.label = self.thing.get("label", label)        # 카메라가 부르는 이름. 누운 병(bottle_lying)도 bottle로 보인다
@@ -159,8 +157,6 @@ class Station:
         self.tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
         self.names, self.keep = pick["names"], pick["eyes"]["keep_px"]
         self.pcfg = load_config(ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml")["objects"]
-        if many:
-            any_size(self.pcfg)
         self.k = cam.depth()[1]
         self.all_things = {**load_config(config_path(ROOT, "side.yaml"))["things"], **load_config(config_path(ROOT, "top.yaml"))["things"]}
         self.fixed = plug.fixed(self.all_things["adapter"])        # 자리를 아는 것 (body.Post): 멀티탭과 어댑터. 찾은 것에서 빼고, 피해 갈 것에 넣는다
@@ -177,9 +173,19 @@ class Station:
         self.rough = []                                          # 알아봤지만 크기를 못 잰 옆 물건의 겉면들 (--many)
         self.lumps = []                                          # 무엇인지 모르지만 솟아 있어 피해 갈 것들 (--many)
         self.sure = []                                           # 확실히 알아본 옆 물건들 (찾은 것, 그때의 깊이, 카메라 자세). _still
-        self.remembers = many                                    # 이번 사진에서만 놓친 옆 물건을 기억으로 채운다 (_still)
+        self.remembers = self.goes = False                       # 이번 사진에서만 놓친 옆 물건을 기억으로 채운다 (_still) / 부딪히는 것 말고는 막지 않는다 (go_around)
         self.many, self.looks_again, self.wish = many, many, ""   # wish: 이번에 녹화하려는 배치 (MANY)
+        if many:
+            self.go_around()
         self.alone = mode != "fetch" and not many          # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
+
+    def go_around(self, desk=()) -> None:
+        """녹화에서만: 모르는 것이나 크기를 못 잰 것이 옆에 있어도 막지 않고 피해 간다 (2026-12-30 사용자). 손도 막지 않는다.
+        desk: 자리를 아는 붙박이 (integrated.table.desk). 옆 물건과의 틈은 가는 동안의 검사도 같은 값을 쓴다."""
+        self.goes = self.remembers = True
+        any_size(self.pcfg)
+        self.cfg = {**self.cfg, "side": {**self.cfg["side"], "space": self.c["many"]["space"]}}
+        self.fixed = [*self.fixed, *desk]
 
     def _old_spots(self) -> list:
         return [json.loads((d / "meta.json").read_text(encoding="utf-8"))["xy"] for d in usable(self.root)]
@@ -224,7 +230,7 @@ class Station:
                 if self.remembers:
                     every = self._still(every, d, pose)
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
-                if self.many:                                # 둘로 보이면 멈추지 않고 가장 확실한 것을 잡는다. 나머지는 모르는 물건으로 피해 간다
+                if self.goes:                                # 둘로 보이면 멈추지 않고 가장 확실한 것을 잡는다. 나머지는 모르는 물건으로 피해 간다
                     mine = sorted((f for f in found if f.label == self.label), key=lambda f: -f.conf)
                     found = [f for f in found if f.label != self.label or f is mine[0]]
                     every = [f for f in every if not any(f is x for x in mine[1:])]
@@ -240,11 +246,11 @@ class Station:
             self.thing = sp.sized(self.cfg["things"][self.key], s)
         before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
         self.views = [*before, now]
-        if moves and not self.many and (self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)])):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
+        if moves and not self.goes and (self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)])):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
             print(f"  원인: {self._cause(s, now, before)}", flush=True)
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         self._around([] if self.alone else found, d, pose)
-        if self.many:                                          # 막지 않고 피해 간다 (2026-12-30 사용자: 녹화할 때 사람 손이 올 일이 없다)
+        if self.goes:                                          # 막지 않고 피해 간다 (2026-12-30 사용자: 녹화할 때 사람 손이 올 일이 없다)
             self.lumps = sp.lumps(now[0], d, self.k, pose, s, self.thing, self.c, self.cfg["others"])
             self.cfg["others"] = [*self.cfg["others"], *self.lumps]
             if self.lumps:
@@ -254,7 +260,7 @@ class Station:
     def _around(self, found: list, d, pose) -> None:
         """찾은 것들을 재어 피해 갈 것(cfg["others"])과 저장할 테이블(scene)에 더한다. 앞서 잰 물건이 이 화면에서는 끝에 걸려 있으면 다시 재지 않는다."""
         seen = [f.label for f in self.table]
-        if self.many:
+        if self.goes:
             found = self._sized(found, d, pose)
         now = sp.table_of([f for f in found if f.label not in seen or not (np.asarray(f.mask) & ~sp.inside(d.shape, self.keep, self.c["edge_px"])).any()],
                           d, self.k, pose, self.label, self.names, self.pcfg) if found else []
@@ -280,7 +286,7 @@ class Station:
 
     def beside(self, at) -> bool:
         """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면. --many는 모르는 것도 cfg["others"]에 있어 길 검사가 본다."""
-        if self.many:
+        if self.goes:
             return False
         return self._crowded(at, self.views)
 

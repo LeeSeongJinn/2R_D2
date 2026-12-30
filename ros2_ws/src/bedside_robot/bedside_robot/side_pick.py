@@ -535,9 +535,14 @@ class SideRun(ActRun):
         why = guard(now, points, c, None if self.held else self.post, self.load if self.held else None)
         if why:
             raise Halt(why)
-        for part in self._high_apart(now, points):
-            super()._move(now, part)
-            now = np.asarray(self.arm.joints(), float)
+        if self.held and "held_speed" in c:                   # 빈손일 때만 빠르게 가는 프로그램 (붓기 녹화). 뚜껑 연 병은 제 속도로
+            self.c = {**c, "speed": c["held_speed"]}
+        try:
+            for part in self._high_apart(now, points):
+                super()._move(now, part)
+                now = np.asarray(self.arm.joints(), float)
+        finally:
+            self.c = c
 
     def _high_apart(self, now, points) -> list:
         """side.high_first: 길의 앞이나 뒤가 낮은 곳(speed.low.below)보다 높으면 거기를 따로 떼어 제 속도로 간다. 지나는 자리는 같다. 쥐고 있거나 닿은 채면 나누지 않는다."""

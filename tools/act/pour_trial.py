@@ -68,6 +68,8 @@ def cup_spot(st) -> side_pick.Spot:
     got = [f for f in st.table if f.label == "cup"]
     if not got:
         raise sp.NotYet("컵이 안 보여요. 병에서 15cm 넘게 떨어뜨려 세워 주세요")
+    if len(got) > 1 and st.goes:
+        got = [max(got, key=lambda f: f.conf)]
     if len(got) > 1:
         raise sp.NotYet("컵이 여러 개 보여요. 하나만 두세요")
     f = got[0]
@@ -204,7 +206,8 @@ class Trial:
         c, p = self.cup, self.st.cfg["side"]["pour"]
         self.rec.begin(task=self.task, said="", object="pour", bottle=self.st.key, xy=_mm(spot), home_xy=_mm(spot), cup_xy=_mm(c), top_z=round(spot.top * 1000, 1), cup_top_z=round(c.top * 1000, 1),
                        angle=round(math.degrees(spot.yaw), 1), turn=round(math.degrees(plan.turn), 1), tilt=round(math.degrees(plan.tilt), 1), pour_deg=round(math.degrees(p["angle"]), 1),
-                       hold_s=p["hold_s"], force_n=p["force_n"], speed_tip=self.st.cfg["speed"]["tip"])
+                       hold_s=p["hold_s"], force_n=p["force_n"], speed_tip=self.st.cfg["speed"]["tip"],
+                       others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.st.cfg.get("others", ())])
         self.rec.event("open_done", width=round(self.st.arm.width() * 1000, 1))
 
     def _once(self) -> tuple:
@@ -352,6 +355,9 @@ def main() -> int:
         real["gripper"]["force_n"] = cfg["side"]["pour"]["force_n"]      # 붓기는 30N (2026-12-28 사용자). 병만 집을 때의 things.*.force_n(40N)과 다르다
         arm = rt.connect(cfg, real)
         st = rp.Station(arm, cam, eyes, cfg, a.bottle, None, ROOT / "logs/pour", "fetch", tasks and tasks.at("grasp"))
+        sys.path.insert(0, str(ROOT / "tools"))
+        from integrated.table import desk
+        st.go_around(desk())                                      # 부딪히는 것 말고는 막지 않는다. 손도 막지 않는다 (2026-12-30 사용자)
         trial = Trial(st, ask)
         trial.model = tasks if a.vla_carry else None
         if mode == "check":
