@@ -31,6 +31,21 @@ def points(depth, k, at, rot) -> np.ndarray:
     return p
 
 
+def nearer(p: np.ndarray, g: Grasp, mid, t: dict, step: float = 0.005, r: float = 0.012):
+    """휴지 끝(g) 대신 집을 만한 자리들: 끝에서 갑 가운데(mid) 쪽으로 step씩. 그 자리의 휴지도 min_rise만큼 솟아 있어야 한다."""
+    a, b = np.array([g.x, g.y]), np.asarray(mid, float)
+    far = float(np.hypot(*(b - a)))
+    up = p[p[..., 2] > g.top + 0.008]
+    for s in np.arange(step, far, step):
+        x, y = a + (b - a) * s / far
+        z = up[np.hypot(up[:, 0] - x, up[:, 1] - y) < r][:, 2]
+        if len(z) < 40:
+            continue
+        peak = float(np.percentile(z, 90))
+        if peak - g.top >= t["min_rise"]:
+            yield Grasp(float(x), float(y), g.top + float(np.clip(peak - g.top - t["bite"], *t["tip_clear"])), g.angle, peak, g.top)
+
+
 def find(p: np.ndarray, t: dict) -> Grasp:
     """p: points()의 결과."""
     from scipy import ndimage

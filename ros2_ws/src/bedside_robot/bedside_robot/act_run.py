@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -54,6 +54,37 @@ def choose(path: np.ndarray, grip: np.ndarray, now, closed: bool, c: dict) -> tu
 def over(now, g, cfg: dict):
     """티슈 바로 위로 옮기며 그리퍼를 수직으로, 손가락을 티슈에 직각으로 돌리는 점들. 갈 수 없으면 None."""
     return next(overs(now, g, cfg), None)
+
+
+def too_far(now, g, cfg: dict) -> str:
+    """티슈 바로 위로 갈 길이 없을 때 할 말. 로봇 쪽으로 얼마나 당기면 되는지 1cm씩 당겨 보며 찾는다 (움직이지 않는다)."""
+    far = float(np.hypot(g.x, g.y))
+    for by in np.arange(0.01, 0.21, 0.01):
+        k = 1 - by / far
+        if over(now, replace(g, x=g.x * k, y=g.y * k), cfg):
+            return (f"휴지 끝이 로봇에서 {g.x * 100:.0f}cm 앞에 있어 팔이 위에서 닿지 않아요. 갑을 로봇 쪽으로 {by * 100 + 2:.0f}cm 당기거나, "
+                    "휴지가 로봇 반대쪽으로 누웠으면 똑바로 세워 주세요")
+    return "갈 수 없는 자리예요"
+
+
+def toward(now, xy, cfg: dict):
+    """홈에서 본 갑 쪽으로 aim.turn_z 높이에서 닿는 데까지, 그리퍼를 수직으로 세우고 가는 점들. 바로 위까지 안 닿으면 그 앞에 선다. 길이 없으면 None."""
+    links, h = cfg["limits"]["links"], cfg["aim"]["turn_z"] + 0.005
+    p, r = joint_path.frame(now, links)
+    t = float(np.arctan2(r[1, 0], r[0, 0]))
+    flat = np.array([[np.cos(t), np.sin(t), 0], [np.sin(t), -np.cos(t), 0], [0, 0, -1.0]])
+    for part in np.arange(1.0, 0.0, -0.05):
+        end = np.array([*(p[:2] + (np.asarray(xy, float) - p[:2]) * part), h])
+        n = max(1, int(np.ceil(np.linalg.norm(end - p) / 0.02)))
+        q, out = np.asarray(now, float), []
+        for i in range(1, n + 1):
+            q = joint_path.reach(q, p + (end - p) * i / n, flat, links)
+            if q is None:
+                break
+            out.append(q)
+        if q is not None and not joint_path.check(now, out, cfg["limits"]):
+            return out
+    return None
 
 
 def overs(now, g, cfg: dict):
@@ -116,6 +147,10 @@ class ActRun:
         aim(관절): 깊이로 잰 집을 자리(tissue.Grasp), 못 재면 NoTissue. 있으면 모델은 갑 위까지만 가고 집기는 여기에 맞춘다."""
         self.c, self.arm, self.camera, self.policy, self.watch, self.say, self.before = cfg, arm, camera, policy, watch, say, before
         self.box, self.outside, self.aim = box, None, aim
+        self.seen = None                                       # 홈에서 깊이로 잰 갑 가운데 (x, y). 모델이 갑을 놓치면 한 번 여기로 간다. 쓰고 나면 None
+        self.hint = None                                       # 홈에서는 안 보이고 옆을 둘러봐서 찾은 갑 가운데 (x, y). 있으면 모델에 묻기 전에 그쪽으로 먼저 간다
+        self.nearer = None                                     # nearer(Grasp): 끝 대신 집을 자리들 (tissue.nearer). 없으면 끝만 집는다
+        self.far = False                                       # 집을 자리가 없어 그만둔 것. 갑 위 높은 곳에 서 있고 아무것도 건드리지 않았다
         self.pressed = False                                   # 무언가에 닿은 채로 서 있다. 다음 움직임은 힘이 풀리는지 보며 떨어지는 것부터 (_ease)
         self.r, self.unseen = Result(False, ""), ""             # unseen: 티슈를 마지막으로 못 잰 이유
 
@@ -178,7 +213,7 @@ class ActRun:
         seconds = joint_path.duration(now, points, c["limits"], c["speed"])
         self._stop_if()
         seg = {"to": [round(float(v), 3) for v in self._tip(points[-1])[0]], "s": round(seconds, 2), "push": 0.0, "total": 0.0, "tip": 0.0, "limit": [limit, f["total"], fastest],
-               "path": np.round(np.degrees([now, *points]), 2).tolist(), "speeds": []}         # 멈추면 원인을 찾을 수 있게 남긴다
+               "path": np.round(np.degrees([now, *points]), 2).tolist(), "speeds": [], "forces": []}         # 멈추면 원인을 찾을 수 있게 남긴다
         self.r.trace.append(seg)
         if hasattr(self.arm, "trace"):
             self.arm.trace.append(seg)                   # 집기·건네기·돌아오기가 저마다 다른 ActRun이라, 한 번의 일을 통째로 남기려면 팔에 모은다
@@ -195,6 +230,8 @@ class ActRun:
             push, total = float(np.linalg.norm(ft - base)), float(np.linalg.norm(ft - self.force0))
             self.r.peak_n = max(self.r.peak_n, total)
             seg["push"], seg["total"] = round(max(seg["push"], push), 2), round(max(seg["total"], total), 2)
+            if not seg["forces"] or time.monotonic() - t0 - seg["forces"][-1][0] >= 0.05 or push > limit or total > f["total"]:
+                seg["forces"].append([round(time.monotonic() - t0, 2), round(push, 1), round(total, 1)])      # 언제 힘이 튀었는지 (헛멈춤인지 닿은 것인지 가리려고)
             least = min(least, total)
             if not np.isfinite(total) or (total > max(min(limit, f["total"]), least + f["ease"]) if easing else push > limit or total > f["total"]):
                 raise Touch(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")
@@ -250,6 +287,22 @@ class ActRun:
         tip = self._tip(self.arm.joints())[0] * 1000
         self.say(f"{self.r.segments}: {text} ({tip[0]:.0f}, {tip[1]:.0f}, {tip[2]:.0f})mm")
 
+    def _to_seen(self) -> bool:
+        """홈에서 본 갑 쪽으로 가서 다시 볼 수 있게 한다. 본 적이 없거나 이미 썼거나 길이 없으면 False (움직이지 않는다)."""
+        spot, self.seen = self.seen, None
+        points = None if spot is None else toward(self.arm.joints(), spot, self.c)
+        if not points:
+            return False
+        self._go(points, "모델이 갑에서 벗어나 홈에서 본 자리로")
+        self._look()                                           # 멈춘 뒤에 찍은 사진이 올 때까지
+        return True
+
+    def _whole(self, above, g) -> bool:
+        """그 자리로 내려가서 다시 올라올 길까지 있는지 (계산만)."""
+        c = self.c["limits"]
+        down = joint_path.line(above[-1], [g.x, g.y, g.z], c["links"]) if above else None
+        return bool(down) and not joint_path.check(above[-1], down, c) and rise(down[-1], self.c) is not None
+
     def _try_aim(self, now) -> bool:
         """잴 수 있는 자세면 티슈를 재서 집는다. 아직 멀어서 못 재면 False."""
         a, links = self.c["aim"], self.c["limits"]["links"]
@@ -263,12 +316,18 @@ class ActRun:
                 why = str(e)
         if why:
             if p[2] < a["turn_z"] + 0.01:                        # 모델이 데려다줄 수 있는 데까지 다 왔다
+                if self._to_seen():
+                    return self._try_aim(np.asarray(self.arm.joints(), float))
+                self.far = True
                 raise Halt(why)
             self.unseen = why
             return False
         shift = float(np.hypot(g.x - p[0], g.y - p[1]))
         if shift > a["shift_max"]:
             if p[2] < a["turn_z"] + 0.01:
+                if self._to_seen():
+                    return self._try_aim(np.asarray(self.arm.joints(), float))
+                self.far = True
                 raise Halt(f"티슈가 {shift * 100:.0f}cm나 떨어져 있어요")
             self.unseen = f"티슈가 {shift * 100:.0f}cm 떨어져 있어요"
             return False                                         # 아직 멀다. 모델이 더 데려간다
@@ -278,8 +337,22 @@ class ActRun:
             self.outside = self.box(now)
             if self.outside is None:
                 raise Halt("내려가려는데 갑이 보이지 않아요")
+        ok = lambda h: not self.box or self.outside((h.x, h.y)) <= self.c["gate"]["out_max"]      # noqa: E731  _near_box와 같은 기준
+        above = over(now, g, self.c)
+        if self.nearer and not (self._whole(above, g) and ok(g)):                # 끝이 안 닿거나 갑 밖이면, 로봇이 집을 수 있는 가까운 곳
+            for h in self.nearer(g):
+                way = over(now, h, self.c) if ok(h) else None
+                if self._whole(way, h):
+                    g, above = h, way
+                    self.r.aim = [round(float(v), 4) for v in (g.x, g.y, g.z, g.angle, g.peak, g.top)]
+                    self.say(f"끝은 안 닿아서 가까운 쪽을 집습니다 ({g.x * 1000:.0f}, {g.y * 1000:.0f})mm, 갑 위로 {(g.peak - g.top) * 1000:.0f}mm")
+                    break
+        self.far = not (above and ok(g))                         # 아직 갑 위 높은 곳이고 아무것도 건드리지 않았다
+        if not above:
+            raise Halt(too_far(now, g, self.c))
+        if self.box:
             self._near_box(np.array([g.x, g.y]))
-        self._go(over(now, g, self.c), "티슈 위로 맞추기")
+        self._go(above, "티슈 위로 맞추기")
         self._go(joint_path.line(self.arm.joints(), [g.x, g.y, g.z], links), "내려가기")
         self._close()
         ups = rise(self.arm.joints(), self.c)                    # 모델에 맡기지 않는다: 2026-12-24 먼 자리에서 옆으로 흔들며 250mm/s로 튀었다
@@ -296,6 +369,12 @@ class ActRun:
         if self.arm.width() < c["gripper"]["open_min"]:
             raise Halt("그리퍼가 열려 있지 않아요")
         self.force0 = np.asarray(self.arm.force(), float)
+        if self.aim and hasattr(self.box, "center"):             # 홈에서는 갑 전체가 보인다 (2026-12-29: 모델이 컵 위로 가서 갑을 놓침)
+            self.seen = np.array(self.box.center) if self.box(np.asarray(self.arm.joints(), float)) else None
+            self.say("홈에서 잰 갑: " + ("못 잼" if self.seen is None else f"({self.seen[0] * 1000:.0f}, {self.seen[1] * 1000:.0f})mm"))
+        if self.hint is not None:
+            self.seen = self.hint
+            self._to_seen()
         while self.r.segments < lc["max_segments"]:
             img = self._look()
             now = np.asarray(self.arm.joints(), float)
@@ -312,6 +391,9 @@ class ActRun:
                 if why:
                     raise Halt(why)
                 goal = self._tip(points[-1])[0]
+                if self.seen is not None and not closed and goal[2] < c["aim"]["turn_z"] + 0.01 and np.hypot(*(goal[:2] - self.seen)) > c["aim"]["shift_max"]:
+                    if self._to_seen():                          # 모델이 갑이 아닌 곳 위로 내려가려 한다
+                        continue
                 if self.box and not closed and self.outside is None and goal[2] < c["gate"]["below"]:
                     self.outside = self.box(now)
                     if self.outside is None:

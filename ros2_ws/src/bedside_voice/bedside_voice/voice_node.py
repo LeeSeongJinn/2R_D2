@@ -71,6 +71,14 @@ def own_part(said: str, prompt: str) -> int:
     return 0
 
 
+SHORT_YES = ("되돌려", "되돌려줘", "돌려", "돌려줘", "돌려놔", "해줘", "그렇게해", "저장해", "저장해줘")      # "되돌릴까요?"에 하는 짧은 승낙 (all_vla.py --voice)
+
+
+def without_wake(cfg: dict) -> dict:
+    """호출어 없이 받는 설정. 등록한 목소리만 받을 때만 쓴다 (all_vla.py --voice, 2026-12-29 사용자 결정). 긴 말도 부른 말처럼 받는다."""
+    return {**cfg, "wake": {**cfg["wake"], "engine": "off"}, "stt": {**cfg["stt"], "max_command_chars": cfg["stt"]["max_called_chars"]}}
+
+
 class VoiceNode(Node):
     def __init__(self, cfg: dict, prob, transcribe, speak, detect=None, chime=None, voice_id=None):
         """detect: 소리 조각 → 호출어가 들렸는지 (없으면 글자로만 찾는다). chime: "띵" 소리 (기다리지 않고 돌아와야 한다). voice_id: 등록한 목소리 확인 (없으면 모두 받는다)."""
@@ -81,6 +89,8 @@ class VoiceNode(Node):
         self.gate, self.detect = Gate(cfg["wake"]), detect
         self.chime = chime or (lambda: None)
         self.voice_id = voice_id
+        self.quiet = False                      # True면 들은 말은 정지·긴급만 화면에 적는다. 받은 명령은 all_vla.py가 적는다
+        self.only_registered = False            # True면 목소리를 확인하지 못한 말도 버린다 (all_vla.py --voice). 정지어·긴급어는 그래도 누구 말이든 받는다
         self.called_until = float("-inf")       # 호출어만 부른 뒤 다음 한 마디를 기다리는 시각
         self.speaking = False
         self.asking = False                     # 지금(마지막) 안내가 대답을 묻는 말인가
@@ -160,6 +170,8 @@ class VoiceNode(Node):
 
     def show(self, line: str) -> None:
         """터미널에만 찍는다. ROS 로그는 파일로 남아서 환자가 한 말을 넣지 않는다."""
+        if self.quiet and line.startswith(("들음", "목소리 확인")) and not line.endswith(("정지 보냄", "긴급 보냄")):
+            return
         print(f"[voice] {line}", flush=True)
 
     def process(self, audio, speaking: bool, began: float | None = None, peek: bool = False, laptop: bool = False) -> None:
@@ -263,10 +275,13 @@ class VoiceNode(Node):
             return True
         said = compact(text)                    # 낮은 기준은 물은 뒤의 짧은 승낙·거절에만. "저거 줘" 같은 명령은 아니다
         short = (self.asking and len(said) <= self.cfg["voice_id"]["short_chars"]
-                 and (is_yes(text) or any(w in said for w in NO)))
+                 and (is_yes(text) or any(w in said for w in NO) or self.only_registered and said in SHORT_YES))
         try:
             ok, score = self.voice_id.check(audio, short)
         except Exception as e:
+            if self.only_registered:
+                self.show(f"{heard} → 버림: 목소리를 확인하지 못함 ({type(e).__name__})")
+                return False
             self.get_logger().error(f"화자 확인 실패. 이번 말은 그냥 받습니다: {type(e).__name__}")
             return True
         if ok:                                  # 통과한 점수도 보여야 기준값을 맞출 수 있다
@@ -341,14 +356,24 @@ def main() -> None:
 
     torch.set_num_threads(1)    # 말소리 감지는 작아서 1개면 된다. 여러 개면 쉬지 않고 돌며 CPU를 쓴다
     rclpy.init()
-    path = rclpy.create_node("voice_config").declare_parameter("config", "ros2_ws/src/bedside_voice/config/voice.yaml").value
+    setting = rclpy.create_node("voice_config")
+    path = setting.declare_parameter("config", "ros2_ws/src/bedside_voice/config/voice.yaml").value
+    only = setting.declare_parameter("only_registered", False).value
+    quiet = setting.declare_parameter("quiet", False).value
+    no_wake = setting.declare_parameter("no_wake", False).value
+    if no_wake and not only:
+        raise SystemExit("[voice] 호출어 없이 받으려면 only_registered도 켜야 합니다")
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    cfg = without_wake(cfg) if no_wake else cfg
     load_env(Path(".env"))                          # 호출어를 소리로 찾을 때의 키
     stt = WhisperSTT(cfg["stt"])
     voice_id = load_voice_id(cfg.get("voice_id", {}))
+    if only and voice_id is None:
+        raise SystemExit("[voice] 등록한 목소리를 확인할 수 없어 켜지 않습니다 (목소리 견본과 models/speaker를 확인하세요)")
     node = VoiceNode(cfg, SileroVAD(), stt, lambda t: tts.speak(t, cfg["tts"]), make_detector(cfg["wake"]),
-                     lambda: tts.chime(cfg["tts"]), voice_id)
+                     (lambda: None) if no_wake else lambda: tts.chime(cfg["tts"]), voice_id)      # 호출어가 없으면 잡담마다 "띵" 하지 않게
+    node.only_registered, node.quiet = only, quiet
     node.show(f"화자 확인: {'등록한 목소리만 받음' if voice_id else '꺼짐 (누구 목소리든 받음)'}")
     threading.Thread(target=tts.warm, args=([cfg["wake"]["retry"], *cfg["tts"]["warm"]], cfg["tts"]), daemon=True).start()
     chunks: queue.Queue = queue.Queue()

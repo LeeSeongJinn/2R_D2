@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from bedside_core.config import config_path, load_config
-from bedside_robot.tissue import NoTissue, find
+from bedside_robot.tissue import NoTissue, find, nearer
 
 T = load_config(config_path(Path(__file__).resolve().parents[4], "act.yaml"))["tissue"]
 
@@ -37,3 +37,14 @@ def test_short_tissue_cut_box_and_empty_table_are_refused():
         find(scene(cut=True), T)
     with pytest.raises(NoTissue):
         find(scene() * [1, 1, 0], T)
+
+
+def test_nearer_places_stay_on_tissue_that_stands_high_enough():
+    y, x = np.mgrid[-0.1:0.1:0.001, 0.4:0.7:0.001]
+    z = np.where((abs(x - 0.55) < 0.06) & (abs(y) < 0.06), 0.118, 0.0)
+    m = (x > 0.55) & (x < 0.63) & (abs(y) < 0.03)
+    z[m] = 0.118 + 0.055 * (x[m] - 0.55) / 0.08                    # 뒤로 누운 휴지: 63cm에서 55mm
+    p = np.stack([x, y, z], -1)
+    g = find(p, T)
+    got = list(nearer(p, g, (0.55, 0.0), T))
+    assert got and all(h.x < g.x and h.peak - h.top >= T["min_rise"] and h.z <= h.peak for h in got) and min(h.x for h in got) > 0.58

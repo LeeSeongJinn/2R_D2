@@ -21,6 +21,7 @@ smolvla_pour:                  # pour_trial.py --vla와 로봇 서버의 물 따
   port: 8792                   # 휴지 모델(8790)과 다른 포트
   sha256: 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84     # 20000번. 저장한 4개 중 채점이 가장 나음 (2026-12-28 KimSeonWoo 채점). 비어 있으면 시작하지 않는다
   approved: false              # 로봇 서버(fetch_server.py --real)가 물 따르기에 써도 되는지. pour_trial.py --vla로 실물에서 확인한 뒤 사람이 true로 바꾼다 (모델로 집는 것은 실물 0번)
+  knows: [cup]                 # record_pick.py --vla(실물 시험)에서만 이 모델로 시킬 물건 (2026-12-29). 로봇 서버는 위 smolvla의 knows만 본다
   tasks: {grasp: pick up the bottle, pour: pour from the bottle into the cup}      # 배울 때 쓴 글 그대로 (tools/config/act.yaml many.things.pour.parts)
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)

@@ -560,6 +560,18 @@ class SideRun(ActRun):
             raise Miss(f"{why if w < lo else '비뚤게 잡혔어요'} (그리퍼 폭 {w * 1000:.0f}mm)")
 
     def _pick(self) -> None:
+        self._reach()
+        self._shut()
+        self._to("up", "들어 올리기")
+        self._rest()
+        try:
+            self._check_held("lift_done", "올리다가 놓쳤어요")
+        except Miss:
+            self.lost = True
+            raise
+
+    def _reach(self) -> None:
+        """홈에서 물건을 손가락 사이에 둘 때까지."""
         name = self.thing["name"]
         if np.abs(np.asarray(self.arm.joints()) - self.c["start_joints"]).max() > self.c["loop"]["start_tol"]:
             raise Halt("홈 자세가 아니에요")
@@ -570,6 +582,8 @@ class SideRun(ActRun):
         self._to("front", f"{name} {self.FRONT}", self._again)
         self._to("near", self.NEAR, self._in_hand)
         self._rest()
+
+    def _shut(self) -> None:
         why = self.before("그리퍼 닫기")
         if why:
             raise Halt(why)
@@ -579,13 +593,6 @@ class SideRun(ActRun):
         self.held, self.load = True, held_by(self.p, self.spot, self.thing, self.c["limits"]["links"])
         self.arm.close_gripper()
         self._check_held("close_done", "빈손이에요")
-        self._to("up", "들어 올리기")
-        self._rest()
-        try:
-            self._check_held("lift_done", "올리다가 놓쳤어요")
-        except Miss:
-            self.lost = True
-            raise
 
     def _back(self, name: str) -> list:
         """그 구간을 시작한 곳까지 온 길을 거꾸로. 가다가 멈췄으면 온 만큼만."""

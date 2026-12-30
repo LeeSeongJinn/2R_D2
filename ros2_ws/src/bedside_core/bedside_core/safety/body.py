@@ -5,6 +5,7 @@ joint_path.check는 손끝 한 점만 본다. 그리퍼를 옆으로 눕히면 �
 """
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,13 +47,34 @@ def distance(pts: np.ndarray, post: Post) -> np.ndarray:
     return np.linalg.norm(np.maximum(e, 0), axis=-1) + np.minimum(e.max(-1), 0)
 
 
+def _ball(pts) -> tuple:
+    """점들을 모두 감싸는 공 (가운데, 반지름)."""
+    mid = (pts.min(0) + pts.max(0)) / 2
+    return mid, float(np.linalg.norm(pts - mid, axis=1).max())
+
+
+def _at_least(mid, r: float, post: Post) -> np.ndarray:
+    """가운데 mid (…, 3), 반지름 r인 공 안의 점들이 물건에서 적어도 이만큼은 떨어져 있다. 실제 거리는 이보다 작을 수 없다 (먼 것을 건너뛸 때만 쓴다)."""
+    wide = post.half if post.round else float(np.hypot(post.half, post.half2 or post.half))
+    return np.maximum(np.hypot(mid[..., 0] - post.x, mid[..., 1] - post.y) - wide, mid[..., 2] - post.top) - r - 1e-9
+
+
 def room(now, points, links, body: dict, post: Post | None = None, step: float = 0.0175) -> dict:
     """길을 가는 동안 부품마다 (가장 낮은 높이, 물건과 가장 가까운 거리). 물건이 없으면 거리는 inf."""
     fr = [frame(q, links) for q in split(now, points, step)]
     p, r, out = np.array([f[0] for f in fr]), np.array([f[1] for f in fr]), {}
     for name, boxes in body.items():
-        pts = p[:, None] + np.einsum("nij,mj->nmi", r, np.concatenate([skin(b) for b in boxes]))
-        out[name] = float(pts[..., 2].min()), float(distance(pts, post).min()) if post else float("inf")
+        ends = np.array([[x, y, z] for b in boxes for x, y, z in itertools.product(*zip(*b))], float)       # 상자의 가장 낮은 점은 늘 모서리다
+        low, near = float((p[:, None, 2] + r[:, 2] @ ends.T).min()), float("inf")
+        if post:
+            pts = np.concatenate([skin(b) for b in boxes])
+            mid, big = _ball(pts)
+            least = _at_least(p + r @ mid, big, post)
+            for i in np.argsort(least):                           # 가까울 수 있는 자세부터. 남은 것이 지금 값보다 가까울 수 없으면 끝
+                if least[i] >= near:
+                    break
+                near = min(near, float(distance(pts @ r[i].T + p[i], post).min()))
+        out[name] = low, near
     return out
 
 
@@ -89,15 +111,23 @@ def check(now, points, links, body: dict, floor: float, post: Post | None = None
     if not others and not len(walls):
         return ""
     parts = [(name, np.concatenate([skin(b, 0.015) for b in boxes])) for name, boxes in body.items()] + ([("든 물건", held)] if held is not None else [])
+    balls = [_ball(pts) for _, pts in parts]
     for q in split(now, points, 0.035):
         p, r = frame(q, links)
-        for name, pts in parts:
-            at = pts @ r.T + p
+        for (name, pts), (mid, big) in zip(parts, balls):
+            c, at = p + r @ mid, None
             for o in others:
+                if _at_least(c, big, o) >= space:                 # 닿을 수 없이 먼 것은 점마다 재지 않는다
+                    continue
+                at = pts @ r.T + p if at is None else at
                 near = float(distance(at, o).min())
                 if not near >= space:
                     return f"가는 길에 {josa(o.name, '이가')} 있어요 ({name}, 틈 {near * 1000:.0f}mm)"
             for x in walls:
+                gap = np.maximum(np.asarray(x["min"], float) - c, c - np.asarray(x["max"], float))
+                if np.linalg.norm(np.maximum(gap, 0)) - big - 1e-9 >= space:
+                    continue
+                at = pts @ r.T + p if at is None else at
                 e = np.maximum(np.asarray(x["min"], float) - at, at - np.asarray(x["max"], float))
                 near = float((np.linalg.norm(np.maximum(e, 0), axis=1) + np.minimum(e.max(1), 0)).min())      # 안에 있으면 음수
                 if not near >= space:

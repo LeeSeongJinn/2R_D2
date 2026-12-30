@@ -1,5 +1,6 @@
 """학습한 모델 실행: 모델이나 장비가 이상할 때 멈추는지. 가짜 팔만 쓴다."""
 import copy
+import re
 import threading
 import time
 from pathlib import Path
@@ -191,7 +192,7 @@ def test_box_position_only_decides_whether_to_stop(rig, off, ok):
 def test_every_segment_leaves_its_force_and_speed(rig):
     arm, p, run = rig
     r = run.run()
-    assert r.ok and len(r.trace) == len(arm.log) and all(set(t) == {"to", "s", "push", "total", "tip", "limit", "path", "speeds"} for t in r.trace)
+    assert r.ok and len(r.trace) == len(arm.log) and all(set(t) == {"to", "s", "push", "total", "tip", "limit", "path", "speeds", "forces"} for t in r.trace)
     assert all(np.allclose(t["path"][1:], np.degrees(sent), atol=0.01) for t, (_, sent, *_) in zip(r.trace, arm.log))      # 실제로 보낸 길이 남는다
 
 
@@ -432,3 +433,63 @@ def test_ctrl_c_stops_the_arm_and_is_not_swallowed(rig):
     with pytest.raises(KeyboardInterrupt):
         run.run()
     assert arm.stops == 1
+
+
+CUP = np.radians([10.5, 13.1, 54.1, 0, 112.1, 107.1])            # 2026-12-29 실물에서 모델이 멈춘 자세: 휴지 갑이 아니라 컵 위 (428, 87, 342)mm
+
+
+def _lost(rig, box, home=True, near=0.12):
+    """모델은 늘 컵 위로만 가고, 갑은 box에 있어 near보다 가까이 서야 보인다."""
+    arm, p, run = rig
+    p.ask = lambda img, q, width: (setattr(p, "asked", p.asked + 1), (q + (CUP - q) * np.linspace(0.02, 1, 50)[:, None], np.ones(50)))[1]
+    looks = []
+
+    def aim(q):
+        looks.append(jp.pose(q, LINKS)[0])
+        if np.hypot(*(looks[-1][:2] - box)) > near:
+            raise NoTissue("갑 전체가 안 보여요")
+        return Grasp(*box, 0.150, 0.5, 0.165, 0.118)
+
+    def find(q):
+        find.center = np.array(box)
+        return (lambda xy: float(np.hypot(*(np.asarray(xy) - box)) > 0.08)) if home or len(looks) else None
+    find.center = None
+    run.aim, run.box = aim, find
+    return arm, run, looks
+
+
+@pytest.mark.parametrize("box", [(0.58, -0.009), (0.50, -0.15), (0.35, -0.10), (0.43, 0.087)])
+def test_when_the_model_goes_over_something_else_it_goes_where_the_box_was_seen_from_home(rig, box):
+    arm, run, looks = _lost(rig, box)
+    r = run.run()
+    assert r.ok, r.reason
+    assert np.allclose(r.closed_at[:2], box, atol=0.002)
+    down = [t["to"] for t in r.trace if t["to"][2] < CFG["aim"]["turn_z"] - 0.012]
+    assert all(np.hypot(t[0] - box[0], t[1] - box[1]) < 0.12 for t in down)      # 컵 위에서는 내려가지 않는다
+
+
+@pytest.mark.parametrize("box,home,near", [((0.58, -0.009), False, 0.12), ((0.58, -0.009), True, 0.0), ((0.72, 0.0), True, 0.12)])
+def test_box_not_seen_from_home_or_still_hidden_or_too_far_stops_without_going_down(rig, box, home, near):
+    """홈에서 못 쟀거나, 가 봐도 안 보이거나, 팔이 안 닿으면 전처럼 그 자리에 선다. 두 번 찾아다니지 않는다."""
+    arm, run, looks = _lost(rig, box, home, near)
+    r = run.run()
+    assert not r.ok and not r.closed_at and min(t["to"][2] for t in r.trace) >= CFG["aim"]["turn_z"] - 0.012 and r.segments < 8
+
+
+def test_a_stop_on_the_way_to_the_seen_box_stops_there(rig):
+    arm, run, looks = _lost(rig, (0.58, -0.009))
+    going = run._to_seen
+    run._to_seen = lambda: (setattr(run, "watch", lambda: "사람이 멈춤"), going())[1]
+    r = run.run()
+    assert not r.ok and "사람이 멈춤" in r.reason and not r.closed_at
+
+
+def test_tissue_leaning_out_of_reach_says_how_far_to_pull_the_box():
+    """실물 2026-12-29: 갑은 앞 59cm인데 휴지가 뒤로 누워 끝이 66cm. "갈 수 없는 자리예요"만 나왔다."""
+    from bedside_robot.act_run import over, too_far
+    now, g = np.radians([-8.5, 34.1, 22.0, 0, 123.9, 97.0]), Grasp(0.658, -0.099, 0.1535, 2.83, 0.169, 0.118)
+    assert over(now, g, CFG) is None
+    said = too_far(now, g, CFG)
+    by = int(re.search(r"로봇 쪽으로 (\d+)cm", said)[1]) / 100
+    k = 1 - by / np.hypot(g.x, g.y)
+    assert "66cm" in said and 0.05 < by < 0.12 and over(now, Grasp(g.x * k, g.y * k, *[getattr(g, n) for n in ("z", "angle", "peak", "top")]), CFG)

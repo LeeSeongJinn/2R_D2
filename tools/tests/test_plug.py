@@ -6,7 +6,7 @@ from test_clutter import fs, ft, sc
 from bedside_core.safety import joint_path
 from bedside_robot import plug
 
-HOLDER, SOCKET = [0.43, 0.17, 0.052, 1.57], [0.43, -0.10, 0.052, 1.57]
+HOLDER, SOCKET = [0.43, 0.17, 0.065, 1.57], [0.43, -0.10, 0.065, 1.57]
 
 
 def rig(hole=(0.0, 0.0), rub=4.0, at="holder", slip="", **over):
@@ -40,7 +40,7 @@ def test_the_adapter_is_plugged_in_even_when_the_hole_is_a_little_off(hole):
     result, text, said = go(st)
     assert result == "plugged" and home(st, w), (text, said[-5:])
     b = w.scene()[0]
-    assert np.hypot(b.x - SOCKET[0] - hole[0], b.y - SOCKET[1] - hole[1]) < 0.001 and b.up == pytest.approx(SOCKET[2] - 0.057 + 0.005, abs=0.001)
+    assert np.hypot(b.x - SOCKET[0] - hole[0], b.y - SOCKET[1] - hole[1]) < 0.001 and b.up == pytest.approx(SOCKET[2] - 0.070 + 0.005, abs=0.001)
     assert go(st)[0] == "already"
 
 
@@ -63,13 +63,20 @@ def test_a_person_may_allow_more_force_for_a_tight_socket():
     assert go(st)[0] == "plugged"
 
 
+def test_the_measured_places_can_be_reached_and_closing_stays_above_the_blocks():
+    """2026-12-29 손으로 잰 자리. RG2는 닫으면서 손끝이 20mm 넘게 더 내려간다 (닫고 잰 윗면 108mm, 벌린 손끝과 카메라로 잰 윗면 85mm). 고정대의 블록은 68mm까지다."""
+    cfg = fs.thing_config("adapter", moves=False)
+    thing = cfg["things"]["adapter"]
+    plug.plan(thing, cfg)
+    assert thing["plug"]["holder"][2] - 0.023 > 0.068 + 0.008
+
+
 def test_shipped_values_keep_the_force_limit_for_people_and_stay_off():
     p = fs.thing_config("adapter", moves=False)["things"]["adapter"]["plug"]
     act = fs.load_config(fs.config_path(fs.ROOT, "act.yaml"))
     assert max(p["push_n"], p["touch_n"]) <= act["force"]["down"]
-    assert p["use"] is False and p["holder"] is None and p["socket"] is None
-    with pytest.raises(Exception, match="approved"):
-        fs.thing_config("adapter", moves=True)
+    assert p["use"] is False
+    assert fs.thing_config("adapter", moves=True)["things"]["adapter"]["approved"] is True      # 2026-12-29 사용자 승인 (plug_trial.py 실물 시험용). "충전기 줘"에서 꽂는 것은 use가 따로 막는다
 
 
 @pytest.mark.parametrize("what, at, result, word", (("nothing", "", "refused", "없어요"), ("in", "socket", "already", "이미")))
@@ -160,7 +167,7 @@ def test_asking_for_the_charger_plugs_it_in_first(monkeypatch):
     def load(*paths):
         c = copy.deepcopy(real(*paths))
         if "adapter" in c.get("things", {}):
-            c["things"]["adapter"]["plug"].update(use=True, holder=[0.43, 0.17, 0.052, 1.57], socket=SOCKET, strip=[SOCKET[0], SOCKET[1], 0.08, 0.03, 0.0])
+            c["things"]["adapter"]["plug"].update(use=True, holder=[0.43, 0.17, 0.065, 1.57], socket=SOCKET, strip=[SOCKET[0], SOCKET[1], 0.08, 0.03, 0.0])
         return c
     monkeypatch.setattr(fs, "load_config", load)
     monkeypatch.setattr(ft.rp, "load_config", load)

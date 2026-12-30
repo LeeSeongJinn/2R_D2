@@ -51,6 +51,10 @@ class ActArm:
     def force(self):
         return np.asarray(self.dr.get_tool_force(), float)[:3]
 
+    def wrench(self):
+        """힘 3개(N)와 토크 3개(N·m), 베이스 방향. ★확인: 토크의 부호와 기준점 (손끝이라고 본다). 꽂기 모델만 쓴다."""
+        return np.asarray(self.dr.get_tool_force(), float)[:6]
+
     def ready(self) -> None:
         """충돌 감지 등으로 로봇이 스스로 멈춘 상태면 명령하지 않는다 (두산: 1 = 대기, 2 = 이동 중)."""
         st = self.dr.get_robot_state()
