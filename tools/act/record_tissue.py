@@ -302,7 +302,7 @@ def main() -> int:
     if mode == "record":                                          # 컵, 병 녹화와 같은 속도로 (2026-12-30 사용자: 휴지도 빠르게). 멈추는 한계와 힘 한계는 그대로
         rp.quicker(fast := {**cup, "speed": act["speed"]})
         box = cup["record"]["many"]["box_fast"]
-        act["speed"] = {**fast["speed"], "acc": box["acc"], "low": {**fast["speed"]["low"], "acc": box["low"]}}
+        act["speed"] = {**fast["speed"], "acc": box["acc"], "few": box["few"], "low": {**fast["speed"]["low"], "acc": box["low"], "few": None}}
     rt.warn_zones()
     cam = rp.topic_camera()
     if cam is None:
