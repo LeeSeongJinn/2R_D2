@@ -53,6 +53,24 @@ class Pull(BoxRun):
     up = None                                                     # 낮은 곳에서 올라갈 때의 가속도. 내려갈 때는 힘 한계가 8N이라 올리지 않는다
 
     def _move(self, now, points, easing: bool = False) -> None:
+        """조금이라도 낮으면 구간 전체가 느려진다. 그래서 speed.low.below를 지나는 길은 그 바로 위에서 둘로 나눠 간다. 낮은 쪽의 속도와 힘 한계는 그대로다."""
+        k = 0 if easing or not self.up else self._cut(now, points)
+        if k and not side_pick.guard(now, points, self.shape):      # 길 전체가 되는 것을 먼저 본다. 안 되면 나누지 않고 아래에서 거절한다
+            self._part(now, points[:k])
+            now, points = np.asarray(self.arm.joints(), float), points[k:]
+        self._part(now, points, easing)
+
+    def _cut(self, now, points) -> int:
+        """앞에서 몇 점까지를 따로 갈지. 나눌 것이 없으면 0."""
+        edge = self.c["speed"]["low"]["below"] + 0.005
+        high = [self._tip(q)[0][2] > edge for q in (now, *points)]
+        if high[0] == high[-1]:
+            return 0
+        k = high.index(not high[0])                                 # 처음으로 높낮이가 바뀐 점
+        k = k - 1 if high[0] else k                                 # 두 점 모두 높은 쪽에서 나눈다
+        return k if 0 < k < len(points) and all(high[k:] if high[-1] else high[:k + 1]) else 0
+
+    def _part(self, now, points, easing: bool = False) -> None:
         was = self.c
         if self.up and self._tip(points[-1])[0][2] > self._tip(now)[0][2]:
             self.c = {**was, "speed": {**was["speed"], "low": {**was["speed"]["low"], "acc": self.up}}}

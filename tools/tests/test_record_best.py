@@ -129,12 +129,34 @@ def test_a_tissue_is_pulled_and_recorded(monkeypatch, tmp_path):
     m, d = meta(st), st.rec.last
     assert m["result"] == "success" and m["object"] == d.parent.name == "tissue_many" and m["task"] == ACT["smolvla"]["task"]
     assert check_episode(d) == [] and len(m["others"]) == 1 + len(st.fixed) and math.dist(m["xy"], (450, 0)) < 15
-    assert rt.rt.at_home(w, st.act) and w.width() > 0.09 and "[1/50]" in asked[1]
+    assert rt.rt.at_home(w, st.act) and w.width() > 0.09 and "[1/40]" in asked[1]
     rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows[-1]["grip_cmd"] == "close" and rows[-1]["tcp"][2] > 350            # 들어 올린 데까지 담긴다
     tip = np.array([r["tcp"][:3] for r in rows if r["grip_cmd"] != "close"])
     gone, straight = np.linalg.norm(np.diff(tip, axis=0), axis=1).sum(), np.linalg.norm(tip[-1] - tip[0])
     assert gone < 1.35 * straight, (gone, straight)                                # 돌아가지 않는다
+
+
+def test_the_fast_tissue_run_splits_at_the_low_zone(monkeypatch, tmp_path):
+    """24cm를 지나는 길은 나눠 가고, 낮은 쪽은 낮은 곳의 속도와 힘 한계 그대로 간다 (2026-12-30 사용자: 최대 속도로)."""
+    st, w = tissue(monkeypatch, tmp_path)
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
+    said = iter(["", "q"])
+    monkeypatch.setattr(rp, "wait", lambda text, show=None: next(said))
+    runs, was = [], rt.Pull.run
+    monkeypatch.setattr(rt.Pull, "run", lambda self: runs.append(self) or was(self))
+    assert st.loop(np.random.default_rng(0)) == 0 and meta(st)["result"] == "success"
+    c, links = st.act, st.act["limits"]["links"]
+    trace = runs[0].r.trace
+    assert len(trace) >= 6
+    crossing = 0
+    for seg in trace:
+        z = [rt.joint_path.pose(np.radians(q), links)[0][2] for q in seg["path"]]
+        crossing += min(z) < c["speed"]["low"]["below"] - 0.01 and max(z) > c["speed"]["low"]["below"] + 0.02
+        if min(z) < c["speed"]["low"]["below"] - 0.01:
+            assert seg["limit"][2] == c["speed"]["low"]["tip_max"]
+            assert seg["limit"][0] == (c["force"]["down"] if z[-1] < z[0] else c["force"]["travel"])
+    assert crossing == 0
 
 
 def test_an_empty_hand_goes_home_open(monkeypatch, tmp_path):
