@@ -1,33 +1,17 @@
-"""gaze_real.py가 쓰는 책상 카메라 도구.
-
-물건은 검출 모델 대신, 웹 화면(run_web.sh → 물건 등록)에서 C270 사진 위에 그려 등록한 것을 쓴다
-(gaze/models/web_items.json, 영상 비율 0~1 상자). 웹 화면의 "예"와 같은 이름("휴지" 등)을 로봇에 보낸다.
-이 파일은 로봇을 움직이지 않는다.
-"""
-import json, os, time
+"""gaze_real.py의 창(직원이 보는 책상 화면)에 쓰는 도구: 한글 글자, 책상 카메라. 로봇을 움직이지 않는다."""
+import os, time
 
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from common import MODELS, desk_flip, fix_desk, is_url, open_cam  # noqa: F401  (gaze_real.py가 여기서 open_cam을 가져다 씀)
+from cams import desk_flip, fix_desk, is_url, open_cam
 
-ITEMS_FILE = os.path.join(MODELS, "web_items.json")
 GREEN, WHITE, YELLOW = (0, 200, 0), (255, 255, 255), (0, 220, 255)
 FONTS = ["/usr/share/fonts/truetype/nanum/NanumSquareB.ttf", "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
          "/usr/share/fonts/truetype/nanum/NanumBarunGothicBold.ttf",
          "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"]     # 우분투에 기본으로 있음 (나눔이 없을 때)
 _fonts = {}
-
-
-class _Labels(dict):
-    """물건 이름 → 화면·안내에 쓸 한글 이름. 등록한 이름은 이미 한글이라 그대로 돌려준다."""
-    def __missing__(self, key):
-        return key
-
-
-ITEMS = _Labels({"cup": "컵", "bottle": "물통", "tissue box": "휴지", "eyeglasses": "안경",
-                 "cell phone": "휴대폰", "remote control": "리모컨"})
 
 
 def _font(size):
@@ -51,11 +35,9 @@ def write(img, texts):
 
 
 class Desk:
-    """책상 카메라(C270). shoot()은 최신 사진, find()는 등록한 물건 [(이름, (x1, y1, x2, y2))].
-    model, conf는 검출 모델을 쓰던 판과 호출 모양을 맞추려고 받기만 한다."""
+    """책상 카메라(C270). shoot()은 최신 사진, live()는 화면용 한 장."""
 
-    def __init__(self, cam, model=None, conf=0.15, items_file=ITEMS_FILE):
-        self.items_file = items_file
+    def __init__(self, cam):
         self.cap = open_cam(cam)
         # 뒤집기는 카메라가 꽂힌 PC에서만 (다른 PC가 보내는 영상은 보내는 쪽에서 이미 뒤집음)
         self.flip = "" if is_url(cam) else desk_flip()
@@ -80,18 +62,3 @@ class Desk:
         """실시간 화면용 한 장 (버퍼를 비우지 않아 빠르다)."""
         ok, frame = self.cap.read()
         return fix_desk(frame, self.flip) if ok else self.shoot()
-
-    def find(self, frame):
-        try:
-            with open(self.items_file) as f:
-                items = json.load(f)
-        except (OSError, ValueError):
-            raise SystemExit(f"등록한 물건이 없어요. 웹 화면(./run_web.sh)에서 물건 등록을 먼저 하세요 ({self.items_file})")
-        h, w = frame.shape[:2]
-        out = []
-        for it in items:
-            x, y, bw, bh = (float(it[k]) for k in ("x", "y", "w", "h"))
-            box = (int(x * w), int(y * h), int((x + bw) * w), int((y + bh) * h))
-            if box[2] > box[0] and box[3] > box[1]:
-                out.append((str(it["name"]), box))
-        return out

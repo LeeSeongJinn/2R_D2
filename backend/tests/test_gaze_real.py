@@ -8,11 +8,6 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gaze"))
 try:
-    import eyetrax  # noqa: F401
-except ImportError:                                   # 시선 모델은 여기서 쓰지 않는다
-    sys.modules["eyetrax"] = SimpleNamespace(GazeEstimator=object, run_9_point_calibration=None)
-    sys.modules["eyetrax.constants"] = SimpleNamespace(LEFT_EYE_INDICES=[], RIGHT_EYE_INDICES=[], MUTUAL_INDICES=[])
-try:
     import PIL  # noqa: F401
 except ImportError:                                   # 글자 그리기. 시험에서는 바꿔 끼운다
     sys.modules["PIL"] = SimpleNamespace(Image=None, ImageDraw=None, ImageFont=None)

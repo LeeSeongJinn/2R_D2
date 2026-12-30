@@ -3,14 +3,14 @@
 #   tools/robot/gaze.sh            start.sh(gaze 노드 포함)를 켠 뒤 다른 터미널에서. 처음에 책상 가운데 점(5번)을 보게 해서 맞춘다
 #   tools/robot/gaze.sh --no-align 맞추기 건너뛰기
 #   tools/robot/gaze.sh --calib    사람이 바뀌어 9점 보정을 다시 할 때 (그 뒤 그대로 보내기 시작)
-# 엔진 gazetorch_vit(GPU, 2026-12-24 팀 선정), 물건 찾기는 학습한 RF-DETR (gaze_ui/web/desk_seg.py). 얼굴 영상은 저장하지 않는다.
+# 엔진 gazetorch_vit(GPU, 2026-12-24 팀 선정), 물건 찾기는 학습한 RF-DETR (backend/gaze/desk_seg.py). 얼굴 영상은 저장하지 않는다.
 # 책상 영상: perception.yaml desk.url의 다른 PC 카메라 (토큰은 .env의 GAZE_CAM_TOKEN). 얼굴 카메라: GAZE_FACE_CAM 또는 이 PC 웹캠
 cd "$(dirname "$0")/../.." || exit 1
 ROOT="$PWD"
 
 # 가상환경: GAZE_ENV → ~/gaze_gpu_env. gazetorch_vit에는 torch(GPU), timm 1.x, scikit-image가 필요하다
 ENV="${GAZE_ENV:-$HOME/gaze_gpu_env}"
-[ -x "$ENV/bin/python" ] || { echo "시선 가상환경이 없어요: $ENV (GAZE_ENV로 정하거나 gaze_ui/README.md 'GPU 노트북' 절)"; exit 1; }
+[ -x "$ENV/bin/python" ] || { echo "시선 가상환경이 없어요: $ENV (GAZE_ENV로 정하거나 backend/gaze/setup_gpu.sh로 만들기)"; exit 1; }
 "$ENV/bin/python" - <<'PY' || exit 1
 import importlib.util as u, sys
 miss = [m for m in ("torch", "timm", "skimage", "cv2") if u.find_spec(m) is None]
@@ -36,7 +36,7 @@ fi
 echo "책상 영상: $GAZE_DESK_CAM"
 
 # 책상 점과 이 엔진의 보정이 없으면 먼저 하라고 알린다 (9점 보정은 설치할 때 한 번)
-M="$ROOT/gaze_ui/gaze/models"
+M="$ROOT/backend/gaze/models"
 case " $* " in *" --setup "*|*" --calib "*) ;; *)
   if [ ! -f "$M/gaze_real_setup.json" ] || [ ! -f "$M/gaze_real_model_gazetorch_vit.pkl" ]; then
     echo "책상 점이나 시선 보정이 없어요. 먼저 한 번: tools/robot/gaze.sh --setup --calib"
@@ -44,5 +44,4 @@ case " $* " in *" --setup "*|*" --calib "*) ;; *)
   fi ;;
 esac
 
-export GAZE_ENV="$ENV"
-exec gaze_ui/run_real.sh --engine gazetorch_vit --seg rfdetr --publish http://127.0.0.1:8766 "$@"
+exec "$ENV/bin/python" backend/gaze/gaze_real.py --publish http://127.0.0.1:8766 "$@"

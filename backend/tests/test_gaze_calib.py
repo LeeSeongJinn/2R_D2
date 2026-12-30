@@ -1,11 +1,11 @@
-"""web/calib.py: 책상 점 확인과 9점 시선 보정의 진행 (카메라·모델·로봇 없음)."""
-import os
+"""backend/gaze/calib.py: 책상 점 확인과 9점 시선 보정의 진행 (카메라·모델·로봇 없음)."""
 import sys
 import types
+from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gaze"))
 import calib as cb  # noqa: E402
 
 GOOD = [[250, 100], [570, 100], [530, 370], [260, 370]]

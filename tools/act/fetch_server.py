@@ -1,6 +1,6 @@
 """⚠ --real 일 때 이 프로그램은 로봇과 그리퍼를 움직인다. 사람이 비상정지 버튼 옆에서 직접 실행한다. 기본은 모의 (장비를 안 움직임).
 
-시선 화면(gaze_ui/web/fetch_app.py)이 환자의 '예'를 받은 뒤 보낸 물건을 환자에게 건넨다.
+robot 노드(fetch_arm.py)가 맡긴 물건을 환자에게 건넨다. (전에는 시선 웹 gaze_ui도 불렀다. 2026-12-30에 지움)
 티슈는 학습한 모델(SmolVLA)로 뽑고, 병·컵·충전기·에어팟은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
 
   python tools/act/fetch_server.py                                  # 모의: 가짜 팔. 장비 없이 화면 흐름 시험 (127.0.0.1:8765)
@@ -17,7 +17,7 @@
 사람 감시: 음성으로 온 일은 robot 노드가 본다. 화면으로 온 일은 --human을 붙였을 때만 본다 (기본은 안 봄, 2026-12-24 사용자 결정).
 금지 구역: act.yaml limits와 common.yaml forbidden_boxes를 합쳐, 손끝만이 아니라 팔 전체로 본다.
 
-HTTP (JSON, gaze_ui/web/robot_link.py와 같은 모양. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
+HTTP (JSON. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
   GET  /state        → {"state": idle|working|handover|returning|stopping|stopped|error, "item", "message", "result", "seq", "items", "mode",
                         "undo": 되돌릴 수 있는 마지막 일 {"id", "name", "n": 몇 번까지} 또는 null,
                         "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지,
