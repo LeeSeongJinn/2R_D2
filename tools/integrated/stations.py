@@ -54,6 +54,7 @@ class Station(rp.Station):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
+        self.remembers = True                                   # 한 장에서 놓친 병을 손으로 보지 않는다 (2026-12-30 사용자). 손 확인(22cm)은 그대로
         rp.any_size(self.pcfg)                                  # 깊이로 잰 크기로 거절하지 않는다
         self.usual = {k: self.cfg["side"][k] for k in ("tilt", "skew", "spread", "past", "detours")}
 

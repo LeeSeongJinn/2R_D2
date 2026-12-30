@@ -224,15 +224,22 @@ class Pouring:
             raise Halt("들어 올린 자리가 아니에요")
         run._go(self.p.carry[1:], "컵 옆으로 옮기기")
         self._event("pour_tilt")
-        run._go(self.p.tilt[1:], "병 기울이기")
+        self._tilt(self.p.tilt[1:], "병 기울이기")
         end = time.monotonic() + self.hold_s
         while time.monotonic() < end:
             run._stop_if()
             time.sleep(run.c["loop"]["poll_s"])
         self._event("pour_upright")
-        run._go(self.p.tilt[-2::-1], "병 세우기")
+        self._tilt(self.p.tilt[-2::-1], "병 세우기")
         run._go(self.p.carry[-2::-1], "들어 올린 자리로")
         self._event("pour_done")
+
+    def _tilt(self, points, text: str) -> None:
+        self.run.tilting = True
+        try:
+            self.run._go(points, text)
+        finally:
+            self.run.tilting = False
 
     def _back(self) -> None:
         now = np.asarray(self.run.arm.joints(), float)
@@ -241,7 +248,7 @@ class Pouring:
             raise Halt("붓는 길에서 벗어나 있어요. 직원이 확인해 주세요")
         back = self.path[:k][::-1]
         if back:
-            self.run._go(back, "붓는 길을 거꾸로")
+            self._tilt(back, "붓는 길을 거꾸로")
 
 
 def for_episode(run: SideRun, bottle: Spot, cup_spot: Spot, cup_thing: dict, rec=None) -> Pouring:

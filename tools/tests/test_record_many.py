@@ -306,7 +306,7 @@ def test_an_unknown_thing_does_not_stop_the_arm_but_is_gone_around(monkeypatch, 
     assert np.hypot(x - 0.62, y - 0.20).max() < 0.05 and 0.10 < max(o.top for o in st.lumps) < 0.14 and st.lumps[0] in st.cfg["others"]
     real = body.Post("진짜", 0.62, 0.20, 0.03, 0.0, 0.12)
     assert side_gap(st, plan, real) > 0.005 and st.arranged_now(spot)
-    st.many = False
+    st.goes = False
     with pytest.raises(sp.NotYet, match="손이나 다른 물건"):          # 다른 프로그램에서는 전처럼 막는다
         st.look()
 

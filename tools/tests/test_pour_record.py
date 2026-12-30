@@ -233,6 +233,7 @@ def test_many_goes_around_what_it_does_not_know_and_holds_the_open_bottle_slowly
     """--many (2026-12-30 사용자): 모르는 것이 옆에 있어도 붓는다. 빈손일 때만 빠르고, 병을 들면 전과 같은 속도다."""
     import fake_scene as fs
     from bedside_robot import act_run
+    monkeypatch.setattr(pr.rp, "check_episode", lambda d: [])                # 가짜 팔은 너무 빨라 사진이 적다
     job, w = pr.mock(False, tmp_path / "pour_many", many=True)
     odd = fs.Body("", 0.62, -0.20, 0.0, [("box", 0.02, 0.02, 0.0, 0.10, (120, 150, 200))])
     w.bodies.append(odd)
@@ -259,3 +260,16 @@ def test_many_waits_until_the_cup_is_back_then_warns(tmp_path, monkeypatch, caps
     monkeypatch.setattr(job.trial, "once", lambda real=job.trial.once: real() if len(looks) < 3 else ("halted", "시험 끝"))
     assert job.auto(1, np.random.default_rng(0)) == 2 and len(looks) == 3
     assert capsys.readouterr().out.count("손을 빼 주세요") == 1
+
+
+def test_many_carries_faster_but_tilts_as_before_and_never_raises_a_stop_limit():
+    was = pr.pt.config("mock", None, True, slow=False)
+    c = pr.quick(pr.pt.config("mock", None, True, slow=False))
+    held = c["held_speed"]
+    assert c["tilt_speed"] == was["speed"] and held["low"]["tip"] > was["speed"]["low"]["tip"]
+    for v in (c["speed"], held):
+        assert v["tip_max"] == was["speed"]["tip_max"] and v["low"]["tip_max"] == was["speed"]["low"]["tip_max"] > v["low"]["tip"]
+    assert c["force"] == was["force"]
+    from bedside_robot.give import slow_cfg
+    slow = slow_cfg(c)
+    assert "held_speed" not in slow and slow["speed"]["margin"] == was["speed"]["margin"]

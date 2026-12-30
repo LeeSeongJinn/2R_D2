@@ -530,13 +530,15 @@ class SideRun(ActRun):
         if self.rec:
             self.rec.event(name, **kw)
 
+    tilting = False                                            # 병을 기울이거나 세우는 중인지 (pour.py)
+
     def _move(self, now, points) -> None:
         c = self.c
         why = guard(now, points, c, None if self.held else self.post, self.load if self.held else None)
         if why:
             raise Halt(why)
-        if self.held and "held_speed" in c:                   # 빈손일 때만 빠르게 가는 프로그램 (붓기 녹화). 뚜껑 연 병은 제 속도로
-            self.c = {**c, "speed": c["held_speed"]}
+        if self.held and "held_speed" in c:                   # 빈손, 든 채로 옮길 때, 기울일 때의 속도가 다른 프로그램 (붓기 녹화)
+            self.c = {**c, "speed": c["tilt_speed" if self.tilting else "held_speed"]}
         try:
             for part in self._high_apart(now, points):
                 super()._move(now, part)

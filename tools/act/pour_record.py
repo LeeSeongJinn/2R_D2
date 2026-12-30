@@ -49,8 +49,9 @@ def cup_config(mode: str, slow: bool) -> dict:
 
 
 def quick(cfg: dict) -> dict:
-    """--many의 속도: 빈손일 때는 컵 녹화와 같게 (record.speed), 물건을 들면 전과 같게 (뚜껑 연 병이 쏟아지지 않게). 길은 가장 짧은 것. 멈추는 한계는 그대로다."""
-    cfg["held_speed"] = cfg["speed"]
+    """--many의 속도: 빈손일 때는 컵 녹화와 같게 (record.speed), 물건을 들고 옮길 때는 pour.held, 기울이고 세울 때는 전과 같게. 길은 가장 짧은 것. 멈추는 한계는 그대로다."""
+    was, held = cfg["speed"], cfg["record"]["pour"]["held"]
+    cfg["tilt_speed"], cfg["held_speed"] = was, {**was, **held, "low": {**was["low"], **held["low"]}}
     rp.quicker(cfg)
     cfg["side"]["shortest"] = cfg["record"]["shortest"]
     return cfg
@@ -598,7 +599,8 @@ def mock(slow: bool, root: Path, bottle=(0.60, 0.0, 0.3), cup=(0.60, 0.20), many
     if many:
         one, cfg = quick(one), quick(cfg)
         for c in (one, cfg):
-            c["held_speed"] = {**c["held_speed"], "tip_max": 1e9, "low": {**c["held_speed"]["low"], "tip_max": 1e9}}
+            for k in ("held_speed", "tilt_speed"):
+                c[k] = {**c[k], "tip_max": 1e9, "low": {**c[k]["low"], "tip_max": 1e9}}
     st, w = pt.mock_station(one, bottle, cup)
     for v in (cfg["speed"], cfg["speed"]["low"], cfg["give"], st.cfg["give"]):
         v["tip_max"] = 1e9
