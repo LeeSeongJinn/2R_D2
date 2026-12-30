@@ -222,3 +222,18 @@ def test_by_itself_needs_other_things_on_the_desk(monkeypatch, tmp_path):
     st.c["auto"] = {**st.c["auto"], "wait_s": 0.0, "looks": 1}
     monkeypatch.setattr(st, "once", lambda *a: pytest.fail("출발했다"))
     assert st.auto(3, np.random.default_rng(0)) == 1
+
+
+def test_a_cup_measured_too_short_is_still_a_cup():
+    """번들거리는 컵이 49mm로 재져 멈췄다 (실물 2026-12-30 11:27). 알아보기만 하면 된다."""
+    from bedside_perception import objects
+    load = lambda: rp.load_config(rp.config_path(rp.ROOT, "perception.yaml"))["objects"]
+    h, plane = np.full(500, 0.049), np.zeros(3)
+    old, new = load(), load()
+    rp.any_size(new)
+    with pytest.raises(objects.NotGraspable, match="49mm"):
+        objects._round_top("cup", h, plane, old, old["sizes"]["cup"], None)
+    for label, size in (("cup", new["sizes"]["cup"]), ("bottle", new["sizes"]["bottle"]["standing"])):
+        for what in ("length", "width", "height"):
+            objects._check(label, what, 0.049, size[what])
+    assert "lying" not in new["sizes"]["cup"] and new["sizes"]["cup"]["true_height"] == 0.094

@@ -134,6 +134,14 @@ class Stuck(RuntimeError):
         self.came = came
 
 
+def any_size(pcfg: dict) -> None:
+    """컵과 병은 알아보기만 하면 된다. 깊이로 잰 크기로 거절하지 않고, 컵이 누웠는지도 가리지 않는다 (늘 세워 둔다).
+    2026-12-29·12-30 사용자 결정: 투명한 병이 156mm로, 번들거리는 컵이 49mm로 재져 멀쩡한데 멈췄다. 높이는 자로 잰 값을 쓴다."""
+    pcfg["sizes"]["cup"].pop("lying", None)
+    for size in (pcfg["sizes"]["cup"], pcfg["sizes"]["bottle"]["standing"]):
+        size.update({k: [0.0, math.inf] for k in ("length", "width", "height")})
+
+
 class Station:
     """한 물건을 되풀이해 잡으며 녹화한다."""
 
@@ -148,6 +156,8 @@ class Station:
         self.tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
         self.names, self.keep = pick["names"], pick["eyes"]["keep_px"]
         self.pcfg = load_config(ROOT / "ros2_ws/src/bedside_perception/config/perception.yaml")["objects"]
+        if many:
+            any_size(self.pcfg)
         self.k = cam.depth()[1]
         self.all_things = {**load_config(config_path(ROOT, "side.yaml"))["things"], **load_config(config_path(ROOT, "top.yaml"))["things"]}
         self.fixed = plug.fixed(self.all_things["adapter"])        # 자리를 아는 것 (body.Post): 멀티탭과 어댑터. 찾은 것에서 빼고, 피해 갈 것에 넣는다

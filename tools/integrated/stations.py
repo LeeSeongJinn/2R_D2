@@ -54,9 +54,7 @@ class Station(rp.Station):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.pcfg["sizes"]["cup"].pop("lying", None)            # 컵은 늘 세워 둔다. 섰는지 누웠는지 가리지 않는다 (2026-12-29 사용자 결정)
-        for size in (self.pcfg["sizes"]["cup"], self.pcfg["sizes"]["bottle"]["standing"]):
-            size.update({k: [0.0, math.inf] for k in ("length", "width", "height")})      # 깊이로 잰 크기로 거절하지 않는다 (2026-12-29 사용자 결정: 투명한 병이 156mm로 재져 출발을 못 함). 잡는 높이와 폭은 자로 잰 값이다. ⚠ 넘어진 컵도 선 컵으로 알고 갈 수 있다. 넘어진 병은 여전히 거절한다
+        rp.any_size(self.pcfg)                                  # 깊이로 잰 크기로 거절하지 않는다
         self.usual = {k: self.cfg["side"][k] for k in ("tilt", "skew", "spread", "past", "detours")}
 
     def runner(self, spot, plan, **kw):
