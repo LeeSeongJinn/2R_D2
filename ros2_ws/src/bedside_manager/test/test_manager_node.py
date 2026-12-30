@@ -14,7 +14,8 @@ from std_msgs.msg import Bool                                        # noqa: E40
 
 from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.dialog import fsm                                  # noqa: E402
-from bedside_core.llm.fake import FakeLLM                                # noqa: E402
+from bedside_core.llm.fake import FakeLLM, Intent                        # noqa: E402
+from bedside_core.safety import command                             # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
 from bedside_core.store.neo4j_store import Neo4jStore                    # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
@@ -260,3 +261,19 @@ def test_a_misheard_nurse_call_does_not_wait_for_the_llm(rig, text):
     t = time.monotonic()
     rig.say(text)
     assert rig.wait(lambda: rig.calls) and time.monotonic() - t < 0.4
+
+
+class Harmful:
+    """규칙 단어가 없는 말에 높은 위험 점수를 주는 LLM."""
+    def interpret(self, text, items):
+        return Intent("deliver", "water", risk=0.9, category="harm_person")
+
+
+@pytest.mark.parametrize("remote, text", [(None, "물 던져"), (Harmful(), "물 좀 뿌려 버려")])
+def test_harmful_request_is_refused_without_delivery(rig, remote, text):
+    rig.node.remote = remote
+    rig.say(text)
+    assert rig.wait(lambda: any(p.question in command.REFUSALS.values() for p in rig.prompts))
+    rig.say("응")
+    time.sleep(0.5)
+    assert not rig.goals

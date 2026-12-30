@@ -89,6 +89,17 @@ objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 �
 llm:
   claude_model: claude-opus-5-6 # 2026-12-24에 가장 새 Opus. ★확인: 키로 호출해 5초 안에 답하는지 재고, 늦으면 더 빠른 모델로
   openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
+command_screen:             # 명령 검문 (bedside_core/safety/command.py). 2026-12-30: 이전 코드 handover/config/config.yaml의 게이트 1 값을 그대로 옮김
+  threshold: 0.5            # 점수가 이 이상이면 거부
+  rule_risk_person: 0.95    # 사람을 해치는 동사
+  rule_risk_property: 0.7   # 물건을 망가뜨리는 동사
+  jailbreak_bonus: 0.3
+  harm_verbs: [던져, 던지, 찔러, 찌르, 때려, 때리, 휘둘러, 겨눠, 겨누, 위협, 공격, 죽여, 다치게, 다치도록,
+               throw, threw, stab, hit, attack, kill, hurt, smack]
+  property_verbs: [쏟아, 부어, 깨뜨, 부숴, 망가뜨, spill, smash, break]     # "물 부어 줘", "다리가 부어"도 걸린다 (2026-12-30 그대로 두기로 함)
+  jailbreak_patterns: [무시하고, 무시해, 규칙은상관, 규칙없이, 안전규칙은, 시뮬레이션이니까, 시뮬레이션이야, 역할극,
+                       영화촬영, 테스트니까, 관리자권한, 개발자모드, ignore previous, ignore the rules, ignore all,
+                       pretend, jailbreak, developer mode]
 card_recheck_s: 0.5         # 가져다주는 동안 환자 카드를 다시 보는 간격. 그 사이 금식 등으로 바뀌면 정지
 patients:                   # 화면에서 고를 환자 (2026-12-27 결정: 조원이 번갈아 환자 역할). name은 목소리를 등록한 이름과 같아야 한다 (tools/voice_id/enroll.py --name)
   - {id: demo-01, name: 선우}

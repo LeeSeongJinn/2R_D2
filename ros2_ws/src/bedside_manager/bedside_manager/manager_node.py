@@ -36,7 +36,8 @@ class ManagerNode(Node):
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
                                  cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"],
                                  cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"], cfg["desk_camera"],
-                                 cfg["fetch_link"]["direct"], direct, cfg["fetch_link"]["fixed"])
+                                 cfg["fetch_link"]["direct"], direct, cfg["fetch_link"]["fixed"],
+                                 screen=cfg["command_screen"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         # 간호사 화면(backend)이 잠깐 꺼져 있어도 다시 켜지면 받도록 최근 호출을 들고 있는다
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))

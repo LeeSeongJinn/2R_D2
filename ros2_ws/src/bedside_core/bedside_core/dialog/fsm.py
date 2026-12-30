@@ -12,6 +12,7 @@ from datetime import datetime
 
 from ..korean import josa
 from ..llm.fake import Intent
+from ..safety import command
 from ..safety.patient import check_delivery
 from ..safety.path import PHASES
 from .commands import NO, asked_item, wants_undo
@@ -103,7 +104,8 @@ class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0, gaze: dict | None = None,
                  ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=(), desk: dict | None = None, direct=(), at_once: bool = False,
-                 fixed=()):
+                 fixed=(), screen: dict | None = None):
+        self.screen = screen                 # common.yaml command_screen. 없으면 명령 검문을 하지 않는다 (시험용)
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -222,6 +224,9 @@ class Dialog:
                 back = self.holding and self.returning
                 return [Cancel(), Say("취소하고 제자리에 둘게요" if back else "취소할게요")]
             return [Say("지금 하는 중이에요")]
+        harm = self._screen(text, intent)        # 규칙 점수. LLM 점수는 _request에서도 본다
+        if harm:
+            return self._refuse_harm(harm)
         if self.state == CONFIRMING:
             return (self._answer_undo if self.undoing else self._answer)(request_id, text)
         if self.state == CHOOSING:
@@ -312,6 +317,9 @@ class Dialog:
     def _request(self, request_id: str, text: str, intent=None) -> list:
         items = self.store.items()
         intent = intent or self.llm.interpret(text, items)
+        harm = self._screen(text, intent)
+        if harm:
+            return self._refuse_harm(harm)
         if intent.kind == "unknown" and asked_item(text, items):         # LLM이 끊겨도 "물통 줘"는 알아듣는다
             intent = Intent("deliver", asked_item(text, items))
         if not items and intent.kind in ("deliver", "closer", "choose", "that", "unknown"):
@@ -497,6 +505,18 @@ class Dialog:
         self.state, self.candidates = IDLE, []
         self._mark("safety", "refused", reason)
         return [Say(reason)]          # 거절은 알리기만 한다. 호출은 환자가 "간호사 불러"로 (2026-12-25 사용자 결정)
+
+    def _screen(self, text: str, intent=None) -> str:
+        """거부할 때 할 말. 그만두라는 말과 간호사 호출은 막지 않는다 (새 전달을 시작하지 않는다)."""
+        if self.screen is None or intent is not None and intent.kind in ("cancel", "call_nurse"):
+            return ""
+        if intent is None:
+            return command.screen(text, self.screen)
+        return command.screen(text, self.screen, intent.risk, intent.category)
+
+    def _refuse_harm(self, reason: str) -> list:
+        self.undoing = None
+        return self._refuse(reason)
 
     def _answer(self, request_id: str, text: str) -> list:
         t = compact(text)
