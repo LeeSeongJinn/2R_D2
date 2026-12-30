@@ -174,3 +174,17 @@ def test_every_side_of_the_zone_is_held():
 def test_a_broken_present_pose_is_refused(now, word):
     assert word in jp.check(now, [HOME], C)
     assert "모양" in jp.check(HOME, np.zeros((0, 6)), C)
+
+
+def test_few_points_only_when_asked_and_only_high():
+    """휴지 녹화: 높은 곳은 적은 점으로, 한 칸은 step 안으로. 낮은 곳과 다른 프로그램은 그대로."""
+    speed, few = CFG["speed"], {"least": 3, "step": math.radians(15)}
+    asked = {**speed, "few": few, "low": {**speed["low"], "few": None}}
+    high = [np.asarray(HOME) + np.array([0, 0.9, 0, 0, 0, -0.2]) * k / 20 for k in range(1, 21)]
+    many, out = jp.even(HOME, high, C, speed), jp.even(HOME, high, C, asked)
+    assert 3 <= len(out) < len(many) / 3 and np.allclose(out[-1], high[-1])
+    assert np.abs(np.diff([HOME, *out], axis=0)).max() <= few["step"] + 1e-9
+    assert jp.duration(HOME, out, C, asked) == pytest.approx(jp.duration(HOME, many, C, speed), rel=0.05)      # 보내는 시간은 그대로다
+    p = jp.pose(DOWN, C["links"])[0]
+    low = jp.line(DOWN, [p[0], p[1], 0.16], C["links"])
+    assert np.allclose(jp.even(DOWN, low, C, asked), jp.even(DOWN, low, C, speed))
