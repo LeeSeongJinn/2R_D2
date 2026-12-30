@@ -113,7 +113,8 @@ sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 def episodes(c: dict, thing: str = "") -> list:
     """쓸 수 있는 녹화 폴더들. thing을 주면 meta에 다른 물건이라고 적힌 회는 뺀다."""
     eps = [d for d in usable(ROOT / c["raw"]) if d.name >= c["since"]]
-    return [d for d in eps if _meta(d).get("object", thing) == thing] if thing else eps
+    want = c.get("object", thing)                      # 폴더 이름과 녹화에 적힌 이름이 다를 때 (pour_many에는 pour라고 적혀 있다)
+    return [d for d in eps if _meta(d).get("object", want) == want] if thing else eps
 
 
 def _meta(d: Path) -> dict:
