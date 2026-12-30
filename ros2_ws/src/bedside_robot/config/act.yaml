@@ -12,12 +12,25 @@ smolvla:                       # 티슈를 뽑는 모델. 2026-12-29 사용자 �
   knows: [tissue]              # 이 모델이 배운 물건. 여기 없는 물건은 시켜도 출발하지 않는다. 여러 물건을 배운 모델로 바꿀 때 name·version·sha256과 같이 고친다
 smolvla_pour:                  # pour_trial.py --vla와 로봇 서버의 물 따르기(fetch.items pour)가 쓴다. 휴지 집기는 위의 smolvla 그대로. 실물 시험 전, 승인 전
   name: cup-pour-smolvla
-  version: 1
+  version: 3                   # 2026-12-30 사용자 요청으로 실물 시험. 승인 전 (승인된 것은 v1). v1로 되돌리기: version 1, sha256 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84, tasks {grasp: pick up the bottle, pour: pour from the bottle into the cup}, knows [cup]
   port: 8792                   # 휴지 모델(8790)과 다른 포트
-  sha256: 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84     # 20000번. 저장한 4개 중 채점이 가장 나음 (2026-12-28 KimSeonWoo 채점). 비어 있으면 시작하지 않는다
+  sha256: 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af     # all_1230_v1 20000번. 안 배운 녹화에서 v1보다 손끝 오차가 작음 (docs/RESULTS.md 2026-12-30). 비어 있으면 시작하지 않는다
   approved: false              # 로봇 서버(fetch_server.py --real)가 물 따르기에 써도 되는지. pour_trial.py --vla로 실물에서 확인한 뒤 사람이 true로 바꾼다 (모델로 집는 것은 실물 0번)
-  knows: [cup]                 # record_pick.py --vla(실물 시험)에서만 이 모델로 시킬 물건 (2026-12-29). 로봇 서버는 위 smolvla의 knows만 본다
-  tasks: {grasp: pick up the bottle, pour: pour from the bottle into the cup}      # 배울 때 쓴 글 그대로 (tools/config/act.yaml many.things.pour.parts)
+  knows: []                    # record_pick.py --vla(실물 시험)에서만 이 모델로 시킬 물건 (2026-12-29). 로봇 서버는 위 smolvla의 knows만 본다
+  tasks:                       # 단계마다 배울 때 쓴 글 그대로 (tools/config/act.yaml many.things의 tissue_many, cup_many, pour_many parts). 이름_단계로 찾는다 (pour_trial.py Tasks)
+    tissue_reach: move to the tissue box
+    tissue_close: grasp the tissue
+    tissue_lift: pull the tissue out of the box
+    cup_reach: move to the cup
+    cup_close: grasp the cup
+    cup_lift: lift the cup
+    grasp: move to the bottle              # 단계를 안 알리고 물을 때 (pour_trial.py --check)
+    grasp_reach: move to the bottle
+    grasp_close: grasp the bottle
+    grasp_lift: lift the bottle
+    carry: carry the bottle to the cup
+    tilt: tilt the bottle to pour into the cup
+    upright: set the bottle upright
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)
   use_steps: 30                # 갑 위에서 내려가 집을 때: 답의 앞 3초까지 (닫으라는 때가 있으면 거기까지)
