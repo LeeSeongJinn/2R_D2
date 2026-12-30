@@ -19,14 +19,14 @@ ROOT = Path(__file__).resolve().parents[4]
 
 
 class Stack:
-    def __init__(self, root: Path, arm: str = "mock", objects: bool = True, quick: str = "", llm: str = "fake"):
+    def __init__(self, root: Path, arm: str = "mock", objects: bool = True, quick: str = ""):
         """quick: 사람 감시 없이 (start.sh). direct면 휴지를 묻지도 않는다."""
         self.root = root
         self.procs = {}
         for name, module in (("robot", "bedside_robot.robot_node"), ("manager", "bedside_manager.manager_node"),
                              ("inputs", "bedside_bringup.fake_inputs")):
             self.procs[name] = subprocess.Popen(
-                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else ["-p", f"llm:={llm}"] if name == "manager" else []),
+                [sys.executable, "-m", module, "--ros-args", "-p", f"root:={root}", *(["-p", f"arm:={arm}"] if name == "robot" else []),
                  *(["-p", {"robot": "watch_people:=false", "manager": f"direct:={str(quick == 'direct').lower()}", "inputs": "human_valid:=false"}[name]] if quick else []),
                  *(["-p", "objects:=false"] if name == "inputs" and not objects else [])],
                 stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
@@ -226,21 +226,6 @@ def test_voice_request_reaches_the_robot_server_and_the_bottle_is_handed_over(fe
     assert (tmp_path / "logs/mock" / lines[0]["scene"]).exists()
     stack.say("되돌려줘")
     assert stack.wait(lambda: any(p.question == "되돌릴 것이 없어요" for p in stack.prompts))
-
-
-def test_the_table_is_saved_and_made_the_same_again_by_voice(fetch, tmp_path):
-    """"지금 테이블 저장해" → "저장한 테이블로 해 줘" → 되묻기 → 그대로면 움직이지 않는다. 옮기는 것은 tools/tests/test_fetch_server.py에서 본다."""
-    said = lambda w: lambda: any(w in p.question for p in fetch.prompts)                   # noqa: E731
-    fetch.say("지금 테이블 저장해")
-    assert fetch.wait(said("테이블로 저장했어요"), 40), [p.question for p in fetch.prompts]
-    saved = json.loads(next((tmp_path / "logs/mock/tables").glob("*.json")).read_text(encoding="utf-8"))
-    assert {o["label"] for o in saved["objects"]} == {"bottle", "cup", "charger", "tissue_box"}
-    assert fetch.wait(lambda: fetch.states[-1].state == RobotStatus.IDLE)
-    fetch.say("저장한 테이블로 해 줘")
-    assert fetch.wait(said("저장한 테이블로 할까요?")), [p.question for p in fetch.prompts]
-    fetch.say("응")
-    assert fetch.wait(said("이미 그때와 같아요"), 40), [p.question for p in fetch.prompts]
-    assert not fetch.calls
 
 
 @pytest.mark.parametrize("fetch", ["tissue"], indirect=True)

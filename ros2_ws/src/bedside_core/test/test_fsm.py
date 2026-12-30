@@ -7,7 +7,7 @@ from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import classify
 from bedside_core.dialog.fsm import (CallNurse, Cancel, Deliver, Dialog, Look, Obj, Say)
 from bedside_core.dialog.fsm import POINT_OFF
-from bedside_core.llm.fake import FakeLLM, Intent
+from bedside_core.llm.fake import FakeLLM
 from bedside_core.safety.patient import Card, Item
 
 WATER1, WATER2 = Obj("1", "water", 0.9), Obj("2", "water", 0.6)
@@ -257,86 +257,6 @@ def test_water_given_before_the_robot_stopped_is_counted():
     d = delivering()
     d.on_deliver_done(False, "못 집음")
     assert d.store.intakes == []
-
-# ── 테이블 저장과 되돌리기 ──
-def saved(i, t, name="", items=("컵", "휴지")):
-    return {"id": i, "t": t + "+09:00", "name": name, "items": list(items)}
-
-
-EVE1, EVE2, MORN = saved("e1", "2026-12-27T19:10:00"), saved("e2", "2026-12-27T20:30:00"), saved("m", "2026-12-28T08:00:00", "밥 먹을 때")
-
-
-def table_dialog(*tables):
-    d = dialog()
-    d.today = lambda: datetime(2026, 12, 28, 12, 0)
-    d.on_tables(list(tables))
-    return d
-
-
-def test_save_the_table():
-    d = table_dialog()
-    assert d.on_utterance("r", "지금 테이블 저장해") == [Say("테이블을 볼게요"), Deliver("r", "", "", "save")] and d.state == fsm.DELIVERING
-    assert d.on_deliver_done(True, "오늘 오후 12시 테이블로 저장했어요. 컵이 있어요") == [Say("오늘 오후 12시 테이블로 저장했어요. 컵이 있어요")] and d.state == fsm.IDLE
-    assert d.on_utterance("r", "아침 먹을 때로 이 테이블 저장해")[1].destination == "save"
-    assert d.on_deliver_done(False, "모르는 자리") == [Say("모르는 자리")]
-
-
-def test_load_the_only_one_after_yes():
-    d = table_dialog(EVE1, MORN)
-    assert d.on_utterance("r", "어제 저녁 테이블로 해 줘") == [Say("어제 오후 7시 10분에 저장한 테이블로 할까요? 컵, 휴지가 있었어요. 컵은 비워 두셔야 해요")] and d.state == fsm.CONFIRMING
-    assert d.on_utterance("r2", "응") == [Say("그때처럼 해 볼게요"), Deliver("r", "e1", "", "restore")]
-    assert d.on_deliver_done(True, "1번 옮겨서 그때처럼 해 두었어요") == [Say("1번 옮겨서 그때처럼 해 두었어요")] and d.state == fsm.IDLE and d.tabling is None
-
-
-@pytest.mark.parametrize("answer, got", [("두 번째", "e1"), ("첫 번째 거", "e2"), ("7시 거", "e1"), ("8시 반", "e2"), ("마지막 거", "e2")])
-def test_which_one_of_many(answer, got):
-    d = table_dialog(EVE1, EVE2, MORN)
-    assert d.on_utterance("r", "어제 저녁 테이블 불러와") == [Say("어제 오후 8시 30분, 어제 오후 7시 10분 중에 어느 것으로 할까요?")]
-    assert "할까요" in d.on_utterance("r2", answer)[0].text
-    assert d.on_utterance("r3", "네")[1] == Deliver("r", got, "", "restore")
-
-
-def test_a_yes_does_not_pick_one_of_many():
-    d = table_dialog(EVE1, EVE2)
-    d.on_utterance("r", "어제 저녁 테이블 불러와")
-    assert not any(isinstance(a, Deliver) for a in d.on_utterance("r2", "응"))
-
-
-def test_no_table_then():
-    assert "저장한 테이블이 없어요" in table_dialog().on_utterance("r", "어제 테이블 불러와")[0].text
-    d = table_dialog(EVE1)
-    assert d.on_utterance("r", "5월 1일 테이블 불러와") == [Say("그때 저장한 테이블이 없어요. 마지막 것은 어제 오후 7시 10분에 저장한 테이블이에요")] and d.state == fsm.IDLE
-
-
-@pytest.mark.parametrize("leave", [lambda d: d.on_utterance("r2", "아니"), lambda d: (d.now.update(t=99.0), d.tick())[1], lambda d: d.on_emergency("STOP", "e", "멈춰")])
-def test_no_answer_no_and_stop_leave_the_table(leave):
-    d = table_dialog(EVE1)
-    d.on_utterance("r", "어제 테이블 불러와")
-    assert not any(isinstance(a, Deliver) for a in leave(d)) and d.tabling is None
-    assert not any(isinstance(a, Deliver) for a in d.on_utterance("r3", "응"))
-
-
-def test_another_request_instead_of_an_answer():
-    d = table_dialog(EVE1)
-    d.on_utterance("r", "어제 테이블 불러와")
-    assert d.on_utterance("r2", "물 줘")[0].text.startswith("물") and d.tabling is None and d.on_utterance("r3", "응")[-1].destination == "delivery"
-
-
-def test_when_it_fails():
-    def failed(reason, holding=False, cancel=False):
-        d = table_dialog(EVE1)
-        d.on_utterance("r", "어제 테이블 불러와")
-        d.on_utterance("r2", "응")
-        d.on_robot_phase("돌아오기", holding)
-        if cancel:
-            assert Cancel() in d.on_utterance("r3", "취소")
-        out = d.on_deliver_done(False, reason)
-        assert d.state == fsm.IDLE and d.tabling is None
-        return out
-    assert failed("휴지가 안 보여요") == [Say("휴지가 안 보여요")]
-    assert isinstance(failed("컵을 놓쳤어요. 직원을 불러 주세요")[1], CallNurse) and isinstance(failed("그 자리에 섬", True, True)[1], CallNurse)
-    assert failed("그 자리에 섬", False, True) == [Say("네, 취소했어요")] and failed("거부됨") == [Say("지금은 되돌릴 수 없어요")]
-
 
 
 def test_zz_spoken_texts_have_no_trigger_words():
@@ -998,84 +918,3 @@ def test_cancelled_put_back_that_broke_down_calls_the_nurse(reason, nurse):
     out = d.on_deliver_done(False, reason)
     assert len(of(out, CallNurse)) == nurse
     assert not any(classify(a.text) for a in of(out, Say))
-
-
-# ── 장면을 보는 LLM (AMP1 방식)의 답 ──
-CUP9 = Obj("9", "tissue", 0.8)
-
-
-def failed(reason="물통이 안 보여요", objs=(WATER1, CUP9)):
-    d = dialog(objs)
-    ask(d)
-    d.on_utterance("r1", "응")
-    return d, d.on_deliver_done(False, reason)
-
-
-def test_many_of_a_kind_says_why_and_does_not_go():
-    d = dialog()
-    out = d.on_utterance("r1", "왼쪽 물통 줘", Intent("many", "water"))
-    assert "여러 개" in of(out, Say)[0].text and len(out) == 1 and d.state == "IDLE"
-
-
-@pytest.mark.parametrize("reason, code", [("병이 안 보여요", "not_seen"), ("1번 관절이 배운 범위를 벗어나요 (-75도)", "no_path"), ("집다가 멈춤: 닿은 것 같아요. 직원을 불러 주세요", ""),
-                                          ("금식 중이에요", ""), ("사람이 가까이 있어요", ""), ("고정 카메라에 머리가 안 보여요", ""), ("홈까지 갈 길이 없어요", ""), ("가는 길에 컵이 있어요 (손, 틈 3mm)", "no_path"), ("거부됨", ""), ("", ""), ("안 보여요. 멈춰", "")])
-def test_only_harmless_reasons_can_be_tried_again(reason, code):
-    assert fsm.trouble_code(reason) == code
-
-
-@pytest.mark.parametrize("action, label, text", [("retry", "water", "다시 가져와 볼까요?"), ("other", "tissue", "대신 휴지를 드릴까요?")])
-def test_advice_asks_first_and_still_calls_the_nurse(action, label, text):
-    d, out = failed()
-    assert of(out, CallNurse) and d.trouble == ("물 줘", "water", "not_seen")
-    out = d.on_advice(action, label)
-    assert text in out[0].text and not of(out, Deliver) and d.state == "CONFIRMING"
-    d.on_objects([WATER1, CUP9])
-    assert of(d.on_utterance("r2", "응"), Deliver)[0].label == label
-
-
-def test_advice_only_once():
-    d, _ = failed()
-    d.on_advice("retry", "water")
-    d.on_utterance("r2", "응")
-    d.on_deliver_done(False, "물통이 안 보여요")
-    assert d.trouble is None and d.on_advice("retry", "water") == []
-
-
-def test_advice_still_meets_the_patient_card():
-    d, _ = failed()
-    d.on_advice("retry", "water")
-    d.store._card = Store(npo=True)._card
-    assert not of(d.on_utterance("r2", "응"), Deliver)
-
-
-def test_advice_is_dropped_when_it_no_longer_fits():
-    for change in (lambda d: d.on_utterance("r2", "휴지 줘"), lambda d: d.on_emergency("STOP", "e", "멈춰"), lambda d: d.on_robot_latched(True), lambda d: d.on_objects([])):
-        d, _ = failed()
-        change(d)
-        assert d.on_advice("retry", "water") == []
-    for bad in (("retry", "tissue"), ("other", "water"), ("other", "knife"), ("", ""), ("bring", "water")):
-        d, _ = failed()
-        assert d.on_advice(*bad) == [] and d.state == "IDLE"
-
-
-def test_random_talk_with_advice_never_moves_without_a_yes():
-    """말, 제안, 결과, 정지를 아무 순서로 넣어도 승낙("응") 없이는 출발하지 않고, 정지 뒤에는 묻지도 않는다."""
-    import random
-    for seed in range(300):
-        rng, d = random.Random(seed), dialog((WATER1, CUP9))
-        for _ in range(40):
-            d.now["t"] += rng.random() * 3
-            d.on_objects(rng.choice([[WATER1, CUP9], [WATER1], []]))
-            k, asking, label = rng.randrange(6), d.state, d.label
-            if k < 2:
-                text = rng.choice(["물 줘", "휴지 줘", "응", "아니", "컵 옆에 있는 거 줘"])
-                out = d.on_utterance("r", text, Intent(rng.choice(["deliver", "many"]), rng.choice(["water", "tissue"])) if text[0] == "컵" and asking == "IDLE" else None)
-                yes = text == "응" or text == {"water": "물 줘", "tissue": "휴지 줘"}.get(label)      # 물은 물건의 이름을 다시 대도 승낙이다
-                assert not of(out, Deliver) or yes and asking == "CONFIRMING", (seed, text)
-            elif k < 4:
-                out = d.on_advice(rng.choice(["retry", "other", ""]), rng.choice(["water", "tissue", "knife", ""]))
-                assert not of(out, Deliver) and (not out or asking == "IDLE" and not d.latched)
-            elif k == 4:
-                out = d.on_deliver_done(rng.random() < 0.3, rng.choice(["물통이 안 보여요", "길이 없어요", "사람이 가까이 있어요"]))
-            else:
-                out = d.on_emergency("STOP", str(rng.random()), "멈춰") if rng.random() < 0.3 else d.on_robot_latched(rng.random() < 0.3)

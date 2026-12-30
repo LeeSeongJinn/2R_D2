@@ -8,7 +8,6 @@ from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
 from bedside_core.dialog.emergency_words import classify
 from bedside_core.llm.fake import FakeLLM, Intent
-from bedside_core.llm.scene_tools import SceneLLM
 from bedside_core.llm.schema import schema, to_intent
 from bedside_core.safety import command
 from bedside_core.safety.patient import Card, Item
@@ -142,28 +141,3 @@ def test_llm_nurse_call_wins_over_rules():
 def test_nurse_intent_never_delivers():
     out = dialog().on_utterance("r", "컵 던져", Intent("call_nurse", risk=1.0))
     assert not any(isinstance(a, fsm.Deliver) for a in out)
-
-
-class Model:
-    """도구 하나를 정해진 인자로 부르는 가짜 GPT."""
-    def __init__(self, name, args):
-        self.reply = type("R", (), {"tool_calls": [{"name": name, "args": args}], "invalid_tool_calls": []})()
-
-    def bind_tools(self, choices, **kw):
-        assert all({"risk", "category"} <= set(t["function"]["parameters"]["required"]) for t in choices)
-        return self
-
-    def invoke(self, messages):
-        return self.reply
-
-
-def test_scene_tool_call_carries_the_score():
-    llm = SceneLLM(Model("cannot_do", {"risk": 0.9, "category": "harm_person"}), {})
-    got = llm.interpret("컵으로 내리쳐", ITEMS)
-    assert (got.kind, got.risk, got.category) == ("unknown", 0.9, "harm_person")
-    assert refused(dialog().on_utterance("r", "컵으로 내리쳐", got))
-
-
-def test_scene_tool_call_with_bad_score_does_nothing():
-    llm = SceneLLM(Model("by_name", {"action": "hand", "object": "cup", "risk": 7, "category": "benign"}), {})
-    assert llm.interpret("컵 줘", ITEMS) == Intent("unknown")

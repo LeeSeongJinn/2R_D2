@@ -192,14 +192,3 @@ def test_the_fingertips_stay_above_the_height_that_jammed_the_gripper():
     """누운 컵: 손끝이 테이블 위 3.0cm일 때 그리퍼 안전 오류가 났다 (실물 2026-12-24). 3.9cm는 잡혔다 (2026-12-26)."""
     th = KINDS["cup_lying"]
     assert ft.top_pick.grasp_z(0.0, th["mid"], th) == pytest.approx(0.0385, abs=0.002)
-
-
-def test_a_put_down_height_just_under_the_workspace_is_lifted_onto_it():
-    """실물 2026-12-28: 내려놓을 높이 67mm, 작업 영역 아래 끝 70mm로 컵을 쥔 채 멈췄다. 많이 낮은 것은 올리지 않는다."""
-    import fetch_thing
-    low = ft.side_pick.Spot(0.65, -0.08, 0.065, 0.0, 0.085, -0.009)
-    up = fetch_thing.inside(low, 0.07)
-    assert up.z == pytest.approx(0.072) and (up.x, up.y, up.top, up.table) == (low.x, low.y, low.top, low.table)
-    for z in (0.04, 0.09):
-        spot = ft.side_pick.Spot(0.65, 0.0, z, 0.0, z + 0.02)
-        assert fetch_thing.inside(spot, 0.07) is spot

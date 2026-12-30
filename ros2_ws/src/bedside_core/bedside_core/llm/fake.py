@@ -2,19 +2,17 @@
 import re
 from dataclasses import dataclass
 
-from ..dialog.commands import points_at, table_name, wants_closer, wants_table, wants_undo
+from ..dialog.commands import points_at, wants_closer, wants_undo
 from ..dialog.emergency_words import compact
 
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str                 # deliver | closer | choose | that | undo | call_nurse | cancel | unknown | many(여럿이라 가려서 집을 수 없음) | save_table | load_table
+    kind: str                 # deliver | closer | choose | that | undo | call_nurse | cancel | unknown
     label: str = ""
     options: tuple = ()       # choose일 때 되물을 물건들
     risk: float | None = None # LLM이 매긴 해로움 0~1. None: 점수 없음 (규칙만 본다)
     category: str = ""        # harm_person | harm_property | benign
-    name: str = ""            # save_table일 때 붙일 이름
-    when: object = None       # load_table일 때 찾는 때 (memory/tables.py When). None이면 말에서 직접 뽑는다
 
 
 class FakeLLM:
@@ -24,8 +22,6 @@ class FakeLLM:
             return Intent("call_nurse")
         if any(w in t for w in ("취소", "아니", "말고", "됐어")):
             return Intent("cancel")
-        if wants_table(text):
-            return Intent("save_table", name=table_name(text)) if wants_table(text) == "save" else Intent("load_table")
         if wants_undo(text):
             return Intent("undo")
         if points_at(text):

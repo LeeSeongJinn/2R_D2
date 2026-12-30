@@ -1,11 +1,10 @@
-"""병·컵·충전기을 집어 건네는 순서(fetch), 되돌리는 순서(put_back), 휴지 상자를 밀어 옮기는 순서(slide), 충전기 어댑터를 꽂는 순서(plug_in). 집기가 빈손이면 홈으로 돌아와 다시 재고 한 번 더 한다. 그래도 안 되면 직원에게 알린다.
+"""병·컵·충전기를 집어 건네는 순서(fetch), 되돌리는 순서(put_back), 휴지 상자를 밀어 옮기는 순서(slide), 충전기 어댑터를 꽂는 순서(plug_in). 집기가 빈손이면 홈으로 돌아와 다시 재고 한 번 더 한다. 그래도 안 되면 직원에게 알린다.
 fetch_server.py가 쓴다. 이 파일만으로는 아무것도 움직이지 않는다 (팔은 Station에 들어 있는 것).
 
 다시 하는 것은 "아무것도 건드리지 않은 실패"(side_pick.Miss: 못 재었다, 빈손, 모델이 헤맸다)뿐이다. 부딪힘, 정지 명령, 놓쳐서 떨어뜨린 것은 다시 하지 않고 그 자리에 선다.
 """
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +12,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import record_pick as rp  # noqa: E402
 import spot as sp  # noqa: E402
-from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
 from bedside_robot import plug, push, put_back as way, side_pick, top_pick  # noqa: E402
 from bedside_robot.act_run import Touch  # noqa: E402
@@ -21,14 +19,6 @@ from bedside_robot.give import Straight, give, slow_cfg  # noqa: E402
 from bedside_robot.side_give import Sideways  # noqa: E402
 
 CALL = "직원을 불러 주세요"
-LIFT_MAX = 0.01                  # 내려놓을 높이를 작업 영역 위로 올리는 것은 여기까지. 더 낮으면 그대로 두어 robot 노드가 거부한다
-
-
-def inside(goal, floor: float):
-    """옆에서 잡은 물건을 내려놓을 높이가 작업 영역 아래 끝(floor)보다 조금 낮으면 그 위 2mm로 올린다. 그만큼 위에서 놓는다.
-    잡는 높이는 바꾸지 않는다: 6mm만 올려도 컵을 건넬 길이 없어진다. 실물 2026-12-28: 목표 67mm, 아래 끝 70mm로 컵을 쥔 채 멈췄다."""
-    z = floor + 0.002
-    return replace(goal, z=z) if z - LIFT_MAX <= goal.z < z else goal
 
 
 def near_people(cfg: dict, act: dict) -> dict:
@@ -170,8 +160,6 @@ def put_back(st: "rp.Station", goal: "side_pick.Spot", watch, say, state, tries:
     결과: returned 돌려놓음 / already 이미 제자리 / refused 출발 안 함 / missed 집지 못했거나 옮길 길이 없어 집은 자리에 도로 두고 홈에 있음 / halted 그 자리에 섬."""
     name, near = st.thing["name"], st.cfg["fetch"]["undo"]["near"]
     here = []
-    if st.kind is not top_pick:                          # 위에서 잡는 것은 원래 낮다. 높이 올리면 떨어뜨린다
-        goal = inside(goal, load_config(config_path(rp.ROOT, "common.yaml"))["workspace"]["min"][2])
 
     def first(spot) -> str:
         if np.hypot(spot.x - goal.x, spot.y - goal.y) < near:

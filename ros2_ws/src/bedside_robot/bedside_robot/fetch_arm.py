@@ -30,7 +30,6 @@ class FetchArm:
         self.stops = 0                               # 아직 전하지 못한 정지
         self.stop_why = ""                           # 마지막 정지의 이유
         self.why = ""                                # 전달이 안 된 이유
-        self.tables, self.tables_rev = [], ""        # 저장한 테이블들 (memory/tables.py brief)
         self.gone = False                            # 마지막 일에서 물건이 환자에게 갔는지 (그 뒤에 멈췄더라도)
         threading.Thread(target=self._watch, daemon=True).start()
         threading.Thread(target=self._stopper, daemon=True).start()
@@ -61,11 +60,7 @@ class FetchArm:
 
     def _watch(self) -> None:
         while not self.closed:
-            rev = self._ask().get("tables", self.tables_rev)
-            if rev != self.tables_rev:
-                code, got = self._call("/tables")
-                if code == 200 and isinstance(got, list):
-                    self.tables, self.tables_rev = got, rev
+            self._ask()
             time.sleep(self.c["poll_s"])
 
     def _stopper(self) -> None:
@@ -172,13 +167,6 @@ class FetchArm:
         """마지막으로 건넨 물건을 원래 자리로. 나머지는 deliver와 같다."""
         return self._job("/undo", {"id": i, "who": "robot"}, halt, note)
 
-    def save_table(self, name: str, halt: threading.Event, note=lambda phase, holding: None) -> bool:
-        return self._job("/table/save", {"name": name, "who": "robot"}, halt, note)
-
-    def restore(self, i: str, halt: threading.Event, note=lambda phase, holding: None) -> bool:
-        """저장한 테이블대로. 여러 번 옮긴다. 나머지는 deliver와 같다."""
-        return self._job("/table/restore", {"id": i, "who": "robot"}, halt, note)
-
     def deliver(self, label: str, halt: threading.Event, note=lambda phase, holding: None, destination: str = "") -> bool:
         """집어서 건넨다 (destination이 closer면 가까이 민다). 건넸으면 True, 정지·취소·못 집음은 False (이유는 why). 로봇이 멈춰 선 채로 끝났으면 예외.
         note(단계 이름, 쥐고 있는지): 단계가 바뀔 때."""
@@ -218,7 +206,7 @@ class FetchArm:
                     raise RobotError("정지가 확인되지 않습니다. 비상정지 버튼을 누르세요")
             time.sleep(self.c["poll_s"] / 2)
         self.why, self.gone = d["done"]["message"], d["done"]["result"] in ("handed", "gone")
-        if d["done"]["result"] in ("handed", "returned", "already", "looked", "saved", "restored"):
+        if d["done"]["result"] in ("handed", "returned", "already", "looked"):
             return True
         if d["done"]["result"] in ("halted", "gone") and not halt.is_set():
             raise RobotError(self.why)
