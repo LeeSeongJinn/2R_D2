@@ -237,3 +237,26 @@ def test_a_cup_measured_too_short_is_still_a_cup():
         for what in ("length", "width", "height"):
             objects._check(label, what, 0.049, size[what])
     assert "lying" not in new["sizes"]["cup"] and new["sizes"]["cup"]["true_height"] == 0.094
+
+
+def test_a_bottle_missed_in_one_photo_is_still_the_bottle_but_a_hand_is_not():
+    """뚜껑 연 병을 30장 가운데 9장에서만 알아봤다 (실물 2026-12-30). 가린 손은 병으로 치지 않는다."""
+    from eyes import Seen
+    c = rp.load_config(rp.config_path(rp.ROOT, "side.yaml"))["record"]
+    st = NS(c=c, sure=[], label="cup")
+    look = lambda every, d, pose=np.eye(4): rp.Station._still(st, every, d, pose)
+    d, m = np.full((60, 60), 0.8), np.zeros((60, 60), bool)
+    m[10:50, 20:40] = True
+    d[m] = 0.6
+    bottle, cup = Seen("bottle", 0.8, [20, 10, 40, 50], m), Seen("cup", 0.9, [0, 0, 9, 9], np.zeros((60, 60), bool))
+    assert look([bottle, cup], d) == [bottle, cup]
+    for _ in range(3):
+        got = look([cup], d)
+        assert [f.label for f in got] == ["cup", "bottle"] and (np.asarray(got[1].mask) == m).all()
+    hand = d.copy()
+    hand[10:18, 20:40] = 0.45
+    assert not np.asarray(look([cup], hand)[1].mask)[10:18].any()                # 손이 가린 데는 모르는 것이다
+    assert len(look([], d)) == 1                                                 # 잡을 물건은 기억으로 때우지 않는다
+    assert len(look([cup], d, np.eye(4) * 1.1)) == 1                             # 카메라가 움직였다
+    look([bottle], d)
+    assert len(look([cup], np.full((60, 60), 0.8))) == 1 and not st.sure         # 치웠다

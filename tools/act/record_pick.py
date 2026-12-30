@@ -171,6 +171,7 @@ class Station:
         self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
         self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
         self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
+        self.sure = []                                           # 확실히 알아본 옆 물건들 (찾은 것, 그때의 깊이, 카메라 자세). _still
         self.many, self.looks_again, self.wish = many, many, ""   # wish: 이번에 녹화하려는 배치 (MANY)
         self.alone = mode != "fetch" and not many          # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
@@ -209,6 +210,8 @@ class Station:
                 if len(deep) < self.c["depth_frames"]:
                     continue
                 every, d = self.eyes.find(img), mm * 0.001
+                if self.many:
+                    every = self._still(every, d, pose)
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
                 out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
                 if len(out) < self.c["frames"]:
@@ -239,6 +242,22 @@ class Station:
     def beside(self, at) -> bool:
         """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면."""
         return self._crowded(at, self.views)
+
+    def _still(self, every: list, d, pose) -> list:
+        """찾은 것들에, 조금 전 알아본 옆 물건이 그 자리에 그대로 있는데 이번 사진에서만 놓친 것을 더한 것. 잡을 물건은 더하지 않는다.
+        뚜껑 연 병을 30장 가운데 9장에서만 알아봐, 놓치면 손으로 보고 출발하지 않았다 (실물 2026-12-30). 손을 가리는 기준은 그대로다:
+        깊이가 그때와 다른 픽셀은 빼므로, 물건을 가린 손은 여전히 모르는 것으로 센다."""
+        c, kept = self.c["still"], []
+        now = [f for f in every if f.label != self.label]
+        for f, d0, pose0 in self.sure:
+            m = np.asarray(f.mask).astype(bool)
+            if np.abs(pose0 - pose).max() > c["pose"] or any((m & np.asarray(g.mask).astype(bool)).sum() > 0.3 * m.sum() for g in every):
+                continue                                         # 카메라가 다른 데 있거나, 이번에도 무엇인지 알아봤다
+            same = m & (d0 > 0) & (d > 0) & (np.abs(d - d0) < c["depth"])
+            if same.sum() >= c["share"] * (m & (d0 > 0)).sum() > 0:
+                kept.append((replace(f, mask=same | m & (d <= 0)), f, d0, pose0))
+        self.sure = [*((f, d, pose) for f in now), *((f, d0, pose0) for _, f, d0, pose0 in kept)]
+        return [*every, *(g for g, *_ in kept)]
 
     def _known(self, every: list, d, pose) -> np.ndarray:
         """무엇인지 아는 픽셀: 찾은 물건들과, 티슈 갑 위로 나온 휴지."""
@@ -587,33 +606,40 @@ class Station:
         out = [replace(spot, x=float(x), y=float(y), yaw=0.0 if self.thing.get("round") else spot.yaw) for x, y in some]
         return [g for g in out if self.sees(g) and not put_back.blocked(g, self.thing, self.cfg)]
 
+    def _apart(self, goals) -> list:
+        """먼 것부터인 자리들에서 서로 auto.apart보다 떨어진 것 auto.tries곳. 그냥 앞에서부터 고르면 한 구석에 몰려,
+        거기가 막히면 빈 곳이 많아도 갈 데가 없다고 했다 (실물 2026-12-30 11:42, 멀티탭 옆)."""
+        a, out = self.c["auto"], []
+        for g in goals:
+            if len(out) < a["tries"] and all(math.hypot(g.x - o.x, g.y - o.y) >= a["apart"] for o in out) and not self.beside(g):
+                out.append(g)
+        return out
+
     def _next(self, rng, spot=None) -> tuple:
         """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay. spot: 이미 잰 자리."""
         spot, slow, why = spot or self.look(), slow_cfg(self.cfg), None
         at, first = self.measure(spot=spot)                  # 집으러 갈 길부터 없으면 옮길 자리마다 다시 찾지 않고 바로 알린다
         load = side_pick.held_by(first, at, self.thing, self.links)
         self.rest = self.goals(spot, rng)
-        for goal in self.rest[:self.c["auto"]["tries"]]:       # 가장 좋은 길로 집어 옮길 수 있는 자리부터. 자리마다 집는 길을 다시 찾으면 30초쯤 걸렸다
-            if not self.beside(goal):
-                try:
-                    put_back.plan(first.legs["up"][-1], first.tilt, goal, self.thing, slow, load)
-                    return at, first, goal
-                except side_pick.NoWay as e:
-                    why = e
-        for goal in self.rest[:self.c["auto"]["tries"]]:
+        some = self._apart(self.rest)
+        for goal in some:                                      # 가장 좋은 길로 집어 옮길 수 있는 자리부터. 자리마다 집는 길을 다시 찾으면 30초쯤 걸렸다
+            try:
+                put_back.plan(first.legs["up"][-1], first.tilt, goal, self.thing, slow, load)
+                return at, first, goal
+            except side_pick.NoWay as e:
+                why = e
+        for goal in some:
             def ready(at, plan) -> str:
                 try:
                     put_back.plan(plan.legs["up"][-1], plan.tilt, goal, self.thing, slow, side_pick.held_by(plan, at, self.thing, self.links))
                 except side_pick.NoWay as e:
                     return str(e)
                 return ""
-            if self.beside(goal):
-                continue
             try:
                 return (*self.measure(ok=ready, spot=spot), goal)
             except side_pick.NoWay as e:
                 why = e
-        raise why or sp.NotYet("옮겨 놓을 빈 자리가 없어요")
+        raise sp.NotYet(f"{self.thing['name']}을 옮겨 놓을 자리를 못 찾았어요 ({len(some)}곳을 봄. 마지막: {why})" if why else "옮겨 놓을 빈 자리가 없어요")
 
     def _pause(self) -> str:
         """다음 출발 전에 쉰다. 그사이 그만두라고 했으면 이유."""
