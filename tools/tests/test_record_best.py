@@ -166,6 +166,16 @@ def test_an_empty_hand_goes_home_open(monkeypatch, tmp_path):
     assert meta(st)["result"] == "fail" and not st.spots and rt.rt.at_home(w, st.act) and w.width() > 0.09
 
 
+def test_a_thin_tissue_is_pulled_though_the_width_says_empty(monkeypatch, tmp_path):
+    """한 겹짜리 휴지를 물고도 폭이 0.7mm로 재져 빈손이라고 멈췄다 (실물 2026-12-30 16:17, 16:19)."""
+    st, w = tissue(monkeypatch, tmp_path, fast=30.0)
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
+    real = w.width
+    monkeypatch.setattr(w, "width", lambda: real() if real() > 0.05 else 0.0007)
+    assert st.once(*st.look_once()) == "" and st.why == ""
+    assert meta(st)["result"] == "success" and meta(st)["hangs"] >= st.c["many"]["hang"]["least"] and w.width() > 0.09
+
+
 def test_does_not_start_beside_a_hand_or_without_a_box(monkeypatch, tmp_path):
     hand = fs.Body("", 0.45, -0.16, 0.0, [("box", 0.03, 0.03, 0.0, 0.10, (120, 150, 200))])
     st, w = tissue(monkeypatch, tmp_path, [hand])

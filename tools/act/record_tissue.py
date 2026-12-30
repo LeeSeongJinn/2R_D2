@@ -50,6 +50,7 @@ class NoModel:
 class Pull(BoxRun):
     """그리퍼를 닫은 때를 녹화에 남기는 휴지 뽑기."""
     rec = way = None                                              # way: 갑 위까지 가는 점들
+    below, hangs, least = None, 0, 0                              # below(관절): 손끝 아래에 보이는 점의 수. least: 이만큼이면 휴지가 매달린 것
     up = None                                                     # 낮은 곳에서 올라갈 때의 가속도. 내려갈 때는 힘 한계가 8N이라 올리지 않는다
 
     def _move(self, now, points, easing: bool = False) -> None:
@@ -89,8 +90,25 @@ class Pull(BoxRun):
 
     def _close(self) -> None:
         self.rec.event("close")
-        super()._close()
+        try:
+            super()._close()
+        except Halt as e:                                         # 한 겹짜리 휴지는 물려 있어도 빈손과 같은 0.7mm로 재진다 (실물 2026-12-30, 2회). 올려 보고 정한다
+            if str(e) != EMPTY[0]:
+                raise
+            self.say("닫은 폭이 얇습니다. 올려 보고 휴지가 있는지 봅니다")
         self.rec.event("close_done", width=round(self.r.widths[-1] * 1000, 1))
+
+    def _lifted(self) -> bool:
+        """폭이 두껍거나, 들어 올린 손끝 아래에 매달린 것이 보이면 뽑은 것."""
+        q = np.asarray(self.arm.joints(), float)
+        if self._tip(q)[0][2] < self.c["done_z"]:
+            return False
+        self.r.widths.append(self.arm.width())
+        self.hangs = self.below(q)
+        self.say(f"손끝 아래에 보이는 점 {self.hangs}개, 닫은 폭 {self.r.widths[-1] * 1000:.1f}mm")
+        if self.r.widths[-1] <= self.c["gripper"]["held_width"] and self.hangs < self.least:
+            raise Halt(EMPTY[1])
+        return True
 
 
 class Station(rp.Station):
@@ -178,9 +196,10 @@ class Station(rp.Station):
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
         run = Pull(c, self.arm, self.cam, NoModel(), self.watch, lambda s: print("  " + s, flush=True), lambda text: "", self.box, self.aim, shape=self.shape())
         run.up = None if test else self.c["many"]["box_fast"]["up"]
+        run.below, run.least = self.below, self.c["many"]["hang"]["least"]
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다
         r = run.run()
-        self.rec.meta.update(why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
+        self.rec.meta.update(hangs=run.hangs, why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
         self.rec.end("test" if test and r.ok else "success" if r.ok else "fail")
         bad = check_episode(self.rec.last)
         self.why = "" if r.ok else r.reason
@@ -197,6 +216,13 @@ class Station(rp.Station):
         if why:
             return f"홈으로 가지 못함: {why}"
         return self.let_go() if r.ok else ""
+
+    def below(self, q) -> int:
+        """멈춰 선 손끝 바로 아래에 매달린 것의 깊이 점 수."""
+        h, d = self.c["many"]["hang"], self._new(time.monotonic() + self.cfg["loop"]["settle_s"])[1]
+        p, r = joint_path.frame(q, self.links)
+        at = (sp._points(d, np.ones(d.shape, bool), self.k, sp.camera_pose(q, self.links, self.hand, self.tcp)) - p) @ r
+        return int(((np.abs(at[:, :2]) < h["side"]).all(1) & (at[:, 2] > 0.005) & (at[:, 2] < h["down"])).sum())
 
     def let_go(self) -> str:
         wait = HAND["catch_s"] if self.mode == "test" else self.c["many"]["box_fast"]["catch_s"]
