@@ -118,5 +118,23 @@ class WholeVlaRun(VlaSideRun):
             self.lost = True
             raise
 
+    def _leave(self) -> None:
+        super()._leave()
+        if self.short and self.leg == "far":
+            self._clear()
+
+    def _clear(self) -> None:
+        """놓은 물건을 손가락이 감싼 자리에서, 온 길로 side.look만큼 떨어질 때까지만 물러난다. 거기서 다음 물건으로 간다 (2026-12-30).
+        SideRun은 far의 끝이 이미 물건에서 떨어진 곳이지만, 여기서는 모델이 온 길의 끝이 잡은 자리다."""
+        side = self.c["side"]
+        c = {**self.c, "others": [*self.c.get("others", ()), self.post], "side": {**side, "space": side["space"] + side["spare"]}}
+        back = self._back("far")
+        links, mid = c["limits"]["links"], np.array([self.spot.x, self.spot.y, self.spot.z])
+        k = next((i for i, q in enumerate(back) if np.linalg.norm(joint_path.pose(q, links)[0] - mid) >= side["look"] and not guard(q, [q], c)), len(back) - 1)
+        if back:
+            self._go(back[:k + 1], "물러나기")
+            leg = np.array(self.p.legs["far"])
+            self.p.legs["far"] = list(leg[:int(np.abs(leg - back[k]).max(1).argmin()) + 1])
+
 
 __all__ = ["WholeVlaRun"]

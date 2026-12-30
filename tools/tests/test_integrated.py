@@ -399,11 +399,19 @@ def _pulls(r):
     r.do.say = r.table.trial.say = say
 
 
+@pytest.mark.parametrize("model", [False, True])                 # True: 배운 구간은 모두 모델이 (기본), False: --measured
 @pytest.mark.parametrize("blocked", [False, True])
-def test_after_pouring_it_goes_straight_to_the_cup(rig, monkeypatch, blocked):
+def test_after_pouring_it_goes_straight_to_the_cup(rig, monkeypatch, blocked, model):
     """따른 뒤 병을 제자리에 놓고 홈에 들르지 않고 컵을 집어 건넨다. 곧장 갈 길이 없으면 전처럼 홈에 들른다 (2026-12-29 사용자)."""
     r, homes = rig(), []
     r.do.hands = True
+    if model:
+        from fake_pour_model import FakeModel
+        whole(r)
+        Whole(r.table.bottle)
+        Whole(r.table.cup)
+        carry = FakeModel(r.table.trial)
+        r.table.trial.model = N(at=lambda name: carry.at("pour"))
     _pulls(r)
     if blocked:
         monkeypatch.setattr(jobs.pour_record.PourRecording, "_across", staticmethod(lambda *a: (None, "막힘")))
@@ -412,7 +420,7 @@ def test_after_pouring_it_goes_straight_to_the_cup(rig, monkeypatch, blocked):
     assert r.table.survey(["물"]) == []
     out = r.do.water()
     assert out == ("poured", "따르고 컵을 건넸어요"), (out, r.said)
-    assert homes == ([False] if blocked else []) and jobs.rt.at_home(r.w, r.do.act)      # 홈에는 다 건넨 뒤에만
+    assert homes == ([True] if blocked else []) and jobs.rt.at_home(r.w, r.do.act)      # 홈에는 다 건넨 뒤에만. 막히면 병까지 온 길을 거꾸로 홈에 (낮은 자리라 go_home으로는 못 갈 수 있다)
     assert np.hypot(r.bodies["bottle"].x - was[0], r.bodies["bottle"].y - was[1]) < 0.01 and r.table.trial.after is None
     assert np.hypot(r.bodies["cup"].x - SPOTS["cup"][0], r.bodies["cup"].y - SPOTS["cup"][1]) > 0.1
 

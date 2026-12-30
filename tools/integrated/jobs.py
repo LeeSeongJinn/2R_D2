@@ -287,7 +287,7 @@ class Jobs:
         self._use(c, c["side"]["pour"]["force_n"])
         self.table.bottle.stuck = ""
         trial, cup = self.table.trial, self.table.cup
-        there = self._cup_first() if self.hands and not self.whole else None
+        there = self._cup_first() if self.hands else None        # 모델이 다 하는 방식에서도 곧장 간다 (2026-12-30 사용자)
 
         def set_down(run) -> str:                                 # 병을 제자리에 놓고 그 위에서 멈춘다. 컵으로 곧장 간다 (2026-12-29 사용자: 홈에 왜 들르나)
             run.short = True
@@ -311,7 +311,8 @@ class Jobs:
                 return gave
             if gave:
                 self.say(f"{gave[1]}. 홈에서 다시 찾아 한 번 더 합니다")
-        why = self.home()                                         # 따른 컵을 이어서 건넨다 (2026-12-29 사용자 요청)
+        why = self._back_from(trial.run) if there else ""
+        why = why or self.home()                                  # 따른 컵을 이어서 건넨다 (2026-12-29 사용자 요청)
         if why:
             return "halted", f"따랐지만 홈으로 가지 못함: {why}"
         if not there:
@@ -320,6 +321,15 @@ class Jobs:
         self._know_bottle(trial.run.spot)
         result, why = self.mug()
         return ("poured", "따르고 컵을 건넸어요") if result == "done" else ("halted", why) if result == "halted" else ("poured", f"따랐지만 컵은 건네지 못함: {why}")
+
+    def _back_from(self, run) -> str:
+        """병을 놓고 물러난 자리에 서 있으면 병까지 온 길을 거꾸로 홈까지. 낮은 자리라 go_home으로는 못 갈 수 있다. 못 간 이유, 없으면 ""."""
+        c = self.cfgs["bottle_open"]
+        if np.abs(np.asarray(self.arm.joints(), float) - run.p.legs["far"][-1]).max() > c["loop"]["start_tol"]:
+            return ""                                             # 다른 자리다 (이미 홈이거나). home()이 검사하고 간다
+        self._use(c, c["side"]["pour"]["force_n"])
+        run.short = False
+        return run.leave()
 
     def _know_bottle(self, spot):
         """병 자리(spot)를 컵이 피해 갈 것으로 등록한다. 컵을 보는 사진에서 뚜껑 연 병을 놓치면 병을 손으로 세어 출발하지 않았다 (실물 2026-12-29 21:25).
