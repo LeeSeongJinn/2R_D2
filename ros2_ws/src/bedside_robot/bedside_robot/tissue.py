@@ -46,18 +46,31 @@ def nearer(p: np.ndarray, g: Grasp, mid, t: dict, step: float = 0.005, r: float 
             yield Grasp(float(x), float(y), g.top + float(np.clip(peak - g.top - t["bite"], *t["tip_clear"])), g.angle, peak, g.top)
 
 
-def find(p: np.ndarray, t: dict) -> Grasp:
-    """p: points()의 결과."""
+def _cut(m) -> bool:
+    """그 덩어리가 화면 끝에 닿아 있는지."""
+    y, x = np.where(m)
+    return len(x) > 0 and bool(min(x.min(), y.min(), m.shape[1] - 1 - x.max(), m.shape[0] - 1 - y.max()) < 4)
+
+
+EDGE = 30        # 화면 끝에서 이만큼 안쪽만 본다 [px] (임시값)
+NEAR = 0.10      # 홈에서 잰 갑 가운데에서 이만큼 안에 있는 덩어리만 그 갑으로 본다 [m] (임시값)
+
+
+def find(p: np.ndarray, t: dict, near=None) -> Grasp:
+    """p: points()의 결과. near: 홈에서 잰 갑 가운데 (x, y). 있으면 그 자리에 가장 가까운 것을 갑으로 보고,
+    갑이 2개로 보이는지와 화면 끝에 걸렸는지는 보지 않는다. 사용자가 두 검사를 없애라고 함 (실물 2026-12-30: 갑이 다 보이는데 6회 거절. 충전기와 선을 두 번째 갑으로 세기도 했다)."""
     from scipy import ndimage
     lo, hi = t["area"]
     z = np.where((p[..., 0] > lo[0]) & (p[..., 0] < hi[0]) & (p[..., 1] > lo[1]) & (p[..., 1] < hi[1]), p[..., 2], -1.0)
     lab, n = ndimage.label(ndimage.binary_opening(z > t["box_height"][0], iterations=2))
     boxes = [m for m in (lab == i for i in range(1, n + 1)) if m.sum() >= 3000 and np.ptp(p[m][:, :2], axis=0).min() >= t["box_min_side"]]
+    if near is not None:
+        far = lambda m: float(np.hypot(*(np.median(p[m][:, :2], 0) - np.asarray(near, float))))  # noqa: E731
+        boxes = sorted((m for m in boxes if far(m) < NEAR), key=far)[:1]
     if len(boxes) != 1:
         raise NoTissue("갑 전체가 안 보여요" if not boxes else f"갑만 한 것이 {len(boxes)}개 보여요")
     m = boxes[0]
-    y, x = np.where(m)
-    if min(x.min(), y.min(), m.shape[1] - 1 - x.max(), m.shape[0] - 1 - y.max()) < 4:
+    if near is None and _cut(m):
         raise NoTissue("갑이 화면 끝에 걸려 있어요")
     h, e = np.histogram(z[m], bins=np.arange(z[m].min(), z[m].max() + 0.002, 0.002))
     flat = z[m][np.abs(z[m] - e[int(np.argmax(h))] - 0.001) <= 0.004]
@@ -69,6 +82,9 @@ def find(p: np.ndarray, t: dict) -> Grasp:
         raise NoTissue("갑 위로 나온 티슈가 안 보여요")
     q = lab == 1 + int(np.argmax(ndimage.sum(m, lab, range(1, n + 1))))
     peak = float(np.percentile(z[q], 98))
+    if near is not None and _cut(q & (z > peak - 0.005)):         # 휴지 끝이 화면 밖이면 화면 안쪽에서 가장 솟은 곳을 집는다
+        q[:EDGE], q[-EDGE:], q[:, :EDGE], q[:, -EDGE:] = False, False, False, False
+        peak = float(np.percentile(z[q], 98)) if q.any() else top
     if peak - top < t["min_rise"]:
         raise NoTissue(f"티슈가 갑 위로 {(peak - top) * 1000:.0f}mm만 나와 있어요. {t['min_rise'] * 1000:.0f}mm 넘게 세워 주세요")
     edge = p[q & (z > peak - 0.005)][:, :2]

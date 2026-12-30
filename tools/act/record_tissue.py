@@ -198,6 +198,7 @@ class Station(rp.Station):
                        others=[[o.name, round(o.x * 1000), round(o.y * 1000)] for o in self.cfg["others"]])
         self.rec.event("open_done", width=round(self.arm.width() * 1000, 1))
         run = Pull(c, self.arm, self.cam, NoModel(), self.watch, lambda s: print("  " + s, flush=True), lambda text: "", self.box, self.aim, shape=self.shape())
+        self.aim.near = xy
         run.up = None if test else self.c["many"]["box_fast"]["up"]
         run.below, run.least = self.below, self.c["many"]["hang"]["least"]
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다
@@ -274,8 +275,8 @@ class Station(rp.Station):
                 if test:
                     return 1
                 continue
-            near = ", ".join(o.name for o in self.cfg["others"])
-            print(f"  휴지 갑: 앞으로 {xy[0] * 100:.0f}, 왼쪽으로 {xy[1] * 100:.0f}cm. 옆 물건: {near or '없음'}", flush=True)
+            near = ", ".join(o.name for o in self.cfg["others"] if o not in self.lumps)
+            print(f"  휴지 갑: 앞으로 {xy[0] * 100:.0f}, 왼쪽으로 {xy[1] * 100:.0f}cm. 옆 물건: {near or '없음'}{f', 모르는 것 {len(self.lumps)}곳은 피해 감' if self.lumps else ''}", flush=True)
             why = self.once(xy, way)
             if why:
                 print(f"로봇이 서 있습니다: {why}. 더 움직이지 말고 알려 주세요")

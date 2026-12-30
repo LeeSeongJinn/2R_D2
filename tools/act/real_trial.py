@@ -211,8 +211,8 @@ def aimer(cam, cfg: dict):
             d = np.nan_to_num(np.nanmedian(ds, 0))
         p, r = joint_path.frame(q, cfg["limits"]["links"])
         aim.points = tissue.points(d, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3])      # 다른 집을 자리를 찾을 때 쓴다 (tools/integrated)
-        return tissue.find(aim.points, cfg["tissue"])
-    aim.points = None
+        return tissue.find(aim.points, cfg["tissue"], aim.near)
+    aim.points, aim.near = None, None                           # near: 홈에서 잰 갑 가운데 (x, y). 휴지 녹화가 적어 준다 (record_tissue.py)
     return aim
 
 
