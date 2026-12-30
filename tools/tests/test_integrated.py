@@ -530,6 +530,14 @@ def test_run_py_blocks_the_charger_exactly_while_it_is_unapproved(monkeypatch):
         assert bool(run.configs(N(check=check, step=False))[1]["charger"].get("blocked")) is (ok is not True)
 
 
+def test_cup_and_water_keep_the_clearance_they_were_recorded_with():
+    from integrated import run
+    _, cfgs = run.configs(N(check=True, step=False))
+    recorded = cfgs["cup"]["record"]["many"]["space"]
+    assert cfgs["cup"]["side"]["space"] == cfgs["bottle_open"]["side"]["space"] == recorded == 0.010
+    assert cfgs["charger"]["side"]["space"] == cfgs["adapter"]["side"]["space"] == 0.015
+
+
 def test_one_model_is_asked_for_all_three_in_the_words_it_learned(monkeypatch):
     """휴지, 컵, 물을 모델 하나에. 글이 배울 때와 한 글자라도 다르면 엉뚱한 답이 온다."""
     from integrated import run

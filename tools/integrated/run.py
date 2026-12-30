@@ -71,6 +71,8 @@ def configs(a) -> tuple:
         cfgs["adapter"] = thing_config("adapter", moves=True)
     except rp.top_pick.NotApproved:
         cfgs["adapter"] = {**zones(thing_config("adapter", moves=False), "real"), "blocked": "충전기 꽂기는 아직 실제 로봇 사용 승인 전이에요 (top.yaml adapter approved)"}
+    for k in ("cup", "bottle_open"):                              # 모델이 하는 컵과 물만, 녹화할 때와 같은 틈으로
+        cfgs[k]["side"]["space"] = C["paths"]["space"]
     if a.step:
         act["loop"]["max_s"] = cfgs["cup"]["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     return act, cfgs
