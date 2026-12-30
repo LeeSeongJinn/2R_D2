@@ -224,6 +224,10 @@ class Station:
                 if self.remembers:
                     every = self._still(every, d, pose)
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
+                if self.many:                                # 둘로 보이면 멈추지 않고 가장 확실한 것을 잡는다. 나머지는 모르는 물건으로 피해 간다
+                    mine = sorted((f for f in found if f.label == self.label), key=lambda f: -f.conf)
+                    found = [f for f in found if f.label != self.label or f is mine[0]]
+                    every = [f for f in every if not any(f is x for x in mine[1:])]
                 out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
                 if len(out) < self.c["frames"]:
                     continue
@@ -727,9 +731,7 @@ class Station:
             try:
                 spot, plan, goal = self._next(rng)
                 if self.many:                            # 다른 물건은 사람이 놓은 그대로다. 실제 배치대로 적는다
-                    self.wish = self.arranged_as = self.arranged_now(spot)
-                    if not self.wish:
-                        raise sp.NotYet(f"{name}만 보입니다. 다른 물건도 하나 이상 놓아 주세요")
+                    self.wish = self.arranged_as = self.arranged_now(spot) or "free"      # 다른 물건이 없어도 간다 (2026-12-30 사용자). 놓인 물건은 meta others에 남는다
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 blind += 1
                 again = self.many and isinstance(e, (sp.NotYet, side_pick.NoWay))      # 카메라가 끊긴 것 같은 고장은 되풀이하지 않는다

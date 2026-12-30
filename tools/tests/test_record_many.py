@@ -217,14 +217,19 @@ def test_it_moves_the_cup_by_itself_among_other_things(monkeypatch, tmp_path):
         assert room(r, st.cfg, body.Post("갑", *before[1], 0.0605, 0.0, 0.113, 0.0585)) > 0.008
 
 
-def test_by_itself_needs_other_things_on_the_desk(monkeypatch, tmp_path):
-    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0)], many=True)
+def test_by_itself_goes_with_only_the_cup_and_keeps_looking_when_it_cannot(monkeypatch, tmp_path):
+    """2026-12-30 사용자: 부딪히는 것 말고는 막지 않는다. 컵만 있어도 가고, 안 보이면 보일 때까지 본다."""
+    cup = fs.cup(0.60, 0.0)
+    st, w = rig(monkeypatch, tmp_path, [cup], many=True)
     st.c["auto"] = {**st.c["auto"], "wait_s": 0.0, "looks": 1}
+    monkeypatch.setattr(st, "once", lambda *a: "시험 끝")
+    assert st.auto(3, np.random.default_rng(0)) == 1 and st.wish == "free"
+    w.bodies.remove(cup)
     monkeypatch.setattr(st, "once", lambda *a: pytest.fail("출발했다"))
     seen = []
     monkeypatch.setattr(st, "_note", lambda step, why: seen.append(why))
     monkeypatch.setattr(st, "_pause", lambda rest=None, n=iter(["", "", "", "카메라 창에서 키를 눌렀어요"]): next(n))
-    assert st.auto(3, np.random.default_rng(0)) == 0 and len(seen) == 1 and "컵만" in seen[0]      # 될 때까지 보다가, 키를 누르면 그만둔다
+    assert st.auto(3, np.random.default_rng(0)) == 0 and len(seen) == 1 and "안 보여요" in seen[0]
 
 
 def test_after_being_blocked_it_warns_and_looks_again_before_going(monkeypatch, tmp_path, capsys):
