@@ -9,10 +9,11 @@
 from __future__ import annotations
 
 
-FIXED = {"yes": "응", "no": "아니", "cancel": "취소"}
-SAFE = ("cancel", "no", "stop")          # 팔을 출발시키지 못하는 것
+FIXED = {"yes": "응", "no": "아니", "cancel": "취소", "full": "다 먹었어"}      # full: 입 앞에서 기다릴 때 그만 먹기. 과자를 접시에 도로 둔다
+HANDS = ("plug", "feed")                 # 옆 사람이 손으로만 시작하는 일. 눈으로 고른 것은 받지 않는다
+SAFE = ("cancel", "no", "stop", "full")          # 팔을 출발시키지 못하는 것
 # 누른 것이 통하는 화면. 여기 없는 것(물건)은 ITEM_SCREENS. 멈춤은 어느 화면에서나
-SCREENS = {"yes": ("confirm",), "no": ("confirm",), "cancel": ("busy", "confirm", "choose")}
+SCREENS = {"yes": ("confirm",), "no": ("confirm",), "cancel": ("busy", "confirm", "choose"), "full": ("eating",)}
 ITEM_SCREENS = ("idle", "done", "choose")
 
 
@@ -83,6 +84,14 @@ def deliver(pick, items: dict, send, stop, screen: str | None = None, level: str
         return 400
     send(text)
     return 200
+
+
+def answer_text(data: dict, ask: dict | None) -> str:
+    """옆 사람 확인에 누른 것 → 통합 프로그램에 보낼 글. 지금 묻고 있는 질문의 답이 아니면 ""."""
+    n, ok = data.get("id"), data.get("ok")
+    if ask is None or type(n) is not int or n != ask["id"] or not isinstance(ok, bool):
+        return ""
+    return f"{'확인' if ok else '아니오'} {n}"
 
 
 def pin_mock_env(env) -> None:

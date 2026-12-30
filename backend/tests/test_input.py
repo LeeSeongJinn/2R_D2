@@ -271,7 +271,7 @@ def test_route_checks_the_screen_and_tells_what_can_be_pressed(serve):
     url = serve(sender, level="safe")
     with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
         d = json.load(r)
-    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "no", "stop"]
+    assert d["input"] is True and sorted(d["picks"]) == ["cancel", "full", "no", "stop"]
     assert post(url, b'{"pick":"water"}') == 403                    # 버튼을 숨겨도 서버가 막는다
     assert post(url, b'{"pick":"cancel"}') == 409                   # 소식이 없는 화면(offline)에는 취소할 것이 없다
     assert post(url, b'{"pick":"stop"}') == 200 and (sender.said, sender.stops) == ([], 1)
@@ -416,12 +416,13 @@ def test_other_page_cannot_turn_the_webcam_on(serve):
     assert e.value.code == 403 and gaze.starts == 0
 
 
-def test_plug_is_only_shown_and_cannot_be_pressed():
-    """화면의 [충전기 꽂기]는 보기만이다. 어느 범위로 켜도 눌러서 출발시키지 못한다."""
-    for level in ("safe", "all"):
-        assert "plug" not in allowed(level, ITEMS)
-        sent = []
-        assert deliver("plug", ITEMS, sent.append, lambda: sent.append("stop"), screen="idle", level=level) == 400 and sent == []
+def test_jobs_for_a_person_need_the_all_level():
+    """[충전기 꽂기]와 [과자]는 통합 프로그램의 화면에서만 누를 수 있다."""
+    picks = State(CFG, ITEMS, plug=True, feed=True).picks
+    for pick, said in (("plug", "충전기 꽂아 줘"), ("feed", "과자 줘")):
+        for things, level, want in ((picks, "all", 200), (picks, "safe", 403), (ITEMS, "all", 400)):
+            sent = []
+            assert deliver(pick, things, sent.append, lambda: None, screen="idle", level=level) == want and sent == ([said] if want == 200 else [])
 
 
 def test_with_eyes_on_a_safe_screen_only_things_picked_by_eye_start_the_arm(serve):
@@ -432,7 +433,7 @@ def test_with_eyes_on_a_safe_screen_only_things_picked_by_eye_start_the_arm(serv
     state.view = lambda: {**seen(), "screen": "idle"}             # 쉬는 화면
     url = serve(sender, FakeGaze(), level="safe", state=state, eye_pick=True)
     v = state_of(url)
-    assert v["eye_pick"] is True and v["picks"] == ["cancel", "no", "stop"]
+    assert v["eye_pick"] is True and v["picks"] == ["cancel", "no", "stop", "full"]
     for body in ({"pick": "water"}, {"pick": "yes"}, {"pick": "yes", "by": "eyes"}, {"pick": ["water"], "by": "eyes"}):
         assert post(url, json.dumps(body).encode()) in (400, 403), body
     assert sender.said == []
@@ -449,17 +450,32 @@ def test_the_same_screen_opened_as_localhost_works_and_others_do_not(serve):
     assert own_origins("192.168.1.5", 8000) == ("http://192.168.1.5:8000",)       # 밖에 연 화면은 그 주소만
 
 
-def test_pressing_a_thing_on_the_integrated_screen_starts_it_but_not_plugging(serve):
-    """통합 프로그램의 화면(--touch all --eyes --plug): 물건 칸은 누르면 간다. [충전기 꽂기]는 보기만."""
+def test_plug_and_feed_start_by_hand_but_never_by_eye(serve):
+    """통합 프로그램의 화면(--touch all --eyes --plug --feed)."""
     sender = Recorder()
-    state = State(CFG, ITEMS, plug=True)
+    state = State(CFG, ITEMS, plug=True, feed=True)
     seen = state.view
     state.view = lambda: {**seen(), "screen": "idle"}
     url = serve(sender, FakeGaze(), level="all", state=state, eye_pick=True)
-    v = state_of(url)
-    assert "water" in v["picks"] and "plug" not in v["picks"]
-    assert post(url, b'{"pick":"plug"}') == 400 and sender.said == []
-    assert post(url, b'{"pick":"water"}') == 200 and len(sender.said) == 1
+    assert {"water", "plug", "feed"} <= set(state_of(url)["picks"])
+    for pick in ("plug", "feed"):
+        assert post(url, json.dumps({"pick": pick, "by": "eyes"}).encode()) == 403 and sender.said == []
+    assert post(url, b'{"pick":"plug"}') == 200 and post(url, b'{"pick":"feed"}') == 200
+    assert sender.said == ["충전기 꽂아 줘", "과자 줘"]
+
+
+def test_an_answer_is_only_for_the_question_on_the_screen(serve):
+    sender, state = Recorder(), State(CFG, ITEMS, plug=True)
+    url = serve(sender, state=state)
+    say = lambda **d: post(url, json.dumps(d).encode(), path="/answer")  # noqa: E731
+    assert say(id=3, ok=True) == 409
+    state.on_robot(False, False, "")
+    state.on_task(request_id="1", step="plug_check", result="running", item="plug", reason="3\n손이 없습니까?")
+    assert state_of(url)["ask"] == {"id": 3, "text": "손이 없습니까?"}
+    assert [say(id=2, ok=True), say(id="3", ok=True), say(id=3, ok="yes"), say(id=3)] == [409] * 4 and sender.said == []
+    assert post(url, b'{"id":3,"ok":true}', origin="http://evil", path="/answer") == 403
+    assert say(id=3, ok=True) == 200 and say(id=3, ok=False) == 200 and sender.said == ["확인 3", "아니오 3"]
+    assert post(serve(sender, state=state, level="safe"), b'{"id":3,"ok":true}', path="/answer") == 404
 
 
 # ── [멈춤] 뒤 쥔 것 놓기 ──
