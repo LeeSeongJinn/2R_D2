@@ -12,7 +12,7 @@ gaze:
   restart_s: 5                     # 자식이 죽으면 다시 띄우기까지
 # 화면에 보여 줄 카메라 압축 영상 (손목 RealSense). 비우면 안 보여 준다. 영상은 저장하지 않고 최신 한 장만 메모리에 둔다
 camera_topic: /wrist_camera/color/image_raw/compressed
-tiles: [water, cup, tissue, charger] # 화면에 보일 물건 (눈으로는 책상의 실제 물건을 보고 고르므로 칸 크기와 상관없다)
+tiles: [water, cup, tissue, charger, snack] # 화면에 보일 물건 (눈으로는 책상의 실제 물건을 보고 고르므로 칸 크기와 상관없다)
 fresh_s: 1.5                         # 이보다 오래된 생존 신호·상태는 끊긴 것으로 본다
 result_show_s: 8.0                   # 완료·거부 같은 결과를 보여 주는 시간
 call_show_s: 15.0                    # "호출을 보냈어요"를 보여 주는 시간

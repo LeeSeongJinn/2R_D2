@@ -33,7 +33,7 @@ const cancelTile = () => only("cancel", answer("cancel", "취소", '<path d="M9 
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
   `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
-const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", plug: "꽂기", feed: "과자" };
+const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", snack: "과자", plug: "꽂기", feed: "과자" };
 
 // 고른 환자가 지금 받을 수 없는 물건은 흐리게, 이유와 함께. 누르면 manager가 이유를 말하며 거절한다
 const thing = (t, why) => tile(t.id, why ? "cannot" : "", `${figure(t.id)}${why ? `<i class="why">${esc(why)}</i>` : ""}<b>${esc(t.name)}</b>`);

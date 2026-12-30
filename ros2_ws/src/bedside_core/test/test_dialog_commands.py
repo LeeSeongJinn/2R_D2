@@ -337,3 +337,12 @@ def test_one_letter_names_match_only_as_a_word(text, kind):
 def test_bring_that_is_pointing(text):
     from bedside_core.dialog.commands import points_at
     assert points_at(text)
+
+
+def test_food_can_be_asked_to_be_fed_but_drinks_cannot():
+    from types import SimpleNamespace as N
+
+    from bedside_core.dialog.commands import asked_item
+    items = {"snack": N(names=["간식", "과자"], intake="food"), "water": N(names=["물"], intake="drink")}
+    assert [asked_item(t, items) for t in ("간식 먹여줘", "과자 먹여 주세요", "간식 줘")] == ["snack"] * 3
+    assert asked_item("물 먹여줘", items) == "" and asked_item("간식 먹지마", items) == ""

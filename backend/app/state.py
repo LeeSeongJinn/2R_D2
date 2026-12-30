@@ -24,7 +24,7 @@ JOBS = {
              "says": {"find": "충전기 자리를 보고 있어요", "plug_check": "옆 사람이 확인하고 있어요", "grasp": "충전기를 잡고 있어요",
                       "plug": "충전기를 꽂고 있어요", "press": "충전기를 끝까지 누르고 있어요"},
              "done": "충전기를 꽂았어요", "refused": "지금은 충전기를 꽂을 수 없어요", "failed": "충전기를 꽂지 못했어요"},
-    "feed": {"tile": "과자", "word": "과자", "card": "snack", "steps": ["알아듣기", "확인", "집기", "얼굴 보기", "먹기"],
+    "feed": {"tile": "간식", "word": "과자", "card": "snack", "steps": ["알아듣기", "확인", "집기", "얼굴 보기", "먹기"],
              "at": {"find": 1, "pick": 2, "face": 3, "eat": 4, "done": 5},
              "says": {"find": "책상을 보고 있어요", "feed_check": "옆 사람이 확인하고 있어요", "pick": "과자를 집고 있어요", "face": "얼굴을 보며 가고 있어요",
                       "eat": "과자를 드세요", "back": "로봇이 물러나고 있어요", "back_check": "옆 사람이 확인하면 물러나요"},
@@ -39,7 +39,7 @@ def question(task: dict) -> dict | None:
     return {"id": int(n), "text": text} if task["result"] == "running" and task["step"] in CHECKS and n.isdigit() and text else None
 
 
-NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "과자"}
+NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "간식"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
 
@@ -60,7 +60,7 @@ class State:
         """items: label → 이름들. cfg: backend.yaml. plug, feed: [충전기 꽂기], [과자] 칸을 보인다. 손으로만 누를 수 있다 (통합 프로그램의 화면에서만)."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.items = items
-        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
+        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items and not (feed and i == "snack")]      # feed: 간식 칸이 둘이 되지 않게
         self.jobs = [k for k, on in (("plug", plug), ("feed", feed)) if on]
         self.tiles += [{"id": k, "name": JOBS[k]["tile"], "card": JOBS[k].get("card", k)} for k in self.jobs]      # card: 줄 수 없는 이유를 찾을 물건 이름
         self.picks = {**items, **{k: (JOBS[k]["word"],) for k in self.jobs}}      # 누를 수 있는 것 → 이름들
