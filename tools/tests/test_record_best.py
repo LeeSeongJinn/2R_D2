@@ -129,7 +129,7 @@ def test_a_tissue_is_pulled_and_recorded(monkeypatch, tmp_path):
     m, d = meta(st), st.rec.last
     assert m["result"] == "success" and m["object"] == d.parent.name == "tissue_many" and m["task"] == ACT["smolvla"]["task"]
     assert check_episode(d) == [] and len(m["others"]) == 1 + len(st.fixed) and math.dist(m["xy"], (450, 0)) < 15
-    assert rt.rt.at_home(w, st.act) and w.width() > 0.09 and "[1/40]" in asked[1]
+    assert rt.rt.at_home(w, st.act) and w.width() > 0.09 and "[1/50]" in asked[1]
     rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows[-1]["grip_cmd"] == "close" and rows[-1]["tcp"][2] > 350            # 들어 올린 데까지 담긴다
     tip = np.array([r["tcp"][:3] for r in rows if r["grip_cmd"] != "close"])
