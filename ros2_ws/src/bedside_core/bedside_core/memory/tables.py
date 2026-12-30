@@ -173,6 +173,11 @@ def named_in(text: str, tables: list) -> str:
     return max((e["name"] for e in tables if e["name"] and compact(e["name"]) in t), key=len, default="")
 
 
+def look_for(text: str, tables: list, now: datetime) -> When:
+    """말 → 찾는 때. 저장 이름이 들어 있으면 그 글자는 빼고 때를 읽는다 ("아침 먹을 때"의 아침은 이름이다)."""
+    name = named_in(text, tables)
+    return replace(when(compact(text).replace(compact(name), "", 1) if name else text, now), name=name)
+
 
 def say_time(e: dict, now: datetime) -> str:
     t = time_of(e)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 
 FIXED = {"yes": "응", "no": "아니", "cancel": "취소", "full": "다 먹었어"}      # full: 입 앞에서 기다릴 때 그만 먹기. 과자를 접시에 도로 둔다
+SNACK_SAID = "간식 먹여줘"              # 간식은 가져다주는 것이 아니라 먹여 달라고 말한다
 HANDS = ("plug", "feed")                 # 옆 사람이 손으로만 시작하는 일. 눈으로 고른 것은 받지 않는다
 SAFE = ("cancel", "no", "stop", "full")          # 팔을 출발시키지 못하는 것
 # 누른 것이 통하는 화면. 여기 없는 것(물건)은 ITEM_SCREENS. 멈춤은 어느 화면에서나
@@ -54,6 +55,8 @@ def phrase(pick, items: dict) -> str:
         return ""
     if pick in FIXED:
         return FIXED[pick]
+    if pick in ("snack", "feed") and pick in items:
+        return SNACK_SAID
     return f"{items[pick][0]} 줘" if pick in items else ""
 
 

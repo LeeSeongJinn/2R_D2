@@ -33,7 +33,7 @@ const cancelTile = () => only("cancel", answer("cancel", "취소", '<path d="M9 
 const answer = (id, word, mark, color) => tile(id, `${id === "yes" ? "yes" : "no"}`,
   `<span class="pic"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${mark}</svg></span><b>${word}</b>`);
 const figure = id => THING_KEY[id] ? `<span class="pic"><svg viewBox="0 0 200 200" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[THING_KEY[id]]}</svg></span>` : `<span class="pic"></span>`;
-const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", plug: "꽂기", feed: "과자" };
+const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충전기", snack: "과자", plug: "꽂기", feed: "과자" };
 
 // 고른 환자가 지금 받을 수 없는 물건은 흐리게, 이유와 함께. 누르면 manager가 이유를 말하며 거절한다
 const thing = (t, why) => tile(t.id, why ? "cannot" : "", `${figure(t.id)}${why ? `<i class="why">${esc(why)}</i>` : ""}<b>${esc(t.name)}</b>`);
@@ -252,7 +252,7 @@ function render(v) {
   $("sub").textContent = v.held ? v.sub : v.screen === "idle" && noEyes || (!gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요" : sub);
   if (say) $("sub").textContent = eyeTest ? "" : say;
   if (v.patient?.problem && v.screen === "idle") $("sub").textContent = v.patient.problem;
-  if (v.called) $("sub").textContent = `${eyeHtml ? "" : $("sub").textContent + " · "}간호사 호출을 보냈어요`;      // 말로 부른 것. 화면에는 부르는 단추가 없다 (2026-12-29 사용자)
+  if (v.called) $("sub").textContent = `${eyeHtml ? "" : $("sub").textContent + " · "}${v.nurse_watching ? "간호사 호출을 보냈어요" : "침대 호출벨을 눌러 주세요"}`;      // 말로 부른 것. 화면에는 부르는 단추가 없다 (2026-12-29 사용자)
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   // 사람이 고쳐야 하는 것은 눈에 띄게. 시선 쪽이면 바로 맞추기로 간다
   const refit = !!eyeHtml && v.screen === "idle" && canCalibrate && (Gaze.outside() || Gaze.problem() === "보정 필요");

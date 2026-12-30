@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-WORDS = "pull a tissue out of the box pick up bottle cup charger earbuds case".split()
+WORDS = "pull a tissue out of the box pick up bottle cup charger".split()
 
 
 def backbone(to: Path) -> Path:

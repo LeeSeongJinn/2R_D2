@@ -1,6 +1,6 @@
 """⚠ 이 프로그램은 로봇과 그리퍼를 움직인다 (--check, --mock 제외). 사람이 비상정지 버튼 옆에서 직접 실행한다.
 
-물건을 잡아 올리는 시연을 녹화한다. --thing bottle(기본)·cup은 옆에서, charger·airpods는 위에서 잡는다. 카메라 토픽이 켜져 있어야 한다: CAM_FPS=30 tools/robot/camera_topic.sh
+물건을 잡아 올리는 시연을 녹화한다. --thing bottle(기본)·cup은 옆에서, charger는 위에서 잡는다. 카메라 토픽이 켜져 있어야 한다: CAM_FPS=30 tools/robot/camera_topic.sh
 
   python tools/act/record_pick.py --check    로봇을 움직이지 않는다: 병 찾기, 자리 재기, 길 검사
   python tools/act/record_pick.py --mock     가짜 팔과 진짜 카메라로 녹화까지 (임시 폴더에 저장)

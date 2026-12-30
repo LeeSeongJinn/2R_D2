@@ -1,7 +1,7 @@
 """⚠ --real 일 때 이 프로그램은 로봇과 그리퍼를 움직인다. 사람이 비상정지 버튼 옆에서 직접 실행한다. 기본은 모의 (장비를 안 움직임).
 
 robot 노드(fetch_arm.py)가 맡긴 물건을 환자에게 건넨다. (전에는 시선 웹 gaze_ui도 불렀다. 2026-12-30에 지움)
-티슈는 학습한 모델(SmolVLA)로 뽑고, 병·컵·충전기·에어팟은 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
+티슈는 학습한 모델(SmolVLA)로 뽑고, 병·컵·충전기는 재어서 집는다 (fetch_thing.py. SmolVLA가 배운 물건이면 가까이까지는 모델이 간다).
 
   python tools/act/fetch_server.py                                  # 모의: 가짜 팔. 장비 없이 화면 흐름 시험 (127.0.0.1:8765)
   ROBOT_TOKEN=아무글자 python tools/act/fetch_server.py --host 0.0.0.0    # 다른 PC(시선 PC)에서 받는다. 토큰 필수
@@ -22,9 +22,13 @@ HTTP (JSON. 다른 PC에서 받을 때는 X-Robot-Token 머리글):
                         "undo": 되돌릴 수 있는 마지막 일 {"id", "name", "n": 몇 번까지} 또는 null,
                         "job": 지금(마지막) 일의 번호, "done": 마지막으로 끝난 일 {"job", "result", "message"}, "waiting": 들고 서서 기다리는 중인지,
                         "feeding": 입 앞에 선 때부터 그 일이 끝날 때까지 (이때는 취소가 멈춤이 아니라 "다 드셨다")}
-  GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
+                         "done"의 "holding": 그 일이 끝난 때 그리퍼에 물건이 있었는지
+  GET  /state?who=robot&near=0|1&where=1 → robot 노드가 묻는 것. "tip"(손끝 m), "ahead"(남은 길의 손끝들), "holding"(그리퍼를 닫은 뒤 아직 안 열었는지)이 더 온다. near=1이면 놓은 뒤 물러나지 않고 기다린다
       일을 맡긴 쪽(who)이 link_timeout_s 넘게 안 물으면 멈춘다. 다른 쪽이 묻는 것은 치지 않는다
   POST /fetch {"item": "휴지", "who": ""} → 202 시작 / 403 환자 상태 때문에 안 됨 / 409 바쁨·멈춘 상태 / 400 배운 모델이 없는 물건
+  POST /table/save {"name": "", "who": "robot"} → 지금 테이블의 물건 자리를 날짜, 시각과 함께 저장한다 (팔은 홈에 있는 채로 본다). robot 노드만 (403)
+  POST /table/restore {"id": "", "who": "robot"} → 저장한 테이블대로 물건을 하나씩 옮긴다. 옮길 때마다 다시 잰다. robot 노드만 (403)
+  GET  /tables     저장한 테이블들 [{"id", "t", "name", "items"}]. /state의 "tables"가 바뀌면 다시 묻는다
   POST /undo {"id": "", "who": ""} → 마지막으로 건넨 물건을 테이블에서 찾아 원래 자리에 돌려놓는다. id를 주면 그것이 마지막 일일 때만.
       202 시작 / 409 바쁨·멈춘 상태·그 사이 다른 일을 함 / 400 되돌릴 것이 없음. 티슈는 되돌리지 않는다 (목록에 없다)
   POST /look {"point": [x, y, z], "who": "robot"} → 시선이 닿은 점으로 손목 카메라를 돌리고 그대로 둔다 (결과 looked, /state의 turned).
@@ -61,8 +65,10 @@ for p in ("ros2_ws/src/bedside_core", "ros2_ws/src/bedside_robot", "ros2_ws/src/
     sys.path.insert(0, str(ROOT / p))
 from bedside_core.config import config_path, load_config  # noqa: E402
 from bedside_core.korean import josa  # noqa: E402
+from bedside_core.memory import tables  # noqa: E402
 from bedside_core.memory.episodes import Episodes  # noqa: E402
 from bedside_core.safety import joint_path  # noqa: E402
+from bedside_core.scene import graph, restore  # noqa: E402
 from bedside_robot.act_mock import MockJointArm  # noqa: E402
 from bedside_robot.act_run import ActRun  # noqa: E402
 from bedside_core.safety.crowd import Crowd  # noqa: E402
@@ -130,7 +136,7 @@ class Status:
     def __init__(self, items, mode):
         self.lock = threading.Lock()
         self.d = {"state": "idle", "item": "", "message": "기다리는 중", "result": "", "seq": 0, "items": items, "mode": mode,
-                  "job": 0, "done": {}, "waiting": False, "feeding": False, "undo": None, "turned": False}
+                  "job": 0, "done": {}, "waiting": False, "feeding": False, "undo": None, "tables": "", "turned": False}
 
     def set(self, **kw) -> None:
         with self.lock:
@@ -149,14 +155,14 @@ def where(arm, links) -> dict:
     else:
         last = arm._last
         if last is None or time.monotonic() - last[0] > 0.5:
-            return {"tip": None, "ahead": [], "arm": []}
+            return {"tip": None, "ahead": [], "arm": [], "holding": arm.holding}
         now = last[1]
     goal = list(arm.goal)
     left = goal[int(np.abs(np.array(goal) - now).max(1).argmin()):] if goal else []
     bones = [np.round(joint_path.bones(q, links), 3).tolist() for q in [now, *left]]
     some = bones[1:-1][::max(1, len(bones) // 8)]                # 이어지는 자세는 비슷하므로 몇 개만
     front = [arm.front] if getattr(arm, "front", None) else []           # 밀고 있는 상자의 맨 앞
-    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]] + front, "arm": bones[:1] + some + bones[1:][-1:]}
+    return {"tip": bones[0][-1], "ahead": [b[-1] for b in bones[1:]] + front, "arm": bones[:1] + some + bones[1:][-1:], "holding": arm.holding}
 
 
 class Hold:
@@ -265,6 +271,43 @@ def undo(ft, st, goal, watch, say, state, note) -> tuple:
         return "refused", str(e)
 
 
+def scan(station, labels: list, watch, exact: bool = True, looks: int = 3) -> tuple:
+    """팔을 움직이지 않고 테이블의 물건을 모두 잰다. (물건들, "") 또는 (None, 이유). 물건: 되돌리기용 테이블(spot.scene_of)과 같고, 집을 만큼 잰 것에는 spot(Spot의 값)이 더 있다.
+    station(이름) → (Station, "") 또는 (None, 이유). exact가 False면 처음 잰 물건 하나에만 spot이 있다 (순서만 정할 때. 훨씬 빠르다)."""
+    import spot as sp
+    objects, spots, why = None, {}, ""
+    for label in labels:
+        if objects is not None and (not exact or label not in [o["label"] for o in objects]):
+            continue
+        name = label
+        for _ in range(looks):
+            if watch():
+                return None, watch()
+            st, bad = station(name)
+            if bad:
+                why = bad
+                break
+            try:
+                s = st.look()
+            except sp.Turned as e:                       # 누워 있는 병처럼 자세가 다르다
+                if not e.other:
+                    why = str(e)
+                    break
+                name = e.other
+                continue
+            except sp.Unseen as e:
+                why = str(e)
+                break
+            except (sp.NotYet, RuntimeError) as e:
+                why = str(e)
+                continue
+            objects, spots[label], names = st.scene, asdict(s), st.all_things
+            break
+    if objects is None:
+        return None, f"테이블을 재지 못했어요: {why}"
+    return [{**o, "name": names.get(o["label"], o).get("name", o["name"]), **({"spot": spots[o["label"]]} if o["label"] in spots else {})} for o in objects], ""
+
+
 def first_plug(label: str) -> bool:
     """이 물건을 건네기 전에 어댑터를 꽂아야 하는지 (top.yaml things.adapter.plug)."""
     p = load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"]["plug"]
@@ -305,8 +348,11 @@ class MockBackend:
     def where(self) -> dict:
         return where(self.world or self.arm, self.cfg["limits"]["links"])
 
-    def _station(self, label: str) -> tuple:
-        """병·컵·충전기·에어팟: 만들어 낸 카메라와 테이블에서, 실제 팔과 같은 코드(fetch_thing.py)를 그대로 돌린다."""
+    def scan(self, watch, say, labels: list, exact: bool = True) -> tuple:
+        return scan(lambda name: (self._station(name, desk=True)[1], ""), labels, watch, exact)
+
+    def _station(self, label: str, desk: bool = False) -> tuple:
+        """병·컵·충전기: 만들어 낸 카메라와 테이블에서, 실제 팔과 같은 코드(fetch_thing.py)를 그대로 돌린다. desk: 다른 물건들도 함께 있는 테이블 (테이블 저장)."""
         import fake_episodes as fe
         import fake_scene as fs
         import fetch_thing as ft
@@ -318,7 +364,8 @@ class MockBackend:
             cfg["give"][k] = self.cfg["give"][k]
         links, bodies, seen = cfg["limits"]["links"], [], cfg["things"][label].get("label", label)
         if label != "adapter":
-            bodies.append(fe.MAKE[m.get("lay", {}).get(seen, seen)](*(self.at.get(seen) or m["things"][seen])))
+            spots = m["desk"] if desk else m["things"]
+            bodies += [fe.MAKE[m.get("lay", {}).get(k, k)](*(self.at.get(k) or spots[k])) for k in ([seen, *(x for x in spots if x != seen)] if desk else [seen])]
             self.world = w = fs.FakeWorld(cfg["start_joints"], links, bodies, fast=30.0 * m["fast"] / 4.0, slip=m.get("slip", ""))
         else:
             self.world = w = fs.PlugWorld(cfg["start_joints"], links, bodies, cfg["things"][label], fast=m["fast"])
@@ -353,8 +400,8 @@ class MockBackend:
             self.at[label] = m["put"][label]             # 받은 사람이 쓰고 테이블에 다시 놓았다고 친다
         return out
 
-    def undo(self, label: str, goal, watch, say, state, note) -> tuple:
-        ft, st, _, w = self._station(label)
+    def undo(self, label: str, goal, watch, say, state, note, desk: bool = False) -> tuple:
+        ft, st, _, w = self._station(label, desk)
         out = undo(ft, st, goal, watch, say, state, note)
         b = w.scene()[0]
         self.at[st.label] = [b.x, b.y, b.yaw]
@@ -439,6 +486,7 @@ class MockBackend:
         self.world = None
         self.turn.forget()
         self.arm.q, self.arm.w, self.arm.push = np.array(self.cfg["start_joints"], float), 0.1, np.zeros(3)
+        self.arm.holding = False
         return True
 
 
@@ -512,11 +560,11 @@ def open_gate_detector(cfg: dict):
     return det
 
 
-def thing_config(label: str, moves: bool) -> dict:
-    """병·컵·충전기·에어팟의 설정 (사람에게 건네는 일이라 낮은 곳 힘 한계는 act.yaml 값). moves: 실제 팔이면 True (승인 안 된 물건은 거부)."""
+def thing_config(label: str, moves: bool, where: str = "") -> dict:
+    """병·컵·충전기의 설정 (사람에게 건네는 일이라 낮은 곳 힘 한계는 act.yaml 값). moves: 실제 팔이 움직이면 True (승인 안 된 물건은 거부). where: 자리 구역 (real, mock). 비우면 moves를 따른다."""
     import fetch_thing as ft
     act, side, top = (load_config(config_path(ROOT, f)) for f in ("act.yaml", "side.yaml", "top.yaml"))
-    return ft.near_people(ft.top_pick.setup(zones(act, "real" if moves else "mock"), side, top, label, moves=moves), act)
+    return ft.near_people(ft.top_pick.setup(zones(act, where or ("real" if moves else "mock")), side, top, label, moves=moves), act)
 
 
 class RealBackend:
@@ -706,19 +754,26 @@ class RealBackend:
             if view:
                 view.stop()
 
-    def undo(self, label: str, goal, watch, say, state, note) -> tuple:
+    def scan(self, watch, say, labels: list, exact: bool = True) -> tuple:
+        self._plain()
+        try:
+            return scan(lambda name: self._station(name, say, moves=False), labels, watch, exact)
+        finally:
+            self._plain()
+
+    def undo(self, label: str, goal, watch, say, state, note, desk: bool = False) -> tuple:
         self.now, self.arm.g.g["force_n"], self.arm.speed = self.cfg, self.grip_n, self.cfg["speed"]
         st, why = self._station(label, say)
         return ("refused", why) if why else undo(self.ft, st, goal, watch, say, state, note)
 
-    def _station(self, label: str, say) -> tuple:
-        """(Station, "") 또는 (None, 출발하지 않는 이유)."""
+    def _station(self, label: str, say, moves: bool = True) -> tuple:
+        """(Station, "") 또는 (None, 출발하지 않는 이유). moves=False: 홈에서 재기만 한다. 움직이지 않으므로 승인 전인 물건도 잰다."""
         import fetch_thing as ft
         self.ft = ft
         from bedside_vla.client import PolicyClient, PolicyError, model_for
         from eyes import open_eyes, settings
         try:
-            cfg = thing_config(label, moves=True)
+            cfg = thing_config(label, moves=moves, where="real")
         except (KeyError, ft.top_pick.NotApproved) as e:
             return None, str(e.args[0])
         if not hasattr(self.cam, "read"):                 # 직접 연 카메라는 찍힌 시각과 깊이를 함께 주지 않는다
@@ -726,14 +781,15 @@ class RealBackend:
         if not self.rt.at_home(self.arm, cfg) or self.arm.width() < cfg["gripper"]["open_min"]:
             return None, "홈 자세가 아니거나 그리퍼가 닫혀 있어요. 로봇 터미널에서 확인해 주세요"
         policy = None
-        if label in cfg["smolvla"]["knows"]:             # 배운 물건이면 가까이까지 모델이 간다. 아니면 규칙이 간다
+        if moves and label in cfg["smolvla"]["knows"]:             # 배운 물건이면 가까이까지 모델이 간다. 아니면 규칙이 간다
             try:
                 policy = PolicyClient(model_for(cfg, label, cfg["things"][label]["task"]))
             except PolicyError as e:
                 return None, f"모델 서버를 쓸 수 없어요: {e}"
         self.eyes = self.eyes or open_eyes(settings()["eyes"])
         self.now, self.arm.g.g["force_n"], self.arm.speed = cfg, cfg["things"][label]["force_n"], cfg["speed"]
-        say(f"{cfg['things'][label]['name']}: {'모델이 가까이까지 가요' if policy else '재어서 가요'}")
+        if moves:
+            say(f"{cfg['things'][label]['name']}: {'모델이 가까이까지 가요' if policy else '재어서 가요'}")
         st = ft.rp.Station(self.arm, self.cam, self.eyes, cfg, label, None, ROOT / "logs/fetch", "fetch", policy)
         st.avoid = self.avoid.setdefault(label, st.avoid)          # 전에 못 집은 자세와 부딪힌 자리. 프로그램을 끄면 잊는다
         st.avoid.bumps, self.st = self.bumps, st
@@ -830,6 +886,7 @@ class _Watch:
 # ───────── 일 하나를 맡아 하는 곳 ─────────
 
 PRESSED = "중지 버튼을 눌렀어요"
+DONE = ("handed", "returned", "already", "looked", "saved", "restored")      # 끝까지 된 결과
 
 
 class FetchService:
@@ -842,10 +899,12 @@ class FetchService:
         self.stop_ev, self.last_poll, self.lock = threading.Event(), time.monotonic(), threading.Lock()
         self.ask = ask or (lambda text: input(text + " (Enter = 예, n = 아니오) ").strip().lower() not in ("n", "no", "아니오"))
         self.log_dir, self.thread = log_dir, None
-        u = cfg["fetch"]["undo"]
+        u, self.scene = cfg["fetch"]["undo"], load_config(config_path(ROOT, "common.yaml"))["scene"]
         self.tmp = None if log_dir else tempfile.TemporaryDirectory()          # 기록할 곳을 안 정했으면(시험) 끝날 때 지운다
-        self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"])       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
+        self.past = Episodes(Path(log_dir or self.tmp.name) / backend.mode, u["max_age_s"], u["most"], rel=lambda things: graph.relations(graph.from_saved(things), self.scene))       # 모의에서 한 일을 실제 팔이 되돌리지 않게 따로 둔다
+        self.tables = tables.Tables(self.past.dir)              # 저장한 테이블 (모의와 실제를 따로)
         self._tell_undo()
+        self._tell_tables()
         self.gate, self.giving = gate, ""                # giving: 화면이 시켜 환자에게 가져다주는 중인 물건
         self.stopped_at = 0.0                            # 마지막으로 중지를 받은 때
         self.stop_why = PRESSED                          # 그 이유
@@ -907,6 +966,132 @@ class FetchService:
                 return 409, {"ok": False, "error": "그 사이 다른 일을 했어요. 다시 말씀해 주세요"}
             return self._begin(asked, e["name"], who, f"{josa(e['name'], '을를')} 원래 자리로 돌려놓을게요", lambda note: self._undo(e, note))
 
+    def save_table(self, name: str = "", who: str = "") -> tuple:
+        """지금 테이블을 저장한다. (HTTP 코드, 몸)."""
+        return self._turning(who, "테이블을 볼게요", lambda: self._save_table(str(name or "")), "테이블 저장")
+
+    def restore(self, i: str, who: str = "") -> tuple:
+        """저장한 테이블대로 되돌린다. (HTTP 코드, 몸)."""
+        e = self.tables.get(i)
+        if not e:
+            return 400, {"ok": False, "error": "저장한 테이블을 찾지 못했어요"}
+        return self._turning(who, "저장한 테이블대로 해 볼게요", lambda: self._restore(e), "테이블 되돌리기")
+
+    def _save_table(self, name: str) -> tuple:
+        why = self.backend.home(self.watch)
+        if why:
+            return "halted", why
+        got, why = self.backend.scan(self.watch, self._say, self.cfg["fetch"]["table"]["labels"])
+        if why:
+            return "halted" if self.watch() else "refused", why
+        e = self.tables.save(name, got)
+        self._tell_tables()
+        close = self._cup_close(got)
+        return "saved", tables.say_time(e, self.tables.clock().replace(tzinfo=None)) + " 테이블로 저장했어요. " + josa(", ".join(tables.brief(e)["items"]), "이가") + " 있어요" + (f". {close}" if close else "")
+
+    def _cup_close(self, got: list) -> str:
+        """컵 옆에 다른 물건이 cup_clear보다 가까우면 떨어뜨려 달라는 말. 되돌릴 때 컵이 막히기 쉽다."""
+        cup = next((o for o in got if o["label"] == "cup"), None)
+        if cup is None:
+            return ""
+        kinds = {k: v for f in ("side.yaml", "top.yaml") for k, v in load_config(config_path(ROOT, f))["things"].items()}
+        side = load_config(config_path(ROOT, "side.yaml"))["side"]
+        cup_r = kinds["cup"]["widest"]                           # 컵 몸통 반지름 (입구 기준, 지나갈 때 틈)
+        near = []
+        for o in got:
+            if o["label"] == "cup" or o["label"] not in kinds:
+                continue
+            d = math.hypot(o["x"] - cup["x"], o["y"] - cup["y"])
+            need = cup_r + kinds[o["label"]]["half"] + side["space"] + side["spare"]     # 최소 간격: 두 반지름 + 손과 물건 틈 + 여유
+            if d < need:
+                near.append((d, o["name"]))
+        near.sort()
+        if not near:
+            return ""
+        names = ", ".join(dict.fromkeys(n for _, n in near))
+        return f"컵 옆에 {names}이(가) 가까워요. 조금 떨어뜨려 두시면 되돌릴 때 컵이 잘 옮겨져요"
+
+    def _restore(self, e: dict) -> tuple:
+        import fetch_thing as ft
+        c, near, saved = self.cfg["fetch"]["table"], self.cfg["fetch"]["undo"]["near"], e["objects"]
+        kinds = {k: v for f in ("side.yaml", "top.yaml") for k, v in load_config(config_path(ROOT, f))["things"].items()}
+        p, steps = c["park"], lambda a, b: np.arange(a, b + 1e-6, c["park"]["step"]).round(3).tolist()
+        area, want = [(x, y) for x in steps(*p["x"]) for y in steps(*p["y"])], restore.things(saved)
+        goals, whys, keep, parked, moved = {o["label"]: o.get("spot") for o in saved}, {}, set(c["by_hand"]), set(), 0
+        stuck, fine, later, step = set(keep), set(), {}, None      # later: {비켜 둔 것: 그것을 기다리는 물건}. keep: 다시 옮기지 않을 것. fine: 자세히 재니 이미 제자리였던 것
+        why = self.backend.home(self.watch)
+        if why:
+            return "halted", why
+        while True:
+            now, why = self.backend.scan(self.watch, self._say, c["labels"], exact=False)
+            if why:                                      # 팔은 홈에 있고 빈손이다
+                return ("halted", why) if self.watch() else ("missed", f"{moved}번 옮긴 뒤 테이블을 다시 재지 못했어요: {why}") if moved else ("refused", why)
+            two = restore.twins(now)
+            fixed = [restore.Thing(o["label"], o["name"], o["x"], o["y"], float(np.hypot(o["length"], o["width"])) / 2) for o in now if o["label"] in two]
+            here = restore.things(now)
+            if step is None and moved < c["most"]:
+                later = {o: k for o, k in later.items() if k not in stuck}
+                step = restore.next_step(want, here, c, near, stuck | set(later), area, parked, fixed)
+                if step is None and later:               # 기다리던 물건은 할 만큼 했다. 비켜 둔 것을 제자리로
+                    later = {}
+                    step = restore.next_step(want, here, c, near, stuck, area, parked, fixed)
+            if step is None:
+                break
+            k = step.label
+            base = goals.get(k)
+            if step.park:                                # 지금 놓인 높이와 방향 그대로 자리만 옮긴다
+                parked.add(k)
+                one, _ = self.backend.scan(self.watch, self._say, [k], exact=False)
+                base = next((o.get("spot") for o in one or () if o["label"] == k), None)
+            res, msg = "refused", "자리를 자세히 재지 못했어요"
+            for x, y in step.spots if base else ():
+                goal = Spot(**{**base, **({"x": x, "y": y} if step.park else {})})
+                res, msg = self.backend.undo(ft.as_it_was(k, goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s), lambda spot, scene: None, desk=True)
+                if step.park and res == "already":       # 비켜 둘 곳이 지금 자리와 거의 같다. 다음 곳으로
+                    res = "refused"
+                if res not in ("refused", "already"):    # 옮겼거나 옮기다 섰다. 그 앞의 일은 이제 되돌리지 않는다
+                    self.past.cut()
+                if res != "refused" or self.watch():
+                    break
+                self.status.set(state="working")
+            if res in ("halted", "missed"):
+                return res, msg
+            if self.watch():
+                return "halted", self.watch()
+            self.status.set(state="working")
+            park, step = step.park, None
+            if res == "refused":
+                stuck.add(k)
+                whys[k] = msg
+                # 막는 것이 어느 물건인지 msg의 이름으로 맞춘다. 이름이 안 맞으면 (화면 이름과 시험 이름이 다르다) 남은 후보를 차례로 해 본다.
+                left = [o for o in c["clear"] if o != k and o in here and o in want and goals[o] and o not in parked | set(c["by_hand"])]
+                named = [o for o in left if here[o].name in msg or any(f"가는 길에 {n}" in msg for n in c["blocker_names"].get(o, ()))]
+                step = None
+                if "가는 길에" in msg and not park and moved + 2 < c["most"]:
+                    for o in named or left:
+                        step = restore.aside(o, k, want, here, c, area, fixed, load_config(config_path(ROOT, "side.yaml"))["side"]["turn"])
+                        if step:                         # 하나를 비켜 두고 다시 해 본다
+                            later[o] = k
+                            break
+            elif res == "already":
+                stuck.add(k)
+                keep.add(k)
+                fine.add(k)
+            else:
+                moved += 1
+                if park:                                 # 비켜 둔 것은 나중에 제자리로 가야 한다
+                    keep.discard(k)
+                    stuck.discard(k)
+                if k in later:                           # 길을 비웠다. 막혔던 물건을 다시
+                    stuck.discard(later[k])
+                if not park:                             # 하나가 치워졌으니 막혔던 것을 다시 해 본다. 제자리에 놓은 것은 다시 옮기지 않는다
+                    keep.add(k)
+                    stuck, whys = set(keep), {}
+        left = restore.report([o for o in saved if o["label"] not in fine], now, near, whys, c["by_hand"])
+        if not moved:
+            return ("refused", ". ".join(left)) if left else ("already", "이미 그때와 같아요")
+        return "restored", ". ".join([f"{moved}번 옮겨서 그때처럼 해 두었어요" if not left else "옮길 수 있는 것은 옮겼어요", *left])
+
     def look(self, point, who: str = "") -> tuple:
         """카메라를 시선이 테이블에 닿은 점으로 돌린다. 사람 감시와 시선 거름을 거치는 robot 노드만 시킬 수 있다. (HTTP 코드, 몸)."""
         try:
@@ -924,14 +1109,14 @@ class FetchService:
             return ("halted", why) if why else ("looked", "테이블을 보고 있어요")
         return self._turning(who, "제자리를 볼게요", todo)
 
-    def _turning(self, who: str, message: str, todo) -> tuple:
+    def _turning(self, who: str, message: str, todo, name: str = "바라보기") -> tuple:
         asked = time.monotonic()
         if who != "robot":
             return 403, {"ok": False, "error": "robot 노드만 시킬 수 있어요"}
         with self.lock:
             if self.status.get()["state"] != "idle":
                 return 409, {"ok": False, "error": "로봇이 기다리는 상태가 아니에요"}
-            return self._begin(asked, "바라보기", who, message, lambda note: (*todo(), None))
+            return self._begin(asked, name, who, message, lambda note: (*todo(), None))
 
     def _begin(self, asked: float, name: str, who: str, message: str, todo, giving: str = "") -> tuple:
         """lock을 잡고 부른다. asked: 요청을 받은 때. 그 뒤에 온 중지는 지우지 않는다 (지운 다음에 본다. stop()은 반대 순서로 적는다)."""
@@ -949,6 +1134,10 @@ class FetchService:
     def _tell_undo(self) -> None:
         e = self.past.last()
         self.status.set(undo={"id": e["id"], "name": e["name"], "n": len(self.past.stack())} if e else None)
+
+    def _tell_tables(self) -> None:
+        got = self.tables.all()
+        self.status.set(tables=f"{len(got)}:{got[-1]['id']}" if got else "")
 
     def _fetch(self, name: str, task: str, note) -> tuple:
         def first(spot, scene) -> None:
@@ -971,9 +1160,18 @@ class FetchService:
             return "halted", why, None
         import fetch_thing as ft
         goal = Spot(**e["from"])
+        saved, moved = self.past.scene(e), []
         kinds = {k: v for f in ("side.yaml", "top.yaml") for k, v in load_config(config_path(ROOT, f))["things"].items()}
-        res, msg = self.backend.undo(ft.as_it_was(e["label"], goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s),
-                                     lambda spot, scene: note(self.past.begin(e["item"], e["label"], e["name"], asdict(spot), scene, e["id"])))
+
+        def first(spot, scene) -> None:
+            note(self.past.begin(e["item"], e["label"], e["name"], asdict(spot), scene, e["id"]))
+            if saved is not None:                        # 알려 주기만 한다. 갈지 말지는 지금 화면으로 따로 본다 (put_back)
+                moved.extend(graph.changes(saved, scene, self.scene["moved"], e["label"]))
+                if moved:
+                    self._say("그 사이 " + ", ".join(moved))
+        res, msg = self.backend.undo(ft.as_it_was(e["label"], goal, kinds), goal, self.watch, self._say, lambda s: self.status.set(state=s), first)
+        if moved and res == "returned":
+            msg += ". 그 사이 " + ", ".join(moved)
         if res == "already":                             # 움직이지 않았지만 이 일은 끝난 것으로 치고 그 앞의 일을 되돌릴 수 있게 한다
             note(self.past.begin(e["item"], e["label"], e["name"], e["from"], [], e["id"]))
         return res, msg, e["from"] if res in ("returned", "already") else None
@@ -1018,7 +1216,7 @@ class FetchService:
                 print(f"기록하지 못함: {e}", flush=True)
         self._tell_undo()
         stopped = self.stop_ev.is_set()
-        self.status.set(turned=self.backend.turn.turned, waiting=False, feeding=False, done={"job": self.status.get()["job"], "result": res, "message": msg})
+        self.status.set(turned=self.backend.turn.turned, waiting=False, feeding=False, done={"job": self.status.get()["job"], "result": res, "message": msg, "holding": bool(self.backend.where().get("holding"))})
         if res in DONE:
             self.status.set(state="idle", result=res, message=msg)
         elif res in ("refused", "missed"):               # 출발 전에 막힘(명령 없음), 또는 못 집고 빈손으로 홈에 돌아옴 (직원 알림)
@@ -1050,6 +1248,7 @@ class FetchService:
             if self.trace[before:]:                      # 돌아가다 멈춰도 힘을 볼 수 있게 따로 남긴다
                 self._write_log("홈으로", "recovered" if ok else "halted", "멈춘 뒤 홈으로", time.monotonic() - t0, self.trace[before:])
             if ok:
+                self.backend.arm.holding = False         # 다시 받을 준비가 됐다는 것은 그리퍼가 비어 열려 있다는 뜻
                 self.status.set(state="idle", result="recovered", message="다시 고를 수 있어요")
                 return
 
@@ -1097,6 +1296,8 @@ def make_handler(svc: FetchService, token: str):
             path, q = urlsplit(self.path).path, parse_qs(urlsplit(self.path).query)
             if path == "/state":
                 return self._send(200, svc.poll(q.get("who", [""])[0], q.get("near") == ["1"], q.get("where") == ["1"]))
+            if path == "/tables":
+                return self._send(200, [tables.brief(e) for e in svc.tables.all()])
             if self.path == "/camera.jpg":
                 jpg = svc.backend.camera_jpg()
                 if jpg is None:
@@ -1126,6 +1327,12 @@ def make_handler(svc: FetchService, token: str):
                 return self._send(*svc.home(str(self._body().get("who") or "")))
             if self.path == "/done":
                 return self._send(*svc.finish())
+            if self.path == "/table/save":
+                b = self._body()
+                return self._send(*svc.save_table(b.get("name"), str(b.get("who") or "")))
+            if self.path == "/table/restore":
+                b = self._body()
+                return self._send(*svc.restore(str(b.get("id") or ""), str(b.get("who") or "")))
             if self.path == "/undo":
                 b = self._body()
                 return self._send(*svc.undo(str(b.get("id") or ""), str(b.get("who") or "")))

@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 
 STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건네기"]
 AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
 HAND_PHASES = ("이동", "놓기")
+WATCH_S = 10.0       # 알림 화면이 이만큼 안에 물었으면 받는 사람이 있다고 본다 (뒤에 둔 탭은 늦게 묻는다)
+CALLS_MAX = 50
 HOLDS = "쥐고 섬"                                   # 통합 프로그램이 [멈춤] 뒤 물건을 쥔 채 서 있다 (tools/integrated/voice.py HOLDS)
 # 통합 프로그램만의 일. 물건을 가져다주는 것이 아니라서 단계와 말이 따로 있다. checks(옆 사람 확인)는 여러 번 나오므로 막대에 없다
 JOBS = {
@@ -21,7 +24,7 @@ JOBS = {
              "says": {"find": "충전기 자리를 보고 있어요", "plug_check": "옆 사람이 확인하고 있어요", "grasp": "충전기를 잡고 있어요",
                       "plug": "충전기를 꽂고 있어요", "press": "충전기를 끝까지 누르고 있어요"},
              "done": "충전기를 꽂았어요", "refused": "지금은 충전기를 꽂을 수 없어요", "failed": "충전기를 꽂지 못했어요"},
-    "feed": {"tile": "과자", "word": "과자", "card": "snack", "steps": ["알아듣기", "확인", "집기", "얼굴 보기", "먹기"],
+    "feed": {"tile": "간식", "word": "과자", "card": "snack", "steps": ["알아듣기", "확인", "집기", "얼굴 보기", "먹기"],
              "at": {"find": 1, "pick": 2, "face": 3, "eat": 4, "done": 5},
              "says": {"find": "책상을 보고 있어요", "feed_check": "옆 사람이 확인하고 있어요", "pick": "과자를 집고 있어요", "face": "얼굴을 보며 가고 있어요",
                       "eat": "과자를 드세요", "back": "로봇이 물러나고 있어요", "back_check": "옆 사람이 확인하면 물러나요"},
@@ -36,7 +39,7 @@ def question(task: dict) -> dict | None:
     return {"id": int(n), "text": text} if task["result"] == "running" and task["step"] in CHECKS and n.isdigit() and text else None
 
 
-NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "과자"}
+NAMES = {"water": "물통", "cup": "컵", "tissue": "휴지", "charger": "충전기", "snack": "간식"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
 
@@ -57,7 +60,7 @@ class State:
         """items: label → 이름들. cfg: backend.yaml. plug, feed: [충전기 꽂기], [과자] 칸을 보인다. 손으로만 누를 수 있다 (통합 프로그램의 화면에서만)."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.items = items
-        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
+        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items and not (feed and i == "snack")]      # feed: 간식 칸이 둘이 되지 않게
         self.jobs = [k for k, on in (("plug", plug), ("feed", feed)) if on]
         self.tiles += [{"id": k, "name": JOBS[k]["tile"], "card": JOBS[k].get("card", k)} for k in self.jobs]      # card: 줄 수 없는 이유를 찾을 물건 이름
         self.picks = {**items, **{k: (JOBS[k]["word"],) for k in self.jobs}}      # 누를 수 있는 것 → 이름들
@@ -67,6 +70,8 @@ class State:
         self.robot = {"stopped": False, "needs_release": False, "phase": "", "reason": ""}
         self.robot_at = self.voice_at = self.call_at = None
         self.prompt = ""
+        self.calls: dict = {}                       # call_id → 호출. 메모리에만 둔다 (환자가 한 말은 받지 않는다)
+        self.watch_at = None                        # 소리를 켠 간호사 알림 화면이 마지막으로 물은 때
         self.image, self.image_at = None, None      # 최신 카메라 화면 한 장. 메모리에만 둔다
         self.boxes: dict = {}                       # label → (x, y, w, h, 받은 시각). 화면에서 고를 곳
 
@@ -95,9 +100,35 @@ class State:
         with self.lock:
             self.prompt = text
 
-    def on_call(self) -> None:
+    def on_call(self, call_id: str = "", reason: str = "", urgent: bool = False, sent: float = 0.0) -> None:
+        """sent: 보낸 시각(벽시계 초). 0이면 방금. 다시 온 지난 호출은 환자 화면에 '보냈어요'를 띄우지 않는다."""
         with self.lock:
-            self.call_at = self.clock()
+            sent = sent or time.time()
+            if time.time() - sent <= self.cfg["call_show_s"]:
+                self.call_at = self.clock()
+            key = call_id or uuid.uuid4().hex
+            if key not in self.calls:               # 긴급은 두 번 온다. 확인한 것은 되살리지 않는다
+                self.calls[key] = {"id": key, "reason": reason, "urgent": urgent, "at": time.strftime("%H:%M:%S", time.localtime(sent)), "acked": False}
+                while len(self.calls) > CALLS_MAX:
+                    self.calls.pop(next(iter(self.calls)))
+
+    def nurse_poll(self, sound: bool) -> dict:
+        """간호사 알림 화면이 읽는다. 긴급이 먼저, 그다음 온 순서."""
+        with self.lock:
+            now = self.clock()
+            if sound:
+                self.watch_at = now
+            waiting = [c for c in self.calls.values() if not c["acked"]]
+            alive = all(at is not None and now - at <= self.cfg["fresh_s"] for at in (self.task_at, self.robot_at))
+            return {"calls": [{k: v for k, v in c.items() if k != "acked"} for c in sorted(waiting, key=lambda c: not c["urgent"])], "alive": alive}
+
+    def ack(self, call_id: str) -> bool:
+        with self.lock:
+            call = self.calls.get(call_id)
+            if call is None or call["acked"]:
+                return False
+            call["acked"] = True
+            return True
 
     def on_frame(self, jpeg: bytes) -> None:
         with self.lock:
@@ -191,6 +222,6 @@ class State:
                 title, sub = "로봇이 물건을 쥐고 있어요", "쥔 것을 손으로 받친 뒤 [놓기]를 누르세요"
             return {"screen": screen, "held": held, "title": title, "sub": sub, "steps": job["steps"] if job else STEPS, "ask": question(t) if screen == "moving" else None, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
-                    "robot": robot, "called": called, "prompt": self.prompt if voice else "",
+                    "robot": robot, "called": called, "nurse_watching": fresh(self.watch_at, WATCH_S), "prompt": self.prompt if voice else "",
                     "camera": fresh(self.image_at),
                     "boxes": self._boxes(fresh) if screen in ("choose", "idle", "done") else []}

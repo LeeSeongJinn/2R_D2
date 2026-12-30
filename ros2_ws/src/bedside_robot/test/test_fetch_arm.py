@@ -3,6 +3,7 @@
 한 프로세스에서 사진을 그리면 신호가 늦어져 감시 끊김으로 멈춘다. 그래서 여기서는 사진이 없는 휴지 뽑기로 돌리고, 병은 bringup 시험에서 서버를 따로 띄워 본다.
 """
 import copy
+import json
 import math
 import sys
 import threading
@@ -271,6 +272,62 @@ def test_undo_reason_and_stop_reach_the_dialog(make):
     assert not result(rig, handle, 5).success and rig.wait(lambda: rig.state().state == RobotStatus.STOPPED)
 
 
+def tabling(rig, monkeypatch, out, sec=0.3):
+    """서버의 재고 옮기는 일만 흉내 낸다. 그것은 tools/tests/test_fetch_server.py에서 본다."""
+    def work(*a):
+        end = time.monotonic() + sec
+        while time.monotonic() < end:
+            if rig.svc.watch():
+                return "halted", rig.svc.watch()
+            time.sleep(0.01)
+        return out
+    monkeypatch.setattr(rig.svc, "_save_table", work)
+    monkeypatch.setattr(rig.svc, "_restore", work)
+
+
+def table(rig, where, i="", name=""):
+    goal = Deliver.Goal(request_id="r1", object_id=i, label=name, destination=where)
+    return rig.future(rig.client.send_goal_async(goal, lambda m: rig.phases.append(m.feedback.phase)))
+
+
+def test_table_is_saved_and_restored_through_the_robot_node(make, monkeypatch):
+    rig = make()
+    lists = []
+    from rclpy.qos import DurabilityPolicy, QoSProfile
+    from std_msgs.msg import String
+    rig.node.create_subscription(String, "saved_tables", lambda m: lists.append(json.loads(m.data)), QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    monkeypatch.setattr(rig.node, "_card_refusal", lambda label: "금식 중")                 # 환자에게 주는 일이 아니다
+    tabling(rig, monkeypatch, ("saved", "저장했어요. 컵이 있어요"))
+    r = result(rig, table(rig, "save", name="아침"))
+    assert r.success and r.reason == "저장했어요. 컵이 있어요" and "테이블 보기" in rig.phases
+    e = rig.svc.tables.save("아침", [{"label": "cup", "name": "컵", "x": 0.6, "y": 0.0}])
+    rig.svc._tell_tables()
+    assert rig.wait(lambda: lists and lists[-1] and lists[-1][0]["id"] == e["id"]) and lists[-1][0]["items"] == ["컵"] and "0.6" not in json.dumps(lists[-1])
+    assert not table(rig, "restore", "없는 것").accepted
+    tabling(rig, monkeypatch, ("restored", "1번 옮겨서 그때처럼 해 두었어요"))
+    r = result(rig, table(rig, "restore", e["id"]))
+    assert r.success and r.reason.startswith("1번") and "테이블 되돌리기" in rig.phases
+    tabling(rig, monkeypatch, ("refused", "휴지가 안 보여요"))
+    r = result(rig, table(rig, "restore", e["id"]))
+    assert not r.success and r.reason == "휴지가 안 보여요"
+
+
+def test_stop_and_people_hold_a_restore(make, monkeypatch):
+    rig = make()
+    e = rig.svc.tables.save("", [{"label": "cup", "name": "컵", "x": 0.6, "y": 0.0}])
+    rig.svc._tell_tables()
+    assert rig.wait(lambda: rig.node.arm.tables)
+    tabling(rig, monkeypatch, ("restored", "x"), sec=10)
+    with monkeypatch.context() as m:
+        m.setattr(rig.node, "_people_check", lambda targets: "사람이 가까이 있어요")
+        assert not table(rig, "restore", e["id"]).accepted
+    handle = table(rig, "restore", e["id"])
+    assert handle.accepted
+    time.sleep(0.3)
+    rig.stop()
+    assert not result(rig, handle, 5).success and rig.wait(lambda: rig.state().state == RobotStatus.STOPPED)
+
+
 @pytest.mark.parametrize("alive", [True, False])
 def test_closing_the_node_waits_until_the_stop_reached_the_server(alive):
     """Ctrl+C로 끌 때 정지를 보내기만 하고 끝나 서버에 닿지 않았고, 멀쩡한데도 "정지를 확인하지 못했습니다"가 나왔다 (2026-12-25)."""
@@ -407,3 +464,64 @@ def test_stop_word_in_front_of_the_mouth_stops_there(make):
 def test_snack_needs_checked_ingredients(make):
     rig = snack_rig(make, None)
     assert not snack_goal(rig).accepted and rig.back.commands() == 0
+
+
+def test_cancel_while_carrying_the_snack_says_it_is_still_held(make):
+    """과자를 들고 입 쪽으로 가는 중에는 '쥐고 있음'이 아니어서, 그때 취소하면 간호사를 부르지 않았다 (2026-12-27)."""
+    rig = snack_rig(make)
+    close = rig.back.arm.close_gripper
+
+    def close_and_linger():
+        close()
+        time.sleep(2.0)                # 쥔 채 가는 동안 노드가 상태를 물을 틈
+    rig.back.arm.close_gripper = close_and_linger
+    handle = snack_goal(rig)
+    assert handle.accepted
+    assert rig.wait(lambda: rig.state().holding_object_id == "snack", 30)
+    assert not rig.node.arm.feeding
+    rig.future(handle.cancel_goal_async())
+    r = result(rig, handle)
+    assert not r.success and rig.state().holding_object_id == "snack"
+
+
+@pytest.mark.parametrize("extra,want", [({"holding": True}, True), ({}, None)])
+def test_what_is_held_at_the_end_of_a_job_is_told_and_an_old_server_clears_nothing(extra, want):
+    """끝난 때 쥐고 있는지 알린다. holding을 보내지 않는 예전 서버는 알던 것을 지우지 않는다."""
+    link = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))["fetch_link"]
+    seen = [dict(mode="mock", state="idle", job=6)]
+
+    class Arm(FetchArm):
+        def _call(self, path, body=None, timeout=None, headers=None):
+            if path.startswith("/state"):
+                return 200, dict(seen[-1])
+            if path == "/fetch":
+                seen.append(dict(mode="mock", state="working", job=7))
+                done = {"job": 7, "result": "missed", "message": "못 집었어요", **extra}
+                threading.Timer(0.4, lambda: seen.append(dict(mode="mock", state="idle", job=7, done=done))).start()
+                return 202, {"job": 7}
+            return 200, {}
+    arm, told = Arm(link, "mock"), []
+    try:
+        time.sleep(0.2)
+        arm.deliver("water", threading.Event(), lambda phase, holding: told.append(holding))
+        assert (True in told) == bool(want) and (want is None or told[-1] is True)
+    finally:
+        arm.close()
+
+
+def test_after_the_server_recovers_the_next_request_is_taken(make):
+    """과자를 들고 가다 취소하면 서버가 복구한 뒤에도 '물건을 쥐고 있음'으로 거부하면 안 된다."""
+    rig = snack_rig(make)
+    close = rig.back.arm.close_gripper
+
+    def close_and_linger():
+        close()
+        time.sleep(2.0)
+    rig.back.arm.close_gripper = close_and_linger
+    handle = snack_goal(rig)
+    assert rig.wait(lambda: rig.state().holding_object_id == "snack", 30)
+    rig.future(handle.cancel_goal_async())
+    result(rig, handle)
+    rig.back.arm.close_gripper = close
+    assert rig.wait(lambda: not rig.node.arm.fault and rig.node.arm.state().get("holding") is False, 20)
+    assert snack_goal(rig).accepted, rig.node.refused

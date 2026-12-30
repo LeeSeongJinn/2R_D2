@@ -14,6 +14,7 @@ from .real_arm import RobotError
 
 
 class ActArm:
+    holding = False                      # 그리퍼를 닫은 뒤 아직 열지 않았다 (로봇 서버가 알린다)
     acc = None                                 # 이번 구간의 가속도 (rad/s^2). None이면 real.yaml의 joint_acc
 
     def takes(self, now, points) -> float:
@@ -95,7 +96,9 @@ class ActArm:
 
     def close_gripper(self) -> None:
         self.ready()
+        self.holding = True              # 닫다가 실패해도 쥐었을 수 있다고 본다
         self.g.close()
 
     def open_gripper(self) -> None:
         self.g.open()
+        self.holding = False

@@ -365,6 +365,19 @@ def test_gaze_toggle_refuses(serve):
     assert not hasattr(sender, "gazes")
 
 
+def test_nurse_page_lists_and_acknowledges_calls_even_without_input(serve):
+    state = State(CFG, ITEMS)
+    url = serve(None, state=state)                         # 보기만 하는 backend도 호출은 받는다
+    state.on_call("a1", "환자 요청", False)
+    with urllib.request.urlopen(f"{url}/nurse", timeout=2) as r:
+        assert "호출" in r.read().decode()
+    with urllib.request.urlopen(f"{url}/api/calls?sound=1", timeout=2) as r:
+        assert [c["id"] for c in json.load(r)["calls"]] == ["a1"]
+    assert post(url, b'{"call_id":"a1"}', "http://evil.test", "/calls/ack") == 403
+    assert post(url, b'{"call_id":"a1"}', path="/calls/ack") == 200
+    assert post(url, b'{"call_id":"a1"}', path="/calls/ack") == 404
+
+
 # ── 눈으로 고르기 모드 ──
 @pytest.mark.parametrize("mock_input,touch,enabled,expected", [
     (True, "", False, True),            # 모의
@@ -419,7 +432,7 @@ def test_other_page_cannot_turn_the_webcam_on(serve):
 def test_jobs_for_a_person_need_the_all_level():
     """[충전기 꽂기]와 [과자]는 통합 프로그램의 화면에서만 누를 수 있다."""
     picks = State(CFG, ITEMS, plug=True, feed=True).picks
-    for pick, said in (("plug", "충전기 꽂아 줘"), ("feed", "과자 줘")):
+    for pick, said in (("plug", "충전기 꽂아 줘"), ("feed", "간식 먹여줘")):
         for things, level, want in ((picks, "all", 200), (picks, "safe", 403), (ITEMS, "all", 400)):
             sent = []
             assert deliver(pick, things, sent.append, lambda: None, screen="idle", level=level) == want and sent == ([said] if want == 200 else [])
@@ -461,7 +474,7 @@ def test_plug_and_feed_start_by_hand_but_never_by_eye(serve):
     for pick in ("plug", "feed"):
         assert post(url, json.dumps({"pick": pick, "by": "eyes"}).encode()) == 403 and sender.said == []
     assert post(url, b'{"pick":"plug"}') == 200 and post(url, b'{"pick":"feed"}') == 200
-    assert sender.said == ["충전기 꽂아 줘", "과자 줘"]
+    assert sender.said == ["충전기 꽂아 줘", "간식 먹여줘"]
 
 
 def test_an_answer_is_only_for_the_question_on_the_screen(serve):

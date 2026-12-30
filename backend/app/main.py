@@ -226,6 +226,22 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         kind = "image/png" if image[:4] == b"\x89PNG" else "image/jpeg"
         return Response(image, media_type=kind, headers={"Cache-Control": "no-store"})
 
+    # 간호사 알림. 보기만 하는 backend도 받는다. 로그인은 없다 (환자 화면과 같이 닿는 누구나)
+    @app.get("/nurse")
+    def nurse():
+        return FileResponse(web / "nurse.html", headers=NO_CACHE)
+
+    @app.get("/api/calls")
+    def get_calls(sound: int = 0):
+        return state.nurse_poll(sound == 1)
+
+    @app.post("/calls/ack")
+    async def ack_call(request: Request):
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        return Response(status_code=200 if state.ack(str(data.get("call_id"))) else 404)
+
     @app.get("/")
     def index():
         return FileResponse(web / "index.html", headers=NO_CACHE)

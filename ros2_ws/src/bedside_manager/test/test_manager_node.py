@@ -14,7 +14,8 @@ from std_msgs.msg import Bool                                        # noqa: E40
 
 from bedside_core.config import config_path, load_config                              # noqa: E402
 from bedside_core.dialog import fsm                                  # noqa: E402
-from bedside_core.llm.fake import FakeLLM                                # noqa: E402
+from bedside_core.llm.fake import FakeLLM, Intent                        # noqa: E402
+from bedside_core.safety import command                             # noqa: E402
 from bedside_core.store.file_store import FileStore                      # noqa: E402
 from bedside_core.store.neo4j_store import Neo4jStore                    # noqa: E402
 from bedside_interfaces.action import Deliver, LookAt                    # noqa: E402
@@ -251,3 +252,95 @@ def test_a_late_manager_still_gets_gaze_off(tmp_path):
         r.close()
         backend.destroy_node()
         rclpy.shutdown()
+
+
+@pytest.mark.parametrize("text", ["강호사 불러", "간호원 불러 줘"])
+def test_a_misheard_nurse_call_does_not_wait_for_the_llm(rig, text):
+    """"간호사"가 아니게 적힌 호출은 LLM을 기다렸고, 그사이 다른 말이 오면 버려졌다 (2026-12-27)."""
+    rig.node.remote = SlowLLM()
+    t = time.monotonic()
+    rig.say(text)
+    assert rig.wait(lambda: rig.calls) and time.monotonic() - t < 0.4
+
+
+class Harmful:
+    """규칙 단어가 없는 말에 높은 위험 점수를 주는 LLM."""
+    def interpret(self, text, items):
+        return Intent("deliver", "water", risk=0.9, category="harm_person")
+
+
+@pytest.mark.parametrize("remote, text", [(None, "물 던져"), (Harmful(), "물 좀 뿌려 버려")])
+def test_harmful_request_is_refused_without_delivery(rig, remote, text):
+    rig.node.remote = remote
+    rig.say(text)
+    assert rig.wait(lambda: any(p.question in command.REFUSALS.values() for p in rig.prompts))
+    rig.say("응")
+    time.sleep(0.5)
+    assert not rig.goals
+
+
+class SceneLLM:
+    """장면을 보는 LLM 흉내. 받은 것을 남긴다."""
+    uses_scene = True
+
+    def __init__(self, action="retry", wait=0.0):
+        self.action, self.wait, self.asked, self.advice = action, wait, [], []
+
+    def interpret(self, text, items, nodes):
+        self.asked.append((text, list(nodes)))
+        return FakeLLM().interpret("물 줘", items)
+
+    def advise(self, said, label, why, items, nodes):
+        self.advice.append((said, label, why, [n.label for n in nodes]))
+        time.sleep(self.wait)
+        return self.action, label
+
+
+def test_the_scene_goes_with_the_words(rig):
+    llm = rig.node.remote = SceneLLM()
+    rig.say("컵 옆에 있는 거 줘")
+    assert rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+    text, nodes = llm.asked[0]
+    assert text == "컵 옆에 있는 거 줘" and [(n.id, n.label, n.name) for n in nodes] == [("1", "water", rig.store.items()["water"].names[0])]
+
+
+def test_an_old_scene_is_not_used(rig):
+    llm = rig.node.remote = SceneLLM()
+    rig.frame = "camera"                                    # 이제 책상이 새로 오지 않는다
+    time.sleep(rig.node.cfg["objects_stale_s"] + 0.3)
+    rig.say("컵 옆에 있는 거 줘")
+    assert rig.wait(lambda: llm.asked) and llm.asked[0][1] == []
+
+
+def refused(rig, why="물통이 안 보여요"):
+    rig.refuse = why
+    rig.say("물 줘")
+    assert rig.wait(lambda: any(p.object_id == "1" for p in rig.prompts))
+    rig.say("응")
+    assert rig.wait(lambda: rig.calls)                         # 간호사는 전과 같이 부른다
+
+
+def test_after_a_refusal_it_asks_again_and_moves_only_on_yes(rig):
+    llm = rig.node.remote = SceneLLM()
+    refused(rig)
+    assert rig.wait(lambda: any("다시 가져와 볼까요" in p.question for p in rig.prompts))
+    assert llm.advice == [("물 줘", "water", "not_seen", ["water"])] and rig.goals == []
+    rig.refuse = ""
+    rig.say("응")
+    assert rig.wait(lambda: rig.goals) and rig.goals[0].label == "water"
+
+
+def test_other_reasons_are_not_sent_out(rig):
+    llm = rig.node.remote = SceneLLM()
+    refused(rig, "금식 중이에요")
+    time.sleep(0.5)
+    assert llm.advice == [] and rig.goals == []
+
+
+def test_late_advice_after_an_emergency_is_dropped(rig):
+    llm = rig.node.remote = SceneLLM(wait=0.6)
+    refused(rig)
+    assert rig.wait(lambda: llm.advice)
+    rig.pub[Emergency].publish(Emergency(kind=Emergency.EMERGENCY, event_id="e1", text="아파"))
+    time.sleep(1.0)
+    assert not any("볼까요" in p.question for p in rig.prompts) and rig.goals == []

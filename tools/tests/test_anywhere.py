@@ -13,7 +13,7 @@ from bedside_robot import side_pick, top_pick
 from test_clutter import bring, station
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-EDGES = {"charger": [(0.62, -0.15), (0.59, 0.24), (0.35, 0.24), (0.36, 0.0)], "airpods": [(0.62, 0.15), (0.59, -0.24)],
+EDGES = {"charger": [(0.62, -0.15), (0.59, 0.24), (0.35, 0.24), (0.36, 0.0)],
          "cup": [(0.75, 0.24), (0.50, -0.24), (0.45, 0.0)], "bottle": [(0.76, 0.20), (0.76, -0.22), (0.50, 0.0)]}
 
 

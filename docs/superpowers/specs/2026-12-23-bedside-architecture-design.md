@@ -142,6 +142,7 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 - 카메라는 드라이버 노드 하나만 연다. 손목 카메라의 좌표는 촬영 시점의 로봇 자세로 변환한다.
 - 전달은 손에 쥐여 주지 않고 정해진 자리에 놓는다.
 - 되돌리기(`destination: origin`)는 마지막으로 건넨 물건을 테이블의 원래 자리로 옮기는 것이다. 환자에게 주는 것이 아니라서 환자 카드는 보지 않는다. 정지, 사람 감시, 길 검사는 전달과 같이 받는다. 물건이 테이블에 있고 원래 자리가 비었는지는 출발 전에 다시 잰다.
+- 테이블 저장(`destination: save`)과 되돌리기(`destination: restore`)도 환자에게 주는 것이 아니라서 환자 카드는 보지 않는다. 정지, 사람 감시는 전달과 같이 받는다. 되돌리기는 한 번에 하나만 옮기고, 옮길 때마다 다시 잰 뒤 `origin`과 같은 검사를 한다. 순서만 `bedside_core/scene/restore.py`가 정한다. 컵에 물이 들었는지는 모르므로 옮기기 전에 비워 달라고 말한다.
 - 휴지 상자(`destination: closer`)는 그리퍼보다 넓어 잡지 않고 민다. 옆면에 똑바로만 밀고, 끝까지 가는 길이 없으면 출발하지 않는다. 밀고 있는 상자의 맨 앞도 사람과의 거리에 넣는다.
 - 충전기 꽂기는 재어 둔 자리에서만 하고, 힘 제어 대신 천천히 가는 이동을 힘으로 끊는다. 누르는 힘은 사람 근처의 한계(8N)를 넘지 않게 두었다.
 - 티치펜던트 안전 설정은 코드로 바꾸지 않는다.
@@ -161,11 +162,13 @@ ROS 메시지의 길이 단위는 m, 각도는 rad. 두산의 mm·도 변환은 
 ## 7. LLM
 
 - manager만 `bedside_core/llm`을 부른다. LangChain으로 Claude와 GPT를 설정에서 바꾼다. 에이전트와 LangGraph는 쓰지 않는다.
-- 의도: deliver, choose, that, undo, call_nurse, cancel, unknown (2026-12-24 구현). repeat_last, look_at, ask_info, tidy는 이후.
-- "저거", "되돌려줘", 간호사 호출은 규칙으로 처리한다. LLM이 끊겨도 "물통 줘"처럼 이름과 달라는 말뿐인 문장은 알아듣는다.
+- 의도: deliver, choose, that, undo, save_table, load_table, call_nurse, cancel, unknown (2026-12-24 구현, 테이블 저장은 2026-12-28). repeat_last, look_at, ask_info, tidy는 이후.
+- "저거", "되돌려줘", "테이블 저장해", 간호사 호출은 규칙으로 처리한다. LLM이 끊겨도 "물통 줘"처럼 이름과 달라는 말뿐인 문장은 알아듣는다.
 - choose: 맞는 물건이 둘 이상이면 "물, 휴지 중에 어느 것을 드릴까요?"라고 되묻는다.
 - Claude는 공식 anthropic SDK, GPT는 LangChain으로 부른다. 보내는 글과 형식은 `llm/schema.py` 하나를 같이 쓴다.
-- 출력은 JSON 스키마 방식의 구조화 출력. 좌표와 안전 판정은 만들지 않는다. 환자 카드는 보내지 않는다.
+- GPT는 말을 도구 하나로 바꾸고("컵 옆" → 기준=컵, 옆), 어느 물건인지는 코드가 장면 그래프에서 찾는다 (2026-12-28, AMP1 방식 참고. `scene/graph.py`, `llm/scene_tools.py`). 자리까지 GPT에게 맡기면 자주 틀렸다. "컵 옆에 있는 거 줘"를 알아듣는다. 고른 것은 전과 같이 묻고, 환자 카드와 robot의 검사를 거친다. 같은 물건이 여럿인데 자리로 고르면 가려서 집을 수 없다고 말한다 (로봇 서버는 이름으로만 찾는다).
+- 안 보이거나 길이 없어 출발하지 못했으면 간호사를 부른 뒤, 다시 할지 다른 물건을 드릴지 한 번 물을 수 있다. 다른 이유(멈춤, 사람, 환자 상태)면 묻지 않고 이유도 보내지 않는다.
+- Claude의 출력은 JSON 스키마 방식의 구조화 출력. 좌표는 만들지 않는다. 안전 판정은 하지 않되, 명령 위험 점수만 올릴 수 있다 (2026-12-30, `2026-12-30-command-screen-design.md`). 환자 카드는 보내지 않는다. GPT의 도구 호출도 위험 점수를 같이 돌려준다.
 - 정지어, 긴급어, 확인 대답은 규칙으로 처리한다.
 - 안내 질문: PostgreSQL pgvector 검색(RAG) 후 **문서에 있는 내용만** 답한다. 없거나 진료·약·식이 질문이면 간호사에게 넘긴다. 임베딩 모델은 미정.
 - 로봇 동작과 거부 안내는 정해 둔 문구를 쓴다.
@@ -266,7 +269,7 @@ items    N─1 places                   (마지막 위치)
 | `robot.py` (두산·RG2) | `bedside_robot/real_arm.py`, `rg2.py`, `bedside_robot/config/real.yaml` | 이동은 바라보기만, 실물 미검증. 원본은 `serve_robot.py`, `wrist.py`, `vision/`이 씀 |
 | `executor.py`, `planner.py`, `world.py` | `bedside_robot` | 이동 중 감시만 옮김(가짜 팔). 자동 재개·재계획은 옮기지 않음. 잡기 확인·건네주기는 안 옮김 |
 | `perception.py`, `hw/wrist.py` | `bedside_perception`, `bedside_robot` | 안 옮김. `gaze_ui`가 `tools/serve_robot.py`를 씀 |
-| `patient.py`, `gates.py` | `bedside_core/safety` | `patient.py`는 일부만. `gates.py`는 작업 영역·금지 구역·사람 거리·물체 이동만 `safety/path.py`로 옮김. 명령 검문(TaskGate), 날·액체 규칙, 우회는 안 옮김 |
+| `patient.py`, `gates.py` | `bedside_core/safety` | `patient.py`는 일부만. `gates.py`는 작업 영역·금지 구역·사람 거리·물체 이동만 `safety/path.py`로 옮김. 명령 검문(TaskGate)은 `safety/command.py`로 옮김 (2026-12-30, manager·FSM만). 날·액체 규칙, 우회는 안 옮김 |
 | `pipeline.py` | `bedside_core/dialog`, `bedside_manager` | 일부만 |
 | `voice.py`, `hw/listen.py` | `bedside_voice` | 옮김. 원본은 `tools/pick_by_voice.py`가 씀 |
 | `config/flange_to_cam.npy`, `geom.py` | `config/`, `bedside_perception` | 안 옮김. `vision/`이 읽음 |

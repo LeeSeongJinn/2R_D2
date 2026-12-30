@@ -164,6 +164,7 @@ class PushRun(SideRun):
         w = self.arm.width()
         if w > self.thing["push"]["closed"]:
             raise Halt(f"그리퍼가 닫히지 않았어요 ({w * 1000:.0f}mm)")
+        self.arm.holding = False                 # 빈 손가락으로 민다
         self._leg("far", f"{name} 뒤로 가기")
         self._leg("near", "내려가기")
         self._leg("touch", f"{name}에 다가가기", n)

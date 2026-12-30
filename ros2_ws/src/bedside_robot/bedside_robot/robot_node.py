@@ -6,6 +6,7 @@ fetch는 집어서 건네는 일을 로봇 서버(tools/act/fetch_server.py)에 
 """
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import datetime
@@ -16,7 +17,9 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor, SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.signals import SignalHandlerOptions
+from std_msgs.msg import String
 
 from bedside_core import desk
 from bedside_core.config import config_path, load_config
@@ -58,6 +61,7 @@ class RobotNode(Node):
         self.grasp = None                     # (object_id, 잡을 점): 잡기 전까지 물체를 지켜본다
         g, self.ears = ReentrantCallbackGroup(), rclpy.create_node("robot_ears")
         self.pub_status = self.ears.create_publisher(RobotStatus, "robot_status", 10)
+        self.pub_tables, self.sent_tables = self.ears.create_publisher(String, "saved_tables", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)), ""      # 저장한 테이블들 (JSON). 바뀔 때만
         self.ears.create_subscription(Emergency, "emergency", self._on_emergency, 10)
         self.ears.create_subscription(Heartbeat, "heartbeat", self._on_heartbeat, 10)
         self.ears.create_subscription(HumanState, "human_state", self._on_human, 10)
@@ -224,7 +228,10 @@ class RobotNode(Node):
         if self.busy:
             return "다른 동작 중"
         if self.holding:
-            return "물건을 쥐고 있음"
+            # 서버가 터미널에서 복구돼 그리퍼가 비었다고 분명히 알릴 때만 지운다
+            if not (getattr(self.arm, "fetches", False) and not self.arm.fault and self.arm.state().get("holding") is False):
+                return "물건을 쥐고 있음"
+            self.holding = ""
         return ""
 
     def _card_refusal(self, label: str) -> str:
@@ -258,6 +265,8 @@ class RobotNode(Node):
         link = self.cfg["fetch_link"]
         if goal.destination == link["origin"]:
             return self._undo_refusal(goal, where)
+        if goal.destination in (link["save"], link["restore"]):
+            return self._table_refusal(goal, where)
         fixed = not goal.object_id and goal.label in link["fixed"] and goal.destination == link["destination"]      # 정해진 자리에 있다. 카메라로 찾지 않는다
         if self.frame != self.cfg["frames"]["base"] and not fixed:
             return f"좌표 기준이 달라요: {self.frame}"
@@ -284,6 +293,16 @@ class RobotNode(Node):
             return self.arm.fault
         if not goal.object_id or goal.object_id != self.arm.undo[0]:
             return "되돌릴 것이 없어요"
+        if where is None:
+            return "팔 위치를 몰라요"
+        return path.check_path([where[0]], self.cfg)[1] or self._people_check([where[0]])
+
+    def _table_refusal(self, goal, where) -> str:
+        """테이블 저장·되돌리기. 환자에게 주는 것이 아니라서 환자 카드는 보지 않는다. 물건마다의 검사는 서버가 옮길 때마다 한다."""
+        if self.arm.fault:
+            return self.arm.fault
+        if goal.destination == self.cfg["fetch_link"]["restore"] and goal.object_id not in [t["id"] for t in self.arm.tables]:
+            return "저장한 테이블을 찾지 못했어요"
         if where is None:
             return "팔 위치를 몰라요"
         return path.check_path([where[0]], self.cfg)[1] or self._people_check([where[0]])
@@ -400,7 +419,7 @@ class RobotNode(Node):
             r = self._finish(handle, Deliver.Result(), False)
             r.reason = why
             return r
-        self.giving = "" if goal.destination == self.cfg["fetch_link"]["origin"] else goal.label
+        self.giving = "" if goal.destination in [self.cfg["fetch_link"][k] for k in ("origin", "save", "restore")] else goal.label
         if fetches:
             return self._fetch(handle, goal)
         for name in path.PHASES:
@@ -418,18 +437,21 @@ class RobotNode(Node):
         def note(phase: str, holding: bool) -> None:
             with self.lock:
                 self.phase = phase
-                self.holding = (goal.object_id or goal.label) if holding else self.holding
+                self.holding = (goal.object_id or goal.label) if holding else ""
             handle.publish_feedback(Deliver.Feedback(phase=phase))
-        back = goal.destination == self.cfg["fetch_link"]["origin"]
-        do = (lambda halt: self.arm.put_back(goal.object_id, halt, note)) if back else (lambda halt: self.arm.deliver(goal.label, halt, note, goal.destination))
-        ok = self._step(handle, Deliver.Feedback(), "되돌리기" if back else "가져오기", do)
+        link = self.cfg["fetch_link"]
+        name = {link["origin"]: "되돌리기", link["save"]: "테이블 보기", link["restore"]: "테이블 되돌리기"}.get(goal.destination, "가져오기")
+        back = name != "가져오기"                    # 환자에게 건네는 일이 아니다
+        do = {"되돌리기": lambda halt: self.arm.put_back(goal.object_id, halt, note), "테이블 보기": lambda halt: self.arm.save_table(goal.label, halt, note),
+              "테이블 되돌리기": lambda halt: self.arm.restore(goal.object_id, halt, note)}.get(name) or (lambda halt: self.arm.deliver(goal.label, halt, note, goal.destination))
+        ok = self._step(handle, Deliver.Feedback(), name, do)
         self.gone = self.arm.gone and not back
         with self.lock:
             stopped = self.latch.stopped or self.halt.is_set()
             if ok:
                 self.holding = ""
         r = self._finish(handle, Deliver.Result(), ok)
-        if not ok and not stopped:
+        if not stopped and (not ok or name.startswith("테이블")):      # 테이블은 다 됐어도 무엇이 남았는지 말해 준다
             r.reason = self.arm.why
         elif not ok and self.cancelled and not self.latch.stopped:
             r.reason = STAYED              # 서버 팔은 취소해도 돌려놓지 못하고 그 자리에 선다
@@ -491,6 +513,10 @@ class RobotNode(Node):
             m.refused = self.refused
             m.undo_id, m.undo_name = getattr(self.arm, "undo", ("", ""))
         self.pub_status.publish(m)
+        saved = json.dumps(getattr(self.arm, "tables", []), ensure_ascii=False)
+        if saved != self.sent_tables:
+            self.sent_tables = saved
+            self.pub_tables.publish(String(data=saved))
 
 
 def _real_arm(cfg: dict, node: Node, root: Path):
