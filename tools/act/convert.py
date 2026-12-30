@@ -42,7 +42,12 @@ def parts(rows: list, events: list) -> dict:
     up = max((e["t"] for e in events if e["name"] == "lift_done"), default=None)
     if up is None:
         raise SystemExit("병을 들어 올린 시각이 없는 녹화입니다")
-    return {"grasp": [r for r in rows if r["t"] <= up], "pour": [r for r in rows if r["t"] > up]}
+    t = {e["name"]: e["t"] for e in events}
+    held, tilt, back = [r for r in rows if r["t"] > up], t["pour_tilt"], t["pour_upright"]
+    # carry: 든 병을 컵 옆까지, tilt: 기울여 붓기, upright: 다시 세우기 (2026-12-30 사용자: 더 세분화). 로봇이 모델에 묻는 단계(vla_pour.py)와 같다
+    # pour는 이 셋을 합친 것이다. cup-pour-smolvla v1이 그렇게 배웠다
+    return {"grasp": [r for r in rows if r["t"] <= up], "pour": held, "carry": [r for r in held if r["t"] <= tilt],
+            "tilt": [r for r in held if tilt < r["t"] <= back], "upright": [r for r in held if r["t"] > back]}
 
 
 def split_up(eps: list, val: list, c: dict) -> tuple:
@@ -64,7 +69,7 @@ def steps(c: dict) -> int:
             continue
         for d in episodes(one, thing):
             rows, events = ([json.loads(x) for x in (d / f).read_text(encoding="utf-8").splitlines()] for f in ("synced.jsonl", "events.jsonl"))
-            for name, got in parts(rows, events).items():
+            for name, got in ((k, v) for k, v in parts(rows, events).items() if k in one["parts"]):
                 lines.append({"episode": d.name, "thing": thing, "step": name, "task": one["parts"][name], "from": got[0]["i"], "to": got[-1]["i"],
                               "seconds": round(got[-1]["t"] - got[0]["t"], 1)})
                 n[one["parts"][name]] += 1

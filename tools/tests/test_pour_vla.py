@@ -30,7 +30,7 @@ def test_the_model_carries_tilts_and_rights(tmp_path, off):
     steps = []
     t, st, w, m = make(tmp_path, lambda text: steps.append(text) or "", off=off)
     assert t.once() == ("poured", "붓고 병을 제자리에 두었어요")
-    assert {"grasp", "pour"} == set(m.asked) and home(st, w) and w.width() == 0.1
+    assert list(dict.fromkeys(m.asked)) == ["grasp", "carry", "tilt", "upright"] and home(st, w) and w.width() == 0.1
     assert np.hypot(w.bodies[0].x - 0.60, w.bodies[0].y) < 0.006                    # 병은 제자리에
     assert [e["event"] for e in t.events] == ["model_done", "pour_tilt", "model_tilt", "pour_upright", "model_upright", "pour_done"]
     assert "컵 옆으로 옮기기 (모델)" in steps and "병 기울이기 (모델)" in steps and "병 세우기 (모델)" in steps              # 모델이 움직이기 전마다 묻는다
@@ -70,7 +70,7 @@ def test_stopped_while_the_model_carries_it_goes_back_the_way_it_came(tmp_path):
     t, st, w, m = make(tmp_path)
 
     def bend(name, path, grip):
-        if name == "pour" and m.asked.count("pour") == 2:
+        if name == "carry" and m.asked.count("carry") == 2:
             st.watch.why = "사람이 멈춤"
         return path, grip
     m.bend = bend
@@ -160,3 +160,21 @@ def test_no_model_file_no_start():
     cfg["smolvla_pour"]["sha256"] = ""
     with pytest.raises(SystemExit, match="정해지지 않았습니다"):
         pt.model(cfg)
+
+
+@pytest.mark.parametrize("tasks,want", [({"grasp": "g", "pour": "p"}, ["g", "p", "p", "p"]), ({"grasp": "g", "carry": "c", "tilt": "t", "upright": "u"}, ["g", "c", "t", "u"])])
+def test_each_step_is_asked_in_the_words_the_model_learned(tasks, want):
+    """붓기를 한 글로 배운 모델(v1)과 네 단계로 배운 모델 모두 (2026-12-30)."""
+    said = []
+
+    class Client:
+        m = {}
+
+        def ask(self, *a):
+            said.append(self.m["task"])
+    model = pt.Tasks(Client(), tasks)
+    for name in ("grasp", "carry", "tilt", "upright"):
+        model.at(name).ask(None, None, None)
+    assert said == want
+    with pytest.raises(KeyError):
+        model.at("없는 일").ask(None, None, None)

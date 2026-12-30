@@ -87,14 +87,16 @@ def on_table(cup: side_pick.Spot, thing: dict, table: float) -> side_pick.Spot:
 
 
 class Tasks:
-    """모델 하나에 할 일 글을 바꿔 가며 묻는다. at("grasp"), at("pour")가 PolicyClient와 같은 모양(ask)을 준다."""
+    """모델 하나에 할 일 글을 바꿔 가며 묻는다. at("grasp"), at("carry"), at("tilt"), at("upright")가 PolicyClient와 같은 모양(ask)을 준다.
+    붓기를 한 가지 글(pour)로 배운 모델(v1)에는 뒤의 셋을 모두 그 글로 묻는다."""
 
     def __init__(self, client, tasks: dict):
         self.client, self.tasks = client, tasks
 
     def at(self, name: str):
         def ask(img, joints, width):
-            self.client.m = {**self.client.m, "task": self.tasks[name]}
+            said = self.tasks.get(name) or (self.tasks["pour"] if name in ("carry", "tilt", "upright") else self.tasks[name])
+            self.client.m = {**self.client.m, "task": said}
             return self.client.ask(img, joints, width)
         return SimpleNamespace(ask=ask)
 
@@ -245,7 +247,7 @@ class Trial:
             self.pouring = pour.for_episode(run, run.spot, on_table(self.cup, self.thing, run.spot.table), self.thing, shots)
             if self.model:
                 axis = pour.mouth_in_hand(run.spot, run.p.legs["up"][0], st.links)[1]
-                self.pouring = vla_pour.VlaPouring(self.pouring, axis, st.cam, self.model.at("pour"))
+                self.pouring = vla_pour.VlaPouring(self.pouring, axis, st.cam, self.model.at("carry"), self.model.at("tilt"), self.model.at("upright"))
         except side_pick.NoWay as e:
             back = run.leave()
             return ("halted", f"{e}. 도로 내려놓다가 멈춤: {back}") if back else ("missed", f"부을 길이 없어 병을 도로 두었어요: {e}")

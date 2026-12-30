@@ -70,10 +70,11 @@ def turn(path, grip, now, p, up: bool, cfg: dict) -> list:
 
 
 class VlaPouring(Pouring):
-    def __init__(self, ref: Pouring, axis, camera, policy):
+    def __init__(self, ref: Pouring, axis, camera, policy, tilt=None, upright=None):
         """ref: 규칙으로 만든 붓기 (pour.for_episode). axis: 병의 위쪽 방향, 손끝 좌표계 (pour.mouth_in_hand). policy.ask(그림, 관절, 폭): PolicyClient와 같은 모양."""
         super().__init__(ref.run, ref.p, ref.hold_s, ref.rec)
         self.axis, self.camera, self.policy = axis, camera, policy
+        self.turns = {False: tilt or policy, True: upright or policy}      # 기울일 때와 세울 때 물을 곳. 글이 단계마다 다르다
         self.cup = ref.cup
         self.start = self.path[0]
         self.path = [self.start]                          # 실제로 지나온 길. 돌아올 때와 멈춘 뒤 되돌아올 때 쓴다
@@ -129,7 +130,7 @@ class VlaPouring(Pouring):
                 break
             img = run._look()
             now = np.asarray(run.arm.joints(), float)
-            path, grip = self.policy.ask(img, now, run.arm.width())
+            path, grip = self.turns[up].ask(img, now, run.arm.width())
             points = turn(path, np.asarray(grip), now, self.p, up, run.c)
             if not points or (part(points[-1], self.p) - part(now, self.p)) * way < v["least"]:
                 why = "모델이 반대로 돌거나 잰 길에서 벗어나려 함"

@@ -59,3 +59,12 @@ def test_training_never_moves_the_picture():
     """그림을 밀거나 돌리면 답(손끝 움직임)과 어긋난다."""
     t = m.settings()["train"]["image_transforms"]
     assert t and {v["type"] for v in t.values()} <= {"ColorJitter", "SharpnessJitter"}
+
+
+def test_pouring_is_split_into_steps_without_gaps():
+    """집기, 옮기기, 기울이기, 세우기로 나뉘고, 뒤의 셋을 이으면 전의 붓기 하나와 같다 (2026-12-30 사용자: 더 세분화)."""
+    q6 = [0.0] * 6 + [30.0, 60.0, 60.0, 30.0] + [0.0] * 4
+    rows = [{"t": float(i), "joint": [0, 0, 0, 0, 0, q]} for i, q in enumerate(q6)]
+    got = m.parts(rows, [{"name": n, "t": t} for n, t in (("lift_done", 2.0), ("pour_tilt", 5.0), ("pour_upright", 8.0))])
+    assert [[r["t"] for r in got[k]] for k in ("grasp", "carry", "tilt", "upright")] == [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10]]
+    assert got["carry"] + got["tilt"] + got["upright"] == got["pour"]

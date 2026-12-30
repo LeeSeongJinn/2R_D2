@@ -98,7 +98,8 @@ def score(net, c: dict, sp_: dict, which: list, cfg: dict, thing: dict, others: 
 def tilt_from(act, axis, links) -> int:
     """시연에서 병을 기울이기 시작한 장면. 2도 넘게 기운 첫 장면의 바로 앞."""
     a = np.array([lean(np.radians(q[:6]), axis, links) for q in act])
-    return max(1, int(np.flatnonzero(a > a[0] + np.radians(2.0))[0]) - 1)
+    tips_at = np.flatnonzero(a > a[0] + np.radians(2.0))
+    return max(1, int(tips_at[0]) - 1) if len(tips_at) else len(act) - 1      # carry 단계는 기울이기 바로 앞에서 끝난다
 
 
 def score_carry(net, c: dict, sp_: dict, which: list, cfg: dict, task: str, others: list, every: int = 8) -> dict:
@@ -174,7 +175,10 @@ def main() -> int:
             for part, said in tasks[t]["parts"].items():
                 mine = [i for i in which if sp_["source"][i]["task"] == said]
                 rest = [tasks[o]["task"] for o in done if o != t] + [x for x in tasks[t]["parts"].values() if x != said]
-                if part == "pour":
+                if part in ("tilt", "upright"):
+                    print(f"{t}:{part}: 채점하는 자가 아직 없습니다. 건너뜁니다")
+                    continue
+                if part in ("pour", "carry"):
                     out[f"{t}:{part}"] = score_carry(net, c, sp_, mine, cfg, said, rest, a.every)
                 else:
                     out[f"{t}:{part}"] = score(net, c, sp_, mine, cfg, {**cfg["things"]["bottle_open"], "task": said}, rest, a.every)
