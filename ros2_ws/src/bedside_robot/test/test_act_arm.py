@@ -106,6 +106,6 @@ def test_it_knows_how_long_the_controller_stretches_a_path():
     path = [np.full(6, np.radians(2.14 * k)) for k in range(1, 34)]
     assert 8.6 < arm.takes(np.zeros(6), path) < 9.5
     arm.acc = np.radians(30)
-    assert arm.takes(np.zeros(6), path) < 7.5
+    assert 8.6 < arm.takes(np.zeros(6), path) < 9.5                 # 가속도를 올려도 제어기의 시간은 줄지 않았다 (실물 2026-12-30)
     arm.start_path(path, 4.0)
     assert np.isclose(dr.sent[-1][3], 30)

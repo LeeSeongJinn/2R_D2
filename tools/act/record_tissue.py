@@ -50,6 +50,7 @@ class NoModel:
 class Pull(BoxRun):
     """그리퍼를 닫은 때를 녹화에 남기는 휴지 뽑기."""
     rec = way = None                                              # way: 갑 위까지 가는 점들
+    unsure = False
     below, hangs, least = None, 0.0, 0.0                          # below(관절): 손끝 아래가 가려진 비율. least: 이만큼이면 휴지가 매달린 것
     up = None                                                     # 낮은 곳에서 올라갈 때의 가속도. 내려갈 때는 힘 한계가 8N이라 올리지 않는다
 
@@ -99,15 +100,17 @@ class Pull(BoxRun):
         self.rec.event("close_done", width=round(self.r.widths[-1] * 1000, 1))
 
     def _lifted(self) -> bool:
-        """폭이 두껍거나, 들어 올린 손끝 아래에 매달린 것이 보이면 뽑은 것."""
+        """올렸으면 뽑은 것으로 친다. 폭도 얇고 손끝 아래도 덜 가려졌으면 unsure로 적어, 학습 전에 사진으로 확인한다.
+        폭이나 깊이로 놓쳤다고 한 4회가 모두 실제로는 물고 있었다 (실물 2026-12-30 16:17~16:31)."""
         q = np.asarray(self.arm.joints(), float)
         if self._tip(q)[0][2] < self.c["done_z"]:
             return False
         self.r.widths.append(self.arm.width())
         self.hangs = self.below(q)
         self.say(f"손끝 아래가 가려진 비율 {self.hangs * 100:.0f}%, 닫은 폭 {self.r.widths[-1] * 1000:.1f}mm")
-        if self.r.widths[-1] <= self.c["gripper"]["held_width"] and self.hangs < self.least:
-            raise Halt(EMPTY[1])
+        self.unsure = self.r.widths[-1] <= self.c["gripper"]["held_width"] and self.hangs < self.least
+        if self.unsure:
+            self.say("휴지를 물었는지 확실하지 않습니다. 못 뽑았으면 다음 Enter 대신 '실패'를 치세요")
         return True
 
 
@@ -199,7 +202,7 @@ class Station(rp.Station):
         run.below, run.least = self.below, self.c["many"]["hang"]["least"]
         run.rec, run.hint, run.way = self.rec, xy, way            # hint가 있으면 모델에 묻기 전에 way로 간다
         r = run.run()
-        self.rec.meta.update(hangs=round(run.hangs, 2), why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
+        self.rec.meta.update(hangs=round(run.hangs, 2), unsure=run.unsure, why=r.reason if not r.ok else "", aim=r.aim, width_mm=round(r.widths[-1] * 1000, 1) if r.widths else None)
         self.rec.end("test" if test and r.ok else "success" if r.ok else "fail")
         bad = check_episode(self.rec.last)
         self.why = "" if r.ok else r.reason

@@ -162,8 +162,9 @@ def test_the_fast_tissue_run_splits_at_the_low_zone(monkeypatch, tmp_path):
 def test_an_empty_hand_goes_home_open(monkeypatch, tmp_path):
     st, w = tissue(monkeypatch, tmp_path, slip="empty", fast=30.0)
     monkeypatch.setattr(rp, "wait", lambda *a, **k: "")
-    assert st.once(*st.look_once()) == "" and st.why in rt.EMPTY
-    assert meta(st)["result"] == "fail" and not st.spots and rt.rt.at_home(w, st.act) and w.width() > 0.09
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
+    assert st.once(*st.look_once()) == "" and st.why == ""                           # 놓쳤다고 단정하지 않고 표시만 남긴다
+    assert meta(st)["result"] == "success" and meta(st)["unsure"] and rt.rt.at_home(w, st.act) and w.width() > 0.09
 
 
 def test_a_thin_tissue_is_pulled_though_the_width_says_empty(monkeypatch, tmp_path):
@@ -179,7 +180,7 @@ def test_a_thin_tissue_is_pulled_though_the_width_says_empty(monkeypatch, tmp_pa
         paper.parts = [("box", 0.006, 0.060, -0.090, 0.040, (255, 255, 255))]
     monkeypatch.setattr(w, "close_gripper", pull)
     assert st.once(*st.look_once()) == "" and st.why == ""
-    assert meta(st)["result"] == "success" and meta(st)["hangs"] >= st.c["many"]["hang"]["least"] and w.width() > 0.09
+    assert meta(st)["result"] == "success" and not meta(st)["unsure"] and w.width() > 0.09
 
 
 def test_does_not_start_beside_a_hand_or_without_a_box(monkeypatch, tmp_path):
