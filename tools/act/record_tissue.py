@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -114,23 +115,33 @@ class Pull(BoxRun):
         return True
 
 
-PAPER = 0.13      # 갑 가운데에서 이 안에서 끝나는 모르는 덩어리는 뽑을 휴지다 [m]. 오늘 기록에서 휴지는 86mm까지. side.yaml record.many.box.paper가 있으면 그것 (임시값)
-
-
+PAPER = 0.17      # 갑 가운데에서 이 안에 있는 밝고 색이 옅은 조각은 휴지나 갑의 모서리다 [m] (임시값)
+PALE = (60, 110, -5)     # 조각의 가운데 화소가 채도 이하, 밝기 이상, 빨강-파랑 이하이면 휴지. 오늘 기록: 휴지 21~32, 161~188, -12~-22 / 사람 손 29~42, 151~165, +17~+25
+SPECK = 40               # 점이 이보다 적은 조각은 깊이 얼룩이다. 사람 손은 조각마다 700점 넘게 보였다 (임시값)
+WAIT = 15                # 갑 옆의 손이 빠지기를 기다리며 다시 보는 횟수 (임시값)
 SHORT = 0.10      # 먼 갑 앞에 이만큼까지 덜 가서 선다 [m]. 잰 휴지까지 aim.shift_max(15cm)를 넘지 않게 (임시값)
 
 
-def not_paper(lumps: list, xy, reach: float, join: float = 0.045) -> list:
-    """모르는 덩어리에서 뽑을 휴지를 뺀 것. 이어진 조각들이 모두 갑 가운데(xy)에서 reach 안에 있으면 갑 위로 나온 휴지다.
-    사람 손이면 팔이 갑 밖으로 이어지므로 남는다 (실물 2026-12-30: 휴지를 모르는 물건으로 보고 2회 멈췄고, 1회는 진짜 사람 팔이었다)."""
-    at, group = np.array([[o.x, o.y] for o in lumps]).reshape(-1, 2), list(range(len(lumps)))
-    for i in range(len(lumps)):
-        for j in range(i):
-            if np.hypot(*(at[i] - at[j])) < join and group[i] != group[j]:
-                old, new = group[i], group[j]
-                group = [new if g == old else g for g in group]
-    far = {g for g, p in zip(group, at) if np.hypot(*(p - np.asarray(xy, float))) > reach}
-    return [o for o, g in zip(lumps, group) if g in far]
+def not_paper(lumps: list, xy, img, depth_m, k, pose, reach: float = PAPER) -> list:
+    """모르는 조각들에서 뽑을 휴지를 뺀 것. 갑 가운데(xy)에서 reach 안이고, 그 조각이 휴지처럼 밝고 옅고 푸르스름하면 휴지다.
+    사람 손은 붉고 옷은 짙거나 어두워 남는다. 이어진 덩어리로 보면 잔 얼룩이 휴지와 사람을 한 덩어리로 이었다 (실물 2026-12-30 17:05)."""
+    near = [o for o in lumps if np.hypot(o.x - xy[0], o.y - xy[1]) < reach]
+    if not near:
+        return lumps
+    d = np.asarray(depth_m)
+    v, u = np.nonzero(d > 0)
+    p = sp._points(d, np.ones(d.shape, bool), k, pose)
+    bgr = cv2.resize(img, (d.shape[1], d.shape[0]))
+    hsv, warm = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV), bgr[..., 2].astype(int) - bgr[..., 0]
+    out = []
+    for o in lumps:
+        if any(o is n for n in near):
+            at = (np.abs(p[:, 0] - o.x) < 0.02) & (np.abs(p[:, 1] - o.y) < 0.02) & (p[:, 2] > rp.TABLE_Z + 0.03)
+            c = hsv[v[at], u[at]]
+            if at.sum() < SPECK or (np.median(c[:, 1]) < PALE[0] and np.median(c[:, 2]) > PALE[1] and np.median(warm[v[at], u[at]]) < PALE[2]):
+                continue
+        out.append(o)
+    return out
 
 
 class Station(rp.Station):
@@ -163,7 +174,7 @@ class Station(rp.Station):
         # 갑 옆에 모르는 것이 있어도 막지 않고 피해 간다 (2026-12-30 사용자). 갑과 그 위의 휴지는 뺀다
         near = side_pick.Spot(x, y, top, 0.0, top + self.c["paper"]["up"], rp.TABLE_Z)
         self.lumps = sp.lumps(self.views[0][0], d, self.k, pose, near, {"half": size * 0.7, "round": True}, self.c, self.cfg["others"])
-        self.lumps = not_paper(self.lumps, (x, y), self.c["many"]["box"].get("paper", PAPER))
+        self.lumps = not_paper(self.lumps, (x, y), img, d, self.k, pose)
         self.cfg["others"] = [*self.cfg["others"], *self.lumps]
         return np.array([x, y])
 
@@ -296,6 +307,13 @@ class Station(rp.Station):
                 continue
             try:
                 xy, way = self.look_once()
+                for i in range(WAIT):                        # Enter를 누르고 손을 빼는 사이면 기다렸다가 바로 출발한다. 끝까지 있어도 길이 비면 간다
+                    if not any(np.hypot(o.x - xy[0], o.y - xy[1]) < PAPER for o in self.lumps):
+                        break
+                    if not i:
+                        print("  갑 옆에 손 같은 것이 보입니다. 비키면 바로 출발합니다", flush=True)
+                    time.sleep(0.3)
+                    xy, way = self.look_once()
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 print(f"  출발하지 않음: {e}")
                 if test:

@@ -249,14 +249,27 @@ def test_the_tissue_trial_asks_nothing(monkeypatch, tmp_path):
     assert rt.rt.at_home(w, st.act) and w.width() > 0.09
 
 
-def test_the_tissue_itself_is_not_an_unknown_thing_but_an_arm_over_the_box_is():
-    """실물 2026-12-30: 높이 솟은 휴지를 모르는 물건으로 보고 멈췄다. 사람 팔은 갑 밖으로 이어지므로 남아야 한다."""
-    from types import SimpleNamespace as NS
-    at = lambda *xy: [NS(x=x, y=y) for x, y in xy]  # noqa: E731
-    paper, arm = at((0.378, 0.073), (0.405, 0.066), (0.421, 0.061)), at(*[(0.38, 0.09 - 0.03 * k) for k in range(8)])
-    cup = at((0.60, -0.10))
-    assert rt.not_paper(paper + cup, (0.376, 0.089), 0.13) == cup
-    assert rt.not_paper(arm, (0.376, 0.089), 0.13) == arm and rt.not_paper([], (0, 0), 0.13) == []
+@pytest.mark.parametrize("bgr,kept", [((190, 175, 170), False), ((135, 145, 160), True), ((40, 40, 40), True), ((90, 130, 30), True)])
+def test_the_tissue_itself_is_not_an_unknown_thing_but_a_hand_is(monkeypatch, tmp_path, bgr, kept):
+    """실물 2026-12-30: 높이 솟은 휴지를 모르는 물건으로 보고 멈췄다. 차례로 휴지, 손, 검은 옷, 초록 옷의 색."""
+    st, w = tissue(monkeypatch, tmp_path, [fs.Body("", 0.45, -0.12, 0.0, [("box", 0.03, 0.03, 0.0, 0.16, bgr)])])
+    st.find()
+    assert any(math.hypot(o.x - 0.45, o.y + 0.12) < 0.05 for o in st.lumps) == kept
+
+
+def test_it_waits_for_a_hand_to_leave(monkeypatch, tmp_path):
+    hand = fs.Body("", 0.45, -0.12, 0.0, [("box", 0.03, 0.03, 0.0, 0.16, (135, 145, 160))])
+    st, w = tissue(monkeypatch, tmp_path, [hand], fast=30.0, mode="test")
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
+    seen, was = [], st.look_once
+
+    def look():
+        seen.append(1)
+        if len(seen) == 3:
+            w.bodies.remove(hand)
+        return was()
+    monkeypatch.setattr(st, "look_once", look)
+    assert st.loop(np.random.default_rng(0)) == 0 and len(seen) == 3 and meta(st)["result"] == "test"
 
 
 @pytest.mark.parametrize("xy", [(0.57, 0.0), (0.56, 0.12), (0.46, 0.28), (0.42, -0.28)])
