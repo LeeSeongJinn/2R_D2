@@ -379,3 +379,20 @@ def test_a_box_that_is_recognised_but_measured_wrong_is_gone_around(monkeypatch,
     x, y = (np.array([getattr(o, k) for o in st.rough]) for k in "xy")
     assert len(st.rough) and np.hypot(x - 0.64, y - 0.20).max() < 0.06 and max(o.top for o in st.rough) > 0.17
     assert all(o in st.cfg["others"] for o in st.rough) and st.arranged_now(spot)
+
+
+def test_nothing_is_put_on_a_plate(monkeypatch, tmp_path):
+    """접시는 깊이로는 책상과 구분이 안 돼, 그 위에 놓은 컵이 넘어졌다 (실물 2026-12-30). 색으로 보고 피한다."""
+    plate = fs.Body("", 0.62, 0.08, 0.0, [("box", 0.07, 0.07, 0.0, 0.012, (235, 235, 235))])
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.55, -0.12), plate], many=True)
+    spot = st.look()
+    assert len(st.low) and not st.lumps                                           # 솟은 것으로는 안 보인다
+    r = st.thing["widest"]
+    off = lambda g: max(abs(g.x - 0.62), abs(g.y - 0.08)) - 0.07  # noqa: E731
+    some = st.goals(spot, np.random.default_rng(0))
+    assert len(some) > 20 and min(off(g) for g in some) > r - 0.005
+    st.low = np.empty((0, 2))
+    assert min(off(g) for g in st.goals(spot, np.random.default_rng(0))) < 0      # 이 검사가 없으면 접시 위도 고른다
+    w.bodies.remove(plate)
+    st.look()
+    assert not len(st.low)                                                        # 빈 책상

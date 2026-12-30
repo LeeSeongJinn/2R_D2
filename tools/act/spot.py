@@ -308,6 +308,28 @@ def beside_points(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) 
     return p[(np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
 
 
+def covered(img, mask, k, t, table: float, c: dict) -> np.ndarray:
+    """책상에서 나무색이 아닌 넓은 자리들의 점 (N, 2) m: 접시처럼 낮아서 깊이로는 못 보는 것. mask: 이미 아는 물건들의 픽셀 (빼고 본다).
+    그늘은 밝기만 바뀌므로 색조(Lab의 a, b)만 비교한다."""
+    g = c["bare"]
+    xy = np.stack(np.meshgrid(np.arange(*g["x"], g["cell"]), np.arange(-g["y"], g["y"], g["cell"]), indexing="ij"), -1)
+    u = np.round(pixels(np.c_[xy.reshape(-1, 2), np.full(xy[..., 0].size, table)], k, t)).astype(int)
+    h, w = img.shape[:2]
+    known = cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) > 0
+    ok = (u[:, 0] >= 0) & (u[:, 0] < w) & (u[:, 1] >= 0) & (u[:, 1] < h)
+    ok[ok] = ~known[u[ok, 1], u[ok, 0]]
+    if not ok.any():
+        return np.empty((0, 2))
+    lab = cv2.cvtColor(cv2.GaussianBlur(img, (5, 5), 0), cv2.COLOR_BGR2LAB).astype(float)[u[ok, 1], u[ok, 0], 1:]
+    odd = np.zeros(len(u), np.uint8)
+    odd[ok] = np.linalg.norm(lab - np.median(lab, 0), axis=1) > g["chroma"]
+    n = max(1, round(g["thin"] / g["cell"]))
+    odd = cv2.morphologyEx(odd.reshape(xy.shape[:2]), cv2.MORPH_OPEN, np.ones((n, n), np.uint8))
+    _, lab_, stats, _ = cv2.connectedComponentsWithStats(odd)
+    big = np.flatnonzero(stats[:, cv2.CC_STAT_AREA] * g["cell"] ** 2 > g["least"])
+    return xy[np.isin(lab_, big[big > 0])]
+
+
 def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
     """책상에서 솟아 있는데 무엇인지 모르는 덩어리들 (body.Post). 잡을 물건(s)과 known(자리를 아는 것들)은 뺀다. 덩어리는 block 크기의 네모 여러 개로 나눠, 솟은 점이 있는 데만 덮는다."""
     g, me = c["lumps"], body.Post("", s.x, s.y, thing.get("widest", thing["half"]) * (1.0 if thing.get("round") else math.sqrt(2)), 0.0, s.top, round=True)
