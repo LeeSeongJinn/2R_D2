@@ -261,9 +261,9 @@ def main() -> int:
             print(f"휴지 갑: 앞으로 {xy[0] * 100:.0f}, 왼쪽으로 {xy[1] * 100:.0f}cm. 갈 수 있습니다. 확인만 했고 움직이지 않았습니다")
             return 0
         if a.test or not rt.at_home(arm, act):
-            print(f"⚠ {act['go_wait_s']}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 팔 근처를 비우세요", flush=True)
+            print(f"⚠ {st.cfg['go_wait_s']:g}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 팔 근처를 비우세요", flush=True)
             try:
-                time.sleep(act["go_wait_s"])
+                time.sleep(st.cfg["go_wait_s"])
             except KeyboardInterrupt:
                 return 0
         with st.watch:

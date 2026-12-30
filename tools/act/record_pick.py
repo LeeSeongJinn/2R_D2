@@ -185,7 +185,7 @@ class Station:
         desk: 자리를 아는 붙박이 (integrated.table.desk). 옆 물건과의 틈은 가는 동안의 검사도 같은 값을 쓴다."""
         self.goes = self.remembers = True
         any_size(self.pcfg)
-        self.cfg = {**self.cfg, "side": {**self.cfg["side"], "space": self.c["many"]["space"]}}
+        self.cfg = {**self.cfg, "go_wait_s": self.c["auto"]["go_s"], "side": {**self.cfg["side"], "space": self.c["many"]["space"]}}
         self.fixed = [*self.fixed, *desk]
 
     def _old_spots(self) -> list:
@@ -1060,9 +1060,9 @@ def main() -> int:
         st.go = a.go
         ask_home = not (a.go or a.many or a.auto)                    # 이것들은 묻는 대신 알리고 몇 초 뒤에 간다
         if a.go or a.auto or a.many and not rt.at_home(arm, cfg):
-            print(f"⚠ {cfg['go_wait_s']}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 책상에는 {st.thing['name']}{'과 다른 물건 1~3개' if a.many else ''}만, 로봇 앞과 오른쪽 50cm에는 사람이 없게 하세요", flush=True)
+            print(f"⚠ {st.cfg['go_wait_s']:g}초 뒤 팔이 움직입니다 (그만두기: Ctrl+C). 비상정지 옆에 서고, 책상에는 {st.thing['name']}{'과 다른 물건 1~3개' if a.many else ''}만, 로봇 앞과 오른쪽 50cm에는 사람이 없게 하세요", flush=True)
             try:
-                time.sleep(cfg["go_wait_s"])
+                time.sleep(st.cfg["go_wait_s"])
             except KeyboardInterrupt:
                 return 0
         with st.watch:
