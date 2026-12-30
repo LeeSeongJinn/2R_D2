@@ -14,11 +14,28 @@ STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건�
 AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
 HAND_PHASES = ("이동", "놓기")
 HOLDS = "쥐고 섬"                                   # 통합 프로그램이 [멈춤] 뒤 물건을 쥔 채 서 있다 (tools/integrated/voice.py HOLDS)
-# 충전기 꽂기 (통합 프로그램만). 물건이 아니라 일이라서 단계와 말이 따로 있다. plug_check(옆 사람 확인)는 여러 번 나오므로 막대에 없다
-PLUG_STEPS = ["알아듣기", "자리 보기", "잡기", "꽂기", "끝까지 누르기"]
-PLUG_AT = {"find": 1, "grasp": 2, "plug": 3, "press": 4, "done": 5}
-PLUG_SAYS = {"find": "충전기 자리를 보고 있어요", "plug_check": "옆 사람이 확인하고 있어요", "grasp": "충전기를 잡고 있어요",
-             "plug": "충전기를 꽂고 있어요", "press": "충전기를 끝까지 누르고 있어요"}
+# 통합 프로그램만의 일. 물건을 가져다주는 것이 아니라서 단계와 말이 따로 있다. checks(옆 사람 확인)는 여러 번 나오므로 막대에 없다
+JOBS = {
+    "plug": {"tile": "충전기 꽂기", "word": "충전기 꽂아", "steps": ["알아듣기", "자리 보기", "잡기", "꽂기", "끝까지 누르기"],
+             "at": {"find": 1, "grasp": 2, "plug": 3, "press": 4, "done": 5},
+             "says": {"find": "충전기 자리를 보고 있어요", "plug_check": "옆 사람이 확인하고 있어요", "grasp": "충전기를 잡고 있어요",
+                      "plug": "충전기를 꽂고 있어요", "press": "충전기를 끝까지 누르고 있어요"},
+             "done": "충전기를 꽂았어요", "refused": "지금은 충전기를 꽂을 수 없어요", "failed": "충전기를 꽂지 못했어요"},
+    "feed": {"tile": "과자", "word": "과자", "card": "snack", "steps": ["알아듣기", "확인", "집기", "얼굴 보기", "먹기"],
+             "at": {"find": 1, "pick": 2, "face": 3, "eat": 4, "done": 5},
+             "says": {"find": "책상을 보고 있어요", "feed_check": "옆 사람이 확인하고 있어요", "pick": "과자를 집고 있어요", "face": "얼굴을 보며 가고 있어요",
+                      "eat": "과자를 드세요", "back": "로봇이 물러나고 있어요", "back_check": "옆 사람이 확인하면 물러나요"},
+             "done": "맛있게 드세요", "refused": "지금은 과자를 드릴 수 없어요", "failed": "과자를 드리지 못했어요"},
+}
+CHECKS = ("plug_check", "feed_check", "back_check")     # 이 단계의 이유 칸은 "번호\n질문"이다 (tools/integrated/voice.py confirm)
+
+
+def question(task: dict) -> dict | None:
+    """옆 사람에게 묻고 있는 것 {id, text}. 없으면 None."""
+    n, _, text = task["reason"].partition("\n")
+    return {"id": int(n), "text": text} if task["result"] == "running" and task["step"] in CHECKS and n.isdigit() and text else None
+
+
 NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "과자"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
@@ -36,14 +53,15 @@ STOP_WHY = (("긴급", "긴급 호출로 멈췄어요"), ("화면 정지", "화�
 
 
 class State:
-    def __init__(self, cfg: dict, items: dict, clock=time.monotonic, plug: bool = False):
-        """items: label → 이름들. cfg: backend.yaml. plug: [충전기 꽂기] 칸을 보인다 (보기만. items에 없어 누를 수 없다)."""
+    def __init__(self, cfg: dict, items: dict, clock=time.monotonic, plug: bool = False, feed: bool = False):
+        """items: label → 이름들. cfg: backend.yaml. plug, feed: [충전기 꽂기], [과자] 칸을 보인다. 손으로만 누를 수 있다 (통합 프로그램의 화면에서만)."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.items = items
         self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items]
-        if plug:
-            self.tiles.append({"id": "plug", "name": "충전기 꽂기"})
-        self.plug_at = 1                            # 꽂기를 어디까지 했나 (PLUG_AT)
+        self.jobs = [k for k, on in (("plug", plug), ("feed", feed)) if on]
+        self.tiles += [{"id": k, "name": JOBS[k]["tile"], "card": JOBS[k].get("card", k)} for k in self.jobs]      # card: 줄 수 없는 이유를 찾을 물건 이름
+        self.picks = {**items, **{k: (JOBS[k]["word"],) for k in self.jobs}}      # 누를 수 있는 것 → 이름들
+        self.job_at = 1                             # 그 일을 어디까지 했나 (JOBS의 at)
         self.task = {"request_id": "", "step": "", "result": "idle", "item": "", "reason": ""}
         self.task_at = self.changed_at = None
         self.robot = {"stopped": False, "needs_release": False, "phase": "", "reason": ""}
@@ -54,9 +72,9 @@ class State:
 
     def on_task(self, **task) -> None:
         with self.lock:
-            if task["item"] == "plug":
-                last = self.plug_at if task["request_id"] == self.task["request_id"] else 1
-                self.plug_at = PLUG_AT.get(task["step"], last)
+            if task["item"] in JOBS:
+                last = self.job_at if task["request_id"] == self.task["request_id"] else 1
+                self.job_at = JOBS[task["item"]]["at"].get(task["step"], last)
             key = lambda t: (t["request_id"], t["step"], t["result"])
             if key(task) != key(self.task):
                 self.changed_at = self.clock()
@@ -126,7 +144,7 @@ class State:
                 result = "idle"
             name = NAMES.get(t["item"], "물건")
             stopped = self.robot["stopped"] or self.robot["needs_release"] or result == "stopped"
-            plug = t["item"] == "plug"
+            job = JOBS.get(t["item"])
             done, mark, screen, title, sub = 0, "", "idle", "무엇을 가져다 드릴까요?", "눌러서 고르거나 말씀하세요"
             if not manager or not robot:
                 screen, title, sub = "offline", "화면 연결이 끊겼어요", "병상의 호출 버튼으로 간호사를 불러 주세요"
@@ -135,19 +153,18 @@ class State:
                 why = next((said for key, said in STOP_WHY if key in self.robot["reason"]), "")
                 if why:
                     sub = f"{why} · {sub}"
-                if plug:
-                    done, mark = self.plug_at, "fail"
+                if job:
+                    done, mark = self.job_at, "fail"
                 elif t["step"] in AT and t["step"] != "done":
                     done, mark = AT[t["step"]], "fail"
-            elif plug and result == "running" and t["step"] in PLUG_SAYS:
+            elif job and result == "running" and t["step"] in job["says"]:
                 # 취소는 find에서만 통합 프로그램에 닿는다. 그 뒤(moving)에는 멈춤만 있다
-                screen, title, done, mark = "busy" if t["step"] == "find" else "moving", PLUG_SAYS[t["step"]], self.plug_at, "now"
-                sub = "잠시만 기다려 주세요" if t["step"] in ("find", "plug_check") else "손은 가만히 두세요"
-            elif plug and result == "done":
-                screen, title, sub, done = "done", "충전기를 꽂았어요", "더 필요한 것이 있으면 말씀하세요", len(PLUG_STEPS)
-            elif plug and result in ("refused", "failed"):
-                title = "지금은 충전기를 꽂을 수 없어요" if result == "refused" else "충전기를 꽂지 못했어요"
-                screen, sub, done, mark = result, t["reason"], self.plug_at, "fail"
+                screen, title, done, mark = {"find": "busy", "eat": "eating"}.get(t["step"], "moving"), job["says"][t["step"]], self.job_at, "now"
+                sub = "잠시만 기다려 주세요" if t["step"] in ("find", *CHECKS) else "입으로 물고 살짝 당기세요" if t["step"] == "eat" else "가만히 계세요" if t["item"] == "feed" else "손은 가만히 두세요"
+            elif job and result == "done":
+                screen, title, sub, done = "done", job["done"], "더 필요한 것이 있으면 말씀하세요", len(job["steps"])
+            elif job and result in ("refused", "failed"):
+                screen, title, sub, done, mark = result, job[result], t["reason"], self.job_at, "fail"
             elif result == "running" and t["step"] == "choose":
                 screen, title, sub, done, mark = "choose", "어느 것을 드릴까요?", "누르거나 이름을 말씀하세요", 1, "now"
             elif result == "running" and t["step"] == "find":
@@ -172,7 +189,7 @@ class State:
             held = screen == "idle" and self.robot["phase"] == HOLDS
             if held:
                 title, sub = "로봇이 물건을 쥐고 있어요", "쥔 것을 손으로 받친 뒤 [놓기]를 누르세요"
-            return {"screen": screen, "held": held, "title": title, "sub": sub, "steps": PLUG_STEPS if plug else STEPS, "done": done, "mark": mark,
+            return {"screen": screen, "held": held, "title": title, "sub": sub, "steps": job["steps"] if job else STEPS, "ask": question(t) if screen == "moving" else None, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
                     "robot": robot, "called": called, "prompt": self.prompt if voice else "",
                     "camera": fresh(self.image_at),

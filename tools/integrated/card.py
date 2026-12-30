@@ -11,7 +11,7 @@ from card_gate import CardGate
 
 from .settings import C
 
-LABELS = {"휴지": "tissue", "컵": "cup", "물": "water", "충전기": "charger"}         # 할 일 → 환자 쪽 물건 이름 (items.yaml, DB의 Product)
+LABELS = {"휴지": "tissue", "컵": "cup", "물": "water", "충전기": "charger", "과자": "snack"}         # 할 일 → 환자 쪽 물건 이름 (items.yaml, DB의 Product)
 WAIT_S, WRITE_S = C["card"]["wait_s"], C["card"]["write_s"]
 
 

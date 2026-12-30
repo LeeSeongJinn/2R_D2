@@ -16,6 +16,7 @@ const THING = {
   충전기: '<path d="M62 70h56v60H62z" rx="8" fill="#fff" stroke="#0c2f47" stroke-width="3"/><path d="M76 70V48M104 70V48" stroke="#0c2f47" stroke-width="7"/><path d="M90 130c0 42 70 34 70-10V92" fill="none" stroke="#0c2f47" stroke-width="7"/><path d="M149 72h22v22h-22z" fill="#0c2f47"/>',
   꽂기: '<path d="M34 128h132v34H34z" fill="#fff" stroke="#0c2f47" stroke-width="3"/><path d="M50 145h12M138 145h12" stroke="#0c2f47" stroke-width="7" stroke-linecap="round"/><path d="M74 58h52v46H74z" fill="#bfe3f7" stroke="#0369a1" stroke-width="3"/><path d="M88 104v20M112 104v20" stroke="#0c2f47" stroke-width="7"/><path d="M100 14v26M89 31l11 12 11-12" fill="none" stroke="#0369a1" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>',
 };
+THING.과자 = '<ellipse cx="100" cy="152" rx="62" ry="12" fill="#fff" stroke="#0c2f47" stroke-width="3"/><path d="M74 62h52v88H74z" fill="#c98a4b" stroke="#0c2f47" stroke-width="3"/><path d="M74 62h52v40c-9 8-17-4-26 3s-17 4-26-2z" fill="#5b3418"/>';
 const pic = n => `<span class="pic"><svg viewBox="0 0 200 200" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><ellipse cx="100" cy="166" rx="66" ry="10" fill="#c3d4e3"/>${THING[n]}</svg></span>`;
 const live = (label, thing = "") => `<div class="live"><img alt="로봇 카메라 화면" hidden><svg class="scene" viewBox="0 0 800 340" preserveAspectRatio="xMidYMid slice" aria-label="로봇 그림">
   <rect width="800" height="340" fill="#dbe7f1"/><path d="M0 250h800v90H0z" fill="#b9cbdb"/>

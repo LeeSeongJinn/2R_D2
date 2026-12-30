@@ -160,7 +160,7 @@ def make_plug():
 
 def test_plug_tile_only_when_asked():
     assert "plug" not in [x["id"] for x in make()[0].view()["tiles"]]
-    assert make_plug()[0].view()["tiles"][-1] == {"id": "plug", "name": "충전기 꽂기"}
+    assert make_plug()[0].view()["tiles"][-1] == {"id": "plug", "name": "충전기 꽂기", "card": "plug"}
 
 
 def test_plug_steps_have_their_own_words():
@@ -222,3 +222,15 @@ def test_a_held_thing_is_told_until_it_is_let_go():
     s.on_robot(False, False, "쥐고 섬")
     v = s.view()
     assert v["screen"] == "idle" and v["held"] and "놓기" in v["sub"] and not s.resting()
+
+
+def test_feeding_has_its_own_screen_while_it_waits_at_the_mouth():
+    s = State(CFG, ITEMS, lambda: 100.0, feed=True)
+
+    def task(step, result="running", reason=""):
+        s.on_task(request_id="r", step=step, result=result, item="feed", reason=reason)
+        s.on_robot(False, False, "")
+        return s.view()
+    assert [task(k)["screen"] for k in ("find", "feed_check", "pick", "face", "eat", "back", "back_check")] == ["busy", "moving", "moving", "moving", "eating", "moving", "moving"]
+    assert task("back_check", reason="7\n비켜났습니까?")["ask"]["id"] == 7 and task("pick", reason="7\n옛 질문")["ask"] is None
+    assert task("find", "refused", "승인 전이에요")["sub"] == "승인 전이에요"

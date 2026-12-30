@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
-from backend.app.input import SAFE, allowed, deliver, eyes_level, eyes_pick, named, own_origins, pin_mock_env, same_page  # noqa: E402
+from backend.app.input import HANDS, SAFE, allowed, answer_text, deliver, eyes_level, eyes_pick, named, own_origins, pin_mock_env, same_page  # noqa: E402
 from backend.app.state import NAMES, State  # noqa: E402
 
 BODY_MAX, CALIB_MAX = 200, 600
@@ -47,7 +47,7 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
     @app.get("/api/state")
     def get_state():
         now = state.view()
-        return {**now, "mock": mock, "input": sender is not None, "picks": allowed("" if not sender else "safe" if now["held"] else level, state.items), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "", "eye_pick": eye_pick and sender is not None,
+        return {**now, "mock": mock, "input": sender is not None, "picks": allowed("" if not sender else "safe" if now["held"] else level, state.picks), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "", "eye_pick": eye_pick and sender is not None,
                 "gaze_on": gaze_on, "gaze_toggle": sender is not None,
                 "patient": patients.view() if patients else None, "patient_free": sender is not None and state.resting()}
 
@@ -140,11 +140,13 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
             return refused
         if data.get("by") == "eyes" and not eye_pick and data.get("pick") not in SAFE:
             return Response(status_code=403)
+        if data.get("by") == "eyes" and data.get("pick") in HANDS:
+            return Response(status_code=403)
         now = state.view()
         reach = eyes_level(level, data.get("pick"), state.items, data.get("by") == "eyes", eye_pick)
         if now["held"]:                            # 쥔 것을 놓기 전에는 아무것도 시킬 수 없다 (눈으로도)
             reach = "safe"
-        return Response(status_code=deliver(data.get("pick"), state.items, sender.send, sender.stop,
+        return Response(status_code=deliver(data.get("pick"), state.picks, sender.send, sender.stop,
                                             screen=now["screen"], level=reach, item=now["item"], on=data.get("item")))
 
     @app.post("/let-go")
@@ -158,6 +160,20 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         if not state.view()["held"]:
             return Response(status_code=409)
         sender.send("놓기")
+        return Response(status_code=200)
+
+    @app.post("/answer")
+    async def answer(request: Request):
+        """로봇 옆 사람의 확인 (통합 프로그램만). 팔이 움직인다. 누르기만 된다: 눈으로 고르는 /pick에는 없다. 지금 묻는 질문의 번호가 아니면 409."""
+        if sender is None or level != "all":
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        text = answer_text(data, state.view()["ask"])
+        if not text:
+            return Response(status_code=409)
+        sender.send(text)
         return Response(status_code=200)
 
     @app.post("/patient")
@@ -241,7 +257,8 @@ def main() -> None:
     ap.add_argument("--host", default="", help="여는 주소. 비우면 backend.yaml의 host (이 PC 안에서만)")
     ap.add_argument("--touch", choices=["safe", "all"], default="", help="실제 로봇에서 누르기. safe: 취소·아니오·멈춤, all: 물건과 예까지 (input.py)")
     ap.add_argument("--eyes", action="store_true", help="--touch safe여도 눈으로 고른 물건은 받는다. 팔이 출발한다 (통합 프로그램의 화면에서만 쓴다)")
-    ap.add_argument("--plug", action="store_true", help="[충전기 꽂기] 칸을 보인다. 보기만 (통합 프로그램의 화면에서만 쓴다)")
+    ap.add_argument("--plug", action="store_true", help="[충전기 꽂기] 칸. 누르면 옆 사람 확인을 거쳐 팔이 움직인다 (통합 프로그램의 화면에서만 쓴다)")
+    ap.add_argument("--feed", action="store_true", help="[과자] 먹여주기 칸 (--plug와 같다)")
     a, _ = ap.parse_known_args()
     if a.input and a.touch:
         ap.error("--input(모의)과 --touch(실제)는 같이 못 쓴다")
@@ -257,7 +274,7 @@ def main() -> None:
     voice = yaml.safe_load((ROOT / "ros2_ws/src/bedside_voice/config/voice.yaml").read_text(encoding="utf-8"))["voice_id"]
     who = make_who(core, ROOT)
     patients = Patients(who, store, ROOT / voice["voiceprint"], core["card_max_age_h"]) if who else None
-    state = State(cfg, {k: v.names for k, v in store.items().items()}, plug=a.plug)
+    state = State(cfg, {k: v.names for k, v in store.items().items()}, plug=a.plug, feed=a.feed)
     rclpy.init()
     node = Bridge(state, cfg.get("camera_topic", ""))
     sender = None
