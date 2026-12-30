@@ -42,12 +42,13 @@ class Table:
         got = self._sense()
         self.box, self.mug, self.at, self.plug = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle", "charger"))
         self.got, self.boxes = got, []
-        self.others = [*got["bottle"], *got["cup"], *got["charger"], *self.fixed]  # 휴지를 뽑을 때 피해 갈 것
+        stood = self.stood(got["charger"])
+        self.others = [*got["bottle"], *got["cup"], *got["charger"], *stood, *self.fixed]  # 휴지를 뽑을 때 피해 갈 것
         paper = self.paper() if len(got["tissue_box"]) == 1 else None
         boxes = [body.Post("휴지 갑", o.x, o.y, o.half, o.yaw, o.top + (self.bottle.c["paper"]["up"] if paper is None else 0.0), o.half2, o.round) for o in got["tissue_box"]] + (paper or [])
         self.boxes = boxes
-        c.fixed = [*self.fixed, *got["bottle"], *got["charger"], *boxes]           # 컵을 집을 때 피해 갈 것
-        b.fixed = [*self.fixed, *got["charger"], *boxes]          # 컵은 붓는 코드가 따로 잰다
+        c.fixed = [*self.fixed, *got["bottle"], *got["charger"], *stood, *boxes]           # 컵을 집을 때 피해 갈 것
+        b.fixed = [*self.fixed, *got["charger"], *stood, *boxes]          # 컵은 붓는 코드가 따로 잰다
         todo = [("컵", "컵", c.measure), ("물", "물", self.trial.measure)]
         if self.charger:
             self.charger.fixed = [*self.fixed, *got["bottle"], *got["cup"], *boxes]
@@ -59,6 +60,15 @@ class Table:
                 except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                     bad.append(("바로 옆에 손" in str(e) and self.long_paper()) or f"{name}: {e}")
         return bad
+
+    def stood(self, seen: list) -> list:
+        """고정대에 세워 둔 충전기 [body.Post] (config.yaml stood). 카메라가 알아봤으면(seen) 잰 것을 쓰고 [].
+        못 알아보면 고정대 위로 솟은 것을 손으로 보고 막혔다 (2026-12-30 실물: 점 896개, 1339개).
+        충전기를 집을 때는 피할 것에 넣지 않는다: 집을 물건이다."""
+        o = C.get("stood")
+        if not o or any(math.hypot(o["at"][0] - s.x, o["at"][1] - s.y) < 0.05 for s in seen):
+            return []
+        return [body.Post(o["name"], *o["at"], o["half"][0], o["yaw"], o["top"], o["half"][1])]
 
     def seek_box(self):
         """홈에서 안 보이는 휴지 갑을 1번 관절만 좌우로 돌려 찾는다 (side.glance). 볼 때마다 홈으로 돌아온다. 갑 가운데 (x, y), 없으면 None. 도는 중에 멈췄으면 rp.Stuck."""

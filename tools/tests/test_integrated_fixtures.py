@@ -46,3 +46,31 @@ def test_the_tissue_box_beside_the_long_strip_is_not_the_strip():
     assert desk.sp.standing_at(mask, d, k, t, [strip])
     t[2, 3] = strip.top + 0.09 - 1.0                              # 멀티탭 위에 올려 둔 컵은 멀티탭이 아니다
     assert not desk.sp.standing_at(mask, d, k, t, [strip])
+
+
+def charger_in_the_stand(r):
+    o = r.table.stood([])[0]
+    return sc.Body("arm", o.x, o.y, o.yaw, [("box", o.half, o.half2, 0.0, o.top, (30, 30, 30))])
+
+
+def test_a_charger_in_the_stand_the_camera_missed_is_not_a_hand(rig, monkeypatch):
+    r = stand(rig(SPOTS), known=True)
+    r.w.bodies.append(charger_in_the_stand(r))
+    assert "바로 옆에 손" not in why(r)
+    assert all("세워 둔 충전기" in {o.name for o in got} for got in (r.table.others, r.table.bottle.fixed, r.table.cup.fixed))
+    assert "세워 둔 충전기" not in {o.name for o in r.table.charger.fixed}            # 집을 물건을 피하지는 않는다
+    monkeypatch.setattr(r.table, "stood", lambda seen: [])
+    assert "바로 옆에 손" in why(r)                                                # 전에는 이렇게 막혔다
+
+
+def test_a_hand_near_the_stand_is_still_a_hand(rig):
+    r = stand(rig(SPOTS), known=True)
+    c = charger_in_the_stand(r)
+    r.w.bodies += [c, sc.Body("arm", c.x - 0.02, c.y - 0.10, 0.0, [("box", 0.03, 0.03, 0.0, 0.14, (120, 150, 200))])]
+    assert "바로 옆에 손" in why(r)
+
+
+def test_a_charger_the_camera_sees_is_used_as_measured(rig):
+    r = rig(SPOTS)
+    o = r.table.stood([])[0]
+    assert r.table.stood([o]) == [] and len(r.table.stood([desk.body.Post("충전기", o.x, o.y - 0.2, 0.02, 0.0, 0.10)])) == 1
