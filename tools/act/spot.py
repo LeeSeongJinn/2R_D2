@@ -387,7 +387,7 @@ def surface(f, depth_m, k, t, table: float, block: float, name: str) -> list:
     return pieces(p, block, name) if len(p) >= 150 else []
 
 
-def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:
+def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0, fingers: float = 0.0) -> tuple:
     """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다.
     others: 이미 재어 둔 옆 물건들(body.Post). 그 자리에서 near 안의 점은 뺀다. 손가락이 그것에 닿는지는 길 검사가 따로 본다."""
     p = _points(depth_m, np.ones(depth_m.shape, bool), k, t)
@@ -396,6 +396,15 @@ def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: flo
         p = p[body.distance(p, o) > near]
     q = (p - tip) @ r
     x = q[(q[:, 2] > 0.005) & (q[:, 2] < 0.10) & (np.abs(q[:, 0]) < 0.12), 0]
+    # 손가락 밖(fingers)에 떨어져 있는 옆 물건은 이 물건이 아니다. 갑이 13~19cm 옆에 있으면 가운데 있는 병을 27~45mm 벗어났다고 했다 (실물 2026-12-30, 7회).
+    # 손가락 안쪽에 있거나 물건과 이어져 있는 것은 빼지 않는다. 자리를 아는 옆 물건에 손가락이 닿는지는 길 검사가 본다
+    count, edge = np.histogram(x, np.arange(-0.12, 0.1201, 0.005))
+    empty = count <= 0.05 * count.max(initial=0)
+    for sign in (1, -1) if fingers else ():                  # 녹화만 (Station.goes). 다른 프로그램에서는 옆에 온 손일 수 있어 전처럼 넣고 잰다
+        far = np.flatnonzero(empty & (sign * (edge[:-1] + 0.0025) > fingers - 0.010))
+        if len(far):
+            cut = sign * float(min(sign * (edge[far] + 0.0025)))
+            x = x[sign * x < max(sign * cut, 0.0)]
     return (len(x), *np.percentile(x, [1, 99]).tolist()) if len(x) else (0, 0.0, 0.0)
 
 
