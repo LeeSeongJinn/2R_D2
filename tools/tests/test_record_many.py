@@ -297,10 +297,10 @@ def test_an_unknown_thing_does_not_stop_the_arm_but_is_gone_around(monkeypatch, 
     odd = fs.Body("", 0.62, 0.20, 0.0, [("box", 0.03, 0.03, 0.0, 0.12, (120, 150, 200))])
     st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), odd], many=True)
     spot, plan = st.measure()
-    lump, = st.lumps
-    assert math.hypot(lump.x - 0.62, lump.y - 0.20) < 0.03 and 0.10 < lump.top < 0.14 and lump in st.cfg["others"]
+    x, y = (np.array([getattr(o, k) for o in st.lumps]) for k in "xy")
+    assert np.hypot(x - 0.62, y - 0.20).max() < 0.05 and 0.10 < max(o.top for o in st.lumps) < 0.14 and st.lumps[0] in st.cfg["others"]
     real = body.Post("진짜", 0.62, 0.20, 0.03, 0.0, 0.12)
-    assert side_gap(st, plan, real) > 0.01 and st.arranged_now(spot)
+    assert side_gap(st, plan, real) > 0.005 and st.arranged_now(spot)
     st.many = False
     with pytest.raises(sp.NotYet, match="손이나 다른 물건"):          # 다른 프로그램에서는 전처럼 막는다
         st.look()
@@ -319,8 +319,25 @@ def test_it_only_puts_the_cup_where_it_can_pick_it_up_again(monkeypatch, tmp_pat
     side = st.cfg["side"]
     st.kind.plan(goal, st.thing, {**st.cfg, "side": {**side, "space": side["space"] + side["spare"]}})      # 홈에서 집으러 갈 때와 같은 검사
     monkeypatch.setattr(st, "_placed_again", lambda slow: lambda g: False)
-    with pytest.raises(sp.NotYet, match="다시 집을 길이 없는"):
-        st._next(np.random.default_rng(0))
+    assert st._next(np.random.default_rng(0))[2]                       # 넉넉한 데가 없으면 나머지에서 고른다
+
+
+def test_goes_when_the_way_is_clear_even_if_it_is_not_roomy(monkeypatch, tmp_path):
+    """틈 19~20mm인데 여유 5mm가 모자라 출발하지 않았다 (실물 2026-12-30 11:58). 녹화에서는 10mm까지 간다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), fs.bottle(0.62, 0.17, 0.0)], many=True)
+    real, asked, tight = st.kind.plan, [], [True]
+
+    def plan(s, thing, cfg, **kw):
+        asked.append(round(cfg["side"]["space"], 4))
+        if asked[-1] > 0.010 or not tight[0]:
+            raise rp.side_pick.NoWay("가는 길에 병이 있어요")
+        return real(s, thing, cfg, **kw)
+    monkeypatch.setattr(st, "kind", NS(plan=plan))
+    s = sp.Spot(0.6, 0.0, 0.07, 0.0, 0.094, 0.0)
+    assert st.measure(spot=s)[1] and asked == [0.015, 0.01]
+    tight[0] = False
+    with pytest.raises(rp.side_pick.NoWay):                             # 10mm도 안 되면 가지 않는다
+        st.measure(spot=s)
 
 
 def test_the_talking_program_remembers_but_still_stops_for_a_hand(monkeypatch, tmp_path):

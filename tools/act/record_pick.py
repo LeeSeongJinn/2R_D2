@@ -26,6 +26,7 @@
 시험 전용이다: 사람 감시가 없으므로 팔이 지나가는 곳에 아무도 없을 때만 쓴다.
 """
 import argparse
+import itertools
 import json
 import math
 import os
@@ -147,6 +148,8 @@ class Station:
 
     def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None, many: bool = False):
         """many: 여러 물건을 놓고 하는 녹화 (--many). label: side.yaml·top.yaml things의 이름. policy: PolicyClient가 있으면 물건 가까이까지는 모델이 데려간다 (vla_side.py)."""
+        if many:                                           # 옆 물건과의 틈. 가는 동안의 검사도 같은 값을 쓴다
+            cfg = {**cfg, "side": {**cfg["side"], "space": cfg["record"]["many"]["space"]}}
         self.policy, self.kind = policy, top_pick if top_pick.from_top(cfg["things"][label]) else side_pick
         self.arm, self.cam, self.eyes, self.cfg, self.key, self.thing, self.mode = arm, cam, eyes, cfg, label, cfg["things"][label], mode
         self.label = self.thing.get("label", label)        # 카메라가 부르는 이름. 누운 병(bottle_lying)도 bottle로 보인다
@@ -190,8 +193,13 @@ class Station:
         why = first(s)
         if why:
             raise side_pick.NoUse(why)
-        side = self.cfg["side"]                              # 홈에서 잰 자리는 몇 mm 틀린다. 여유 없이 통과한 길은 가까이에서 다시 재면 막혀 헛걸음이 된다
-        return s, self.kind.plan(s, self.thing, {**self.cfg, "side": {**side, "space": side["space"] + side["spare"]}}, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid)
+        side, good = self.cfg["side"], ok and (lambda p: ok(s, p))
+        try:                                                 # 홈에서 잰 자리는 몇 mm 틀린다. 넉넉한 길이 있으면 그 길로
+            return s, self.kind.plan(s, self.thing, {**self.cfg, "side": {**side, "space": side["space"] + side["spare"]}}, ok=good, avoid=self.avoid)
+        except side_pick.NoUse:
+            raise
+        except side_pick.NoWay:                              # 없으면 부딪히지 않는 틈(space)만 지켜도 간다 (2026-12-30 사용자). 가까이에서 다시 재어 막히면 돌아온다
+            return s, self.kind.plan(s, self.thing, self.cfg, ok=good, avoid=self.avoid)
 
     def look(self, moves: bool = True) -> sp.Spot:
         """홈에서 새 사진 몇 장으로 잰 자리. 옆 물건(cfg["others"])과 저장할 테이블(scene)도 함께 정한다.
@@ -235,7 +243,7 @@ class Station:
             self.lumps = sp.lumps(now[0], d, self.k, pose, s, self.thing, self.c, self.cfg["others"])
             self.cfg["others"] = [*self.cfg["others"], *self.lumps]
             if self.lumps:
-                print("  모르는 물건을 피해 갑니다: " + ", ".join(f"({o.x * 100:.0f}, {o.y * 100:.0f})cm 높이 {o.top * 100:.0f}cm" for o in self.lumps), flush=True)
+                print("  모르는 물건을 피해 갑니다: " + f"앞 {np.mean([o.x for o in self.lumps]) * 100:.0f} 왼쪽 {np.mean([o.y for o in self.lumps]) * 100:.0f}cm쯤, 높이 {max(o.top for o in self.lumps) * 100:.0f}cm까지", flush=True)
         return s
 
     def _around(self, found: list, d, pose) -> None:
@@ -651,17 +659,15 @@ class Station:
         self.rest = self.goals(spot, rng)
         some = self._apart(self.rest)
         # 내려놓은 뒤 다시 집을 수 있어야 한다: 집을 때는 space에 spare를 더해 본다. 15mm만 보고 병 옆에 놓았다가 20mm가 안 돼 스스로 막혔다 (실물 2026-12-30 11:58)
-        there = self._placed_again(slow)
-        for goal in some:                                      # 가장 좋은 길로 집어 옮길 수 있는 자리부터. 자리마다 집는 길을 다시 찾으면 30초쯤 걸렸다
-            if not there(goal):
-                why = side_pick.NoWay("내려놓으면 다시 집을 길이 없는 자리")
-                continue
+        there = self._placed_again(slow)                       # 다시 집기 넉넉한 자리부터. 그런 데가 없으면 나머지도 써 본다
+        order = lambda: itertools.chain((g for g in some if there(g)), (g for g in some if not there(g)))  # noqa: E731
+        for goal in order():                                   # 가장 좋은 길로 집어 옮길 수 있는 자리부터. 자리마다 집는 길을 다시 찾으면 30초쯤 걸렸다
             try:
                 put_back.plan(first.legs["up"][-1], first.tilt, goal, self.thing, slow, load)
                 return at, first, goal
             except side_pick.NoWay as e:
                 why = e
-        for goal in filter(there, some):
+        for goal in order():
             def ready(at, plan) -> str:
                 try:
                     put_back.plan(plan.legs["up"][-1], plan.tilt, goal, self.thing, slow, side_pick.held_by(plan, at, self.thing, self.links))

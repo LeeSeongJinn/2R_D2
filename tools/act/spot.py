@@ -309,7 +309,7 @@ def beside_points(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) 
 
 
 def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
-    """책상에서 솟아 있는데 무엇인지 모르는 덩어리들 (body.Post). 잡을 물건(s)과 known(자리를 아는 것들)은 뺀다. 보이는 겉면에서 pad만큼 크게 잡는다."""
+    """책상에서 솟아 있는데 무엇인지 모르는 덩어리들 (body.Post). 잡을 물건(s)과 known(자리를 아는 것들)은 뺀다. 덩어리는 block 크기의 네모 여러 개로 나눠, 솟은 점이 있는 데만 덮는다."""
     g, me = c["lumps"], body.Post("", s.x, s.y, thing.get("widest", thing["half"]) * (1.0 if thing.get("round") else math.sqrt(2)), 0.0, s.top, round=True)
     p = _points(depth_m, cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) == 0, k, t)
     (x0, x1), wide, cell = g["x"], g["y"], g["cell"]
@@ -325,9 +325,13 @@ def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
     out, at = [], lab[ij[:, 0], ij[:, 1]]
     for i in range(1, n):
         q = p[at == i]
-        if len(q) > c["around_points"]:
-            (x, y), (w, h), turn = cv2.minAreaRect((q[:, :2] * 1000).astype(np.float32))
-            out.append(body.Post("모르는 물건", x / 1000, y / 1000, w / 2000 + g["pad"], math.radians(turn), float(q[:, 2].max()), h / 2000 + g["pad"]))
+        if len(q) <= c["around_points"]:
+            continue
+        box = np.floor(q[:, :2] / g["block"]).astype(int)            # 덩어리 전체를 네모 하나로 싸면 휜 덩어리가 옆의 컵까지 덮었다 (실물 2026-12-30 12:02, 틈 -5mm)
+        for b in np.unique(box, axis=0):
+            r = q[(box == b).all(1)]
+            lo, hi = r[:, :2].min(0), r[:, :2].max(0)
+            out.append(body.Post("모르는 물건", *((lo + hi) / 2).tolist(), max(float(hi[0] - lo[0]) / 2, 0.002), 0.0, float(r[:, 2].max()), max(float(hi[1] - lo[1]) / 2, 0.002)))
     return out
 
 
