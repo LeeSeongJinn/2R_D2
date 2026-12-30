@@ -91,9 +91,10 @@ class Station(rp.Station):
         x, y = (float(v) for v in self.box.center)
         top, size = sum(self.act["gate"]["top"]) / 2, self.act["gate"]["size"]
         self.views = [(self._known(every, d, pose), d, pose)]
-        mine = body.Post("휴지 갑", x, y, size * 0.7, 0.0, top + self.c["paper"]["up"], round=True)      # 갑과 그 위의 휴지는 손으로 세지 않는다
-        if self._crowded(side_pick.Spot(x, y, top, 0.0, top, rp.TABLE_Z), self.views, [mine]):
-            raise sp.NotYet("휴지 갑 바로 옆에 손이나 모르는 물건이 있어요. 비켜 주세요")
+        # 갑 옆에 모르는 것이 있어도 막지 않고 피해 간다 (2026-12-30 사용자). 갑과 그 위의 휴지는 뺀다
+        near = side_pick.Spot(x, y, top, 0.0, top + self.c["paper"]["up"], rp.TABLE_Z)
+        self.lumps = sp.lumps(self.views[0][0], d, self.k, pose, near, {"half": size * 0.7, "round": True}, self.c, self.cfg["others"])
+        self.cfg["others"] = [*self.cfg["others"], *self.lumps]
         return np.array([x, y])
 
     def above(self, xy) -> list:

@@ -221,7 +221,37 @@ def test_by_itself_needs_other_things_on_the_desk(monkeypatch, tmp_path):
     st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0)], many=True)
     st.c["auto"] = {**st.c["auto"], "wait_s": 0.0, "looks": 1}
     monkeypatch.setattr(st, "once", lambda *a: pytest.fail("출발했다"))
-    assert st.auto(3, np.random.default_rng(0)) == 1
+    seen = []
+    monkeypatch.setattr(st, "_note", lambda step, why: seen.append(why))
+    monkeypatch.setattr(st, "_pause", lambda rest=None, n=iter(["", "", "", "카메라 창에서 키를 눌렀어요"]): next(n))
+    assert st.auto(3, np.random.default_rng(0)) == 0 and len(seen) == 1 and "컵만" in seen[0]      # 될 때까지 보다가, 키를 누르면 그만둔다
+
+
+def test_after_being_blocked_it_warns_and_looks_again_before_going(monkeypatch, tmp_path, capsys):
+    """사람이 물건을 바꾸는 중일 수 있다 (2026-12-30). 카메라 고장은 되풀이하지 않는다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0)], many=True)
+    st.cfg["go_wait_s"], did, rests = 5, [], []
+    s = sp.Spot(0.6, 0.0, 0.07, 0.0, 0.094, 0.0)
+    answers = iter([sp.NotYet("손"), sp.NotYet("손"), s, sp.NotYet("손"), s, s])
+
+    def following(rng):
+        a = next(answers)
+        did.append("본다")
+        if isinstance(a, Exception):
+            raise a
+        return a, None, a
+    monkeypatch.setattr(st, "_next", following)
+    monkeypatch.setattr(st, "_note", lambda *a: None)
+    monkeypatch.setattr(st, "arranged_now", lambda spot: "free")
+    monkeypatch.setattr(st, "_pause", lambda rest=None: rests.append(rest) or "")
+    monkeypatch.setattr(st, "once", lambda *a: did.append("간다") or "시험 끝")
+    assert st.auto(3) == 1 and did == ["본다"] * 6 + ["간다"] and rests == [None, None, None, 5, None, 5]
+    assert capsys.readouterr().out.count("손을 빼 주세요") == 2
+
+    def broken(rng):
+        raise RuntimeError("카메라가 끊겼어요")
+    monkeypatch.setattr(st, "_next", broken)
+    assert st.auto(3) == 1
 
 
 def test_a_cup_measured_too_short_is_still_a_cup():
@@ -260,3 +290,54 @@ def test_a_bottle_missed_in_one_photo_is_still_the_bottle_but_a_hand_is_not():
     assert len(look([cup], d, np.eye(4) * 1.1)) == 1                             # 카메라가 움직였다
     look([bottle], d)
     assert len(look([cup], np.full((60, 60), 0.8))) == 1 and not st.sure         # 치웠다
+
+
+def test_an_unknown_thing_does_not_stop_the_arm_but_is_gone_around(monkeypatch, tmp_path):
+    """2026-12-30 사용자: 녹화(--many)에서는 컵 옆에 모르는 것이 있어도 막지 않는다. 대신 피해 간다."""
+    odd = fs.Body("", 0.62, 0.20, 0.0, [("box", 0.03, 0.03, 0.0, 0.12, (120, 150, 200))])
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), odd], many=True)
+    spot, plan = st.measure()
+    lump, = st.lumps
+    assert math.hypot(lump.x - 0.62, lump.y - 0.20) < 0.03 and 0.10 < lump.top < 0.14 and lump in st.cfg["others"]
+    real = body.Post("진짜", 0.62, 0.20, 0.03, 0.0, 0.12)
+    assert side_gap(st, plan, real) > 0.01 and st.arranged_now(spot)
+    st.many = False
+    with pytest.raises(sp.NotYet, match="손이나 다른 물건"):          # 다른 프로그램에서는 전처럼 막는다
+        st.look()
+
+
+def side_gap(st, plan, post) -> float:
+    parts = np.concatenate([np.concatenate([body.skin(b, 0.015) for b in boxes]) for boxes in st.cfg["body"].values()])
+    every = [q for leg in ("far", "front", "near", "up") for q in plan.legs[leg]]
+    return min(float(body.distance(parts @ r.T + p, post).min()) for p, r in (joint_path.frame(q, st.links) for q in every))
+
+
+def test_it_only_puts_the_cup_where_it_can_pick_it_up_again(monkeypatch, tmp_path):
+    """병 옆에 놓고는 손가락과 병이 20mm라며 스스로 막혔다 (실물 2026-12-30 11:58). 놓을 때도 집을 때의 여유로 본다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), fs.bottle(0.62, 0.17, 0.0)], many=True)
+    at, plan, goal = st._next(np.random.default_rng(0))
+    side = st.cfg["side"]
+    st.kind.plan(goal, st.thing, {**st.cfg, "side": {**side, "space": side["space"] + side["spare"]}})      # 홈에서 집으러 갈 때와 같은 검사
+    monkeypatch.setattr(st, "_placed_again", lambda slow: lambda g: False)
+    with pytest.raises(sp.NotYet, match="다시 집을 길이 없는"):
+        st._next(np.random.default_rng(0))
+
+
+def test_the_talking_program_remembers_but_still_stops_for_a_hand(monkeypatch, tmp_path):
+    """통합 프로그램(many가 아님): 한 번 알아본 병을 놓쳐도 출발하지만, 모르는 것은 전처럼 막는다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), fs.bottle(0.62, 0.17, 0.0)])
+    find, missed = st.eyes.find, []
+    monkeypatch.setattr(st.eyes, "find", lambda img, **k: [f for f in find(img, **k) if not (missed and f.label == "bottle")])
+    st.look()
+    missed.append(1)
+    with pytest.raises(sp.NotYet, match="손이나 다른 물건"):
+        st.look()
+    missed.clear()
+    st.remembers = True
+    st.look()
+    missed.append(1)
+    st.look()
+    assert any(o.name == st.names["bottle"] for o in st.cfg["others"])
+    w.bodies.append(fs.Body("", 0.62, -0.17, 0.0, [("box", 0.03, 0.03, 0.0, 0.10, (120, 150, 200))]))
+    with pytest.raises(sp.NotYet, match="손이나 다른 물건"):
+        st.look()

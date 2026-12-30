@@ -171,7 +171,9 @@ class Station:
         self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
         self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
         self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
+        self.lumps = []                                          # 무엇인지 모르지만 솟아 있어 피해 갈 것들 (--many)
         self.sure = []                                           # 확실히 알아본 옆 물건들 (찾은 것, 그때의 깊이, 카메라 자세). _still
+        self.remembers = many                                    # 이번 사진에서만 놓친 옆 물건을 기억으로 채운다 (_still)
         self.many, self.looks_again, self.wish = many, many, ""   # wish: 이번에 녹화하려는 배치 (MANY)
         self.alone = mode != "fetch" and not many          # 녹화는 물건 하나만 두고 한다. 가져다줄 때는 다른 물건을 재서 피해 간다
 
@@ -210,7 +212,7 @@ class Station:
                 if len(deep) < self.c["depth_frames"]:
                     continue
                 every, d = self.eyes.find(img), mm * 0.001
-                if self.many:
+                if self.remembers:
                     every = self._still(every, d, pose)
                 found = [f for f in every if not sp.standing_at(f.mask, d, self.k, pose, self.fixed)]
                 out.append(sp.look(found, sp.middle(deep) * 0.001, self.k, pose, self.label, self.thing, self.names, self.keep, self.pcfg, self.c, alone=self.alone))
@@ -225,10 +227,15 @@ class Station:
             self.thing = sp.sized(self.cfg["things"][self.key], s)
         before, now = self.views, (self._known(every, d, pose) if not self.alone else next(f.mask for f in found if f.label == self.label), d, pose)
         self.views = [*before, now]
-        if moves and (self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)])):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
+        if moves and not self.many and (self._crowded(s, [now]) or self._crowded(s, before, [side_pick.post_of(s, self.thing)])):       # 앞의 화면에서는 이 물건이 끝에 걸려 못 알아봤을 수 있다
             print(f"  원인: {self._cause(s, now, before)}", flush=True)
             raise sp.NotYet(f"{self.thing['name']} 바로 옆에 손이나 다른 물건이 있어요. 비켜 주세요")
         self._around([] if self.alone else found, d, pose)
+        if self.many:                                          # 막지 않고 피해 간다 (2026-12-30 사용자: 녹화할 때 사람 손이 올 일이 없다)
+            self.lumps = sp.lumps(now[0], d, self.k, pose, s, self.thing, self.c, self.cfg["others"])
+            self.cfg["others"] = [*self.cfg["others"], *self.lumps]
+            if self.lumps:
+                print("  모르는 물건을 피해 갑니다: " + ", ".join(f"({o.x * 100:.0f}, {o.y * 100:.0f})cm 높이 {o.top * 100:.0f}cm" for o in self.lumps), flush=True)
         return s
 
     def _around(self, found: list, d, pose) -> None:
@@ -240,7 +247,9 @@ class Station:
         self.scene, self.cfg["others"] = sp.scene_of(self.table, self.names), [*sp.around(self.table, self.label, self.names, self.all_things), *self.fixed]
 
     def beside(self, at) -> bool:
-        """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면."""
+        """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면. --many는 모르는 것도 cfg["others"]에 있어 길 검사가 본다."""
+        if self.many:
+            return False
         return self._crowded(at, self.views)
 
     def _still(self, every: list, d, pose) -> list:
@@ -566,10 +575,14 @@ class Station:
         now, slow = self.arm.joints(), slow_cfg(self.cfg)
         # 가까이에서 다시 재면 잡는 방향이 바뀌어, 출발 전에 된다던 자리에 안 닿을 수 있다. 그러면 다른 자리를 찾는다 (실물 병 2026-12-27: 7번 이어서 제자리에 놓음)
         end, path, bad = time.monotonic() + self.c["auto"]["seek_s"], None, []
+        again = self._placed_again(slow)
         # 높이는 집은 높이를 쓴다. 홈에서 잰 높이는 4~8mm 낮아서, 그대로 내려놓다가 병으로 책상을 눌러 로봇이 충돌로 멈췄다 (실물 2026-12-27 15:55, 7060)
         up = {k: getattr(run.spot, k) + self.c["auto"]["drop"] for k in ("z", "top", "table")}
         for g in (replace(o, **up) for o in (goal, *self.rest)):
             if any(math.hypot(g.x - b.x, g.y - b.y) < 0.03 for b in bad) or (bad and self.beside(g)):
+                continue
+            if bad and time.monotonic() < end and not again(g):
+                bad.append(g)
                 continue
             try:
                 path, plan = put_back.plan(now, run.p.tilt, g, self.thing, slow, run.load)
@@ -615,6 +628,21 @@ class Station:
                 out.append(g)
         return out
 
+    def _placed_again(self, slow: dict):
+        """goal에 놓은 물건을 다음에 홈에서 다시 집으러 갈 길이 있는지 보는 함수. 같은 자리는 한 번만 센다. 이미 그 물건을 재어 둔 옆 물건들로 본다."""
+        side, known = slow["side"], {}
+        cfg = {**slow, "side": {**side, "space": side["space"] + side["spare"] + self.c["auto"]["room"], "shortest": False}}      # 있는지만 본다
+
+        def there(goal) -> bool:
+            at = goal.x, goal.y
+            if at not in known:
+                try:
+                    known[at] = bool(self.kind.plan(goal, self.thing, cfg))
+                except side_pick.NoWay:
+                    known[at] = False
+            return known[at]
+        return there
+
     def _next(self, rng, spot=None) -> tuple:
         """(지금 자리, 집는 길, 내려놓을 자리). 못 정하면 NotYet이나 NoWay. spot: 이미 잰 자리."""
         spot, slow, why = spot or self.look(), slow_cfg(self.cfg), None
@@ -622,13 +650,18 @@ class Station:
         load = side_pick.held_by(first, at, self.thing, self.links)
         self.rest = self.goals(spot, rng)
         some = self._apart(self.rest)
+        # 내려놓은 뒤 다시 집을 수 있어야 한다: 집을 때는 space에 spare를 더해 본다. 15mm만 보고 병 옆에 놓았다가 20mm가 안 돼 스스로 막혔다 (실물 2026-12-30 11:58)
+        there = self._placed_again(slow)
         for goal in some:                                      # 가장 좋은 길로 집어 옮길 수 있는 자리부터. 자리마다 집는 길을 다시 찾으면 30초쯤 걸렸다
+            if not there(goal):
+                why = side_pick.NoWay("내려놓으면 다시 집을 길이 없는 자리")
+                continue
             try:
                 put_back.plan(first.legs["up"][-1], first.tilt, goal, self.thing, slow, load)
                 return at, first, goal
             except side_pick.NoWay as e:
                 why = e
-        for goal in some:
+        for goal in filter(there, some):
             def ready(at, plan) -> str:
                 try:
                     put_back.plan(plan.legs["up"][-1], plan.tilt, goal, self.thing, slow, side_pick.held_by(plan, at, self.thing, self.links))
@@ -641,9 +674,9 @@ class Station:
                 why = e
         raise sp.NotYet(f"{self.thing['name']}을 옮겨 놓을 자리를 못 찾았어요 ({len(some)}곳을 봄. 마지막: {why})" if why else "옮겨 놓을 빈 자리가 없어요")
 
-    def _pause(self) -> str:
+    def _pause(self, rest=None) -> str:
         """다음 출발 전에 쉰다. 그사이 그만두라고 했으면 이유."""
-        end = time.monotonic() + self.c["auto"]["wait_s"]      # 돌아오는 끝에 누른 것도 남아 있게 why를 지우지 않는다
+        end = time.monotonic() + (self.c["auto"]["wait_s"] if rest is None else rest)      # 돌아오는 끝에 누른 것도 남아 있게 why를 지우지 않는다
         while time.monotonic() < end:
             why = self.watch()
             if why:
@@ -652,14 +685,16 @@ class Station:
         return ""
 
     def auto(self, total: int, rng=None) -> int:
-        """녹화가 모두 total회가 될 때까지 스스로 자리를 바꿔 가며 되풀이한다. 멈췄거나 이어서 못 집으면 끝낸다."""
+        """녹화가 모두 total회가 될 때까지 스스로 자리를 바꿔 가며 되풀이한다. 멈췄거나 이어서 못 집으면 끝낸다.
+        --many에서는 출발할 수 없으면 될 때까지 다시 본다 (2026-12-30 사용자: 그사이 물건을 바꾼다). 사람이 만지던 중이므로, 풀리면 알리고 몇 초 뒤 한 번 더 보고 간다."""
         a, name, rng = self.c["auto"], self.thing["name"], rng or np.random.default_rng()
         blind = missed = 0
+        rest, last = None, ""
         if self.arm.width() < self.cfg["gripper"]["open_min"]:
             print("그리퍼가 닫혀 있어 시작하지 않습니다")
             return 1
         while len(self.spots) < total:
-            why = self._pause()
+            why, rest = self._pause(rest), None
             if why:
                 print(f"그만둡니다: {why}")
                 break
@@ -671,16 +706,23 @@ class Station:
                         raise sp.NotYet(f"{name}만 보입니다. 다른 물건도 하나 이상 놓아 주세요")
             except (sp.NotYet, side_pick.NoWay, RuntimeError) as e:
                 blind += 1
-                print(f"  출발하지 않음 ({blind}/{a['looks']}): {e}", flush=True)
-                self._note("출발", str(e))
-                if blind >= a["looks"]:
+                again = self.many and isinstance(e, (sp.NotYet, side_pick.NoWay))      # 카메라가 끊긴 것 같은 고장은 되풀이하지 않는다
+                print(f"  출발하지 않음 ({blind}{'번째, 될 때까지 다시 봅니다' if again else '/%d' % a['looks']}): {e}", flush=True)
+                if str(e) != last:
+                    self._note("출발", str(e))
+                last = str(e)
+                if blind >= a["looks"] and not again:
                     return 1
                 continue
             why = self.watch()                           # 재고 길을 찾는 몇 초 동안 누른 것
             if why:
                 print(f"그만둡니다: {why}")
                 break
-            blind = 0
+            if blind and self.many:
+                blind, rest = 0, self.cfg["go_wait_s"]
+                print(f"⚠ 이제 갈 수 있습니다. {rest:g}초 뒤 한 번 더 보고 출발합니다. 책상에서 손을 빼 주세요", flush=True)
+                continue
+            blind, last = 0, ""
             print(f"[{len(self.spots) + 1}/{total}] {name} ({spot.x * 100:.0f}, {spot.y * 100:.0f})cm → 다음 자리 ({goal.x * 100:.0f}, {goal.y * 100:.0f})cm", flush=True)
             why = self.once(spot, plan, goal)
             if why:
@@ -712,7 +754,7 @@ class Station:
 
     def arranged_now(self, spot) -> str:
         """지금 배치가 어떤 것인지: 다른 물건이 없으면 "", 다른 물건 때문에 곧장 가는 길이 막히면 "blocked", 아니면 "free"."""
-        if not any(f.label != self.label for f in self.table):
+        if not self.lumps and not any(f.label != self.label for f in self.table):
             return ""
         try:
             alone = self.kind.plan(spot, self.thing, {**self.cfg, "others": []})

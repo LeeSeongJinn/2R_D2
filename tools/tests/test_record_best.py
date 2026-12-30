@@ -147,8 +147,8 @@ def test_an_empty_hand_goes_home_open(monkeypatch, tmp_path):
 def test_does_not_start_beside_a_hand_or_without_a_box(monkeypatch, tmp_path):
     hand = fs.Body("", 0.45, -0.16, 0.0, [("box", 0.03, 0.03, 0.0, 0.10, (120, 150, 200))])
     st, w = tissue(monkeypatch, tmp_path, [hand])
-    with pytest.raises(sp.NotYet, match="손이나 모르는"):
-        st.look_once()
+    st.find()                                                 # 막지 않고 피해 갈 것에 넣는다 (2026-12-30 사용자)
+    assert st.lumps and st.lumps[0] in st.cfg["others"]
     w.bodies.remove(hand)
     st.look_once()
     w.bodies.clear()

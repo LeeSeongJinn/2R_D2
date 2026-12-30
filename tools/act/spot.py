@@ -308,6 +308,29 @@ def beside_points(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) 
     return p[(np.hypot(p[:, 0] - s.x, p[:, 1] - s.y) < c["around"]) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
 
 
+def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
+    """책상에서 솟아 있는데 무엇인지 모르는 덩어리들 (body.Post). 잡을 물건(s)과 known(자리를 아는 것들)은 뺀다. 보이는 겉면에서 pad만큼 크게 잡는다."""
+    g, me = c["lumps"], body.Post("", s.x, s.y, thing.get("widest", thing["half"]) * (1.0 if thing.get("round") else math.sqrt(2)), 0.0, s.top, round=True)
+    p = _points(depth_m, cv2.dilate(np.asarray(mask).astype(np.uint8), np.ones((c["blur_px"], c["blur_px"]), np.uint8)) == 0, k, t)
+    (x0, x1), wide, cell = g["x"], g["y"], g["cell"]
+    p = p[(p[:, 0] > x0) & (p[:, 0] < x1) & (np.abs(p[:, 1]) < wide) & (p[:, 2] > s.table + 0.03) & (p[:, 2] < s.top + 0.25)]
+    for o in (*known, me):
+        p = p[body.distance(p, o) > 0.015]
+    if len(p) <= c["around_points"]:
+        return []
+    ij = ((p[:, :2] - [x0, -wide]) / cell).astype(int)
+    grid = np.zeros((int((x1 - x0) / cell) + 2, int(2 * wide / cell) + 2), np.uint8)
+    grid[ij[:, 0], ij[:, 1]] = 1
+    n, lab = cv2.connectedComponents(cv2.morphologyEx(grid, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)))
+    out, at = [], lab[ij[:, 0], ij[:, 1]]
+    for i in range(1, n):
+        q = p[at == i]
+        if len(q) > c["around_points"]:
+            (x, y), (w, h), turn = cv2.minAreaRect((q[:, :2] * 1000).astype(np.float32))
+            out.append(body.Post("모르는 물건", x / 1000, y / 1000, w / 2000 + g["pad"], math.radians(turn), float(q[:, 2].max()), h / 2000 + g["pad"]))
+    return out
+
+
 def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:
     """손 바로 앞 10cm 안에 서 있는 것: (점의 수, 한쪽 끝, 다른 쪽 끝). 끝은 손끝에서 손가락이 벌어지는 방향으로 잰 m. 깊이만 본다.
     others: 이미 재어 둔 옆 물건들(body.Post). 그 자리에서 near 안의 점은 뺀다. 손가락이 그것에 닿는지는 길 검사가 따로 본다."""
