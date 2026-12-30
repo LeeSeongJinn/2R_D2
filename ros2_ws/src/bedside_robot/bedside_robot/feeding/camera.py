@@ -38,12 +38,14 @@ def measurer(root, arm, cam, links):
     return measure
 
 
-def finder(root, arm, cam, links, plate: dict, snack: dict):
+def finder(root, arm, cam, links, plate: dict, snack: dict, seen=None):
     """부르면 홈 자세의 손목 카메라 깊이로 접시를 찾고 그 위에 세운 과자를 찾아 (x, y, 쥘 방향[도], 접시)를 돌려주는 함수 (bedside_perception/snack.py). 못 찾으면 NoWay(이유).
-    학습한 모델을 쓰지 않는다. 과자인지 다른 물건인지는 구별하지 못하고, 높이와 꼭대기 크기로만 거른다."""
+    자리와 방향은 늘 깊이로 잰다. 깊이는 과자인지 다른 물건인지 구별하지 못하고, 높이와 꼭대기 크기로만 거른다.
+    seen(사진, 홈인지) → 과자 윤곽들: 학습한 모델 (tools/act/eyes.py snack_check). 있으면 잰 자리에 모델도 과자를 봐야 한다. 못 보거나 모델이 답하지 않으면 NoWay."""
     from bedside_perception import snack as finding
     c = load_config(config_path(root, "perception.yaml"))["snack"]
     hand, tcp = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy"), load_config(config_path(root, "real.yaml"))["arm"]["tcp_length"]
+    home = np.asarray(load_config(config_path(root, "act.yaml"))["start_joints"], float)
 
     def shot():
         before = arm.joints()
@@ -59,7 +61,29 @@ def finder(root, arm, cam, links, plate: dict, snack: dict):
             s = finding.find(shot, c)
         except finding.NotSeen as e:
             raise NoWay(str(e)) from e
+        if seen is not None and not agreed(s):
+            raise NoWay("선 것이 과자로 보이지 않아요")
         return s.x, s.y, s.yaw, s.plate.as_dict()
+
+    def agreed(s) -> bool:
+        """깊이로 찾은 자리를 모델도 과자로 보는지. 한 장에서 놓칠 수 있어 frames장까지 본다."""
+        for _ in range(c["frames"]):
+            before = arm.joints()
+            img, _, _ = cam.read()
+            q = arm.joints()
+            if np.abs(q - before).max() > STILL:
+                continue
+            fx, fy, cx, cy = cam.depth()[1]
+            T = joint_path.camera(q, links, hand, tcp)
+            p = (np.array([s.x, s.y, s.top - c["seen_below_m"]]) - T[:3, 3]) @ T[:3, :3]
+            u, v, r = int(round(fx * p[0] / p[2] + cx)), int(round(fy * p[1] / p[2] + cy)), c["seen_px"]
+            try:
+                masks = seen(img, bool(np.abs(q - home).max() < 0.02))
+            except RuntimeError as e:
+                raise NoWay(f"과자를 알아보는 모델이 답하지 않아요 ({e})") from e
+            if any(np.asarray(m)[max(v - r, 0):v + r + 1, max(u - r, 0):u + r + 1].any() for m in masks):
+                return True
+        return False
     return find
 
 

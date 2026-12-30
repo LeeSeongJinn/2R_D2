@@ -14,6 +14,7 @@ import numpy as np
 PHASES = [("얼굴을 볼게요", "measuring the face"), ("과자를 가지러", "picking up the snack"), ("과자를 드릴게요", "bringing the snack"),
           ("물고", "waiting for a bite"), ("물러날게요", "backing off"), ("도로 둘게요", "putting it back"), ("도로 두었어요", "put back"),
           ("홈으로", "going home"), ("드리고", "done")]
+OLD_S = 0.6              # 이보다 오래된 얼굴은 그리지 않는다 [s]
 HELD_FROM, HELD_UNTIL = "과자를 드릴게요", ("홈으로", "도로 두었어요")
 
 
@@ -55,13 +56,15 @@ def draw(img, faces: list, mouth, why: str, tip, T, K, phase: str, guard, gap: f
 
 
 class FeedView:
-    """먹여주기 동안 every초마다 그림을 새로 그린다. start() / stop(), jpg()로 가장 새 그림, say(text)로 지금 하는 일, checked(m)로 다가가며 잰 입."""
+    """먹여주기 동안 카메라 사진이 올 때마다(every초까지) 새로 그린다. start() / stop(), jpg()로 가장 새 그림, say(text)로 지금 하는 일, checked(m)로 다가가며 잰 입.
+    얼굴 찾기는 느려서 따로 돌리고(look_every초마다) 그림에는 가장 새 결과를 얹는다 (2026-12-30 사용자: 화면이 끊긴다. 전에는 둘을 이어 해서 초당 5장)."""
 
-    def __init__(self, cam, joints, camera_at, links, faces, c_mouth: dict, stick: float, gap: float, every: float = 0.2):
+    def __init__(self, cam, joints, camera_at, links, faces, c_mouth: dict, stick: float, gap: float, every: float = 1 / 30, look_every: float = 0.15):
         self.cam, self.joints, self.camera_at, self.links, self.faces, self.c = cam, joints, camera_at, links, faces, c_mouth
-        self.stick, self.gap, self.every = stick, gap, every
+        self.stick, self.gap, self.every, self.look_every = stick, gap, every, look_every
         self.lock, self.last, self.phase, self.held, self.guard = threading.Lock(), None, "starting", False, None
-        self.run, self.thread = False, None
+        self.seen, self.drawn = None, None                   # seen: 마지막 얼굴 찾기 (시각, 얼굴들, Mouth 또는 None, 이유). drawn: 마지막에 그린 사진의 시각
+        self.run, self.threads = False, []
 
     def say(self, text: str) -> None:
         self.phase = next((en for ko, en in PHASES if ko in text), self.phase)
@@ -77,19 +80,33 @@ class FeedView:
         with self.lock:
             return self.last
 
-    def once(self) -> None:
-        from bedside_core.safety import joint_path
-        from bedside_perception import mouth as mo
-        img, mm, _ = self.cam.peek()
+    def _shot(self) -> tuple:
+        """(사진, 깊이, 찍힌 시각, 관절, 카메라 자세, K)"""
+        img, mm, t = self.cam.peek()
         q = np.asarray(self.joints(), float)
-        T = self.camera_at(q)
         fx, fy, cx, cy = self.cam.k
-        K = np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]])
+        return img, mm, t, q, self.camera_at(q), np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]])
+
+    def look(self) -> None:
+        """얼굴을 찾아 둔다 (느림)."""
+        from bedside_perception import mouth as mo
+        img, mm, t, _, T, K = self._shot()
         faces = self.faces(img)
         try:
             m, why = mo.measure(faces, mm * 0.001, K, T, self.c), ""
         except mo.NotSeen as e:
             m, why = None, str(e)
+        self.seen = (t, faces, m, why)
+
+    def paint(self) -> None:
+        """가장 새 사진에 마지막으로 찾은 얼굴을 얹어 그린다 (빠름). 새 사진이 없으면 그대로 둔다."""
+        from bedside_core.safety import joint_path
+        img, _, t, q, T, K = self._shot()
+        if t == self.drawn:
+            return
+        at, faces, m, why = self.seen or (t, [], None, "")
+        if t - at > OLD_S:                                   # 얼굴 찾기가 멈췄으면 옛 얼굴을 찾은 것처럼 보이지 않는다
+            faces, m, why = [], None, ""
         tip = None
         if self.held:
             p, r = joint_path.frame(q, self.links)
@@ -97,25 +114,31 @@ class FeedView:
         pic = draw(img, faces, m, why, tip, T, K, self.phase, self.guard, self.gap)
         jpg = cv2.imencode(".jpg", pic, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
         with self.lock:
-            self.last = jpg
+            self.last, self.drawn = jpg, t
 
-    def _loop(self) -> None:
+    def once(self) -> None:
+        self.look()
+        self.paint()
+
+    def _loop(self, work, every) -> None:
         while self.run:
             start = time.monotonic()
             try:
-                self.once()
+                work()
             except Exception:                    # 그림이 안 돼도 먹여주기는 그대로. 다음 장에서 다시
                 pass
-            time.sleep(max(0.0, self.every - (time.monotonic() - start)))
+            time.sleep(max(0.002, every() - (time.monotonic() - start)))
 
     def start(self) -> None:
         self.run = True
-        self.thread = threading.Thread(target=self._loop, name="feed-view", daemon=True)
-        self.thread.start()
+        self.threads = [threading.Thread(target=self._loop, args=a, name=n, daemon=True) for n, a in
+                        (("feed-view", (self.paint, lambda: self.every)), ("feed-view-face", (self.look, lambda: self.look_every)))]
+        for t in self.threads:
+            t.start()
 
     def stop(self) -> None:
         self.run = False
-        if self.thread:
-            self.thread.join(timeout=2.0)
+        for t in self.threads:
+            t.join(timeout=2.0)
         with self.lock:
             self.last = None

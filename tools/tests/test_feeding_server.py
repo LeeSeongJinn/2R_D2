@@ -111,8 +111,11 @@ def test_http_done():
     srv.shutdown()
 
 
-def test_real_backend_refuses_before_approval():
-    """승인 전에는 카메라도 팔도 건드리지 않는다."""
+def test_real_backend_refuses_before_approval(monkeypatch):
+    """승인을 false로 되돌리면 카메라도 팔도 건드리지 않는다."""
+    from bedside_robot.feeding import path as feed
+    real = feed.settings
+    monkeypatch.setattr(feed, "settings", lambda *a: {**real(*a), "approved": False})
     b = SimpleNamespace(cfg=fs.load_config(fs.config_path(fs.ROOT, "act.yaml")))
     res, msg = fs.RealBackend._snack(b, lambda: "", print, print, None)
     assert res == "refused" and "승인" in msg

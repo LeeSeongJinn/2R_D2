@@ -21,7 +21,7 @@ def setup(width=0.010, yaw=10.0):
     for s in (c["speed"], c["speed"]["low"]):
         s["tip_max"] = 1e9
     arm = MockJointArm(c["start_joints"], held_width=width, fast=600.0)
-    return t.PickTrial(arm, c, None, find=lambda: (0.44, -0.01, yaw, PLATE)), arm      # approved는 false 그대로
+    return t.PickTrial(arm, c, None, find=lambda: (0.44, -0.01, yaw, PLATE)), arm      # approved는 보지 않는다
 
 
 def slow():

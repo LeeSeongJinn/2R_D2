@@ -129,7 +129,7 @@ def test_stays_put_when_people_never_leave():
     assert f.recover(lambda text: True, lambda: "") and home(f, arm)
 
 
-@pytest.mark.parametrize("kw, word", [({"mock": False}, "승인"), ({"mock": False, "approved": True}, "찾을 카메라")])
+@pytest.mark.parametrize("kw, word", [({"mock": False, "approved": False}, "승인"), ({"mock": False, "approved": True}, "찾을 카메라")])
 def test_real_arm_needs_approval_and_guard(kw, word):
     f, arm = setup(**kw)
     res, msg, *_ = run(f)
@@ -331,7 +331,7 @@ def test_scan_that_finds_nothing_goes_home_without_going_to_the_person(error):
 
 
 def test_scan_does_not_start_before_approval():
-    f, arm = setup(find=lambda: SPOT, mock=False)
+    f, arm = setup(find=lambda: SPOT, mock=False, approved=False)
     f.scan = True
     res, msg, _, _ = run(f)
     assert res == "refused" and "승인" in msg and not arm.log

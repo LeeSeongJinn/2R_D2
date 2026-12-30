@@ -364,9 +364,10 @@ def test_the_model_sees_only_the_chosen_thing(monkeypatch, rig, job, gone, left)
     assert len(r.table.others) == 2
 
 
-def test_the_model_gets_the_camera_picture_as_it_is(rig):
-    """여러 물건이 보이는 원래 사진으로 배운 모델이다 (2026-12-30 사용자: 사진을 바꾸지 마)."""
+def test_the_model_gets_the_camera_picture_as_it_is(monkeypatch, rig):
+    """see.hide를 끄면 사진을 바꾸지 않는다: 여러 물건이 보이는 원래 사진으로 배운 모델(v3)용 (2026-12-30)."""
     r = rig()
+    monkeypatch.setitem(desk.SEE, "hide", False)
     mine = N(ask=lambda i, q, w: i)
     assert all(r.table.alone(mine, job) is mine for job in THREE)
 

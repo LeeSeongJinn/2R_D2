@@ -78,7 +78,7 @@ def test_runs_in_the_background_and_stops_clean():
         time.sleep(0.01)
     assert v.jpg() is not None
     v.stop()
-    assert v.jpg() is None and not v.thread.is_alive()
+    assert v.jpg() is None and not any(t.is_alive() for t in v.threads)
 
 
 def test_a_broken_frame_does_not_stop_the_view():
@@ -87,5 +87,25 @@ def test_a_broken_frame_does_not_stop_the_view():
     v.every = 0.01
     v.start()
     time.sleep(0.1)
-    assert v.thread.is_alive() and v.jpg() is None
+    assert all(t.is_alive() for t in v.threads) and v.jpg() is None
     v.stop()
+
+
+def test_slow_face_finding_does_not_slow_the_picture():
+    """얼굴 찾기가 0.2초 걸려도 그림은 카메라 속도로 바뀐다 (2026-12-30 사용자: 화면이 끊긴다)."""
+    v, _ = make(faces=lambda img: time.sleep(0.2) or [])
+    n, real = [], v.paint
+    v.paint = lambda: (real(), n.append(v.drawn))
+    v.start()
+    time.sleep(1.0)
+    v.stop()
+    assert len(set(n)) >= 15                                 # 전에는 5장
+
+
+def test_an_old_face_is_not_shown_as_found(monkeypatch):
+    v, _ = make()
+    args = []
+    monkeypatch.setattr(view, "draw", lambda *a: args.append(a) or a[0])
+    v.seen = (time.monotonic() - 2.0, [np.zeros((478, 2))], object(), "")
+    v.paint()
+    assert args[0][1] == [] and args[0][2] is None

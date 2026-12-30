@@ -10,22 +10,24 @@
 #   tools/integrated/start.sh --status     무엇이 켜져 있는지만 본다
 #   tools/integrated/start.sh --stop       이것으로 켠 것을 끈다
 # 이미 켜져 있는 것은 그대로 쓴다. run.py를 끄면(q) 이것으로 켠 나머지도 모두 끈다 (2026-12-29 사용자).
-# 팔이 도중에 멈췄거나 오류로 끝나면 켜 둔다: 홈으로 보낼 때 드라이버가 필요하다. --prepare와 --check 뒤에도 켜 둔다.
+# 오류로 끝나거나 죽어도, 터미널을 닫아도: 팔에 정지를 보내 선 것을 확인하고 모두 끈다 (2026-12-30 사용자. 전에는 켜 두었다). 확인이 안 되면 드라이버를 남긴다. --prepare와 --check 뒤에는 켜 둔다.
 # ros2 launch로 묶지 않은 까닭: Ctrl+C가 드라이버에도 한꺼번에 가서, 움직이는 팔을 세우기 전에 드라이버가 꺼질 수 있다.
 cd "$(dirname "$0")/../.." || exit 1
 runs="$PWD/ros2_ws/src/bedside_robot/handover/data/act/runs"
 model="${CUP_MODEL:-$runs/all_1230_v1/checkpoints/020000/pretrained_model}"         # cup-pour-smolvla v3 (8792, 실물 시험 중. bedside_robot/config/act.yaml smolvla_pour와 같아야 한다). 휴지, 컵, 물을 모두 이것으로 (2026-12-29). 다른 PC는 MLflow에서 받아 경로를 지정한다
-logs="$PWD/logs/integrated"; pids="$logs/pids"; mkdir -p "$logs"
+logs="$PWD/logs/integrated"; pids="$logs/pids"; new="$logs/pids.new"; mkdir -p "$logs"      # new: 이번에 켠 것만
 
 port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
 # [r]: 동시에 도는 다른 확인 명령을 드라이버로 착각하지 않게
 driver() { pgrep -f '[r]os2_control_node .*__ns:=/dsr01' > /dev/null; }
+linked() { [ -n "$(ss -Htn state established "dst 192.168.1.100 and dport = :12345")" ]; }      # 드라이버가 로봇과 이어져 있는지 (arm_driver.sh의 주소)
 camera() { pgrep -f '[r]ealsense2_camera_node.*wrist_camera' > /dev/null; }
 program() { pgrep -f '[p]ython[^ ]* tools/integrated/run\.py' > /dev/null; }
 screen() { pgrep -f '[b]ackend/app/main\.py .*__ns:=/integrated_' > /dev/null; }      # 통합 프로그램과 이어진 환자 화면 (tools/robot/screen.sh)
 state() { if "${@:2}"; then echo "  켜짐  $1"; else echo "  꺼짐  $1"; fi; }
 
-stop_all() {      # 이것으로 켠 것만 끈다. 못 끈 것이 있으면 1
+stop_all() {      # stop_all [목록 파일]: 이것으로 켠 것만 끈다. 못 끈 것이 있으면 1
+  local pids="${1:-$pids}"
   [ -s "$pids" ] || { echo "이것으로 켠 것이 없습니다"; return 0; }
   local pid began name left
   while read -r pid began name; do      # 번호가 다른 프로그램에 다시 쓰였으면 건드리지 않는다
@@ -41,7 +43,7 @@ steps=1; enter=""; rest=()
 for o in "$@"; do case "$o" in --all) steps="";; --steps) enter=1;; *) rest+=("$o");; esac; done
 set -- "${rest[@]}"
 case "${1:-}" in
-  --status) state "로봇 드라이버" driver; state "손목 카메라" camera; state "모델 (8792)" port 8792; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
+  --status) if driver && ! linked; then echo "  끊김  로봇 드라이버 (켜져 있지만 로봇과 이어져 있지 않음. start.sh를 켜면 껐다 켠다)"; else state "로봇 드라이버" driver; fi; state "손목 카메라" camera; state "모델 (8792)" port 8792; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
   --stop)
     program && { echo "통합 프로그램이 켜져 있습니다. 먼저 그 터미널에서 q로 끝내세요"; exit 1; }
     stop_all; exit $?;;
@@ -51,6 +53,7 @@ for o in "$@"; do      # 잘못 친 옵션으로 드라이버가 켜지지 않�
   case "$o" in --text|--check|--prepare|--voice|--heard|--measured|--step|휴지|컵|물|충전기) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
 done
 
+: > "$new"
 todo=("로봇 드라이버" "손목 카메라" "모델"); mark=(); now=0      # 할 일 목록과 표시: ▶ 지금, ✓ 됨, ✗ 안 됨
 alone=""; for o in "$@"; do case "$o" in --check|휴지|컵|물|충전기) alone=1;; esac; done
 case " $* " in
@@ -75,12 +78,12 @@ pause() {      # pause <목록의 몇 번째(0부터)> <다음에 할 일> [ask]
 begin() {      # begin <이름> <기록 파일> <명령...>: 따로 묶어 켠다 (이 터미널의 Ctrl+C가 가지 않는다)
   echo "켜는 중: $1"
   setsid env --default-signal=INT,QUIT "${@:3}" < /dev/null > "$logs/$2.log" 2>&1 &
-  sleep 0.3; echo "$! $(ps -o lstart= -p $! | tr -d ' ') $1" >> "$pids"
+  sleep 0.3; echo "$! $(ps -o lstart= -p $! | tr -d ' ') $1" | tee -a "$new" >> "$pids"
 }
 ready() {      # ready <이름> <기록 파일> <최대 초> <확인 명령...>
   local end=$((SECONDS + $3))
   until "${@:4}"; do
-    [ $SECONDS -lt $end ] || { tick "$now" ✗; board; echo "$1: $3초 안에 준비되지 않았습니다. 기록의 끝 ($logs/$2.log):"; tail -n 12 "$logs/$2.log"; exit 1; }
+    [ $SECONDS -lt $end ] || { tick "$now" ✗; board; echo "$1: $3초 안에 준비되지 않았습니다. 기록의 끝 ($logs/$2.log):"; tail -n 12 "$logs/$2.log"; [ -s "$new" ] && { echo "이번에 켠 것을 끕니다"; stop_all "$new"; }; exit 1; }
     sleep 0.5
   done
   echo "  준비됨: $1"
@@ -89,17 +92,36 @@ ready() {      # ready <이름> <기록 파일> <최대 초> <확인 명령...>
 serve=(env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py)
 env_ros() { bash -c 'source tools/robot/camera_env.sh > /dev/null 2>&1; '"$1"; }
 stop_service() { env_ros 'timeout 8 ros2 service list --no-daemon 2>/dev/null | grep -q "^/dsr01/.*move_stop$"'; }
+# 서비스 이름은 로봇과 끊긴 드라이버도 그대로 보인다. 진짜로 물어서 답이 와야 준비된 것이다 (2026-12-30: 전날 끊긴 드라이버를 "준비됨"으로 넘겨 run.py가 죽었다)
+answers() { env_ros 'source "$HOME/cobot2_ws/install/setup.bash" > /dev/null 2>&1; timeout 8 ros2 service call /dsr01/dsr_controller2/motion/check_motion dsr_msgs2/srv/CheckMotion 2>/dev/null | grep -q "success=True"'; }
+driver_ready() { stop_service && answers; }
 picture() { env_ros 'timeout 6 ros2 topic echo --once --field width /wrist_camera/color/camera_info > /dev/null 2>&1'; }
+gap=10      # 끈 드라이버가 망에서 사라질 때까지 (arm_driver.sh는 남아 있으면 켜지 않는다)
+revive() {      # 켜져 있지만 로봇과 끊긴 드라이버는 끈다 (boot가 새로 켠다). 이어져 있으면 답이 늦어도 끄지 않는다: 팔이 움직이는 중일 수 있다
+  driver && ! linked || return 0
+  sleep 2; driver && ! linked || return 0      # 막 켜지는 중일 수 있어 한 번 더 본다
+  answers && return 0
+  local pid began name mine=""
+  while read -r pid began name; do
+    [ "$name" = "로봇 드라이버" ] && [ "$(ps -o lstart= -p "$pid" 2>/dev/null | tr -d ' ')" = "$began" ] && mine=$pid
+  done < <(cat "$pids" 2>/dev/null)
+  [ -n "$mine" ] || { tick 0 ✗; board; echo "로봇 드라이버가 켜져 있지만 로봇과 끊겼습니다. 여기서 켠 것이 아니라 끄지 않습니다. 켠 터미널에서 Ctrl+C로 끄고 다시 실행하세요"; exit 1; }
+  echo "  로봇 드라이버가 로봇과 끊겨 있어 껐다 켭니다 (랜선과 로봇 전원도 확인하세요)"
+  cp "$logs/driver.log" "$logs/driver.lost.log" 2>/dev/null      # 끊긴 까닭을 볼 수 있게
+  kill -INT -- "-$mine" 2>/dev/null
+  for _ in $(seq 30); do driver || { sleep "$gap"; return 0; }; sleep 0.5; done
+  tick 0 ✗; board; echo "끊긴 로봇 드라이버가 꺼지지 않습니다. 다시 끄기: tools/integrated/start.sh --stop"; exit 1
+}
 boot() {
   case "$1" in
-    driver) driver || begin "로봇 드라이버" driver tools/robot/arm_driver.sh;;
+    driver) revive; driver || begin "로봇 드라이버" driver tools/robot/arm_driver.sh;;
     camera) camera || begin "손목 카메라" camera env CAM_FPS=30 tools/robot/camera_topic.sh;;
     model) port 8792 || begin "모델" model "${serve[@]}" --port 8792 --model "$model";;
   esac
 }
 await() {
   case "$1" in
-    driver) ready "로봇 드라이버" driver 60 stop_service;;
+    driver) ready "로봇 드라이버" driver 60 driver_ready;;
     camera) ready "손목 카메라" camera 40 picture;;
     model) ready "모델" model 90 port 8792;;
   esac
@@ -122,20 +144,25 @@ if [ -z "$alone" ] && ! screen; then      # 재기만 하거나 하나만 하고
 fi
 if [ -n "$steps" ] && [ -z "$alone" ]; then
   tick 3
-  pause 4 "⚠ 통합 프로그램 시작 (켜지면서 물건 자리를 재고, 못 하는 일을 알린다). 그 뒤로 시키면 팔이 움직인다. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인"
+  pause 4 "⚠ 통합 프로그램 시작 (홈이 아니면 켜지자마자 홈으로 간다. 그다음 물건 자리를 재고, 못 하는 일을 알린다). 그 뒤로도 시키면 팔이 움직인다. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인"
 elif [ -n "$steps" ] && [[ " $* " != *" --check "* ]]; then
   pause 3 "⚠ 바로 팔이 움직인다: $*. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인" ask      # 시키지 않아도 켜자마자 움직이는 것은 늘 묻는다
 fi
-trap : INT                                                        # Ctrl+C는 run.py가 받아 팔을 세운다
+trap : INT HUP TERM                                                  # Ctrl+C는 run.py가 받아 팔을 세운다
 tools/robot/arm_run.sh tools/integrated/run.py "$@"; code=$?
-trap '' INT                                                       # 끄는 동안 Ctrl+C를 또 눌러도 끊기지 않게
-if [ $code != 0 ]; then
-  echo "팔이 도중에 멈췄거나 오류로 끝났습니다 (코드 $code). 나머지는 켜 둡니다."
-  echo "  팔을 눈으로 보고 홈으로 (⚠ 움직임): tools/robot/arm_run.sh tools/act/go_home.py   모두 끄기: tools/integrated/start.sh --stop"
-elif [[ " $* " == *" --check "* ]]; then
+trap '' INT HUP TERM                                                # 끄는 동안 Ctrl+C를 또 눌러도 끊기지 않게
+if [[ " $* " == *" --check "* ]]; then      # 움직이지 않는다. 코드 1은 "할 수 없는 자리"이기도 하다
   echo "나머지는 켜 둡니다. 이어서: tools/integrated/start.sh   모두 끄기: tools/integrated/start.sh --stop"
 else
-  echo "통합 프로그램이 끝나서 나머지도 끕니다"
+  if [ $code != 0 ]; then
+    echo "팔이 도중에 멈췄거나 오류로 끝났습니다 (코드 $code). 팔에 정지를 보내고 나머지도 끕니다"
+    if ! tools/robot/arm_run.sh tools/robot/arm_halt.py && linked; then      # 로봇과 끊겼으면 남겨 둬도 정지를 보낼 수 없으니 끈다
+      echo "⚠ 비상정지 버튼을 누르세요. 팔이 섰는지 몰라 드라이버를 끄지 않았습니다. 팔이 선 것을 눈으로 본 뒤: tools/integrated/start.sh --stop"; exit $code
+    fi
+  else
+    echo "통합 프로그램이 끝나서 나머지도 끕니다"
+  fi
   stop_all && for k in "로봇 드라이버:driver" "손목 카메라:camera" "모델:port 8792" "환자 화면:screen"; do ${k#*:} && echo "  그대로 둠 (따로 켠 것): ${k%%:*}"; done
+  [ $code = 0 ] || echo "  팔은 선 자리에 있습니다. 쥔 것이 있으면 받으세요. 팔과 홈 사이를 비우고 다시 켜면 바로 홈으로 갑니다 (⚠ 움직임): tools/integrated/start.sh"
 fi
 exit $code

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import record_pick as rp
 from bedside_robot.feeding import path
+from eyes import snack_check
 
 from .plugging import QUIT
 
@@ -84,7 +85,8 @@ class Feeding:
                 self.follow = camera.follower(ROOT, self.arm, self.cam, links)
             except Exception as e:
                 print(f"움직이며 얼굴 재기를 켜지 못했어요: {e}", flush=True)
-        return Feeder(self.arm, c, self.measure, find=camera.finder(ROOT, self.arm, self.cam, links, c["plate"], c["snack"]), scan=True, follow=self.follow)
+        seen = snack_check(lambda: self.table.bottle.eyes)        # 모델이 과자를 알면 그것이 과자인지도 본다
+        return Feeder(self.arm, c, self.measure, find=camera.finder(ROOT, self.arm, self.cam, links, c["plate"], c["snack"], seen), scan=True, follow=self.follow)
 
     def _others(self) -> str:
         """접시 자리 밖에 보이는 것들. 먹이는 길은 다른 물건을 피해 가지 않는다. 눈은 과자를 충전기나 휴지 갑으로 볼 수 있어 접시 자리 안의 그것만 봐준다."""

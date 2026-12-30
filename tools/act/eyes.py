@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @dataclass
 class Seen:
-    label: str            # bottle, cup, tissue_box, charger
+    label: str            # bottle, cup, tissue_box, charger, snack
     conf: float
     box: list             # x1, y1, x2, y2 (사진 픽셀)
     mask: np.ndarray      # (H, W) bool
@@ -53,6 +53,18 @@ def open_eyes(c: dict, kind: str = "", root: Path = ROOT):
     if kind == "rfdetr" or (not kind and (root / c["rfdetr"] / "info.json").exists() and (root / c["rfdetr_python"]).exists()):
         return Detr(c, root)
     return Eyes(c, root, use_team=kind != "spare")
+
+
+def snack_check(open_them, c: dict | None = None, root: Path = ROOT):
+    """먹여주기의 과자 확인 (bedside_robot/feeding/camera.py finder의 seen). 설정된 모델이 과자를 모르면 None: 전처럼 깊이로만 찾는다.
+    open_them(): 켜 둔 눈(open_eyes)을 돌려주는 함수. 과자를 아는 모델일 때만 부른다. 모델을 바꾸는 곳은 pick.yaml eyes.rfdetr 한 곳이다."""
+    f = root / (c or settings()["eyes"])["rfdetr"] / "info.json"
+    if not f.exists() or "snack" not in json.loads(f.read_text(encoding="utf-8"))["dataset"]["classes"]:
+        return None
+    eyes = open_them()
+    if "snack" not in eyes.knows:                      # RF-DETR을 못 켜 다른 모델로 바뀜
+        return None
+    return lambda img, home: [s.mask for s in eyes.find(img, whole=not home) if s.label == "snack"]
 
 
 def unpack(found: list, body: bytes, h: int, w: int) -> list:
@@ -155,7 +167,7 @@ def distinct(found: list, overlap: float = 0.6) -> list:
     return out
 
 
-COLORS = {"bottle": (255, 140, 0), "cup": (0, 0, 255), "tissue_box": (0, 200, 0), "charger": (255, 0, 255)}
+COLORS = {"bottle": (255, 140, 0), "cup": (0, 0, 255), "tissue_box": (0, 200, 0), "charger": (255, 0, 255), "snack": (0, 255, 255)}
 
 
 def draw(img: np.ndarray, found: list) -> np.ndarray:

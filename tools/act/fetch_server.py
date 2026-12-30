@@ -673,7 +673,15 @@ class RealBackend:
         self.mouth = self.mouth or camera.measurer(ROOT, self.arm, self.cam, c["limits"]["links"])
         self.now, self.arm.g.g["force_n"], self.arm.speed = c, c["snack"]["force_n"], c["speed"]
         self.arm.g.g["close_still_s"] = c["snack"]["close_still_s"]
-        find = camera.finder(ROOT, self.arm, self.cam, c["limits"]["links"], c["plate"], c["snack"])     # 깊이로 접시의 과자를 찾는다 (학습한 모델 없음)
+        from eyes import open_eyes, settings, snack_check
+
+        def eyes():
+            self.eyes = self.eyes or open_eyes(settings()["eyes"])
+            return self.eyes
+        try:                                                 # 깊이로 접시의 과자를 찾고, 모델이 과자를 알면 그것이 과자인지도 본다
+            find = camera.finder(ROOT, self.arm, self.cam, c["limits"]["links"], c["plate"], c["snack"], snack_check(eyes))
+        except RuntimeError as e:
+            return "refused", f"과자를 알아보는 모델을 켜지 못했어요 ({e})"
         try:                                                 # 얼굴 인식과 과자→입 거리를 그린 사진을 /camera.jpg로 (시선 화면의 로봇 카메라 칸). 저장하지 않는다
             self.view = camera.viewer(ROOT, self.arm, self.cam, c["limits"]["links"], c["stick"], c["stop"]["gap"], getattr(self.view, "faces", None))
             self.view.start()

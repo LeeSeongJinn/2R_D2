@@ -49,8 +49,8 @@ def test_limits_are_never_looser_than_the_arm():
         assert b == a if not path._edge(a) else (b["min"] == a["min"] and b["max"][:2] == a["max"][:2] and b["max"][2] == 0.46)
 
 
-def test_real_arm_is_off_until_a_person_approves():
-    assert C["approved"] is False
+def test_a_person_approved_feeding_for_the_real_arm():
+    assert C["approved"] is True                         # 2026-12-30 사용자 결정. false일 때 거부하는 것은 test_feeding_run.py가 본다
 
 
 @pytest.mark.parametrize("corner", [*look.corners(C["seat"]), MID], ids=str)
