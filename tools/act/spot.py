@@ -327,12 +327,25 @@ def lumps(mask, depth_m, k, t, s: Spot, thing: dict, c: dict, known=()) -> list:
         q = p[at == i]
         if len(q) <= c["around_points"]:
             continue
-        box = np.floor(q[:, :2] / g["block"]).astype(int)            # 덩어리 전체를 네모 하나로 싸면 휜 덩어리가 옆의 컵까지 덮었다 (실물 2026-12-30 12:02, 틈 -5mm)
-        for b in np.unique(box, axis=0):
-            r = q[(box == b).all(1)]
-            lo, hi = r[:, :2].min(0), r[:, :2].max(0)
-            out.append(body.Post("모르는 물건", *((lo + hi) / 2).tolist(), max(float(hi[0] - lo[0]) / 2, 0.002), 0.0, float(r[:, 2].max()), max(float(hi[1] - lo[1]) / 2, 0.002)))
+        out += pieces(q, g["block"], "모르는 물건")
     return out
+
+
+def pieces(q, block: float, name: str) -> list:
+    """점들 (N, 3)을 block 크기의 네모 여러 개(body.Post)로 덮은 것. 전체를 네모 하나로 싸면 휜 덩어리가 옆의 컵까지 덮었다 (실물 2026-12-30 12:02, 틈 -5mm)."""
+    out, box = [], np.floor(q[:, :2] / block).astype(int)
+    for b in np.unique(box, axis=0):
+        r = q[(box == b).all(1)]
+        lo, hi = r[:, :2].min(0), r[:, :2].max(0)
+        out.append(body.Post(name, *((lo + hi) / 2).tolist(), max(float(hi[0] - lo[0]) / 2, 0.002), 0.0, float(r[:, 2].max()), max(float(hi[1] - lo[1]) / 2, 0.002)))
+    return out
+
+
+def surface(f, depth_m, k, t, table: float, block: float, name: str) -> list:
+    """무엇인지는 알지만 크기를 못 잰 물건(f): 보이는 겉면 그대로를 덮은 것 (body.Post). 보이는 점이 적으면 []."""
+    p = _points(depth_m, cv2.erode(np.asarray(f.mask).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0, k, t)
+    p = p[(p[:, 2] > table + 0.02) & (p[:, 2] < table + 0.40)]
+    return pieces(p, block, name) if len(p) >= 150 else []
 
 
 def ahead(depth_m, k, t, tip, r, table: float, thing: dict, others=(), near: float = 0.0) -> tuple:

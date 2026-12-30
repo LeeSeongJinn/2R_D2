@@ -358,3 +358,19 @@ def test_the_talking_program_remembers_but_still_stops_for_a_hand(monkeypatch, t
     w.bodies.append(fs.Body("", 0.62, -0.17, 0.0, [("box", 0.03, 0.03, 0.0, 0.10, (120, 150, 200))]))
     with pytest.raises(sp.NotYet, match="손이나 다른 물건"):
         st.look()
+
+
+def test_a_box_that_is_recognised_but_measured_wrong_is_gone_around(monkeypatch, tmp_path):
+    """갑이 65mm로 재졌다며 멈췄다 (실물 2026-12-30 12:15). 알아봤으면 가되, 작게 잰 크기로 피하지 않고 보이는 겉면 전체를 피한다."""
+    st, w = rig(monkeypatch, tmp_path, [fs.cup(0.60, 0.0), fs.bottle(0.64, 0.20, 0.0)], many=True)
+    real = sp.table_of
+
+    def wrong(found, *a):
+        if any(f.label == "bottle" for f in found):
+            raise sp.NotYet("옆에 있는 병을 못 쟀어요 (긴 쪽이 65mm로 재졌어요)")
+        return real(found, *a)
+    monkeypatch.setattr(sp, "table_of", wrong)
+    spot, plan = st.measure()
+    x, y = (np.array([getattr(o, k) for o in st.rough]) for k in "xy")
+    assert len(st.rough) and np.hypot(x - 0.64, y - 0.20).max() < 0.06 and max(o.top for o in st.rough) > 0.17
+    assert all(o in st.cfg["others"] for o in st.rough) and st.arranged_now(spot)

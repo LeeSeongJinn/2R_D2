@@ -174,6 +174,7 @@ class Station:
         self.came = None                                   # 멈췄을 때 온 길 (side_pick.retrace)
         self.avoid = side_pick.Avoid()                           # 전에 못 집었거나 부딪힌 관절 자세들. 다음에는 다른 자세로 간다
         self.table, self.views = [], []                          # 이번에 잰 테이블의 물건들 (objects.Found)과, 본 화면마다 (찾은 것들, 깊이, 카메라 자세)
+        self.rough = []                                          # 알아봤지만 크기를 못 잰 옆 물건의 겉면들 (--many)
         self.lumps = []                                          # 무엇인지 모르지만 솟아 있어 피해 갈 것들 (--many)
         self.sure = []                                           # 확실히 알아본 옆 물건들 (찾은 것, 그때의 깊이, 카메라 자세). _still
         self.remembers = many                                    # 이번 사진에서만 놓친 옆 물건을 기억으로 채운다 (_still)
@@ -249,10 +250,29 @@ class Station:
     def _around(self, found: list, d, pose) -> None:
         """찾은 것들을 재어 피해 갈 것(cfg["others"])과 저장할 테이블(scene)에 더한다. 앞서 잰 물건이 이 화면에서는 끝에 걸려 있으면 다시 재지 않는다."""
         seen = [f.label for f in self.table]
+        if self.many:
+            found = self._sized(found, d, pose)
         now = sp.table_of([f for f in found if f.label not in seen or not (np.asarray(f.mask) & ~sp.inside(d.shape, self.keep, self.c["edge_px"])).any()],
                           d, self.k, pose, self.label, self.names, self.pcfg) if found else []
         self.table += [f for f in now if not any(o.label == f.label and np.hypot(o.x - f.x, o.y - f.y) < 0.05 for o in self.table)]
-        self.scene, self.cfg["others"] = sp.scene_of(self.table, self.names), [*sp.around(self.table, self.label, self.names, self.all_things), *self.fixed]
+        self.scene, self.cfg["others"] = sp.scene_of(self.table, self.names), [*sp.around(self.table, self.label, self.names, self.all_things), *self.fixed, *self.rough]
+
+    def _sized(self, found: list, d, pose) -> list:
+        """크기를 잴 수 있는 것만 남긴다. 알아봤지만 크기가 이상하거나 화면 끝에 걸린 것은 보이는 겉면 그대로를 피해 간다 (self.rough).
+        2026-12-30 사용자: 갑이 65mm로 재졌다며 멈췄다. 알아보기만 하면 된다. 잘못 잰 작은 크기로 피하면 부딪히므로 그 크기는 쓰지 않는다."""
+        self.rough, good = [], []
+        for f in found:
+            try:
+                sp.table_of([f], d, self.k, pose, self.label, self.names, self.pcfg)
+                good.append(f)
+            except sp.NotYet:
+                if f.label == self.label:
+                    continue                                 # 잡을 물건은 look()이 따로 쟀다
+                some = sp.surface(f, d, self.k, pose, TABLE_Z, self.c["lumps"]["block"], self.names.get(f.label, f.label))
+                if not some:
+                    raise
+                self.rough += some
+        return good
 
     def beside(self, at) -> bool:
         """그 자리(Spot) 옆에 손이나 모르는 물건이 있는지. 본 화면 가운데 하나라도 그러면. --many는 모르는 것도 cfg["others"]에 있어 길 검사가 본다."""
@@ -760,7 +780,7 @@ class Station:
 
     def arranged_now(self, spot) -> str:
         """지금 배치가 어떤 것인지: 다른 물건이 없으면 "", 다른 물건 때문에 곧장 가는 길이 막히면 "blocked", 아니면 "free"."""
-        if not self.lumps and not any(f.label != self.label for f in self.table):
+        if not self.lumps and not self.rough and not any(f.label != self.label for f in self.table):
             return ""
         try:
             alone = self.kind.plan(spot, self.thing, {**self.cfg, "others": []})
