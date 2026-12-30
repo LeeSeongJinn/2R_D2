@@ -446,7 +446,8 @@ class PourRecording:
                 img, mm, t = st.cam.read()
             since = t
             try:
-                st.table = sp.table_of(st.eyes.find(img), mm * 0.001, st.k, pose, st.label, st.names, st.pcfg)
+                mugs = [f for f in st.eyes.find(img) if f.label == "cup"]      # 컵만 본다: 옆의 갑을 못 쟀다고 잘 된 녹화를 버렸다 (실물 2026-12-30 13:38)
+                st.table = sp.table_of(mugs, mm * 0.001, st.k, pose, st.label, st.names, st.pcfg)
                 now = pt.cup_spot(st)
             except (sp.NotYet, RuntimeError) as e:
                 why = str(e)
