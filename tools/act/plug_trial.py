@@ -143,7 +143,7 @@ def report(rows: list) -> str:
     return "\n".join(out) or "꽂아 본 기록이 없습니다"
 
 
-def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: float = 40):
+def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: float = 40, world=None):
     """가짜 책상: 충전기가 거치대(holder)나 멀티탭(socket)에 있다. (설정, 가짜 팔, 물건 설정)"""
     import fake_scene as sc
     from fetch_server import thing_config
@@ -155,7 +155,7 @@ def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: fl
     thing["plug"].update(settle_s=0.0, holder=[0.43, 0.17, 0.070 - thing["bite"], 1.57], socket=[0.43, -0.10, 0.070 - thing["bite"], 1.57], strip=[0.43, -0.10, 0.10, 0.03, 0.0])
     s, x = plug.spot_of(thing, at), thing["plug"]["socket"]
     bodies = [sc.adapter(s.x, s.y, s.yaw, s.table), sc.strip(x[0], x[1], 0.0, x[2] + thing["bite"] - thing["plug"]["proud"])]
-    return cfg, sc.PlugWorld(cfg["start_joints"], cfg["limits"]["links"], bodies, thing, hole, rub, fast=fast), thing
+    return cfg, (world or sc.PlugWorld)(cfg["start_joints"], cfg["limits"]["links"], bodies, thing, hole, rub, fast=fast), thing
 
 
 def fake_eye(cfg: dict, arm, thing: dict):
