@@ -117,6 +117,9 @@ class Pull(BoxRun):
 PAPER = 0.13      # 갑 가운데에서 이 안에서 끝나는 모르는 덩어리는 뽑을 휴지다 [m]. 오늘 기록에서 휴지는 86mm까지. side.yaml record.many.box.paper가 있으면 그것 (임시값)
 
 
+SHORT = 0.10      # 먼 갑 앞에 이만큼까지 덜 가서 선다 [m]. 잰 휴지까지 aim.shift_max(15cm)를 넘지 않게 (임시값)
+
+
 def not_paper(lumps: list, xy, reach: float, join: float = 0.045) -> list:
     """모르는 덩어리에서 뽑을 휴지를 뺀 것. 이어진 조각들이 모두 갑 가운데(xy)에서 reach 안에 있으면 갑 위로 나온 휴지다.
     사람 손이면 팔이 갑 밖으로 이어지므로 남는다 (실물 2026-12-30: 휴지를 모르는 물건으로 보고 2회 멈췄고, 1회는 진짜 사람 팔이었다)."""
@@ -165,12 +168,17 @@ class Station(rp.Station):
         return np.array([x, y])
 
     def above(self, xy) -> list:
-        """홈에서 갑 위(aim.turn_z 바로 위)에 손을 수직으로 세운 자세까지, 관절마다 곧장. 닿지 않거나 범위 밖이면 []."""
-        c, home = self.act, np.asarray(self.act["start_joints"], float)
+        """홈에서 갑 위(aim.turn_z 바로 위)에 손을 수직으로 세운 자세까지, 관절마다 곧장. 닿지 않거나 범위 밖이면 [].
+        멀어서 그 높이로는 닿지 않으면 로봇 쪽으로 SHORT까지 덜 가서 선다. 거기서 재고 낮게 뻗어 집는다 (2026-12-30 사용자: 먼 자리도 되게)."""
+        c, home, xy = self.act, np.asarray(self.act["start_joints"], float), np.asarray(xy, float)
         r = joint_path.frame(home, c["limits"]["links"])[1]
-        q = top_pick._above(home, NS(x=float(xy[0]), y=float(xy[1])), c["aim"]["turn_z"] + 0.005, math.atan2(r[1, 0], r[0, 0]), c["limits"]["links"], c["aim"]["turn_step"])
-        way = [] if q is None else list(joint_path.split(home, [q], 0.05)[1:])
-        return [] if not way or joint_path.check(home, way, c["limits"]) else way
+        for back in np.arange(0.0, SHORT + 1e-6, 0.02):
+            x, y = xy * (1 - back / np.hypot(*xy))
+            q = top_pick._above(home, NS(x=float(x), y=float(y)), c["aim"]["turn_z"] + 0.005, math.atan2(r[1, 0], r[0, 0]), c["limits"]["links"], c["aim"]["turn_step"])
+            way = [] if q is None else list(joint_path.split(home, [q], 0.05)[1:])
+            if way and not joint_path.check(home, way, c["limits"]):
+                return way
+        return []
 
     def path_to(self, xy) -> list:
         """갑 위까지 관절이 가장 덜 돌게 곧장 가는 점들. 갈 수 없으면 NoWay."""

@@ -257,3 +257,14 @@ def test_the_tissue_itself_is_not_an_unknown_thing_but_an_arm_over_the_box_is():
     cup = at((0.60, -0.10))
     assert rt.not_paper(paper + cup, (0.376, 0.089), 0.13) == cup
     assert rt.not_paper(arm, (0.376, 0.089), 0.13) == arm and rt.not_paper([], (0, 0), 0.13) == []
+
+
+@pytest.mark.parametrize("xy", [(0.57, 0.0), (0.56, 0.12), (0.46, 0.28), (0.42, -0.28)])
+def test_a_far_box_is_reached_by_stopping_short_of_it(monkeypatch, tmp_path, xy):
+    """갑 바로 위 34cm까지는 닿지 않는 자리: 앞에 서서 재고 낮게 뻗어 뽑는다 (2026-12-30 사용자: 먼 자리도 되게)."""
+    st, w = tissue(monkeypatch, tmp_path, at=xy, fast=30.0)
+    monkeypatch.setitem(rt.HAND, "catch_s", 0.05)
+    assert st.once(*st.look_once()) == "" and st.why == ""
+    m = meta(st)
+    assert m["result"] == "success" and not m["unsure"] and rt.rt.at_home(w, st.act)
+    assert math.hypot(m["aim"][0] - xy[0], m["aim"][1] - xy[1]) < 0.06
