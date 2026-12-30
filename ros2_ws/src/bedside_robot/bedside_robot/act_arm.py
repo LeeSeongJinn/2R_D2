@@ -14,6 +14,14 @@ from .real_arm import RobotError
 
 
 class ActArm:
+    acc = None                                 # 이번 구간의 가속도 (rad/s^2). None이면 real.yaml의 joint_acc
+
+    def takes(self, now, points) -> float:
+        """제어기가 이 길에 적어도 쓰는 시간 (초). 가속도를 지키려고 보낸 시간보다 늘린다 (드라이버 로그 finalTime).
+        시간 = 점 수 * sqrt(계수 * 가장 큰 칸 / 가속도). 계수는 실물 77구간에서 0.31~0.55, 붓기 녹화 3구간에서 0.41~0.61로 어림해 0.65를 쓴다 (2026-12-30)."""
+        step = np.abs(np.diff(np.array([now, *points], float), axis=0)).max()
+        return len(points) * float(np.sqrt(0.65 * step / (self.acc or self.arm.a["joint_acc"])))
+
     def __init__(self, arm, gripper, speed: dict):
         """arm: RealArm (정지와 멈춤 확인을 쓴다), gripper: Rg2."""
         self.arm, self.g, self.speed, self.dr, self.start_by = arm, gripper, speed, arm.dr, 0.0
@@ -67,7 +75,7 @@ class ActArm:
         self.goal = [np.array(p, float) for p in points]
         d, a = self.dr, self.arm.a
         pts = [d.posj(*[float(v) for v in np.degrees(p)]) for p in points]
-        vel, acc = math.degrees(self.speed["joint"]), math.degrees(a["joint_acc"])
+        vel, acc = math.degrees(self.speed["joint"]), math.degrees(self.acc or a["joint_acc"])
         self.start_by = time.monotonic() + a["start_wait_s"]
         if len(pts) == 1:
             ret = d.amovej(pts[0], vel=vel, acc=acc, time=float(seconds))

@@ -272,4 +272,5 @@ def test_many_carries_faster_but_tilts_as_before_and_never_raises_a_stop_limit()
     assert c["force"] == was["force"]
     from bedside_robot.give import slow_cfg
     slow = slow_cfg(c)
-    assert "held_speed" not in slow and slow["speed"]["margin"] == was["speed"]["margin"]
+    assert "held_speed" not in slow and "acc" not in {**slow["speed"], **slow["speed"]["low"]}
+    assert c["speed"]["margin"] == was["speed"]["margin"] and "acc" not in {**held, **held["low"], **c["tilt_speed"]}      # 계획 시간만 줄이면 헛멈춘다 (실물 2026-12-30)

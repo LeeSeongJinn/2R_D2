@@ -36,7 +36,8 @@ def slow_cfg(cfg: dict) -> dict:
         c.pop(k, None)
     s, f = c["speed"], c["force"]
     s["joint"] = min(s["joint"], g["joint"])
-    s["margin"] = max(s["margin"], s["low"].get("margin", 0.0))      # 녹화에서 빈손일 때만 줄인 것 (side.yaml record.speed)
+    for k in (s, s["low"]):                                  # 빈손일 때만 올린 가속도 (side.yaml record.speed)
+        k.pop("acc", None)
     for k in (s, s["low"]):
         k["tip"], k["tip_max"] = min(k["tip"], g["tip"]), min(k["tip_max"], g["tip_max"])
     for k in ("down", "travel", "total"):
