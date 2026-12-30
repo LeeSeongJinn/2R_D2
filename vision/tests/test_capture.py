@@ -54,7 +54,7 @@ def test_configured_scenes_match_the_plan():
 
 @pytest.mark.parametrize("bad", [
     {"scenes": [{"id": "a", "shots": 1}, {"id": "a", "shots": 1}]},
-    {"scenes": [{"id": "a", "shots": 1, "objects": ["airpods"]}]},
+    {"scenes": [{"id": "a", "shots": 1, "objects": ["banana"]}]},
     {"scenes": [{"id": "a", "shots": 1, "objects": ["cup:upside"]}]},
     {"scenes": [{"id": "a/b", "shots": 1}]},
     {"scenes": [{"id": "a", "shots": 0}]},

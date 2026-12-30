@@ -1,6 +1,6 @@
 """이 스크립트는 로봇을 움직이지 않는다. 물건을 집어 건네고 돌아올 때 팔·손목·카메라가 지나는 넓이를 계산해 낸다.
 
-python tools/act/sweep.py             # 병, 컵, 충전기, 에어팟
+python tools/act/sweep.py             # 병, 컵, 충전기
 python tools/act/sweep.py bottle
 벽이나 기기가 이 넓이 안에 있으면 자리를 재어 ros2_ws/src/bedside_bringup/config/common.yaml의 forbidden_boxes에 적는다. 적으면 그쪽으로는 가지 않는다.
   예: 로봇 오른쪽 60cm에 벽 → forbidden_boxes: [{name: 벽, min: [-0.6, -0.8, -0.005], max: [1.0, -0.60, 1.5]}]   (m, 로봇 바닥 가운데 기준. x 앞, y 왼쪽, z 위)
@@ -19,7 +19,7 @@ import fetch_server as srv
 import fetch_thing as ft
 from bedside_core.safety import joint_path
 
-ALL = ("bottle", "bottle_lying", "cup", "cup_lying", "charger", "airpods")
+ALL = ("bottle", "bottle_lying", "cup", "cup_lying", "charger")
 
 
 def sweep(label: str, rows: int = 3, cols: int = 4, yaws=(0.0, 0.7)) -> tuple:

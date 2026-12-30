@@ -70,10 +70,6 @@ def charger(x: float, y: float, yaw: float = 0.0) -> Body:
     return Body("charger", x, y, yaw, [("box", 0.035, 0.020, 0.0, 0.028, (235, 235, 235))])
 
 
-def airpods(x: float, y: float, yaw: float = 0.0) -> Body:
-    return Body("airpods", x, y, yaw, [("box", 0.030, 0.0225, 0.0, 0.0215, (250, 250, 250))])
-
-
 def adapter(x: float, y: float, yaw: float, bottom: float) -> Body:
     """핀을 아래로 세운 충전기 어댑터. 검출기는 이것도 charger라고 한다. bottom: 핀 끝의 높이 (로봇 기준)."""
     return Body("charger", x, y, yaw, [("box", 0.0205, 0.013, 0.019, 0.075, (240, 222, 212)), ("box", 0.012, 0.003, 0.0, 0.019, (90, 90, 90))], bottom - TABLE)
@@ -183,6 +179,19 @@ def render(t: np.ndarray, bodies: list, size=(848, 480), k=K, light: float = 1.0
     img = np.clip(color * light, 0, 255).astype(np.uint8).reshape(h, w, 3)
     who = who.reshape(h, w)
     return img, depth, {i: who == i for i in range(len(bodies)) if (who == i).any()}
+
+
+_last = [None, None]                      # 마지막으로 그린 장면의 (열쇠, 그림). 팔과 물건이 그대로면 다시 그리지 않는다
+
+
+def shot(t: np.ndarray, bodies: list) -> tuple:
+    """render와 같은 값. 받은 쪽이 고쳐 써도 되게 복사해 준다."""
+    key = np.asarray(t).tobytes(), repr(bodies)
+    was, got = _last
+    if was != key:
+        got = render(t, bodies)
+        _last[:] = key, got
+    return got[0].copy(), got[1].copy(), {i: m.copy() for i, m in got[2].items()}
 
 
 class FakeWorld(MockJointArm):
@@ -381,7 +390,7 @@ class FakeCamera:
 
     def _shot(self) -> tuple:
         t = time.monotonic()
-        img, d, _ = render(self.pose(self.arm.joints()), self.scene())
+        img, d, _ = shot(self.pose(self.arm.joints()), self.scene())
         return img, np.rint(np.where(d < 10, d, 0) * 1000).astype(np.uint16), t        # 센서도 먼 곳은 0
 
     def __call__(self) -> tuple:
@@ -414,7 +423,7 @@ class FakeEyes:
         from eyes import Seen
         out = []
         bodies = self.scene()
-        for i, m in render(self.pose(self.arm.joints()), bodies)[2].items():
+        for i, m in shot(self.pose(self.arm.joints()), bodies)[2].items():
             if not bodies[i].label:
                 continue
             v, u = np.nonzero(m)

@@ -7,13 +7,13 @@
 - **모방학습**이다. 잘한 시연을 많이 보여 주고, 비슷한 장면에서 비슷하게 움직이게 한다. 점수를 주며 스스로 시도하게 하는 강화학습이 아니다.
 - 모델이 받는 것: 손목 카메라 사진, 관절각 6개, 그리퍼 폭. SmolVLA는 할 일을 적은 영어 문장도 받는다.
 - 모델이 답하는 것: 앞으로 5초 동안의 관절각과 그리퍼 여닫기 (0.1초 간격 50개).
-- 목표: 티슈, 병, 컵, 충전기, 에어팟을 **SmolVLA 모델 하나**로 잡는다. 어느 물건인지는 할 일 문장으로 알려 준다.
+- 목표: 티슈, 병, 컵, 충전기를 **SmolVLA 모델 하나**로 잡는다. 어느 물건인지는 할 일 문장으로 알려 준다.
 
 ## 2. 순서와 도구
 
 | 단계 | 하는 일 | 도구 |
 |---|---|---|
-| 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병·컵·충전기·에어팟: `tools/act/record_pick.py --thing` (실물 확인 전) |
+| 1. 녹화 | 물건 자리를 바꿔 가며 잡는 과정을 저장 | 티슈: `handover/tools/pick_by_voice.py --go --record`. 병·컵·충전기: `tools/act/record_pick.py --thing` (실물 확인 전) |
 | 2. 변환 | 문제 있는 녹화를 빼고 학습 형식(LeRobot)으로 바꿈 | `tools/act/episodes.py`, `tools/act/convert.py` |
 | 3. 학습 | 45회로 배우고 5회는 확인용으로 남김 | `tools/act/train_smolvla.py` |
 | 4. 채점 | 안 배운 5회로 오차를 잼 | `tools/act/score_things.py`, `compare.py` |
@@ -47,7 +47,6 @@
 | 병 | `pick up the bottle` | 0 / 50회 | 녹화 프로그램 마무리 중 |
 | 컵 | `pick up the cup` | 0 / 50회 | 병 다음 |
 | 충전기 | `pick up the charger` | 0 / 50회 | 컵 다음 |
-| 에어팟 케이스 | `pick up the earbuds case` | 0 / 50회 | 물체 인식이 케이스를 배운 다음 |
 
 - 티슈 갑을 놓은 자리: 로봇 중심에서 앞으로 27~58cm, 좌우 -21~+23cm.
 - 로봇이 멈춰 있던 구간은 한 장만 남긴다. 그대로 배우면 중간에 멈춰 버릴 수 있다. 티슈는 11,039장에서 9,019장이 됐다.
@@ -106,12 +105,12 @@
 
 아래 도구는 2026-12-24에 만들었고 합성 데이터와 가짜 팔로만 확인했다. **진짜 녹화, 진짜 학습, 실물은 아직이다.**
 
-1. **사람이 한계값을 보고 승인한다.** `config/side.yaml`의 `cup`, `config/top.yaml`의 `limits`·`charger`·`airpods`. 맞으면 `approved: true`로 바꾼다. 그 전에는 실제 팔이 거부한다.
+1. **사람이 한계값을 보고 승인한다.** `config/side.yaml`의 `cup`, `config/top.yaml`의 `limits`·`charger`. 맞으면 `approved: true`로 바꾼다. 그 전에는 실제 팔이 거부한다.
 2. **녹화** (로봇이 움직인다. 사람이 비상정지 옆에서). 물건마다 먼저 `--check`, 다음에 `--test`, 그다음 녹화 50회.
    ```bash
    venvs/bedside/bin/python tools/act/record_pick.py --thing bottle --check
    ```
-   `--thing`은 `bottle`, `cup`, `charger`, `airpods`.
+   `--thing`은 `bottle`, `cup`, `charger`.
 3. **합치기.** 물건별 묶음은 `tools/config/act.yaml`의 `many:`에 있다.
    ```bash
    venvs/smolvla/bin/python tools/act/convert.py --many

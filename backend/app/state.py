@@ -39,7 +39,7 @@ def question(task: dict) -> dict | None:
     return {"id": int(n), "text": text} if task["result"] == "running" and task["step"] in CHECKS and n.isdigit() and text else None
 
 
-NAMES = {"water": "물통", "cup": "컵", "airpods": "에어팟", "tissue": "휴지", "charger": "충전기", "snack": "간식"}
+NAMES = {"water": "물통", "cup": "컵", "tissue": "휴지", "charger": "충전기", "snack": "간식"}
 ENDED = ("done", "refused", "failed", "cancelled", "not_found", "no_answer")
 
 

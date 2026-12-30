@@ -64,8 +64,10 @@ fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서�
   stale_s: 1.0           # 이보다 오래된 상태는 없는 것으로 친다
   stop_timeout_s: 3.0    # 정지를 보낸 뒤 이 안에 일이 끝나지 않으면 비상정지를 누르라고 한다
   destination: delivery  # 서버가 건네는 곳 (act.yaml give.xyz, side.yaml side.give.xyz)
+  save: save             # 이 이름이면 지금 테이블 저장 (Deliver의 label이 저장 이름)
+  restore: restore       # 이 이름이면 저장한 테이블대로 되돌리기 (object_id가 저장의 id)
   origin: origin         # 이 이름이면 건네기가 아니라 되돌리기
-  items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, airpods: 에어팟, snack: 과자}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
+  items: {water: 물통, cup: 컵, tissue: 휴지, charger: 충전기, snack: 과자}   # 우리 label → 서버의 이름 (act.yaml fetch.items)
   closer: {destination: closer, items: {tissue: 휴지 상자}}      # "휴지 가까이 놔줘": 건네지 않고 환자 쪽으로 민다 (top.yaml tissue_box)
   search: [water, cup, charger]   # 홈의 화면에 없어도 서버가 좌우를 돌아보고 찾는 물건 (side.yaml·top.yaml side.glance). object_id를 비워 보낸다
   fixed: [snack]         # 정해진 자리에 있어 카메라로 찾지 않는 물건 (feeding.yaml holder). object_id를 비워 보낸다
@@ -74,7 +76,7 @@ fetch_link:              # robot 노드(arm:=fetch | fetch_real) → 로봇 서�
 timeouts:                # 모두 임시값, 측정 전
   heartbeat_lost_s: 1.0
   monitor_stale_s: 0.5
-  confirm_answer_s: 30   # 10초는 짧아 대답 전에 취소됨 (2026-12-25, 사용자 요청)
+  confirm_answer_s: 30   # 10초는 짧아 대답 전에 취소됨 (2026-12-25, 사용자 요청). AMP1의 86400(취소 안 함)은 합칠 때 받지 않음: 늦은 "응"에도 움직인다 (2026-12-30)
   look_wait_s: 3.0       # 카메라를 돌린 뒤 물건이 보일 때까지
   llm_s: 5
   refused_wait_s: 0.3    # 목표가 거부된 뒤 robot이 상태(0.1초마다)로 이유를 알릴 때까지
@@ -89,6 +91,13 @@ objects_stale_s: 2.0        # 임시값. 이보다 오래된 검출은 쓰지 �
 llm:
   claude_model: claude-opus-5-6 # 2026-12-24에 가장 새 Opus. ★확인: 키로 호출해 5초 안에 답하는지 재고, 늦으면 더 빠른 모델로
   openai_model: gpt-4o          # 이전 코드 설정값. ★확인: 키로 호출해 보고 정한다
+  openai_scene: true            # llm:=gpt가 "컵 옆에 있는 거"를 도구로 바꾸고 코드가 장면 그래프에서 찾는다 (llm/scene_tools.py). false면 전처럼 말만 분류
+scene:                      # 장면 그래프 (bedside_core/scene/graph.py). 모두 임시값
+  patient_yaw: 3.1416       # 환자가 보는 방향 [rad, 로봇 좌표]. 로봇과 마주 앉음. "왼쪽"·"앞"이 이것으로 정해진다. ★확인: 실제 침대 자리
+  near: 0.15                # 물건 사이의 틈이 이보다 좁으면 옆에 있는 것
+  tie: 0.03                 # 맨 왼쪽·가장 가까운 것이 다음 것과 이보다 차이 나지 않으면 그렇게 부르지 않는다 (나란함)
+  on_tol: 0.02              # 위에 얹힌 것으로 볼 높이의 오차
+  moved: 0.05               # 되돌리기 전에 이보다 옮겨졌으면 알려 준다
 command_screen:             # 명령 검문 (bedside_core/safety/command.py). 2026-12-30: 이전 코드 handover/config/config.yaml의 게이트 1 값을 그대로 옮김
   threshold: 0.5            # 점수가 이 이상이면 거부
   rule_risk_person: 0.95    # 사람을 해치는 동사

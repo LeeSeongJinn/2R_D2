@@ -34,6 +34,18 @@ def test_scene_is_on_disk_before_the_move_and_the_end_is_one_line(tmp_path):
     assert line["from"] == AT and line["to"] == "patient" and line["scene"] == f"scenes/{i}.json" and e.last()["id"] == i
 
 
+def test_scene_keeps_relations_and_reads_back(tmp_path):
+    e = book(tmp_path, rel=lambda things: [("a", "왼쪽", "b")])
+    do(e, "bottle")
+    assert json.loads((tmp_path / e.last()["scene"]).read_text(encoding="utf-8"))["relations"] == [["a", "왼쪽", "b"]]
+    assert e.scene(e.last()) == [{"label": "bottle", "x": 0.6}]
+    for bad in ("{", "[]", '{"objects": [1]}'):
+        (tmp_path / e.last()["scene"]).write_text(bad, encoding="utf-8")
+        assert e.scene(e.last()) is None
+    (tmp_path / e.last()["scene"]).unlink()
+    assert e.scene(e.last()) is None
+
+
 def test_undo_goes_back_one_by_one_from_the_newest(tmp_path):
     e = book(tmp_path)
     a, b = do(e, "bottle"), do(e, "cup")

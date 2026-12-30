@@ -13,9 +13,10 @@ from datetime import datetime
 from ..korean import josa
 from ..llm.fake import Intent
 from ..safety import command
+from ..memory.tables import look_for, match, say_table, say_time, time_of
 from ..safety.patient import check_delivery
 from ..safety.path import PHASES
-from .commands import NO, asked_item, wants_undo
+from .commands import NO, asked_item, wants_table, wants_undo
 from .emergency_words import calls_nurse, classify, compact, wants_help
 from .gaze_pick import GazeHistory
 from .gaze_ray import RayHistory, rank
@@ -24,6 +25,9 @@ IDLE, LOOKING, CONFIRMING, DELIVERING, STOPPED = "IDLE", "LOOKING", "CONFIRMING"
 CHOOSING = "CHOOSING"            # "물통, 주스 중에 어느 것을 드릴까요?"의 답을 기다림
 ORIGIN = "origin"                # Deliver.destination: 되돌리기 (common.yaml fetch_link.origin)
 CLOSER = "closer"                # Deliver.destination: 건네지 않고 환자 쪽으로 옮기기 (common.yaml fetch_link.closer)
+SAVE, RESTORE = "save", "restore"      # Deliver.destination: 테이블 저장, 저장한 테이블대로 (common.yaml fetch_link)
+TABLES_ASKED = 3                 # 맞는 저장이 여럿이면 이만큼만 불러 준다
+ORDER = (("첫번째", "첫째", "처음"), ("두번째", "둘째"), ("세번째", "셋째"))
 ASK_NAME = "어느 것인지 이름을 말씀해 주세요"
 POINT = "화면에서 보고 고르거나 이름을 말씀해 주세요"
 POINT_OFF = "화면을 보고 이름을 말씀해 주세요"       # 시선을 끈 때
@@ -33,10 +37,19 @@ FULL = ("다먹었", "잘먹었", "배불러", "배부르", "안먹", "치워") 
 AGAIN = "다시 말씀해 주세요"
 MAX_AGAIN = 2                    # AGAIN은 잇달아 이만큼만 말하고 그친다. 말할 때마다 호출어 없이 듣는 시간이 열려, 옆 대화에 끝없이 되물었다 (2026-12-26, 사용자 요청)
 STAYED = "그 자리에 섬"             # 취소했는데 돌려놓지 못하는 팔(로봇 서버)의 전달 결과
+NOT_SEEN, NO_PATH = ("안 보여요",), ("길이 없", "길이 막", "가는 길에", "닿지 않", "관절이", "너무 가까워")
+KEEP_OUT = ("직원", "사람", "머리", "얼굴", "손이", "홈까지", "건네")      # 이 말이 든 이유는 사람이 봐야 하거나 다시 해도 같다
 # 답 전체가 긍정 말(과 "줘" 같은 덧붙임)로만 되어 있고 긍정 말이 하나는 있을 때만 승낙한다. 다른 말이 섞이면 다시 묻는다
 _YES = "응|네|예|어|그래요|그래|맞아요|맞아|맞어|맞습니다|맞다고|맞다|좋아요|좋아|오케이|그럼요|그럼|달라고|달라|줘"
 _WITH = "갖다|가져다|그거|그걸로|그것|가져다줘|가져다주세요|갖다줘|갖다주세요|해줘|해주세요|부탁해요|부탁해|주세요|줘"
 _AGREE = re.compile(f"(?:(?:{_WITH}))*(?:{_YES})(?:(?:{_YES}|{_WITH}))*")
+
+
+def trouble_code(reason: str) -> str:
+    """출발하지 못한 이유 가운데 다시 하거나 다른 물건을 물어볼 만한 것. 나머지(멈춤, 사람 감시, 환자 상태, 모르는 것)는 ""."""
+    if any(w in reason for w in KEEP_OUT) or classify(reason):
+        return ""
+    return "not_seen" if any(w in reason for w in NOT_SEEN) else "no_path" if any(w in reason for w in NO_PATH) else ""
 
 
 def is_yes(text: str) -> bool:
@@ -104,8 +117,9 @@ class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0, gaze: dict | None = None,
                  ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=(), desk: dict | None = None, direct=(), at_once: bool = False,
-                 fixed=(), screen: dict | None = None):
+                 fixed=(), today=datetime.now, screen: dict | None = None):
         self.screen = screen                 # common.yaml command_screen. 없으면 명령 검문을 하지 않는다 (시험용)
+        self.today = today                   # 지금 날짜와 시각 ("어제 저녁"을 풀 때)
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -137,7 +151,11 @@ class Dialog:
         self.pending = None                  # 전달을 요청했고 결과가 아직 없는 물건(Item)
         self.undoable = ("", "")             # 로봇이 되돌릴 수 있는 마지막 일의 (id, 물건 이름)
         self.undoing = None                  # 되돌릴지 물어보는 중이거나 되돌리는 중인 일
+        self.tables: list = []               # 저장한 테이블들 (memory/tables.py brief). robot이 알려 준다
+        self.tabling = None                  # 테이블 일: 물어보는 중이면 후보들, 저장하거나 되돌리는 중이면 "save" / "restore"
         self.called: set = set()
+        self.trouble = None                  # 출발하지 못한 요청의 (한 말, label, 이유 코드). manager가 LLM에 다음 제안을 물을 때 쓴다
+        self.advised = False                 # 지금 요청이 그 제안에서 나왔다. 제안은 요청마다 한 번만
 
     def _mark(self, step: str, result: str = "running", reason: str = "") -> None:
         self.status = Status(step, result, self.label, reason)
@@ -184,12 +202,17 @@ class Dialog:
         self.undoable = (i, name)
         return []
 
+    def on_tables(self, tables: list) -> list:
+        self.tables = list(tables)
+        return []
+
     def on_robot_latched(self, latched: bool) -> list:
         self.latched = latched
         return []
 
     def on_utterance(self, request_id: str, text: str, intent=None) -> list:
         """intent: 대기 중에 밖에서(LLM) 미리 해석한 의도. 없으면 규칙으로 해석한다."""
+        self.trouble = None
         help_wanted = wants_help(text)
         if help_wanted or "간호사" in compact(text) or calls_nurse(text):     # 어느 상태에서도, DB·LLM 없이 부른다. 상태는 그대로
             reason = "도움 요청" if help_wanted else "환자 요청"
@@ -200,7 +223,7 @@ class Dialog:
             if self.state == CONFIRMING:
                 self._mark("confirm", "cancelled")
             self._close_choice()
-            self.state, self.candidates = IDLE, []
+            self.state, self.candidates, self.undoing, self.tabling = IDLE, [], None, None
             return [Say("해제를 기다리고 있어요")]
         if self._feeding() and self.phase in (WAITING, RETURNING):
             if self.clearing or self.phase == RETURNING:
@@ -228,7 +251,7 @@ class Dialog:
         if harm:
             return self._refuse_harm(harm)
         if self.state == CONFIRMING:
-            return (self._answer_undo if self.undoing else self._answer)(request_id, text)
+            return (self._answer_table if self.tabling else self._answer_undo if self.undoing else self._answer)(request_id, text)
         if self.state == CHOOSING:
             return self._chosen(request_id, text)
         return self._request(request_id, text, intent)
@@ -253,6 +276,8 @@ class Dialog:
                     self.record_failed = True
         if self.state != DELIVERING:
             return []
+        if self.tabling:
+            return self._tabled(ok, reason)
         if self.undoing:
             return self._undone(ok, reason)
         cancelling, self.cancelling = self.cancelling, False
@@ -278,6 +303,8 @@ class Dialog:
             self._mark("done", "done")
             return [Say("가져다 드렸어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"건넨 뒤 로봇 문제: {reason}", self.said)]
         self._mark("grasp", "failed", reason)
+        if item and item.intake != "food" and self.where == "delivery" and not self.advised and trouble_code(reason):
+            self.trouble = (self.said, item.label, trouble_code(reason))
         if item and item.intake == "food" and reason and reason != "거부됨" and not classify(reason):       # 자리를 옮기거나 고개를 들면 되는 일이 많아 이유를 말해 준다
             return [Say(f"{reason}. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"먹여주기 실패: {reason}", self.said)]
         return [Say(("가까이 옮기지" if self.where == CLOSER else "가져다 드리지") + " 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
@@ -285,11 +312,27 @@ class Dialog:
     def _stayed_with_it(self) -> list:
         return [Say("취소했어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, "취소: 로봇이 물건을 쥔 채 섰어요", self.said)]
 
+    def on_advice(self, action: str, label: str) -> list:
+        """출발하지 못한 뒤 LLM의 제안: retry(다시) | other(다른 물건). 지금 화면에 보일 때만 묻고, 승낙하면 처음부터 모두 다시 검사한다."""
+        trouble, self.trouble = self.trouble, None
+        if not trouble or self.state != IDLE or self.latched or action not in ("retry", "other") or label not in self.store.items():
+            return []
+        if (label == trouble[1]) != (action == "retry"):
+            return []
+        self.said, self.wanted, self.said_no, self.ray, self.where = trouble[0], [label], 0, None, "delivery"
+        self.candidates = self._fresh()
+        if not self.candidates:
+            return []
+        self.advised = True
+        name, ask = self.store.items()[label].names[0], self._confirm()
+        return [Say(f"{josa(name, '을를')} 다시 가져와 볼까요?" if action == "retry" else f"대신 {josa(name, '을를')} 드릴까요?", a.object_id) if isinstance(a, Say) else a for a in ask]
+
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
+        self.trouble = None
         out: list = []
         if self.state == LOOKING:        # 전달 취소는 '돌려놓아라'라서 정지 때는 보내지 않는다. robot이 직접 선다
             out.append(Cancel())
-        self.state, self.candidates, self.undoing = STOPPED, [], None
+        self.state, self.candidates, self.undoing, self.tabling = STOPPED, [], None, None
         self.status = Status(self.status.step if self.status.result == "running" else "", "stopped",
                              self.status.item, said)
         if kind == "EMERGENCY" and event_id not in self.called:
@@ -306,7 +349,7 @@ class Dialog:
 
     def tick(self) -> list:
         if self.state in (CONFIRMING, CHOOSING) and self.clock() > self.deadline:
-            self.state, self.candidates, self.undoing = IDLE, [], None
+            self.state, self.candidates, self.undoing, self.tabling = IDLE, [], None, None
             self._mark("confirm", "no_answer")
             return [Say("대답이 없어서 취소할게요")]
         if self.state == LOOKING and self.look_until is not None and self.clock() > self.look_until:
@@ -315,7 +358,7 @@ class Dialog:
 
     # ── 흐름 ──
     def _request(self, request_id: str, text: str, intent=None) -> list:
-        items = self.store.items()
+        items, self.advised = self.store.items(), False
         intent = intent or self.llm.interpret(text, items)
         harm = self._screen(text, intent)
         if harm:
@@ -341,11 +384,20 @@ class Dialog:
             seen = [n for n in (self.gaze.rank(self.clock()) if self.gaze else []) if n in items]
             ray = self.rays.pick(self.clock()) if self.rays and not seen else None
             return self._seek(request_id, text, seen, ray) if seen or ray else self._point(request_id, text)
+        if intent.kind == "many":
+            return [Say(f"{josa(items[intent.label].names[0], '이가')} 여러 개라 어느 것인지 가려서 집을 수 없어요")]
         if intent.kind == "choose":
             self.state, self.options, self.deadline = CHOOSING, intent.options, self.clock() + self.confirm_answer_s
             return [Say(self._which(items))]
         if intent.kind == "undo":
             return self._ask_undo(request_id, text)
+        if intent.kind == "save_table":
+            self.request_id, self.said, self.tabling = request_id, text, SAVE
+            self.state, self.pending, self.cancelling = DELIVERING, None, False
+            return [Say("테이블을 볼게요"), Deliver(request_id, "", intent.name, SAVE)]
+        if intent.kind == "load_table":
+            now = self.today()
+            return self._ask_table(request_id, text, match(self.tables, intent.when or look_for(text, self.tables, now)))
         if intent.kind == "cancel":
             return []
         return self._ask_again()
@@ -394,6 +446,51 @@ class Dialog:
             return [Say("알겠어요. 그대로 둘게요")]
         self.state = IDLE                                       # 다른 말이면 새 요청으로 본다
         return self._request(request_id, text)
+
+    def _ask_table(self, request_id: str, text: str, found: list) -> list:
+        """found: 맞는 저장들, 최근 것부터. 하나면 할지 묻고, 여럿이면 어느 것인지 묻는다."""
+        now = self.today()
+        if not self.tables:
+            return [Say("저장한 테이블이 없어요. '지금 테이블 저장해'라고 말씀해 주세요")]
+        if not found:
+            return [Say("그때 저장한 테이블이 없어요. 마지막 것은 " + say_table(max(self.tables, key=time_of), now) + "이에요")]
+        self.request_id, self.said, self.tabling = request_id, text, found[:TABLES_ASKED]
+        self.state, self.deadline = CONFIRMING, self.clock() + self.confirm_answer_s
+        if len(found) == 1:
+            items = found[0]["items"]
+            return [Say(f"{say_table(found[0], now)}로 할까요?" + (f" {josa(', '.join(items), '이가')} 있었어요" if items else "") + (". 컵은 비워 두셔야 해요" if "컵" in items else ""))]
+        more = f"모두 {len(found)}개 중 최근 {TABLES_ASKED}개예요. " if len(found) > TABLES_ASKED else ""
+        return [Say(more + ", ".join(say_time(e, now) + (f" '{e['name']}'" if e["name"] else "") for e in self.tabling) + " 중에 어느 것으로 할까요?")]
+
+    def _answer_table(self, request_id: str, text: str) -> list:
+        t, found = compact(text), self.tabling
+        if len(found) == 1 and (is_yes(text) or wants_table(text) == "load"):
+            self.state, self.pending, self.cancelling, self.tabling = DELIVERING, None, False, RESTORE
+            return [Say("그때처럼 해 볼게요"), Deliver(self.request_id, found[0]["id"], found[0]["name"], RESTORE)]
+        self.state, self.tabling = IDLE, None
+        if "취소" in t or any(w in t for w in NO):
+            return [Say("알겠어요. 그대로 둘게요")]
+        if len(found) > 1:
+            n = next((n for n, words in enumerate(ORDER) if any(w in t for w in words)), None)
+            w = look_for(text, found, self.today())
+            got = found[n:n + 1] if n is not None else match(found, w) if w else []
+            if got:
+                return self._ask_table(self.request_id, self.said, got)
+        return self._request(request_id, text)                      # 다른 말이면 새 요청으로 본다
+
+    def _tabled(self, ok: bool, reason: str) -> list:
+        what, self.tabling, self.state = self.tabling, None, IDLE
+        cancelling, self.cancelling = self.cancelling, False
+        why = reason if reason and reason not in ("거부됨", STAYED) and not classify(reason) else ""       # 스피커로 나갈 말이라 정지어가 든 이유는 말하지 않는다
+        if ok:
+            return [Say(why or ("저장했어요" if what == SAVE else "옮길 수 있는 것은 옮겼어요"))]
+        if self.holding:                                            # 물건을 쥔 채 섰다
+            return [Say("옮기다가 섰어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, "테이블 되돌리기: 로봇이 물건을 쥔 채 섰어요", self.said)]
+        if cancelling:
+            return [Say("네, 취소했어요")]
+        if "직원" in reason:
+            return [Say("끝까지 하지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"테이블 되돌리기 실패: {reason}", self.said)]
+        return [Say(why or ("지금은 저장할 수 없어요" if what == SAVE else "지금은 되돌릴 수 없어요"))]
 
     def _undone(self, ok: bool, reason: str) -> list:
         self.undoing, self.state = None, IDLE
