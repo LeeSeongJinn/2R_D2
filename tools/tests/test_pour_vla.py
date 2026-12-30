@@ -178,3 +178,18 @@ def test_each_step_is_asked_in_the_words_the_model_learned(tasks, want):
     assert said == want
     with pytest.raises(KeyError):
         model.at("없는 일").ask(None, None, None)
+
+
+def test_picking_steps_change_the_words_and_the_old_model_keeps_one():
+    said = []
+
+    class Client:
+        m = {}
+
+        def ask(self, *a):
+            said.append(self.m["task"])
+    new = pt.Tasks(Client(), {"cup": "all", "cup_reach": "r", "cup_close": "c", "cup_lift": "l"})
+    for tasks in (new, pt.Tasks(Client(), {"cup": "all"})):
+        for step in ("reach", "close", "lift"):
+            tasks.at("cup").step(step).ask(None, None, None)
+    assert said == ["r", "c", "l", "all", "all", "all"]

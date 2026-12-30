@@ -36,18 +36,28 @@ def until_level(rows: list, events: list, deg: float = 1.0) -> list:
     raise SystemExit("병을 다시 세운 순간을 찾지 못했습니다")
 
 
-def parts(rows: list, events: list) -> dict:
-    """붓기 녹화 한 회를 하는 일로 나눈다 (2026-12-28 사용자: 글을 나눠 기능마다 부른다). grasp: 홈에서 병을 들어 올릴 때까지, pour: 든 병을 붓고 다시 세울 때까지. 그 뒤는 쓰지 않는다."""
-    rows = until_level(rows, events)
-    up = max((e["t"] for e in events if e["name"] == "lift_done"), default=None)
-    if up is None:
-        raise SystemExit("병을 들어 올린 시각이 없는 녹화입니다")
+def parts(rows: list, events: list, near: float = 0.275, over: float = 0.03) -> dict:
+    """녹화 한 회를 하는 일로 나눈다. 로봇이 모델에 묻는 단계와 같아야 한다 (vla_whole.py, vla_pour.py).
+    reach: 손끝이 물건에서 near(m, side.yaml look)에 들 때까지, close: 다가가 닫을 때까지, lift: 들어 올릴 때까지 (2026-12-30 사용자: 더 세분화)
+    close는 near보다 over만큼 먼저 시작해 reach와 조금 겹친다. 로봇이 near 바로 앞에 서도 다음 글을 배운 자리에 있게.
+    붓기는 이어서 carry: 든 병을 컵 옆까지, tilt: 기울여 붓기, upright: 다시 세우기.
+    grasp(앞의 셋)와 pour(뒤의 셋)는 합친 것이다. cup-pour-smolvla v1이 그렇게 배웠다."""
     t = {e["name"]: e["t"] for e in events}
-    held, tilt, back = [r for r in rows if r["t"] > up], t["pour_tilt"], t["pour_upright"]
-    # carry: 든 병을 컵 옆까지, tilt: 기울여 붓기, upright: 다시 세우기 (2026-12-30 사용자: 더 세분화). 로봇이 모델에 묻는 단계(vla_pour.py)와 같다
-    # pour는 이 셋을 합친 것이다. cup-pour-smolvla v1이 그렇게 배웠다
-    return {"grasp": [r for r in rows if r["t"] <= up], "pour": held, "carry": [r for r in held if r["t"] <= tilt],
-            "tilt": [r for r in held if tilt < r["t"] <= back], "upright": [r for r in held if r["t"] > back]}
+    if "lift_done" not in t:
+        raise SystemExit("물건을 들어 올린 시각이 없는 녹화입니다")
+    pours = "pour_tilt" in t
+    rows, up = until_level(rows, events) if pours else rows, t["lift_done"]
+    got = {"grasp": [r for r in rows if r["t"] <= up]}
+    if "close" in t and "close_done" in t:
+        at = np.array(min(rows, key=lambda r: abs(r["t"] - t["close"]))["tcp"][:3])
+        far = [float(np.linalg.norm(np.array(r["tcp"][:3]) - at)) / 1000 for r in got["grasp"]]
+        first = lambda d: next(i for i, v in enumerate(far) if v < d)  # noqa: E731
+        got.update(reach=got["grasp"][:first(near) + 1], close=[r for r in got["grasp"][first(near + over):] if r["t"] <= t["close_done"]],
+                   lift=[r for r in got["grasp"] if r["t"] > t["close_done"]])
+    if pours:
+        held, tilt, back = [r for r in rows if r["t"] > up], t["pour_tilt"], t["pour_upright"]
+        got.update(pour=held, carry=[r for r in held if r["t"] <= tilt], tilt=[r for r in held if tilt < r["t"] <= back], upright=[r for r in held if r["t"] > back])
+    return got
 
 
 def split_up(eps: list, val: list, c: dict) -> tuple:

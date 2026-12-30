@@ -18,6 +18,7 @@ from .vla_side import VlaSideRun
 
 GAP = 0.0            # 잡을 물건에 이만큼까지 다가가도 된다 [m]. 규칙 길은 5mm지만 모델은 몇 mm 비껴 들어간다. 겹치는 길은 여전히 거부한다 (임시값)
 CLOSE_OFF = 0.060    # 닫겠다는 자리가 홈에서 잰 물건에서 이보다 멀면 다른 것을 잡는 것이다 [m] (임시값)
+STEP_NEAR = 0.020    # side.look보다 이만큼 먼 데까지는 이미 가까이 온 것으로 치고 다음 글(close)로 묻는다 [m]. 배울 때 close는 0.03 먼저 시작한다
 MOST = 20            # 이만큼 물어도 못 끝내면 헤매는 것이다. 녹화한 길은 6~8번이면 끝난다 (임시값)
 PIECE = 80           # 돌아오는 길이 이보다 많은 점이면 나눠 간다. 길면 한 번에 보낼 때 점 사이가 벌어져 거부된다
 LIFTED = 0.8         # side.lift의 이 비율만큼 올렸으면 다 든 것 (모델이 배운 높이가 조금 다르다)
@@ -33,10 +34,17 @@ class WholeVlaRun(VlaSideRun):
     def _bad(self, now, points) -> str:
         return joint_path.check(now, points, self.c["limits"]) or guard(now, points, self.c, None if self.held else self.post, self.load if self.held else None)
 
+    def _policy(self, now):
+        """지금 단계의 글로 묻는 것: reach 가까이 가기, close 다가가 닫기, lift 들어 올리기 (tools/act/convert.py parts). 단계를 모르는 모델이면 그대로."""
+        if not hasattr(self.policy, "step"):
+            return self.policy
+        far = np.linalg.norm(joint_path.pose(now, self.c["limits"]["links"])[0] - [self.spot.x, self.spot.y, self.spot.z])
+        return self.policy.step("lift" if self.held else "reach" if far > self.c["side"]["look"] + STEP_NEAR else "close")
+
     def _ask(self, now) -> tuple:
         """(이번에 갈 점들, 그 끝에서 닫을지). 막히는 답이면 막히기 전까지만 가서 다시 본다. 한 점도 못 가면 Miss."""
         img = self._look()
-        path, grip = self.policy.ask(img, now, self.arm.width())
+        path, grip = self._policy(now).ask(img, now, self.arm.width())
         path, links, s = np.asarray(path, float), self.c["limits"]["links"], self.c["side"]
         lc, mid = self.c["loop"], np.array([self.spot.x, self.spot.y, self.spot.z])
         off = lambda q: float(np.linalg.norm(joint_path.pose(q, links)[0] - mid))  # noqa: E731

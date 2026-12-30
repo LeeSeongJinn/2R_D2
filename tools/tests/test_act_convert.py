@@ -61,10 +61,33 @@ def test_training_never_moves_the_picture():
     assert t and {v["type"] for v in t.values()} <= {"ColorJitter", "SharpnessJitter"}
 
 
+def _row(t, z, q6=0.0):
+    return {"t": float(t), "tcp": [500.0, 0.0, z, 0, 0, 0], "joint": [0, 0, 0, 0, 0, q6]}
+
+
+PICK = [_row(0, 500), _row(1, 400), _row(2, 380), _row(3, 340), _row(4, 200), _row(5, 90), _row(6, 90), _row(7, 200)]
+SEEN = [{"name": n, "t": t} for n, t in (("close", 5.0), ("close_done", 6.0), ("lift_done", 7.0))]
+
+
+def test_picking_is_split_into_steps():
+    """가까이 가기, 다가가 닫기, 들어 올리기 (2026-12-30 사용자: 더 세분화). close는 조금 먼저 시작한다."""
+    got = m.parts(PICK, SEEN)
+    assert [[r["t"] for r in got[k]] for k in ("reach", "close", "lift", "grasp")] == [[0, 1, 2, 3], [2, 3, 4, 5, 6], [7], list(range(8))]
+    assert m.parts(PICK, SEEN, over=0.03)["close"][0]["t"] == 2                                # 290mm는 275 + 30 안이다
+    assert "carry" not in got
+
+
 def test_pouring_is_split_into_steps_without_gaps():
-    """집기, 옮기기, 기울이기, 세우기로 나뉘고, 뒤의 셋을 이으면 전의 붓기 하나와 같다 (2026-12-30 사용자: 더 세분화)."""
-    q6 = [0.0] * 6 + [30.0, 60.0, 60.0, 30.0] + [0.0] * 4
-    rows = [{"t": float(i), "joint": [0, 0, 0, 0, 0, q]} for i, q in enumerate(q6)]
-    got = m.parts(rows, [{"name": n, "t": t} for n, t in (("lift_done", 2.0), ("pour_tilt", 5.0), ("pour_upright", 8.0))])
-    assert [[r["t"] for r in got[k]] for k in ("grasp", "carry", "tilt", "upright")] == [[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10]]
-    assert got["carry"] + got["tilt"] + got["upright"] == got["pour"]
+    """옮기기, 기울이기, 세우기. 셋을 이으면 전의 붓기 하나와 같다."""
+    rows = PICK + [_row(8 + i, 200, q) for i, q in enumerate((0.0, 0.0, 30.0, 60.0, 60.0, 30.0, 0.0, 0.0))]
+    got = m.parts(rows, SEEN + [{"name": "pour_tilt", "t": 9.0}, {"name": "pour_upright", "t": 12.0}])
+    assert [[r["t"] for r in got[k]] for k in ("carry", "tilt", "upright")] == [[8, 9], [10, 11, 12], [13, 14]]
+    assert got["carry"] + got["tilt"] + got["upright"] == got["pour"] and [r["t"] for r in got["reach"]] == [0, 1, 2, 3]
+
+
+def test_the_near_distance_is_where_the_robot_changes_the_words():
+    import inspect
+
+    import yaml
+    side = yaml.safe_load((Path(__file__).resolve().parents[2] / "ros2_ws/src/bedside_robot/config/side.yaml").read_text(encoding="utf-8"))
+    assert inspect.signature(m.parts).parameters["near"].default == side["side"]["look"]

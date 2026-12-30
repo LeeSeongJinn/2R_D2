@@ -94,11 +94,11 @@ class Tasks:
         self.client, self.tasks = client, tasks
 
     def at(self, name: str):
-        def ask(img, joints, width):
-            said = self.tasks.get(name) or (self.tasks["pour"] if name in ("carry", "tilt", "upright") else self.tasks[name])
+        def ask(img, joints, width, step: str = ""):
+            said = self.tasks.get(f"{name}_{step}") or self.tasks.get(name) or (self.tasks["pour"] if name in ("carry", "tilt", "upright") else self.tasks[name])
             self.client.m = {**self.client.m, "task": said}
             return self.client.ask(img, joints, width)
-        return SimpleNamespace(ask=ask)
+        return SimpleNamespace(ask=ask, step=lambda step: SimpleNamespace(ask=lambda *a: ask(*a, step=step)))      # step: 집는 일 안의 단계 (vla_whole.py). 그 글을 안 배운 모델에는 한 가지 글로
 
     def close(self) -> None:
         self.client.close()

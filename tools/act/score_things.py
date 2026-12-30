@@ -175,7 +175,7 @@ def main() -> int:
             for part, said in tasks[t]["parts"].items():
                 mine = [i for i in which if sp_["source"][i]["task"] == said]
                 rest = [tasks[o]["task"] for o in done if o != t] + [x for x in tasks[t]["parts"].values() if x != said]
-                if part in ("tilt", "upright"):
+                if part not in ("grasp", "pour", "carry"):
                     print(f"{t}:{part}: 채점하는 자가 아직 없습니다. 건너뜁니다")
                     continue
                 if part in ("pour", "carry"):
