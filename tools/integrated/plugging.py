@@ -92,7 +92,7 @@ class Plugger:
         self.say(msg)
         self.after = "press"
         if not self._ask(UPRIGHT):
-            return "halted", "누르지 않았어요. 로봇이 충전기 위에 서 있어요 (홈으로: tools/act/go_home.py)"
+            return "halted", self.watch() or "누르지 않았어요. 로봇이 충전기 위에 서 있어요 (홈으로: tools/act/go_home.py)"
         p, before = self.pusher(run), len(pp.notes())
         code = pp.top(p, self._ask, self.tell, steps=pl.PRESS, keep=True, full=full) or pp.back(p, self._ask, True)
         if code or self.watch():

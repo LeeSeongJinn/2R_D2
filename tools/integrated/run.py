@@ -157,20 +157,22 @@ def main() -> int:
             except KeyboardInterrupt:
                 return 0
             s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, card=card)
-            return 0 if s.fetch(a.names) and s.ok else 1
+            return 0 if s.homeward() and s.fetch(a.names) and s.ok else 1
         from bedside_core.env import load_env
         from bedside_core.memory import tables
         load_env(ROOT / ".env")
         s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"), card=card, screen=screen)
         s.plugger = Plugger(arm, cfgs["adapter"], table, watch, say, lambda step: s.show("꽂기", step, "running"))
         signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
-        if rt.at_home(arm, act):
-            print("물건 자리를 재고 기억합니다 (안 움직임)", flush=True)
-            s.begin()
-        if voice:
+        if voice:                                                 # 홈으로 갈 때도 "멈춰"를 듣게 먼저 기다린다
             print("음성 모델을 기다립니다", flush=True)
             if not voice.ready():
                 raise SystemExit("음성이 켜지지 않았습니다. 마이크를 확인하세요. 글로 하려면 --voice를 빼세요")
+        if not s.homeward() and not s.cancel():
+            return 1
+        if rt.at_home(arm, act):
+            print("물건 자리를 재고 기억합니다 (안 움직임)", flush=True)
+            s.begin()
         return s.run()
     finally:
         for x in (eyes, cam, tasks, voice, screen):

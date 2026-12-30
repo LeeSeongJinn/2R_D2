@@ -879,7 +879,7 @@ def test_screen_and_program_talk_to_each_other(monkeypatch):
         until(lambda: state.view()["done"] == 5)
         send.send("휴지 줘")
         send.stop()
-        until(lambda: watch.why == "사람이 말로 멈춤")
+        until(lambda: watch.why == "사람이 화면에서 멈춤")
         v.show("tissue", "grasp", "stopped")
         until(lambda: state.view()["screen"] == "stopped" and "화면에서 멈춤을 눌렀어요" in state.view()["sub"])
         v.busy = False

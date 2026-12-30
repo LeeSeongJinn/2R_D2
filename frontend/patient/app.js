@@ -39,11 +39,12 @@ const THING_KEY = { water: "물통", cup: "컵", tissue: "휴지", charger: "충
 const thing = (t, why) => tile(t.id, why ? "cannot" : "", `${figure(t.id)}${why ? `<i class="why">${esc(why)}</i>` : ""}<b>${esc(t.name)}</b>`);
 const PICKVIEW = `<div class="live pickview"><div class="frame"><img alt="로봇 카메라 화면" hidden></div></div>`;
 // 시선 프로그램이 있는 PC에서는 첫 화면이 늘 물건 칸이고, 카메라는 눈으로 고르기에서 본다 (2026-12-29 사용자)
-const onCamera = v => !v.gaze_url && (v.screen === "idle" || v.screen === "done") && !!v.camera && !!v.gaze_toggle && v.gaze_on !== false;
+const onCamera = v => !v.held && !v.gaze_url && (v.screen === "idle" || v.screen === "done") && !!v.camera && !!v.gaze_toggle && v.gaze_on !== false;
 
 function body(v) {
   // manager·robot 소식이 끊기면 로봇이 움직이는지 알 수 없으므로 멈춤을 남긴다. backend에 못 닿으면 보낼 곳이 없어 두지 않는다
   if (v.screen === "offline") return (eyeTest ? eyesTile() : "") + stopTile();      // 재기는 로봇 프로그램 없이도 한다
+  if (v.held) return v.tiles.map(t => thing(t, "")).join("") + letGoTile();      // 놓기 전에는 물건을 고를 수 없다
   if (v.screen === "confirm") return answer("yes", "예", '<path d="M5 13l4 4L19 7"/>', "#15803d") + answer("no", "아니오", '<path d="M6 6l12 12M18 6L6 18"/>', "#475569") + cancelTile();
   // 시선을 켜면 물건 타일 대신 로봇 카메라에서 고른다. 영상이 없으면 타일 (빈 화면이면 고를 것이 없다)
   if (onCamera(v)) return PICKVIEW + eyesTile();
@@ -62,6 +63,7 @@ const DESKVIEW = `<div class="live deskcam"><p>책상 카메라를 켜고 있어
 const ROBOTVIEW = `<div class="live robotcam"><p>로봇 카메라 없음</p><img alt="로봇 카메라 화면" hidden></div>`;
 const word = (id, text) => only(id, tile(id, id === "yes" ? "yes word" : "no word", `<b>${text}</b>`));
 function eyeBody(v) {
+  if (v.held) return "";                         // [놓기]는 손으로만 누른다
   if (eyeTest) return DESKVIEW;
   if (!["idle", "done", "choose", "confirm", "busy", "moving"].includes(v.screen)) return "";
   const asks = v.screen === "confirm" ? word("yes", "예") + word("no", "아니오") : "";
@@ -100,6 +102,17 @@ async function setEyes(on) {
   if (last) render(last);
   if (on && !eyes) return ($("sub").textContent = noEyes = "이 PC에는 시선 프로그램이 없어요");
   if (!on) Calib.close();
+}
+
+// [멈춤] 뒤 쥔 것 놓기. data-pick을 붙이지 않는다: 눈으로는 고를 수 없다
+const letGoTile = () => `<button type="button" class="tile letgo" data-letgo><b>놓기</b></button>`;
+async function letGo() {
+  try {
+    const r = await fetch("/let-go", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    if (!r.ok) throw new Error(r.status);
+  } catch {
+    $("sub").textContent = "누른 것이 전달되지 않았어요. 다시 눌러 주세요";
+  }
 }
 
 // 정지 해제. data-pick을 붙이지 않는다: 눈으로는 고를 수 없다
@@ -217,9 +230,9 @@ function render(v) {
   const lost = v.screen === "offline";
   $("title").textContent = eyeTest && say || v.title;
   // 누를 수 없는 화면에서 "누르세요"라고 하지 않는다
-  const sub = v.screen === "idle" && !(onCamera(v) ? v.boxes : v.tiles).some(t => picks.includes(t.id)) ? "말씀하세요"
+  const sub = v.held ? v.sub : v.screen === "idle" && !(onCamera(v) ? v.boxes : v.tiles).some(t => picks.includes(t.id)) ? "말씀하세요"
     : v.screen === "confirm" && !picks.includes("yes") ? "드시려면 “응”이라고 말하세요" : v.sub;
-  $("sub").textContent = v.screen === "idle" && noEyes || (!gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요" : sub);
+  $("sub").textContent = v.held ? v.sub : v.screen === "idle" && noEyes || (!gazeOn && v.screen === "idle" ? "말씀하세요" : !gazeOn && v.screen === "choose" ? "이름을 말씀하세요" : sub);
   if (say) $("sub").textContent = eyeTest ? "" : say;
   if (v.patient?.problem && v.screen === "idle") $("sub").textContent = v.patient.problem;
   if (v.called) $("sub").textContent = `${eyeHtml ? "" : $("sub").textContent + " · "}간호사 호출을 보냈어요`;      // 말로 부른 것. 화면에는 부르는 단추가 없다 (2026-12-29 사용자)
@@ -260,6 +273,7 @@ $("releaseOk").addEventListener("click", release);
 $("releaseNo").addEventListener("click", closeRelease);
 $("main").addEventListener("click", e => {
   if (e.target.closest("[data-release]")) return ($("release").hidden = false);
+  if (e.target.closest("[data-letgo]")) return letGo();
   if (e.target.closest("[data-eyes]")) return setEyes(true);
   const b = e.target.closest("[data-pick]");
   if (b) pick(b.dataset.pick);

@@ -70,6 +70,9 @@ def plugs(text: str) -> bool:
     return said == "꽂기" or (any(w in said for w in ("충전기", "충전선", "어댑터")) and not any(w in said for w in NOT) and bool(_PLUG.search(said)))
 
 
+RELEASE, HOLDS = "놓기", "쥐고 섬"      # 화면의 [놓기]가 보내는 글, 물건을 쥔 채 선 것을 알리는 단계 (backend/app/state.py와 같은 글자)
+
+
 class Screen:
     """환자 화면과의 통로: 단계를 알리고, 화면의 [멈춤]과 출발 전 [취소]를 받는다. 마이크는 없다 (글로 켰을 때)."""
     STOPPED = "사람이 화면에서 멈춤"
@@ -108,7 +111,7 @@ class Screen:
 
     def _other(self, text: str, how=True) -> None:
         """취소가 아닌 말. 마이크가 없으므로 환자 화면에서 눈으로 고른 물건("컵 줘")뿐이다. 움직이는 동안 고른 것은 버린다."""
-        if not self.busy and wanted(text):
+        if not self.busy and (wanted(text) or how == "screen" and text == RELEASE):
             self.heard.put((text, how))
 
     def forget(self) -> None:
@@ -154,7 +157,7 @@ class Screen:
 
     def why(self) -> str:
         """멈출 이유. 멈추라는 말은 새 일을 시킬 때까지 남는다."""
-        return self.STOPPED if self.stopped > self.marked else ""
+        return "" if self.stopped <= self.marked else Screen.STOPPED if self.by_screen else self.STOPPED
 
     def aloud(self, line: str) -> None:
         """일하는 중의 안내 한 줄."""
@@ -176,17 +179,21 @@ class Screen:
         begins = step in ("find", "confirm") and result == "running" or result == "refused" and self.task["result"] != "running"
         self.task = {"request_id": str(time.monotonic()) if begins else self.task["request_id"], "step": step, "result": result, "item": item, "reason": reason}
 
+    def holds(self) -> None:
+        """물건을 쥔 채 서 있다고 알린다. 화면은 물건 대신 [놓기]를 누르게 한다. 다음 show까지 남는다."""
+        self.phase = HOLDS
+
     def _hear(self, text: str, how=True) -> None:
         """들은 말과 화면에서 누른 것. 움직이는 동안의 말은 나중에 버리므로(forget), 바로 들어야 하는 것은 여기서 본다."""
         if self.busy and compact(text) == "취소" and self.task["step"] == "find":      # 화면의 [취소]는 물건을 가지러 가기 전에만 있다
-            self.stopped = time.monotonic()
+            self.stopped, self.by_screen = time.monotonic(), how == "screen"
             if self.watch is not None:
                 self.watch.why = self.watch.why or self.why()
         else:
             self._other(text, how)
 
     def _stop(self, m) -> None:
-        self.stopped, self.by_screen = time.monotonic(), m.source == "screen"
+        self.stopped, self.by_screen = time.monotonic(), m.source == "screen" and m.kind != m.EMERGENCY
         if self.watch is not None and self.busy:
             self.watch.why = self.watch.why or self.why()
         if m.kind == m.EMERGENCY:

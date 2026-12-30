@@ -460,3 +460,30 @@ def test_pressing_a_thing_on_the_integrated_screen_starts_it_but_not_plugging(se
     assert "water" in v["picks"] and "plug" not in v["picks"]
     assert post(url, b'{"pick":"plug"}') == 400 and sender.said == []
     assert post(url, b'{"pick":"water"}') == 200 and len(sender.said) == 1
+
+
+# ── [멈춤] 뒤 쥔 것 놓기 ──
+class Holding(State):
+    held = True
+
+    def view(self):
+        return {**super().view(), "screen": "idle", "held": self.held}
+
+
+def test_while_holding_only_let_go_works(serve):
+    sender, state = Recorder(), Holding(CFG, ITEMS)
+    url = serve(sender, state=state)
+
+    def let_go(origin=ORIGIN):
+        req = urllib.request.Request(f"{url}/let-go", b"{}", {"Origin": origin, "Content-Type": "application/json"})
+        try:
+            return urllib.request.urlopen(req, timeout=2).status
+        except urllib.error.HTTPError as e:
+            return e.code
+    with urllib.request.urlopen(f"{url}/api/state", timeout=2) as r:
+        assert "water" not in json.load(r)["picks"]
+    assert post(url, b'{"pick":"water"}') == 403 and post(url, b'{"pick":"water","by":"eyes"}') == 403
+    assert post(url, '{"pick":"놓기"}'.encode()) == 400 and let_go("http://evil") == 403 and sender.said == []
+    assert let_go() == 200 and sender.said == ["놓기"]
+    state.held = False
+    assert let_go() == 409

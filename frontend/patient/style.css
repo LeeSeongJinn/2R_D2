@@ -173,6 +173,7 @@
   body.eyes #gazedot { background: #ec489966; border-color: #ec4899; } body.eyes #gazedot.out { border-style: dashed; }
   body.eyes #gazehint { top: auto; bottom: 4vh; }
   .tile.eyes { flex: .62; background: var(--primary); border-color: var(--primary); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vh; }
+  .tile.letgo { flex: 1.2; background: var(--primary); border-color: var(--primary); color: #fff; display: grid; grid-template-rows: 1fr; place-items: center; } .tile.letgo b { padding: 0; font-size: min(8vh, 5vw); }
   .tile.eyes .ic { width: 12vh; height: 12vh; stroke-width: 1.6; }
   .tile.eyes b { padding: 0; font-size: min(4.4vh, 3vw); }
   #calib button:disabled { opacity: .4; }

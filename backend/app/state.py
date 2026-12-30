@@ -13,6 +13,7 @@ import time
 STEPS = ["알아듣기", "찾기", "확인", "안전 살피기", "잡기", "건네기"]
 AT = {"find": 1, "confirm": 2, "safety": 3, "grasp": 4, "done": 6}
 HAND_PHASES = ("이동", "놓기")
+HOLDS = "쥐고 섬"                                   # 통합 프로그램이 [멈춤] 뒤 물건을 쥔 채 서 있다 (tools/integrated/voice.py HOLDS)
 # 충전기 꽂기 (통합 프로그램만). 물건이 아니라 일이라서 단계와 말이 따로 있다. plug_check(옆 사람 확인)는 여러 번 나오므로 막대에 없다
 PLUG_STEPS = ["알아듣기", "자리 보기", "잡기", "꽂기", "끝까지 누르기"]
 PLUG_AT = {"find": 1, "grasp": 2, "plug": 3, "press": 4, "done": 5}
@@ -165,10 +166,13 @@ class State:
             elif result == "not_found":
                 screen, title, sub, done, mark = "failed", josa(name, "이", "가") + " 안 보여요", "다시 말씀해 주세요", 1, "fail"
             elif result == "cancelled":
-                title, sub = "취소했어요", "무엇을 드릴지 다시 고르세요"
+                title, sub = "멈추고 취소했어요" if t["reason"] == "화면 정지" else "취소했어요", "무엇을 드릴지 다시 고르세요"
             elif result == "no_answer":
                 title, sub = "대답이 없어서 취소했어요", "필요하면 다시 고르세요"
-            return {"screen": screen, "title": title, "sub": sub, "steps": PLUG_STEPS if plug else STEPS, "done": done, "mark": mark,
+            held = screen == "idle" and self.robot["phase"] == HOLDS
+            if held:
+                title, sub = "로봇이 물건을 쥐고 있어요", "쥔 것을 손으로 받친 뒤 [놓기]를 누르세요"
+            return {"screen": screen, "held": held, "title": title, "sub": sub, "steps": PLUG_STEPS if plug else STEPS, "done": done, "mark": mark,
                     "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
                     "robot": robot, "called": called, "prompt": self.prompt if voice else "",
                     "camera": fresh(self.image_at),

@@ -201,3 +201,24 @@ def test_other_items_keep_their_steps_on_the_plug_screen():
     s.on_task(request_id="r1", step="grasp", result="running", item="water", reason="")
     s.on_robot(False, False, "")
     assert s.view()["title"] == "물통을 가져가고 있어요" and len(s.view()["steps"]) == 6
+
+
+# --- 화면의 [멈춤] 뒤 첫 화면으로 (2026-12-30 사용자) ---
+def test_after_the_stop_the_main_screen_comes_back():
+    s, t, task = make()
+    task("", "cancelled", "", "화면 정지")
+    v = s.view()
+    assert (v["screen"], v["title"], v["held"]) == ("idle", "멈추고 취소했어요", False)
+    t[0] += CFG["result_show_s"] + 1
+    task("", "cancelled", "", "화면 정지")
+    assert s.view()["title"] == "무엇을 가져다 드릴까요?"
+
+
+def test_a_held_thing_is_told_until_it_is_let_go():
+    s, t, task = make()
+    task("", "cancelled", "", "화면 정지")
+    t[0] += CFG["result_show_s"] + 1
+    task("", "cancelled", "", "화면 정지")
+    s.on_robot(False, False, "쥐고 섬")
+    v = s.view()
+    assert v["screen"] == "idle" and v["held"] and "놓기" in v["sub"] and not s.resting()
