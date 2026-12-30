@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from convert import ROOT, _frame, settings, vectors  # noqa: E402
+from convert import ROOT, _frame, settings, vectors, with_place  # noqa: E402
 
 for p in ("bedside_core", "bedside_robot"):
     sys.path.insert(0, str(ROOT / "ros2_ws/src" / p))
@@ -38,6 +38,8 @@ def episode(c, sp, e):
     rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
     rows, files = [rows[i] for i in sp["source"][e]["frames"]], [sorted((d / "frames").glob("*.jpg"))[i] for i in sp["source"][e]["frames"]]
     state, act = vectors(rows, c)
+    if sp["source"][e].get("at"):                                  # 물건 자리도 배운 자료 (convert.py many.place)
+        state = with_place(state, sp["source"][e]["at"])
     photo = lambda i: cv2.cvtColor(cv2.resize(cv2.imread(str(files[i])), tuple(c["image_wh"]), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)  # noqa: E731
     return d, state, act, photo
 

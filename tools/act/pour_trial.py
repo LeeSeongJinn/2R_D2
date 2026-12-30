@@ -90,15 +90,24 @@ class Tasks:
     """모델 하나에 할 일 글을 바꿔 가며 묻는다. at("grasp"), at("carry"), at("tilt"), at("upright")가 PolicyClient와 같은 모양(ask)을 준다.
     붓기를 한 가지 글(pour)로 배운 모델(v1)에는 뒤의 셋을 모두 그 글로 묻는다."""
 
-    def __init__(self, client, tasks: dict):
-        self.client, self.tasks = client, tasks
+    def __init__(self, client, tasks: dict, links=None):
+        self.client, self.tasks, self.links = client, tasks, links
+        m = getattr(client, "m", None) or {}
+        self.place, self.tissue_z = bool(m.get("place")), m.get("tissue_z")
 
-    def at(self, name: str):
-        def ask(img, joints, width, step: str = ""):
+    def at(self, name: str, at=None):
+        """at: 물건 자리 (x, y, 윗면 높이) [m]. 자리를 배운 모델(act.yaml smolvla_pour.place)만 쓰고, 그런 모델에 안 주면 묻지 않는다."""
+        def ask(img, joints, width, step: str = "", at=at):
             said = self.tasks.get(f"{name}_{step}") or self.tasks.get(name) or (self.tasks["pour"] if name in ("carry", "tilt", "upright") else self.tasks[name])
-            self.client.m = {**self.client.m, "task": said}
+            m = {**self.client.m, "task": said}
+            if self.place:
+                if at is None or not np.isfinite(at).all():
+                    raise ValueError(f"물건 자리를 모르는 채로 모델에 물었습니다 ({said})")
+                m["toward"] = joint_path.toward(joints, at, self.links).tolist()
+            self.client.m = m
             return self.client.ask(img, joints, width)
-        return SimpleNamespace(ask=ask, step=lambda step: SimpleNamespace(ask=lambda *a: ask(*a, step=step)))      # step: 집는 일 안의 단계 (vla_whole.py). 그 글을 안 배운 모델에는 한 가지 글로
+        return SimpleNamespace(ask=ask, place=self.place, tissue_z=self.tissue_z,
+                               step=lambda step, at=at: SimpleNamespace(ask=lambda *a: ask(*a, step=step, at=at)))      # step: 집는 일 안의 단계 (vla_whole.py). 그 글을 안 배운 모델이면 하나로 묻는다
 
     def close(self) -> None:
         self.client.close()
@@ -111,7 +120,7 @@ def model(cfg: dict) -> Tasks:
     if not m["sha256"]:
         raise SystemExit("붓기 모델이 아직 정해지지 않았습니다 (bedside_robot/config/act.yaml smolvla_pour.sha256)")
     try:
-        return Tasks(PolicyClient(m), m["tasks"])
+        return Tasks(PolicyClient(m), m["tasks"], cfg["limits"]["links"])
     except PolicyError as e:
         raise SystemExit(f"{e} (포트 {m['port']})") from e
 
@@ -247,7 +256,8 @@ class Trial:
             self.pouring = pour.for_episode(run, run.spot, on_table(self.cup, self.thing, run.spot.table), self.thing, shots)
             if self.model:
                 axis = pour.mouth_in_hand(run.spot, run.p.legs["up"][0], st.links)[1]
-                self.pouring = vla_pour.VlaPouring(self.pouring, axis, st.cam, self.model.at("carry"), self.model.at("tilt"), self.model.at("upright"))
+                cup = {"at": (self.cup.x, self.cup.y, self.cup.top)} if getattr(self.model, "place", False) else {}      # 물건 자리도 받는 모델에는 컵 자리
+                self.pouring = vla_pour.VlaPouring(self.pouring, axis, st.cam, *(self.model.at(k, **cup) for k in ("carry", "tilt", "upright")))
         except side_pick.NoWay as e:
             back = run.leave()
             return ("halted", f"{e}. 도로 내려놓다가 멈춤: {back}") if back else ("missed", f"부을 길이 없어 병을 도로 두었어요: {e}")
@@ -373,7 +383,7 @@ def main() -> int:
             if tasks:
                 from bedside_robot.vla_side import approach
                 now = arm.joints()
-                points, there = approach(*tasks.at("grasp").ask(st.cam()[0], now, arm.width()), now, spot, cfg)
+                points, there = approach(*tasks.at("grasp", at=(spot.x, spot.y, spot.top)).ask(st.cam()[0], now, arm.width()), now, spot, cfg)
                 why = joint_path.check(now, points, cfg["limits"]) or side_pick.guard(now, points, cfg, side_pick.post_of(spot, st.thing)) if points else "움직이지 않으려 해요"
                 tip = joint_path.pose(points[-1], st.links)[0] * 100 if points else None
                 print(f"  모델의 첫 답: {why or '검사 통과'}" + (f", 손끝을 앞 {tip[0]:.0f}, 왼쪽 {tip[1]:.0f}, 높이 {tip[2]:.0f}cm로" if points and not why else ""))

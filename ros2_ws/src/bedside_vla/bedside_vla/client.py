@@ -50,7 +50,7 @@ class PolicyClient:
         try:
             end = time.monotonic() + self.m["timeout_s"]
             self.sock.settimeout(self.m["timeout_s"])
-            state = [*np.degrees(joints).tolist(), min(float(width) / WIDTH_MAX, 1.0)]
+            state = [*np.degrees(joints).tolist(), min(float(width) / WIDTH_MAX, 1.0), *self.m.get("toward", ())]      # toward: 손끝에서 물건까지 (자리를 배운 모델만)
             wire.send(self.sock, {"n": self.n, "shape": list(image_bgr.shape), "state": state, "task": self.m.get("task", "")}, np.ascontiguousarray(image_bgr).tobytes())
             head, _ = wire.recv(self.sock)
             if time.monotonic() > end:

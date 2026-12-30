@@ -31,7 +31,8 @@ class Policy:
             print("주의: 그래픽카드가 없어 CPU로 답합니다. 느려서 로봇에는 쓸 수 없습니다 (늦은 답은 로봇 쪽이 거부합니다)", flush=True)
         self.net = get_policy_class(self.kind).from_pretrained(path).eval().to(self.device)
         self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=path, preprocessor_overrides={"device_processor": {"device": self.device}})
-        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.net.config.input_features["observation.state"].shape[0], "warm up")       # 첫 답은 느리다
+        self.size = self.net.config.input_features["observation.state"].shape[0]      # 7, 물건 자리를 배운 모델은 10
+        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.size, "warm up")       # 첫 답은 느리다
 
     def __call__(self, image_bgr, state, task: str = "") -> np.ndarray:
         """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py). task: SmolVLA에게 줄 할 일 글."""
@@ -54,7 +55,7 @@ def answer(policy, head: dict, body: bytes) -> dict:
         return {"sha256": policy.sha256}
     try:
         shape, state = head["shape"], head["state"]
-        if len(shape) != 3 or shape[2] != 3 or len(state) != 7:
+        if len(shape) != 3 or shape[2] != 3 or len(state) != getattr(policy, "size", 7):
             raise ValueError(f"입력 모양이 다릅니다: 그림 {shape}, 상태 {len(state)}")
         return {"n": head["n"], "action": policy(np.frombuffer(body, np.uint8).reshape(shape), state, head.get("task", "")).tolist()}
     except Exception as e:

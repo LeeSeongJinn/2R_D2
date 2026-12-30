@@ -13,6 +13,9 @@ from bedside_robot import side_pick, vla_pour  # noqa: E402
 from fake_pour_model import FakeModel  # noqa: E402
 
 
+POUR = ("carry", "tilt", "upright")          # 붓기의 세 단계. 가짜 모델에 이 이름으로 묻는다
+
+
 def make(tmp_path, ask=lambda text: "", **model):
     cfg = pt.config("mock", None, True)
     st, w = pt.mock_station(cfg)
@@ -42,18 +45,18 @@ def opens(name, path, grip):
 
 
 def nan(name, path, grip):
-    return (path * np.nan if name == "pour" else path), grip
+    return (path * np.nan if name in POUR else path), grip
 
 
 def wrong_place(name, path, grip):
-    if name == "pour":
+    if name in POUR:
         path = path[:1].repeat(50, 0)
         path[1:, 5] += np.linspace(0.1, 1.5, 49)                                     # 들어 올린 자리에서 바로 기울이려 한다
     return path, grip
 
 
 def stays(name, path, grip):
-    return (path[:1] * 0 + stays.at() if name == "pour" else path), grip
+    return (path[:1] * 0 + stays.at() if name in POUR else path), grip
 
 
 @pytest.mark.parametrize("bend,said", [(opens, "그리퍼를 열려"), (nan, ""), (wrong_place, "떨어진 곳에서 기울이려"), (stays, "움직이지 않으려")])
@@ -106,7 +109,7 @@ def test_the_code_finishes_when_the_model_cannot(tmp_path, up, how):
     t, st, w, m = make(tmp_path)
 
     def bend(name, path, grip):
-        if name != "pour" or not turning(m, up):
+        if name not in POUR or not turning(m, up):
             return path, grip
         path, now, d = path.copy(), w.joints(), t.pouring.p.turn6
         if how == "back":                                                            # 거꾸로 돈다

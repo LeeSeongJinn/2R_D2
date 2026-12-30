@@ -114,6 +114,19 @@ def vectors(rows: list, c: dict) -> tuple:
     return s, np.array([[*r["joint"], float(r["grip_cmd"] != "close")] for r in nxt], np.float32)
 
 
+def place_of(meta: dict, step: str, c: dict) -> list:
+    """그 단계에서 갈 물건의 자리 [x, y, 윗면 높이] (m). 로봇에서처럼 홈에서 잰 것을 쓴다. 붓기의 뒤 단계는 컵 자리다. 휴지는 갑 가운데와 정해 둔 높이."""
+    cup = step in ("carry", "tilt", "upright", "pour")
+    xy, top = (meta["cup_xy"], meta["cup_top_z"]) if cup else (meta.get("home_xy") or meta["xy"], meta.get("top_z") or c["many"]["tissue_z"] * 1000)
+    return [xy[0] / 1000, xy[1] / 1000, top / 1000]
+
+
+def with_place(state, at) -> np.ndarray:
+    """상태 7개 뒤에 손끝에서 물건까지 (x, y, z) [m]를 붙인다."""
+    from bedside_core.safety.joint_path import toward
+    return np.array([[*s, *toward(np.radians(s[:6]), at, _links())] for s in state], np.float32)
+
+
 def _frame(q):
     from bedside_core.safety.joint_path import frame
     return frame(q, _links())
@@ -187,10 +200,12 @@ def main(many: bool = False, synthetic: bool = False) -> int:
         val = held_out([d for _, d, _ in eps], c)
     eps, val = split_up(eps, val, c)
     w, h = c["image_wh"]
-    vec = {"dtype": "float32", "shape": (7,)}
+    vec, place = {"dtype": "float32", "shape": (7,)}, many and c["many"].get("place", False)
+    spots = ROOT / c["many"]["spots"] if many and c["many"].get("spots") else None      # RF-DETR 표시 사진 (spotlight.py)
     ds = LeRobotDataset.create(repo_id="local/many" if many else "local/tissue", root=out, fps=c["fps"], robot_type="m0609_rg2", use_videos=False, image_writer_threads=4, features={
         "observation.images.wrist": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channels"]},
-        "observation.state": {**vec, "names": [*NAMES, "width"]},
+        **({"observation.images.spot": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channels"]}} if spots else {}),
+        "observation.state": {"dtype": "float32", "shape": (10 if place else 7,), "names": [*NAMES, "width", *(["to_x", "to_y", "to_z"] if place else [])]},
         "action": {**vec, "names": [*NAMES, "open"]}})
     src, n0 = [], 0
     for thing, d, task, part in eps:
@@ -200,11 +215,15 @@ def main(many: bool = False, synthetic: bool = False) -> int:
         if part:
             rows = parts(rows, [json.loads(x) for x in (d / "events.jsonl").read_text(encoding="utf-8").splitlines()])[part]
         rows = moving_rows(rows, c)
-        for r, s, a in zip(rows, *vectors(rows, c)):
+        state, act = vectors(rows, c)
+        at = place_of(_meta(d), part, c) if place else None
+        state = with_place(state, at) if place else state
+        for r, s, a in zip(rows, state, act):
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
-            ds.add_frame({"observation.images.wrist": im, "observation.state": s, "action": a, "task": task})
+            two = {"observation.images.spot": cv2.cvtColor(cv2.imread(str(spots / thing / d.name / f"{r['i']:06d}.png"), 0), cv2.COLOR_GRAY2RGB)} if spots else {}
+            ds.add_frame({"observation.images.wrist": im, **two, "observation.state": s, "action": a, "task": task})
         ds.save_episode()
-        src.append({"name": d.name, "frames": [r["i"] for r in rows], **({"thing": thing, "raw": os.path.relpath(d.parent, ROOT), "task": task} if many else {})})
+        src.append({"name": d.name, "frames": [r["i"] for r in rows], **({"thing": thing, "raw": os.path.relpath(d.parent, ROOT), "task": task} if many else {}), **({"at": at} if place else {})})
         print(f"{len(src)}/{len(eps)} {thing} {d.name} {len(rows)}장", flush=True)
     ds.finalize()
     (out / "split.json").write_text(json.dumps({"train": [i for i in range(len(eps)) if i not in val], "val": val, "source": src}), encoding="utf-8")

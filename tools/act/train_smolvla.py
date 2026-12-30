@@ -21,7 +21,7 @@ from convert import ROOT, settings  # noqa: E402
 SKIP = ("config.json", "train_config.json")       # 시작점에 가져가지 않는 것: config.json은 고쳐서 새로 쓰고, train_config.json은 옛 학습의 설정이다
 
 
-def start(c: dict, base: Path, to: Path) -> Path:
+def start(c: dict, base: Path, to: Path, size: int = 7, more: tuple = ()) -> Path:
     """시작할 모델의 입력·출력 모양을 우리 것으로 바꾼 시작점. 공개 모델은 값 6개, 카메라 3대라 그대로 두면 그리퍼 값이 빠질 수 있다."""
     to.mkdir(parents=True, exist_ok=True)
     for f in to.iterdir():
@@ -32,7 +32,8 @@ def start(c: dict, base: Path, to: Path) -> Path:
             (to / f.name).symlink_to(f.resolve())
     conf = json.loads((base / "config.json").read_text(encoding="utf-8"))
     w, h = c["image_wh"]
-    conf["input_features"] = {"observation.state": {"type": "STATE", "shape": [7]}, "observation.images.wrist": {"type": "VISUAL", "shape": [3, h, w]}}
+    conf["input_features"] = {"observation.state": {"type": "STATE", "shape": [size]}, "observation.images.wrist": {"type": "VISUAL", "shape": [3, h, w]}}
+    conf["input_features"].update({k: {"type": "VISUAL", "shape": [3, h, w]} for k in more})      # 둘째 사진 (RF-DETR 표시, spotlight.py)
     conf["output_features"] = {"action": {"type": "ACTION", "shape": [7]}}
     (to / "config.json").write_text(json.dumps(conf, indent=2), encoding="utf-8")
     return to
@@ -112,7 +113,9 @@ def main() -> int:
         base = Path(a.begin).expanduser() if a.begin else robot_model(c)
         if not (base / "model.safetensors").is_file():
             raise SystemExit(f"모델 폴더가 아닙니다 (model.safetensors가 없음): {base}")
-    begin = start(c, base, ROOT / c["runs"] / f"start_{a.name}")
+    has = json.loads((data(c, a.many) / "meta/info.json").read_text(encoding="utf-8"))["features"]
+    more, size = tuple(k for k in has if k.startswith("observation.images.") and k != "observation.images.wrist"), has["observation.state"]["shape"][0]      # 7, 물건 자리도 넣으면 10
+    begin = start(c, base, ROOT / c["runs"] / f"start_{a.name}", size, more)
     cmd = command(c, a.name, a.steps or c["many" if a.many else "smolvla"]["steps"], begin, a.batch or c["smolvla"]["batch"], a.many, a.device)
     if a.show:
         print("\n".join(cmd))

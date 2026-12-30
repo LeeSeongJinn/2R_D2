@@ -22,9 +22,11 @@ class Alone:
 
     def __getattr__(self, name):
         """step(단계): 단계마다 글이 다른 모델이면 그 단계로 묻되, 사진은 똑같이 지운다 (vla_whole.py). 단계를 모르는 모델이면 없는 것."""
+        if name in ("place", "tissue_z"):
+            return getattr(self.__dict__.get("policy"), name)
         if name != "step" or not hasattr(self.__dict__.get("policy"), "step"):
             raise AttributeError(name)
-        return lambda step: Alone(self.policy.step(step), self.st, self.hide, self.mine)
+        return lambda step, **at: Alone(self.policy.step(step, **at), self.st, self.hide, self.mine)
 
     def ask(self, img, now, width):
         if width > HAND["open"]:                                          # 쥔 뒤에는 든 물건이 화면에서 움직이므로 지우지 않는다

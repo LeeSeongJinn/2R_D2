@@ -39,7 +39,10 @@ class WholeVlaRun(VlaSideRun):
         if not hasattr(self.policy, "step"):
             return self.policy
         far = np.linalg.norm(joint_path.pose(now, self.c["limits"]["links"])[0] - [self.spot.x, self.spot.y, self.spot.z])
-        return self.policy.step("lift" if self.held else "reach" if far > self.c["side"]["look"] + STEP_NEAR else "close")
+        step = "lift" if self.held else "reach" if far > self.c["side"]["look"] + STEP_NEAR else "close"
+        if getattr(self.policy, "place", False):                 # 물건 자리도 받는 모델: 홈에서 잰 자리. 가까이 가면 물건이 화면에서 사라진다
+            return self.policy.step(step, at=(self.spot.x, self.spot.y, self.spot.top))
+        return self.policy.step(step)
 
     def _ask(self, now) -> tuple:
         """(이번에 갈 점들, 그 끝에서 닫을지). 막히는 답이면 막히기 전까지만 가서 다시 본다. 한 점도 못 가면 Miss."""

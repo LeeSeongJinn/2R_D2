@@ -394,7 +394,12 @@ class ActRun:
                 continue
             policy = self.policy
             if hasattr(policy, "step"):                          # 단계마다 글이 다른 모델 (tools/act/convert.py parts의 휴지)
-                policy = policy.step("lift" if closed else "reach" if self._tip(now)[0][2] > ABOVE else "close")
+                step, more = "lift" if closed else "reach" if self._tip(now)[0][2] > ABOVE else "close", {}
+                if getattr(policy, "place", False):              # 물건 자리도 받는 모델: 홈에서 잰 갑 가운데
+                    if self.seen is None:
+                        raise Halt("홈에서 갑 자리를 재지 못했어요")
+                    more = {"at": (*np.asarray(self.seen, float)[:2], policy.tissue_z)}
+                policy = policy.step(step, **more)
             path, grip = policy.ask(img, now, self.arm.width())
             points, shut = plan(path, grip, now, closed, c, c["aim"]["turn_z"] if self.aim else 0.0)
             self.r.segments += 1

@@ -27,6 +27,11 @@ def _joints(q, links) -> tuple:
     return out, r
 
 
+def toward(q, at, links) -> np.ndarray:
+    """손끝에서 at(x, y, z)까지 [m], 로봇 기준. 물건 자리를 아는 모델의 입력이다: 배울 때(convert.py)와 로봇에서(pour_trial.py Tasks) 같은 함수를 쓴다."""
+    return np.asarray(at, float) - frame(np.asarray(q, float), links)[0]
+
+
 def frame(q, links) -> tuple:
     """관절각 6개 → (손끝 위치, 손끝 방향 3x3). links는 바닥부터 이은 길이 벡터 7개 (7x3)."""
     at, r = _joints(q, links)
