@@ -267,7 +267,8 @@ def main() -> int:
     cup = zones(rp.top_pick.setup(*copy.deepcopy(files), "cup", moves=not a.check), "real")
     if mode == "record":                                          # 컵, 병 녹화와 같은 속도로 (2026-12-30 사용자: 휴지도 빠르게). 멈추는 한계와 힘 한계는 그대로
         rp.quicker(fast := {**cup, "speed": act["speed"]})
-        act["speed"] = {**fast["speed"], "acc": cup["record"]["many"]["box_fast"]["acc"]}
+        box = cup["record"]["many"]["box_fast"]
+        act["speed"] = {**fast["speed"], "acc": box["acc"], "low": {**fast["speed"]["low"], "acc": box["low"]}}
     rt.warn_zones()
     cam = rp.topic_camera()
     if cam is None:
