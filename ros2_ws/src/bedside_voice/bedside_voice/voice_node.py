@@ -194,7 +194,7 @@ class VoiceNode(Node):
         started = time.monotonic()
         began = started if began is None else began
         try:
-            text, confidence = self.transcribe(audio)
+            text, confidence = (getattr(self.transcribe, "moving", self.transcribe) if self.arm_on else self.transcribe)(audio)      # 움직이는 동안은 정지어를 잘 듣는 쪽으로
         except Exception as e:
             self.failed = True
             self.get_logger().error(f"글자 변환 실패: {e}")

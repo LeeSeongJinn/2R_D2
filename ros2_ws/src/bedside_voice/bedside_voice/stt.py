@@ -69,11 +69,16 @@ class WhisperSTT:
         segs, _ = self.model.transcribe(np.zeros(16000, np.float32), language=self.cfg["language"], beam_size=1)
         list(segs)
 
-    def __call__(self, audio: np.ndarray):
+    def moving(self, audio: np.ndarray):
+        """로봇이 움직이는 동안의 변환. 설정에 moving_hotwords가 있으면 hotwords 대신 쓴다: 물건 예문을 주면 "그만"·"정지"를 놓치기 쉽다."""
+        return self(audio, self.cfg.get("moving_hotwords", self.cfg.get("hotwords")))
+
+    def __call__(self, audio: np.ndarray, hotwords: str | None = None):
+        hotwords = self.cfg.get("hotwords") if hotwords is None else hotwords
         if audio.size < self.cfg["min_record_s"] * 16000 or is_silent(audio, self.cfg["silence_rms"]):
             return "", 0.0
         segs, _ = self.model.transcribe(audio, language=self.cfg["language"], vad_filter=True,
-                                        beam_size=self.cfg.get("beam_size", 1), hotwords=self.cfg.get("hotwords") or None)
+                                        beam_size=self.cfg.get("beam_size", 1), hotwords=hotwords or None)
         segs = list(segs)
         if not segs:
             return "", 0.0

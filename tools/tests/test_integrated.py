@@ -611,24 +611,29 @@ def test_go_home_from_a_tilted_hand(rig):
 
 
 # --- 저장·되돌리기 (integrated/memory.py) ---
-def put_back(r, goals):
+def put_back(r, goals, tell=None):
     force = {r.table.cup: 20, r.table.bottle: 20}
-    return memory.undo(r.table, goals, lambda st: r.do._use(st.cfg, force[st]), r.said.append)
+    return memory.undo(r.table, goals, lambda st: r.do._use(st.cfg, force[st]), r.said.append, tell)
 
 
-@pytest.mark.parametrize("saved,now", [
-    ({"cup": (0.55, -0.12), "bottle": (0.66, 0.06)}, {"cup": (0.66, 0.06), "bottle": (0.55, -0.12)}),          # 자리를 맞바꿈: 하나를 잠깐 비켜 놓아야 한다
-    ({"cup": (0.525, -0.075), "bottle": (0.599, 0.074)}, {"cup": (0.713, 0.091), "bottle": (0.532, -0.118)}),      # 병을 돌려놓으면 컵이 그 뒤에 가린다
-    ({"box": (0.45, 0.24), "cup": (0.548, 0.038), "bottle": (0.531, -0.140)}, {"cup": (0.717, 0.021), "bottle": (0.487, -0.034)})])       # 비켜 놓은 병이 또 막으면 다른 자리로
-def test_undo_moves_what_is_in_the_way(rig, saved, now):
-    saved = {"box": (0.349, 0.182), **saved}
-    r = rig(saved, wrong=False)
-    goals = memory.unpack(memory.pack(memory.remember(r.table, lambda text: None)))
-    for name, at in now.items():
-        r.bodies[name].x, r.bodies[name].y = at
-    assert put_back(r, goals) and jobs.rt.at_home(r.w, r.do.act), r.said
-    for name, at in saved.items():
-        assert np.hypot(r.bodies[name].x - at[0], r.bodies[name].y - at[1]) < 0.03, (name, r.said)
+def test_undo_puts_a_moved_cup_back(rig):
+    r = rig({"box": (0.349, 0.182), "cup": (0.55, -0.12), "bottle": (0.66, 0.06)}, wrong=False)
+    goals = memory.remember(r.table, lambda text: None)
+    r.bodies["cup"].x, r.bodies["cup"].y = 0.60, -0.04
+    told = []
+    assert put_back(r, goals, told.append) and jobs.rt.at_home(r.w, r.do.act), r.said
+    assert not told and np.hypot(r.bodies["cup"].x - 0.55, r.bodies["cup"].y + 0.12) < 0.03, r.said
+
+
+def test_undo_says_no_instead_of_moving_things_aside(rig):
+    """2026-12-31 사용자: 안 되는 길이면 안 된다고 말한다. 맞바꾼 자리는 하나를 비켜 놓아야 해서 되돌리지 않는다."""
+    r = rig({"box": (0.349, 0.182), "cup": (0.55, -0.12), "bottle": (0.66, 0.06)}, wrong=False)
+    goals = memory.remember(r.table, lambda text: None)
+    r.bodies["cup"].x, r.bodies["cup"].y, r.bodies["bottle"].x, r.bodies["bottle"].y = 0.66, 0.06, 0.55, -0.12
+    told = []
+    assert put_back(r, goals, told.append) and jobs.rt.at_home(r.w, r.do.act)
+    assert len(told) == 2 and all("되돌릴 수 없어요" in t and "(" not in t for t in told), told
+    assert np.hypot(r.bodies["cup"].x - 0.66, r.bodies["cup"].y - 0.06) < 0.005 and np.hypot(r.bodies["bottle"].x - 0.55, r.bodies["bottle"].y + 0.12) < 0.005
 
 
 def test_saving_does_not_mind_an_unknown_thing_nearby_but_picking_does(rig):

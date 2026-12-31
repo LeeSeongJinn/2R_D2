@@ -8,6 +8,7 @@ from bedside_core.memory import tables
 
 from . import feeding, memory, understand, voice as ears
 from .card import LABELS, given
+from .gate import harmful
 from .jobs import chosen, run_all
 from .plugging import QUIT
 from .settings import C
@@ -315,7 +316,11 @@ class Session:
                 return not self.halt
             why = self.jobs.home()
             force = {self.table.cup: self.cfgs["cup"]["things"]["cup"]["force_n"], self.table.bottle: self.cfgs["bottle_open"]["side"]["pour"]["force_n"]}
-            if not why and memory.undo(self.table, memory.unpack(entry["objects"]), lambda st: self.jobs._use(st.cfg, force[st]), self.say):
+
+            def no(text: str) -> None:
+                self.undone = False
+                self.tell(text)
+            if not why and memory.undo(self.table, memory.unpack(entry["objects"]), lambda st: self.jobs._use(st.cfg, force[st]), self.say, no):
                 self.show()
                 return True
             self.halt = why or self.watch.why
@@ -442,10 +447,13 @@ class Session:
             return True
         return self.restore(entry)
 
+    undone = True                                                 # 방금 되돌리기에서 못 옮긴 것이 없는지
+
     def restore(self, entry: dict) -> bool:
+        self.undone = True
         if not self.back(entry):
             return False
-        if self.voice:
+        if self.voice and self.undone:                            # 못 되돌린 것이 있으면 이미 말했다
             self.voice.speak("끝났어요")
         return True
 
@@ -474,6 +482,17 @@ class Session:
                 return None
             self.tell("아직 물건을 쥐고 있어요. 손으로 받치고 화면의 놓기를 눌러 주세요")
             self.link.holds()
+            return True
+        why = harmful(text)                                       # 게이트 1. 카드, LLM, 팔보다 먼저
+        if why:
+            names = ears.wanted(text) or ears.mentioned(text)
+            if spoken and not (names or ears.plugs(text) or ears.feeds(text) or ears.about_table(text)):
+                return None                                       # 로봇에게 한 말이 아니다. 어차피 움직이지 않는다
+            print(f"  거절 (게이트 1): {text}", flush=True)
+            name = "꽂기" if ears.plugs(text) else "과자" if ears.feeds(text) else names[0] if names else ""
+            if name:
+                self.show(name, "safety", "refused", why)
+            self.tell(why)
             return True
         if spoken == "screen" and ears.chosen_table(text):
             return self.picked(ears.chosen_table(text))

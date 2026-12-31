@@ -21,6 +21,7 @@ from bedside_core.dialog.emergency_words import EMERGENCY, calls_nurse, classify
 from bedside_core.dialog.fsm import FULL, is_yes
 
 from . import understand
+from .gate import harmful
 from .settings import C
 
 ITEMS = {"휴지": ("물티슈", "휴지", "티슈"), "컵": ("컵",), "물": ("생수", "물", "목말라", "목이말라", "목마르", "목이마르"), "충전기": ("충전기", "충전선")}
@@ -406,6 +407,8 @@ def _agrees(said: str) -> bool:
 def answer(text: str, names=()) -> str:
     """말로 한 대답의 뜻. 누구 말이든 들어오므로 LLM에 보내지 않고 뻔한 말만 받는다. 나머지는 "unclear" (계속 기다린다)."""
     said = compact(text)
+    if harmful(text):                                         # "컵 드릴까요?"에 "컵 던져 줘"는 승낙이 아니다 (게이트 1)
+        return "no"
     if any(w in said for w in NOT + REFUSE) or said in ("취소", "안돼", "안돼요", "안해", "괜찮아", "괜찮아요", "노", "no"):
         return "no"
     asked = wanted(text)
