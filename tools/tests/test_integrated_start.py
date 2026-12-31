@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 FAKE = {
     "setsid": 'echo "$*" >> "$LOG"\n',
-    "ss": 'case "$*" in *8792*) grep -q "port 8792" "$LOG" && echo x;; *8000*) grep -q screen.sh "$LOG" && echo x;; *12345*) [ -e "$LOG.lost" ] || echo x;; esac; exit 0\n',
+    "ss": 'case "$*" in *8791*) grep -q "port 8791" "$LOG" && echo x;; *8793*) grep -q "port 8793" "$LOG" && echo x;; *8792*) grep -q "port 8792" "$LOG" && echo x;; *8000*) grep -q screen.sh "$LOG" && echo x;; *12345*) [ -e "$LOG.lost" ] || echo x;; esac; exit 0\n',
     "pgrep": 'case "$*" in *control_node*) grep -q arm_driver "$LOG" && [ ! -e "$LOG.off" ];; *realsense*|*ealsense*) grep -q camera_topic "$LOG";; *main*) grep -q screen.sh "$LOG";; *) exit 1;; esac\n',
     "ros2": 'case "$*" in *"service call"*) [ -e "$LOG.lost" ] || echo "CheckMotion_Response(status=0, success=True)";; *) echo /dsr01/motion/move_stop;; esac\n',
 }
@@ -24,6 +24,10 @@ def start(tmp_path):
         (tmp_path / d).mkdir(parents=True)
     shutil.copy(ROOT / "tools/integrated/start.sh", tmp_path / "tools/integrated/start.sh")
     (tmp_path / "m/model.safetensors").touch()
+    for d in ("first/checkpoints/050000", "cup_v1/checkpoints/010000"):
+        p = tmp_path / "ros2_ws/src/bedside_robot/handover/data/act/runs" / d / "pretrained_model"
+        p.mkdir(parents=True)
+        (p / "model.safetensors").touch()
     (tmp_path / "tools/robot/camera_env.sh").touch()
     (tmp_path / "tools/robot/arm_run.sh").write_text('#!/bin/bash\necho "RUN $*" >> "$LOG"\n[[ "$*" != *arm_halt* ]] || exit ${HALT:-0}\n[[ "$*" != *--check* ]] || exit ${CHECK:-0}\nexit ${RUN:-0}\n')
     for f in [*(tmp_path / "bin").iterdir(), *(tmp_path / "tools").rglob("*.sh")]:
@@ -35,7 +39,7 @@ def start(tmp_path):
         env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "LOG": str(log), "HOME": str(tmp_path), "CUP_MODEL": str(tmp_path / "m"), "CHECK": str(check), "RUN": str(ends), "HALT": str(halt)}
         r = subprocess.run([str(tmp_path / "tools/integrated/start.sh"), *args], input=keys, env=env, capture_output=True, text=True, timeout=50)
         names = {"arm_driver": "드라이버", "camera_topic": "카메라", "port 8792": "모델", "screen.sh": "화면"}
-        did = [line if line.startswith("RUN") else next(v for k, v in names.items() if k in line) for line in log.read_text().splitlines()]
+        did = [line if line.startswith("RUN") else next(v for k, v in names.items() if k in line) for line in log.read_text().splitlines() if "port 8791" not in line and "port 8793" not in line]      # 모델 셋은 함께 켜므로 하나로 센다
         return r, [d.replace("RUN tools/integrated/run.py", "실행") for d in did]
     return run
 
@@ -217,16 +221,8 @@ def test_a_slow_driver_still_linked_is_not_killed(real, tmp_path):
     assert r.returncode == 1 and left() == 3 and "껐다 켭니다" not in r.stdout
 
 
-def test_mix_turns_on_three_models_and_tells_the_program(start, tmp_path):
-    ss = tmp_path / "bin/ss"
-    ss.write_text(ss.read_text().replace('case "$*" in', 'case "$*" in *8791*) grep -q "port 8791" "$LOG" && echo x;; *8793*) grep -q "port 8793" "$LOG" && echo x;;', 1))
-    for d in ("first/checkpoints/050000", "cup_v1/checkpoints/010000"):
-        p = tmp_path / "ros2_ws/src/bedside_robot/handover/data/act/runs" / d / "pretrained_model"
-        p.mkdir(parents=True)
-        (p / "model.safetensors").touch()
-    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "HOME": str(tmp_path), "CUP_MODEL": str(tmp_path / "m")}
-    r = subprocess.run([str(tmp_path / "tools/integrated/start.sh"), "--all", "--mix", "--text", "--measured"], env=env, capture_output=True, text=True, timeout=50)
+def test_three_models_are_turned_on(start, tmp_path):
+    start(["--all", "--text"])
     log = (tmp_path / "log").read_text()
-    assert all(f"--port {p} --model" in log for p in (8791, 8792, 8793)), (r.stdout, r.stderr)
+    assert all(f"--port {p} --model" in log for p in (8791, 8792, 8793))
     assert "first/checkpoints/050000" in log and "cup_v1/checkpoints/010000" in log
-    assert "RUN tools/integrated/run.py --measured --mix" in log

@@ -539,28 +539,8 @@ def test_cup_and_water_keep_the_clearance_they_were_recorded_with():
     assert cfgs["charger"]["side"]["space"] == cfgs["adapter"]["side"]["space"] == 0.015
 
 
-def test_one_model_is_asked_for_all_three_in_the_words_it_learned(monkeypatch):
-    """휴지, 컵, 물을 모델 하나에. 글이 배울 때와 한 글자라도 다르면 엉뚱한 답이 온다."""
-    from integrated import run
-    sent, made = [], []
-
-    class Client:
-        m = {}
-
-        def ask(self, *a):
-            sent.append(self.m["task"])
-    monkeypatch.setattr(run.pt, "model", lambda cfg: made.append(cfg) or run.pt.Tasks(Client(), cfg["smolvla_pour"]["tasks"]))
-    act, cfgs = run.configs(N(check=True, step=False))
-    tasks = run.one_model(act, cfgs)
-    for name in ("tissue", "cup", "grasp", "tissue"):
-        tasks.at(name).ask(None, None, None)
-    learned = jobs.rp.load_config(jobs.ROOT / "tools/config/act.yaml")["many"]["things"]
-    words = [learned["tissue"]["task"], learned["cup"]["task"], learned["pour"]["parts"]["grasp"]]
-    assert sent == [*words, words[0]] and len(made) == 1
-
-
 def test_mix_asks_each_job_from_its_own_model(monkeypatch):
-    """--mix: 휴지는 ACT, 컵은 컵만 배운 모델, 병과 붓기는 v1. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
+    """휴지는 ACT, 컵은 컵만 배운 모델, 병과 붓기는 v1. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
     from integrated import run
     sent, closed = [], []
 
@@ -582,7 +562,7 @@ def test_mix_asks_each_job_from_its_own_model(monkeypatch):
     dead = None
     monkeypatch.setattr(run.pt, "model", model)
     act, cfgs = run.configs(N(check=True, step=False))
-    tasks = run.one_model(act, cfgs, True)
+    tasks = run.models(act, cfgs)
     for name in ("tissue", "cup", "grasp", "carry", "tilt", "upright"):
         tasks.at(name).ask(None, None, None)
         tasks.at(name).step("reach").ask(None, None, None)
@@ -591,7 +571,7 @@ def test_mix_asks_each_job_from_its_own_model(monkeypatch):
     assert sent == [w for w in want for _ in range(2)]
     dead = 8792
     with pytest.raises(SystemExit):
-        run.one_model(act, cfgs, True)
+        run.models(act, cfgs)
     assert sorted(closed) == [8791, 8793]
 
 

@@ -1,6 +1,6 @@
 """학습한 모델을 켜 두고 물으면 답한다. 이 스크립트는 로봇을 움직이지 않는다. 이 PC 안에서만 접속된다.
   cd ~/leash_arm && env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --port 8790 --model <pretrained_model 폴더>
-SmolVLA와 ACT(휴지, 통합 프로그램 --mix)를 켠다. 포트는 act.yaml과 같아야 한다.
+SmolVLA와 ACT(휴지, 통합 프로그램)를 켠다. 포트는 act.yaml과 같아야 한다.
 """
 import argparse
 import hashlib

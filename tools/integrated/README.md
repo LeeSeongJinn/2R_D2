@@ -78,7 +78,7 @@ tools/integrated/start.sh --stop       # 이것으로 켠 것을 모두 끄기
 팔·카메라·재기의 바탕은 `tools/act/`(`record_pick.py`, `real_trial.py`, `pour_trial.py`, `fetch_thing.py`)와 `ros2_ws/src/bedside_robot/`에 있고, 여기서는 그것을 불러 쓴다.
 
 ## 무엇이 무엇을 정하나
-- 휴지, 컵, 물에서 **배운 구간은 모두 모델이** 한다 (2026-12-29 사용자 결정). SmolVLA 하나(cup-pour-smolvla v1)에 할 일 글만 바꿔 시킨다
+- 휴지, 컵, 물에서 **배운 구간은 모두 모델이** 한다 (2026-12-29 사용자 결정). 일마다 전에 배운 모델을 따로 쓴다: 휴지 ACT(tissue-act v1), 컵 cup-smolvla v1, 물 cup-pour-smolvla v1 (`act.yaml` `mix`, 2026-12-31 사용자 결정. 이 조합은 실물 미확인)
 
   | 일 | 모델 | 코드 |
   |---|---|---|

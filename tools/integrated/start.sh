@@ -14,10 +14,9 @@
 # ros2 launch로 묶지 않은 까닭: Ctrl+C가 드라이버에도 한꺼번에 가서, 움직이는 팔을 세우기 전에 드라이버가 꺼질 수 있다.
 cd "$(dirname "$0")/../.." || exit 1
 runs="$PWD/ros2_ws/src/bedside_robot/handover/data/act/runs"
-model="${CUP_MODEL:-$runs/all_1230_v1/checkpoints/020000/pretrained_model}"         # cup-pour-smolvla v3 (8792, 실물 시험 중. bedside_robot/config/act.yaml smolvla_pour와 같아야 한다). 휴지, 컵, 물을 모두 이것으로 (2026-12-29). 다른 PC는 MLflow에서 받아 경로를 지정한다
-mix=""; for o in "$@"; do [ "$o" = --mix ] && mix=1; done      # 일마다 전에 배운 모델 (act.yaml mix): 휴지 ACT(8791), 컵만 배운 SmolVLA(8793), 붓기 SmolVLA v1(8792) (2026-12-31 사용자)
+# 일마다 전에 배운 모델 (act.yaml mix와 같아야 한다. 2026-12-31 사용자: 늘 이것으로): 휴지 ACT(8791), 컵만 배운 SmolVLA(8793), 붓기 cup-pour-smolvla v1(8792). 다른 PC는 MLflow에서 받아 경로를 지정한다
+model="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"
 tissue_model="$runs/first/checkpoints/050000/pretrained_model"; cup_model="$runs/cup_v1/checkpoints/010000/pretrained_model"
-[ -n "$mix" ] && model="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"
 logs="$PWD/logs/integrated"; pids="$logs/pids"; new="$logs/pids.new"; mkdir -p "$logs"      # new: 이번에 켠 것만
 
 port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
@@ -43,17 +42,17 @@ stop_all() {      # stop_all [목록 파일]: 이것으로 켠 것만 끈다. �
   echo "아직 안 꺼졌습니다:$left   다시 끄기: tools/integrated/start.sh --stop"; return 1
 }
 steps=1; enter=""; rest=()
-for o in "$@"; do case "$o" in --mix) ;; --all) steps="";; --steps) enter=1;; *) rest+=("$o");; esac; done
+for o in "$@"; do case "$o" in --all) steps="";; --steps) enter=1;; *) rest+=("$o");; esac; done
 set -- "${rest[@]}"
 case "${1:-}" in
-  --status) if driver && ! linked; then echo "  끊김  로봇 드라이버 (켜져 있지만 로봇과 이어져 있지 않음. start.sh를 켜면 껐다 켠다)"; else state "로봇 드라이버" driver; fi; state "손목 카메라" camera; state "모델 (8792)" port 8792; port 8791 && state "휴지 모델 (8791)" port 8791; port 8793 && state "컵 모델 (8793)" port 8793; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
+  --status) if driver && ! linked; then echo "  끊김  로봇 드라이버 (켜져 있지만 로봇과 이어져 있지 않음. start.sh를 켜면 껐다 켠다)"; else state "로봇 드라이버" driver; fi; state "손목 카메라" camera; state "붓기 모델 (8792)" port 8792; state "휴지 모델 (8791)" port 8791; state "컵 모델 (8793)" port 8793; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
   --stop)
     program && { echo "통합 프로그램이 켜져 있습니다. 먼저 그 터미널에서 q로 끝내세요"; exit 1; }
     stop_all; exit $?;;
 esac
 program && { echo "통합 프로그램이 이미 켜져 있습니다"; exit 1; }
 for o in "$@"; do      # 잘못 친 옵션으로 드라이버가 켜지지 않게 먼저 본다
-  case "$o" in --text|--mix|--check|--prepare|--voice|--heard|--measured|--step|휴지|컵|물|충전기) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
+  case "$o" in --text|--check|--prepare|--voice|--heard|--measured|--step|휴지|컵|물|충전기) ;; *) echo "모르는 옵션입니다: $o (아무것도 켜지 않았습니다)"; exit 2;; esac
 done
 
 : > "$new"
@@ -92,7 +91,7 @@ ready() {      # ready <이름> <기록 파일> <최대 초> <확인 명령...>
   echo "  준비됨: $1"
 }
 [ -f "$model/model.safetensors" ] || { echo "모델이 없습니다: $model (CUP_MODEL로 폴더를 지정하세요)"; exit 1; }
-[ -z "$mix" ] || for m in "$tissue_model" "$cup_model"; do [ -f "$m/model.safetensors" ] || { echo "모델이 없습니다: $m"; exit 1; }; done
+for m in "$tissue_model" "$cup_model"; do [ -f "$m/model.safetensors" ] || { echo "모델이 없습니다: $m"; exit 1; }; done
 serve=(env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py)
 env_ros() { bash -c 'source tools/robot/camera_env.sh > /dev/null 2>&1; '"$1"; }
 stop_service() { env_ros 'timeout 8 ros2 service list --no-daemon 2>/dev/null | grep -q "^/dsr01/.*move_stop$"'; }
@@ -121,7 +120,7 @@ boot() {
     driver) revive; driver || begin "로봇 드라이버" driver tools/robot/arm_driver.sh;;
     camera) camera || begin "손목 카메라" camera env CAM_FPS=30 tools/robot/camera_topic.sh;;
     model) port 8792 || begin "모델" model "${serve[@]}" --port 8792 --model "$model"
-      [ -z "$mix" ] || { port 8791 || begin "휴지 모델" model_tissue "${serve[@]}" --port 8791 --model "$tissue_model"; port 8793 || begin "컵 모델" model_cup "${serve[@]}" --port 8793 --model "$cup_model"; };;
+      port 8791 || begin "휴지 모델" model_tissue "${serve[@]}" --port 8791 --model "$tissue_model"; port 8793 || begin "컵 모델" model_cup "${serve[@]}" --port 8793 --model "$cup_model";;
   esac
 }
 await() {
@@ -129,7 +128,7 @@ await() {
     driver) ready "로봇 드라이버" driver 60 driver_ready;;
     camera) ready "손목 카메라" camera 40 picture;;
     model) ready "모델" model 90 port 8792
-      [ -z "$mix" ] || { ready "휴지 모델" model_tissue 90 port 8791; ready "컵 모델" model_cup 90 port 8793; };;
+      ready "휴지 모델" model_tissue 90 port 8791; ready "컵 모델" model_cup 90 port 8793;;
   esac
 }
 if [ -n "$steps" ]; then
@@ -142,7 +141,6 @@ else      # 함께 켜고 기다린다
 fi
 [ "${1:-}" = --prepare ] && { board; echo "다 켜졌습니다. 이어서: tools/integrated/start.sh"; exit 0; }
 case "${1:-}" in --text) shift;; ""|--heard) set -- --voice "$@";; esac
-[ -z "$mix" ] || set -- "$@" --mix      # 자리가 어디든 받게 위에서 빼 두었다가 여기서 넘긴다
 if [ -z "$alone" ] && ! screen; then      # 재기만 하거나 하나만 하고 끝날 때는 화면과 이어지지 않는다
   port 8000 && { echo "8000번에 다른 환자 화면이 켜져 있습니다. 그것을 끄고 다시 켜세요 (그 화면의 [멈춤]은 이 프로그램에 닿지 않습니다)"; exit 1; }
   pause 3 "환자 화면 켜기"
