@@ -67,13 +67,17 @@ def hover(run):
     import plug_push as pp
     links, goal = run.c["limits"]["links"], plug.spot_of(run.thing, plug.SOCKET)
     run.above = max(goal.z + HOVER, pp.HIGH + 0.003)            # 이보다 낮으면 누른 뒤 홈으로 가지 않는다
-    q = np.asarray(run.put.legs["near"][0], float)
+    q, high = np.asarray(run.put.legs["near"][0], float), None
     for z in (run.above, run.above - pp.REACH):
         pts = joint_path.line(q, [goal.x, goal.y, z], links, 0.002)
         why = "팔이 닿지 않아요" if not pts else joint_path.check(q, pts, run.c["limits"])
         if why:
             raise side_pick.NoWay(f"위에서 누를 길이 없어요: {why}")
         q = np.asarray(pts[-1], float)
+        high = q if high is None else high
+    home = pp.homeward(high, run.c) if run.c.get("others") else ""      # 다 누른 뒤 옆 물건에 막혀 멀티탭 위에 서 버리지 않게 미리 본다
+    if isinstance(home, str) and home:
+        raise side_pick.NoWay(f"꽂은 뒤 홈으로 갈 길이 없어요: {home}")
     return run
 
 

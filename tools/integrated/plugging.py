@@ -11,7 +11,7 @@ from bedside_core.safety import body
 from bedside_robot import plug, side_pick
 
 rt, QUIT, NEAR = rp.rt, "사람이 그만둠", 0.06
-START = ("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 책상에는 고정대에 세운 충전기와 빈 멀티탭만 있고, 멀티탭 플러그가 벽에서 빠져 있고, 다른 PC의 로봇 서버를 껐습니까?",
+START = ("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 고정대에 충전기가 서 있고, 멀티탭이 비어 있고, 책상의 컵·병·휴지 갑은 재서 피해 가니 그 밖의 물건은 없고, 멀티탭 플러그가 벽에서 빠져 있고, 다른 PC의 로봇 서버를 껐습니까?",
          "펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰고, 멀티탭이 테이프로 붙어 있고, 끝나면 그 영역을 끌 것입니까? 마지막에 위에서 40N까지 누릅니다")
 UPRIGHT = "충전기가 구멍에 곧게 서 있고, 벌린 손가락에서 떨어져 있고, 근처에 손이 없습니까? 이제 손가락을 닫고 위에서 누릅니다 (기울었으면 q)"
 
@@ -39,17 +39,17 @@ class Plugger:
         self._to(self.after)
         return ok
 
-    def _others(self) -> str:
-        """고정대와 멀티탭 말고 보이는 것들. 꽂는 길은 다른 물건을 피해 가지 않는다."""
+    def _others(self) -> list:
+        """고정대와 멀티탭 말고 보이는 것들 (body.Post). 꽂는 길이 이것들을 피해 간다 (2026-12-31 사용자 요청. 전에는 하나라도 있으면 거절했다)."""
         import numpy as np
         self.table.survey([], ways=False)
-        known, names = posts(self.cfg["things"]["adapter"]), []
+        known, out = posts(self.cfg["things"]["adapter"]), []
         for label, seen in self.table.got.items():
             for o in seen:                                        # 눈은 고정대의 충전기와 멀티탭을 충전기나 휴지 갑으로 볼 수 있다. 컵과 병은 가까이 있어도 봐주지 않는다
                 mine = label in ("charger", "tissue_box") and min(float(np.min(body.distance(np.array([[o.x, o.y, o.top]]), k))) for k in known) < NEAR
                 if not mine:
-                    names.append(o.name)
-        return ", ".join(dict.fromkeys(names))
+                    out += self.table.boxes if label == "tissue_box" else [o]      # 휴지 갑은 위로 나온 휴지까지
+        return out
 
     def do(self) -> tuple:
         """("done" | "refused" 출발 안 함 | "missed" 홈에 돌아왔지만 안 됨 | "halted" 그 자리에 섬, 이유). 홈에서, 그리퍼를 연 채로 부른다."""
@@ -61,13 +61,11 @@ class Plugger:
         full = pl.last_full()
         if full is None:
             return "refused", "끝까지 꽂았을 때의 높이를 아직 재지 않았어요 (tools/act/plug_push.py --touch)"
+        c = {**c, "others": self._others()}                       # 집기, 옮기기, 꽂기, 홈으로 가는 길 모두 이것들과 side.space보다 떨어져 간다
         try:
             run = pl.hover(pl.make(c, self.arm, "rule", self.watch, self.say))
         except side_pick.NoWay as e:
             return "refused", str(e)
-        others = self._others()
-        if others:
-            return "refused", f"꽂을 때는 책상에 고정대와 멀티탭만 있어야 해요. 보이는 것: {others}"
         if not all(self._ask(t) for t in START):
             return "refused", QUIT
         self.table.fixed = [*self.table.fixed, *(p for p in posts(c["things"]["adapter"]) if p not in self.table.fixed)]      # 있다고 사람이 확인했다. 이제 다른 일도 피해 간다
