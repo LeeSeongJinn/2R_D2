@@ -8,7 +8,7 @@ import uuid
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import Bool, String
 
-from bedside_interfaces.msg import Emergency, Utterance
+from bedside_interfaces.msg import Emergency, PatientPrompt, Utterance
 from bedside_interfaces.srv import ReleaseStop
 
 
@@ -17,6 +17,7 @@ class Sender:
         self.node = node
         self.pub = node.create_publisher(Utterance, "utterance", 10)
         self.pub_stop = node.create_publisher(Emergency, "emergency", 10)
+        self.pub_say = node.create_publisher(PatientPrompt, "patient_prompt", 10)
         self.release_client = node.create_client(ReleaseStop, "release_stop")
         self.pub_gaze = node.create_publisher(Bool, "gaze_enabled", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.pub_voice = node.create_publisher(String, "voice_setting", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -42,6 +43,13 @@ class Sender:
     def voice(self, listen: bool, volume: int) -> None:
         """음성 명령을 받을지와 로봇 말소리 크기 (voice_node.py). 꺼도 "멈춰"는 듣는다."""
         self.pub_voice.publish(String(data=json.dumps({"listen": listen, "volume": volume})))
+
+    def say(self, text: str) -> None:
+        """시선 안내를 로봇 목소리로 읽는다 (voice_node.py). "주세요"로 끝나면 voice가 대답을 묻는 말로 보므로 마침표를 붙인다."""
+        text = text.rstrip()
+        m = PatientPrompt(question=text + "." if text.endswith("주세요") else text)
+        m.header.frame_id = "gaze"        # 질문이 아니다: 화면은 띄우지 않는다 (ros_bridge.py)
+        self.pub_say.publish(m)
 
     def send(self, text: str) -> None:
         self.node.get_logger().info(f"화면에서: {text}")

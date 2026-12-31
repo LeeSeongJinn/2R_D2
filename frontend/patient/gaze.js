@@ -84,6 +84,8 @@ const Gaze = (() => {
     whyNot: () => (fresh() && msg.desk ? whyNot(msg.skipped) : ""),
     outside: () => fresh() && msg.desk && (msg.skipped || []).some(s => s.why === "책상 밖"),
     cards: () => (fresh() && msg.desk ? msg.cards : []),
+    // 안내를 로봇 목소리로 읽는다 (backend → voice). 못 읽어도 글은 화면에 있다
+    say: text => { fetch("/gaze-say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => {}); },
     align: () => (!mouse && fresh() && msg.desk && msg.align) || null,
     aspect: () => msg?.aspect || 4 / 3,
     // 돌려주는 값: 지금 켜져 있나 (시선 프로그램이 없는 PC에서는 켜지지 않는다)

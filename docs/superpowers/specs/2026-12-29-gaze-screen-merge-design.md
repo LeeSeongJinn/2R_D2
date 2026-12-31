@@ -48,7 +48,7 @@
 2. 시선으로 고른 것은 누른 것과 같은 권한을 쓴다. `--touch safe`면 시선으로 팔을 출발시키지 못한다.
 3. 확인 중에 그 물건이 옮겨지거나 사라지면(`MOVED_DEG`, `GONE_S`) `cancel`을 보낸다.
 4. 고개짓은 `--input`(모의)에서만 켠다. `--touch`에서는 끈다.
-5. 마이크와 로봇 말은 `bedside_voice`만 맡는다. `ear.py`·`tts.py`는 옮기지 않는다. 맞추기·보정 안내는 화면 글과 브라우저 음성으로 한다. 웹의 "음성 모드"는 지금의 "시선 끔"이 맡는다.
+5. 마이크와 로봇 말은 `bedside_voice`만 맡는다. `ear.py`·`tts.py`는 옮기지 않는다. 맞추기·보정 안내는 화면 글과 로봇 목소리로 한다 (2026-12-31 사용자. 전에는 브라우저 음성. `POST /gaze-say` → `patient_prompt` → voice). 웹의 "음성 모드"는 지금의 "시선 끔"이 맡는다.
 6. 정지는 기존 `Emergency STOP` 길을 쓴다.
 7. 물건 이름: 검출 이름 `cup`→`cup`, `bottle`→`water`, `tissue_box`→`tissue`, `charger`→`charger` (`items.yaml`의 id). 과자는 `snack`. 표는 설정에 둔다.
 

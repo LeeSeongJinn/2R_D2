@@ -108,7 +108,7 @@ function eyeSay(v) {
 // 가운데 점 안내는 책상을 보고 있어 화면을 못 보므로 소리로도 한다
 let alignSaid = 0;
 function sayAlign() {
-  const a = Gaze.align(), speak = text => { window.speechSynthesis?.cancel(); window.speechSynthesis?.speak(Object.assign(new SpeechSynthesisUtterance(text), { lang: "ko-KR" })); };
+  const a = Gaze.align(), speak = Gaze.say;
   if (!eyes || Calib.active) return (alignSaid = 0);
   if (a && a.n && a.n !== alignSaid) { alignSaid = a.n; speak(a.text); }
   else if (!a && alignSaid && !Gaze.problem()) { alignSaid = 0; speak("맞췄어요"); }

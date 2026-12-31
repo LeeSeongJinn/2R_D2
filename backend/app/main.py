@@ -224,6 +224,22 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         sender.voice(listen, volume)
         return Response(status_code=200)
 
+    @app.post("/gaze-say")
+    async def gaze_say(request: Request):
+        """시선 안내 한 줄을 로봇 목소리로 읽는다. 팔을 움직이지 않는다. 로봇이 일하거나 묻는 중이면 읽지 않는다 (물은 말의 대답을 놓치지 않게)."""
+        if sender is None or tracker is None:
+            return Response(status_code=404)
+        data, refused = await read_json(request, CALIB_MAX)
+        if refused:
+            return refused
+        text = data.get("text")
+        if not isinstance(text, str) or not text.strip():
+            return Response(status_code=400)
+        if not state.resting():
+            return Response(status_code=409)
+        sender.say(text[:120])
+        return Response(status_code=200)
+
     @app.post("/answer")
     async def answer(request: Request):
         """로봇 옆 사람의 확인 (통합 프로그램만). 팔이 움직인다. 누르기만 된다: 눈으로 고르는 /pick에는 없다. 지금 묻는 질문의 번호가 아니면 409."""

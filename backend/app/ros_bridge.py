@@ -33,6 +33,8 @@ class Bridge(Node):
         sub(RobotStatus, "robot_status", on_robot)
         sub(Heartbeat, "heartbeat", lambda m: state.on_voice() if m.source == "voice" else None)
         def on_prompt(m) -> None:
+            if m.header.frame_id == "gaze":      # 이 화면이 보낸 시선 안내
+                return
             self.get_logger().info(f"로봇 말: {m.question}")
             state.on_prompt(m.question)
 

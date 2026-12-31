@@ -2,7 +2,7 @@
 // 계산과 저장은 backend의 자식(desk_child.py)이 한다. 일이 시작되거나 로봇이 움직이면 app.js가 바로 닫는다 (멈춤을 가리면 안 된다).
 const BAD_DEG = 8;      // 이보다 틀린 점은 빨갛게. 시선이 물건에서 8도 안이어야 고른 것이 된다 (desk_child.py LIMIT)
 // 아직 안 누른 점의 예시 자리 (비율). 누르기 전에는 화면에 점이 하나도 없어 무엇을 하라는지 알 수 없었다 (2026-12-29 사용자)
-const HINTS = [[0.12, 0.26], [0.58, 0.26], [0.6, 0.8], [0.1, 0.84]];
+const HINTS = [[0.55, 0.46], [0.56, 0.82], [0.07, 0.8], [0.13, 0.44]];      // 가로 영상: 환자는 왼쪽에서 오른쪽의 로봇을 본다. 2026-12-31 책상 카메라 사진의 바깥쪽 표시 자리
 const TALL = [[0.26, 0.45], [0.82, 0.44], [0.84, 0.95], [0.26, 0.89]];      // 세로로 돌린 영상 (backend.yaml desk_turn): 2026-12-31에 찍은 자리. 환자는 로봇 맞은편, 화면 아래쪽
 const hints = () => (Gaze.aspect() < 1 ? TALL : HINTS);
 const CORNERS = ["1번 (먼 왼쪽)", "3번 (먼 오른쪽)", "9번 (앞 오른쪽)", "7번 (앞 왼쪽)"];
@@ -59,9 +59,7 @@ const Calib = (() => {
   function speak(speech) {
     if (!speech || speech[0] <= spoken) return;
     spoken = speech[0];
-    if (!window.speechSynthesis) return;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(speech[1]), { lang: "ko-KR" }));
+    Gaze.say(speech[1]);
   }
   function draw() {
     const now = stage(s), dot = s.calib?.active ? s.calib.dot : null;
@@ -125,7 +123,6 @@ const Calib = (() => {
     active = false;
     run++;
     if (s.calib?.active) post("cancel");
-    window.speechSynthesis?.cancel();
     el("calib").hidden = true;
     document.body.classList.remove("calib");
     Gaze.pause(false);

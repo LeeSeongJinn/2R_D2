@@ -6,9 +6,9 @@ gaze:
   enabled: false      # 실제 로봇(--touch all)에서 눈으로 고른 것을 받을까. false면 연습. 20번 중 18번 이상 맞은 기록이 있어야 켠다 (책상 방식은 아직 재지 않음). 모의는 이 값과 상관없다
   engine: gazetorch_vit            # backend/gaze/engines.py (지금은 이것 하나). tools/robot/gaze.sh와 보정을 같이 쓴다
   python: ~/gaze_gpu_env/bin/python    # torch(GPU)가 있는 시선 가상환경. 저장소 안이면 최상위 기준
-  camera: ""                       # 얼굴 웹캠. 번호나 이름 일부. 비면 backend/gaze/cams.py의 기본값
-  desk_camera: "http://172.24.1.165:8770/desk.mjpg"      # 책상 카메라. 번호, 이름 일부, 또는 http 주소. 비면 C270을 찾는다. 2026-12-31 사용자: 다른 PC(cam_stream.py)의 것을 받는다. 토큰은 .env의 GAZE_CAM_TOKEN (보내는 PC의 CAM_TOKEN과 같은 값)
-  desk_turn: left                  # 화면에 보일 때만 왼쪽(반시계)으로 90도 돌린다: 로봇 베이스가 위로 (2026-12-31 사용자). 비우면 그대로. 물건 찾기와 저장된 책상 점은 돌리기 전 영상 기준
+  camera: "HD Webcam: HD Webcam"   # 얼굴 웹캠. 번호나 이름 일부. 비면 backend/gaze/cams.py의 기본값. 2026-12-31: 이 노트북 내장 카메라 (전 값 ""은 LG를 못 찾아 0번 C270을 얼굴로 씀). "HD Webcam"만 쓰면 C270도 걸린다
+  desk_camera: ""                  # 책상 카메라. 번호, 이름 일부, 또는 http 주소. 비면 C270을 찾는다. 2026-12-31 사용자: 이 PC에 꽂은 C270 (전 값 http://172.24.1.165:8770/desk.mjpg, 다른 PC의 cam_stream.py. 그때 토큰은 .env의 GAZE_CAM_TOKEN)
+  desk_turn: ""                    # left면 화면에 보일 때만 왼쪽(반시계)으로 90도 돌린다 (로봇 베이스가 위로). 비우면 카메라 그대로 가로: 로봇이 오른쪽, 환자가 왼쪽. 2026-12-31 사용자: 세로가 헷갈려 끔 (전 값 left). 물건 찾기와 저장된 책상 점은 늘 돌리기 전 영상 기준
   min_conf: {tissue_box: 0.9}      # 책상 카메라에서만 더 엄하게 볼 물건 (없는 것은 pick.yaml rfdetr_conf). 멀티탭을 휴지로 봄: 멀티탭 0.77~0.85, 진짜 휴지 0.97 (2026-12-29, 한 자리에서 8장)
   restart_s: 5                     # 자식이 죽으면 다시 띄우기까지
 # 화면에 보여 줄 카메라 압축 영상 (손목 RealSense). 비우면 안 보여 준다. 영상은 저장하지 않고 최신 한 장만 메모리에 둔다
