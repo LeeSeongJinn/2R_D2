@@ -1,6 +1,7 @@
 """충전기를 고정대에서 집어 멀티탭에 끝까지 꽂기. 순서, 사람 확인, 힘 한계는 tools/act/plug_trial.py --press 그대로다 (기존 방식만, 강화학습 모델은 승인 전).
 
-확인은 로봇 옆 사람이 환자 화면이나 터미널에서 한다. 사람이 '예'라고 하기 전에는 이 파일이 팔을 움직이지 않는다.
+확인은 로봇 옆 사람이 환자 화면이나 터미널에서 출발할 때 한 번만 한다 (2026-12-31 사용자 요청. 전에는 단계마다 물었다). '예'라고 하기 전에는 팔을 움직이지 않는다.
+그 뒤에는 묻지 않고 간다. [멈춤], 말, 힘 한계, 잡은 폭, 닿은 높이로는 그대로 선다.
 """
 from __future__ import annotations
 
@@ -11,9 +12,9 @@ from bedside_core.safety import body
 from bedside_robot import plug, side_pick
 
 rt, QUIT, NEAR = rp.rt, "사람이 그만둠", 0.06
-START = ("비상정지 옆에 있고, 테이블 근처에 아무도 없고, 고정대에 충전기가 서 있고, 멀티탭이 비어 있고, 책상의 컵·병·휴지 갑은 재서 피해 가니 그 밖의 물건은 없고, 멀티탭 플러그가 벽에서 빠져 있고, 다른 PC의 로봇 서버를 껐습니까?",
-         "펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰고, 멀티탭이 테이프로 붙어 있고, 끝나면 그 영역을 끌 것입니까? 마지막에 위에서 40N까지 누릅니다")
-UPRIGHT = "충전기가 구멍에 곧게 서 있고, 벌린 손가락에서 떨어져 있고, 근처에 손이 없습니까? 이제 손가락을 닫고 위에서 누릅니다 (기울었으면 q)"
+START = ("비상정지 옆에 있고, 근처에 아무도 없습니까? 고정대에 충전선을 뺀 충전기가 서 있고, 멀티탭은 비어 있고 테이프로 붙어 있고 벽에서 빠져 있고, 다른 PC의 로봇 서버를 껐습니까? "
+         "펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰습니까 (끝나면 끕니다)? 컵·병·휴지 갑은 피해 가니 그 밖의 물건은 없습니까? '예'면 집어서 꽂고, 위에서 40N까지 누르고, 홈으로 올 때까지 묻지 않고 갑니다",)
+STANDS = 0.004                                                  # 놓은 충전기의 윗면이, 핀이 plug.rest만큼만 들어갔을 때보다 이만큼 넘게 높으면 곧게 선 것이 아니다 (임시값)
 
 
 def posts(thing: dict) -> list:
@@ -38,6 +39,10 @@ class Plugger:
         ok = self.human(text) and not self.watch()
         self._to(self.after)
         return ok
+
+    def _on(self, text: str) -> bool:
+        """출발한 뒤의 물음에는 스스로 예라고 한다. 멈추라고 했으면 아니오."""
+        return not self.watch()
 
     def _others(self) -> list:
         """고정대와 멀티탭 말고 보이는 것들 (body.Post). 꽂는 길이 이것들을 피해 간다 (2026-12-31 사용자 요청. 전에는 하나라도 있으면 거절했다)."""
@@ -83,23 +88,25 @@ class Plugger:
     def _go(self, run, full: float) -> tuple:
         self.after = "plug"
         self._to("grasp")
-        res, msg = pl.trial(run, "rule", self._ask)
+        res, msg = pl.trial(run, "rule", self._on)
         pl.save(run, "rule", res, msg, self.tell("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): "))
         if res != "ok":
             return res, msg
         self.say(msg)
         self.after = "press"
-        if not self._ask(UPRIGHT):
-            return "halted", self.watch() or "누르지 않았어요. 로봇이 충전기 위에 서 있어요 (홈으로: tools/act/go_home.py)"
+        self._to("press")
+        if self.watch():
+            return "halted", self.watch()
+        g = run.thing["plug"]
         p, before = self.pusher(run), len(pp.notes())
-        code = pp.top(p, self._ask, self.tell, steps=pl.PRESS, keep=True, full=full) or pp.back(p, self._ask, True)
+        code = pp.top(p, self._on, self.tell, steps=pl.PRESS, keep=True, full=full, tall=g["pin"] - g["rest"] + STANDS) or pp.back(p, self._on, True)
         if code or self.watch():
             return "halted", self.watch() or "위에서 누르다가 멈췄어요"
         if not pp.at_home(p):
             return "halted", "누르기를 마치고 홈으로 가지 않았어요"
         left = self._left(pp.notes()[before:], full)
         if left is None:
-            return "missed", "위에서 누르지 않아 끝까지 꽂히지 않았어요"
+            return "missed", "충전기가 구멍에 곧게 서 있지 않은 것 같아 누르지 않았어요"
         return ("done", "충전기를 끝까지 꽂았어요") if left <= 0.001 else ("missed", f"{left * 1000:.1f}mm 덜 들어갔어요")
 
     def pusher(self, run):

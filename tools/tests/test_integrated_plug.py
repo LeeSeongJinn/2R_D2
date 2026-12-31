@@ -47,11 +47,11 @@ def test_it_plugs_all_the_way_and_the_screen_follows(bench):
     order = [s for i, s in enumerate(b.steps) if s != "plug_check" and s not in b.steps[:i]]
     assert order == ["find", "grasp", "plug", "press"] and "plug_check" in b.steps
     assert b.arm.bodies[0].y == pytest.approx(-0.10, abs=0.004) and pp.at_home(b.press)
-    assert b.asked[:2] == list(plugging.START) and any("40N" in t for t in b.asked)
+    assert b.asked == list(plugging.START) and "40N" in b.asked[0]      # 한 번만 묻는다
     assert [p.name for p in b.table.fixed].count("멀티탭") == 1
 
 
-@pytest.mark.parametrize("n", [0, 1])
+@pytest.mark.parametrize("n", [0])
 def test_nothing_moves_until_a_person_says_yes(bench, n):
     b = bench(answer=lambda t: t != plugging.START[n])
     assert b.p.do() == ("refused", plugging.QUIT) and b.arm.log == [] and b.arm.grips == [] and b.table.fixed == []
@@ -65,13 +65,13 @@ def test_a_stop_while_it_asks_is_not_undone_by_enter(bench):
 
 def test_a_stop_after_picking_leaves_the_arm_where_it_is(bench):
     b = bench()
-    b.p.human = lambda t: t in plugging.START or setattr(b.watch, "why", "사람이 말로 멈춤") or True
+    b.p.say = lambda t: setattr(b.watch, "why", "사람이 말로 멈춤")      # 꽂았다고 알리는 때
     result, why = b.p.do()
-    assert result == "halted" and "멈춤" in why and b.press.arm.arm.log == []
+    assert result == "halted" and why == "사람이 말로 멈춤" and b.press.arm.arm.log == []
 
 
-def test_other_things_on_the_table_keep_it_from_starting(bench):
-    b = bench(seen={"cup": [body.Post("컵", 0.45, -0.25, 0.04, 0.0, 0.10, round=True)]})
+def test_a_cup_in_the_way_keeps_it_from_starting(bench):
+    b = bench(seen={"cup": [body.Post("컵", 0.45, -0.10, 0.04, 0.0, 0.10, round=True)]})
     result, why = b.p.do()
     assert result == "refused" and "컵" in why and b.arm.log == [] and b.asked == []
 
@@ -100,9 +100,12 @@ def test_not_all_the_way_in_is_not_called_done(bench):
     assert result == "missed" and "덜 들어갔어요" in why
 
 
-def test_refusing_to_press_stays_above_the_charger(bench):
-    b = bench(answer=lambda t: t != plugging.UPRIGHT)
-    assert b.p.do()[0] == "halted" and b.press.arm.arm.log == []
+def test_a_charger_that_is_not_seated_is_not_pressed(bench, monkeypatch):
+    b = bench()
+    full = b.press.arm.arm.full
+    monkeypatch.setattr(pl, "last_full", lambda: full - 0.030)      # 닿은 윗면이 있을 높이보다 훨씬 높다
+    result, why = b.p.do()
+    assert result == "missed" and "곧게" in why and pp.at_home(b.press)
 
 
 def test_soft_start_and_speed_are_only_for_plugging(bench):

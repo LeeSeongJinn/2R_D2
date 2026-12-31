@@ -284,8 +284,8 @@ def sides(run: Push, ask, zero, legs: list, start: float, full: float | None) ->
     return ""
 
 
-def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None, full: float | None = None, rock: bool = False) -> int:
-    """닫은 손가락으로 위에서 누른다. steps가 비었으면 닿기만 한다. before: 비교할 앞의 기록. full: 끝까지 꽂혔을 때의 윗면 높이. 거기 오면 더 누르지 않는다."""
+def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None, full: float | None = None, rock: bool = False, tall: float | None = None) -> int:
+    """닫은 손가락으로 위에서 누른다. tall: 사람이 곧게 섰는지 보지 않을 때, 닿은 윗면이 full보다 이만큼 넘게 높거나 3mm 넘게 낮으면 누르지 않고 올라온다. steps가 비었으면 닿기만 한다. before: 비교할 앞의 기록. full: 끝까지 꽂혔을 때의 윗면 높이. 거기 오면 더 누르지 않는다."""
     why, high = ready(run, REACH, 0.0), joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]          # 올라올 때는 내려온 길로 출발한 높이까지만 간다
     if why:
         print("누르지 않음:", why)
@@ -326,6 +326,9 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
         print(compare(flat, before))
     if full is not None and steps:
         print(f"끝까지 {(flat - full) * 1000:.1f}mm 남았습니다 (손으로 끝까지 꽂아 잰 높이 {full * 1000:.1f}mm. 멀티탭을 옮겼으면 맞지 않습니다)")
+    if tall is not None and full is not None and not -0.003 <= flat - full <= tall:
+        print(f"누르지 않음: 충전기 윗면이 있을 높이가 아닙니다 (끝까지 {(flat - full) * 1000:.1f}mm, 곧게 섰으면 {tall * 1000:.0f}mm 안)")
+        steps = ()
     for n in steps:
         if not ask(f"손가락이 충전기 윗면 가운데에 있고, 아직 덜 들어갔습니까? {n:.0f}N까지 누릅니다 (다 들어갔거나 치우쳤으면 q)"):
             break
