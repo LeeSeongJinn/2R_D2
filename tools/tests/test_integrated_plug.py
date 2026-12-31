@@ -105,7 +105,7 @@ def test_soft_start_and_speed_are_only_for_plugging(bench):
     b = bench()
     real = {"joint_acc": 0.3491}
     b.arm.arm, b.arm.speed, seen = N(a=real), "전 속도", []
-    b.p.human = lambda t: seen.append(real["joint_acc"]) or True
+    b.p.show = lambda step: seen.append(real["joint_acc"])
     b.p.do()
     assert min(seen) == b.cfg["things"]["adapter"]["plug"]["acc"] and real["joint_acc"] == 0.3491 and b.arm.speed == "전 속도"
 
