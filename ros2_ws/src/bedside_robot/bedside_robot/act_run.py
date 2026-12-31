@@ -152,6 +152,7 @@ class ActRun:
         self.box, self.outside, self.aim = box, None, aim
         self.seen = None                                       # 홈에서 깊이로 잰 갑 가운데 (x, y). 모델이 갑을 놓치면 한 번 여기로 간다. 쓰고 나면 None
         self.hint = None                                       # 홈에서는 안 보이고 옆을 둘러봐서 찾은 갑 가운데 (x, y). 있으면 모델에 묻기 전에 그쪽으로 먼저 간다
+        self.tipper = None                                     # tipper(관절, 갑 가운데): 깊이로 잰 휴지 끝 [x, y, z] 또는 None. 위치를 받는 모델에만 쓴다
         self.nearer = None                                     # nearer(Grasp): 끝 대신 집을 자리들 (tissue.nearer). 없으면 끝만 집는다
         self.far = False                                       # 집을 자리가 없어 그만둔 것. 갑 위 높은 곳에 서 있고 아무것도 건드리지 않았다
         self.pressed = False                                   # 무언가에 닿은 채로 서 있다. 다음 움직임은 힘이 풀리는지 보며 떨어지는 것부터 (_ease)
@@ -381,6 +382,13 @@ class ActRun:
         if self.aim and hasattr(self.box, "center"):             # 홈에서는 갑 전체가 보인다 (2026-12-29: 모델이 컵 위로 가서 갑을 놓침)
             self.seen = np.array(self.box.center) if self.box(np.asarray(self.arm.joints(), float)) else None
             self.say("홈에서 잰 갑: " + ("못 잼" if self.seen is None else f"({self.seen[0] * 1000:.0f}, {self.seen[1] * 1000:.0f})mm"))
+        spot = None                                              # 위치를 받는 모델에 줄 자리: 갑 위에서 휴지 끝을 재기 전에는 갑 가운데
+        if getattr(self.policy, "place", False):
+            mid = self.hint if self.hint is not None else self.box.center if self.box and self.box(np.asarray(self.arm.joints(), float)) else None
+            if mid is None:
+                raise Halt("홈에서 갑 자리를 재지 못했어요")
+            mid = np.array(mid, float)[:2]
+            spot = [*mid, self.policy.tissue_z]
         if self.hint is not None:
             self.seen = self.hint
             self._to_seen()
@@ -395,10 +403,12 @@ class ActRun:
             policy = self.policy
             if hasattr(policy, "step"):                          # 단계마다 글이 다른 모델 (tools/act/convert.py parts의 휴지)
                 step, more = "lift" if closed else "reach" if self._tip(now)[0][2] > ABOVE else "close", {}
-                if getattr(policy, "place", False):              # 물건 자리도 받는 모델: 홈에서 잰 갑 가운데
-                    if self.seen is None:
-                        raise Halt("홈에서 갑 자리를 재지 못했어요")
-                    more = {"at": (*np.asarray(self.seen, float)[:2], policy.tissue_z)}
+                if spot is not None:
+                    got = self.tipper(now, mid) if self.tipper and not closed else None      # 갑 위에서는 물을 때마다 휴지 끝을 다시 잰다
+                    if got:
+                        spot = got
+                        self.say(f"휴지 끝 ({got[0] * 1000:.0f}, {got[1] * 1000:.0f})mm")
+                    more = {"at": tuple(spot)}
                 policy = policy.step(step, **more)
             path, grip = policy.ask(img, now, self.arm.width())
             points, shut = plan(path, grip, now, closed, c, c["aim"]["turn_z"] if self.aim else 0.0)

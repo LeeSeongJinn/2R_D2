@@ -122,9 +122,51 @@ def place_of(meta: dict, step: str, c: dict) -> list:
 
 
 def with_place(state, at) -> np.ndarray:
-    """상태 7개 뒤에 손끝에서 물건까지 (x, y, z) [m]를 붙인다."""
+    """상태 7개 뒤에 손끝에서 물건까지 (x, y, z) [m]를 붙인다. at: 자리 하나 또는 줄마다 하나."""
     from bedside_core.safety.joint_path import toward
-    return np.array([[*s, *toward(np.radians(s[:6]), at, _links())] for s in state], np.float32)
+    return np.array([[*s, *toward(np.radians(s[:6]), a, _links())] for s, a in zip(state, np.broadcast_to(at, (len(state), 3)))], np.float32)
+
+
+def tissue_at(d: Path, tissue_z: float, use: bool = True) -> dict:
+    """휴지 녹화 한 회: {사진 번호: 그때 로봇이 알고 있을 자리 [x, y, z]}. 갑 위에서 휴지 끝을 재기 전에는 갑 가운데, 잰 뒤에는 마지막으로 잰 휴지 끝 (act_run.py와 같다).
+    닫은 뒤에는 다시 재지 않는다. use가 거짓이면 늘 갑 가운데."""
+    import cv2
+    for p in (ROOT / "ros2_ws/src/bedside_robot", ROOT / "tools/act"):
+        sys.path.insert(0, str(p)) if str(p) not in sys.path else None
+    from bedside_core.config import config_path, load_config
+    from bedside_robot import tissue
+    from real_trial import measure_box
+    cfg, m = load_config(config_path(ROOT, "act.yaml")), _meta(d)
+    hand, tcp = np.load(ROOT / "ros2_ws/src/bedside_perception/config/flange_to_cam.npy"), load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
+    rows, files = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()], sorted((d / "depth").glob("*.png"))
+    k = m["camera_K"]
+    k, unit = (k[0][0], k[1][1], k[0][2], k[1][2]), m.get("depth_unit_mm", 1) / 1000
+    look = lambda r: (cv2.imread(str(files[r["i"]]), -1) * unit, k, np.radians(r["joint"]), hand, tcp, cfg)  # noqa: E731
+    if m.get("others") is not None:
+        mid = np.array(m["xy"]) / 1000
+    else:                                                  # 2026-12-23 녹화의 xy는 갑 가운데가 아니라 집은 자리다. 홈 사진으로 갑을 잰다
+        mid = next((got[0].mean(0) for r in rows[:30] if (got := measure_box(*look(r)))), None)
+        if mid is None:
+            raise SystemExit(f"{d}: 홈 사진에서 갑을 재지 못했습니다")
+    at, out, shut = [float(mid[0]), float(mid[1]), tissue_z], {}, False
+    for r in rows:
+        shut = shut or r["grip_cmd"] == "close"
+        at = (None if shut or not use else tissue.tip(*look(r), mid)) or at
+        out[r["i"]] = [round(float(v), 4) for v in at]
+    return out
+
+
+def tips(c: dict) -> int:
+    """휴지 녹화마다 tissue_at을 미리 재서 many.tips에 적는다. scipy가 있는 환경에서 한 번 돌리고, 학습용으로 바꿀 때(--many)는 읽기만 한다."""
+    from concurrent.futures import ProcessPoolExecutor
+    from functools import partial
+    m = c["many"]
+    ds = [d for thing, one in m["things"].items() if thing.startswith("tissue") for d in episodes(one, thing)]
+    with ProcessPoolExecutor(4) as ex:
+        got = dict(zip(map(str, ds), ex.map(partial(tissue_at, tissue_z=m["tissue_z"], use=m.get("tip", False)), ds)))
+    (ROOT / m["tips"]).write_text(json.dumps(got), encoding="utf-8")
+    print(f"{ROOT / m['tips']}: {len(got)}회")
+    return 0
 
 
 def _frame(q):
@@ -208,6 +250,7 @@ def main(many: bool = False, synthetic: bool = False) -> int:
         "observation.state": {"dtype": "float32", "shape": (10 if place else 7,), "names": [*NAMES, "width", *(["to_x", "to_y", "to_z"] if place else [])]},
         "action": {**vec, "names": [*NAMES, "open"]}})
     src, n0 = [], 0
+    tip = json.loads((ROOT / c["many"]["tips"]).read_text(encoding="utf-8")) if place else {}      # 먼저 convert.py --tips
     for thing, d, task, part in eps:
         rows = [json.loads(x) for x in (d / "synced.jsonl").read_text(encoding="utf-8").splitlines()]
         files, n0 = sorted((d / "frames").glob("*.jpg")), n0 + len(rows)
@@ -217,6 +260,8 @@ def main(many: bool = False, synthetic: bool = False) -> int:
         rows = moving_rows(rows, c)
         state, act = vectors(rows, c)
         at = place_of(_meta(d), part, c) if place else None
+        if place and thing.startswith("tissue"):
+            at = [tip[str(d)][str(r["i"])] for r in rows]
         state = with_place(state, at) if place else state
         for r, s, a in zip(rows, state, act):
             im = cv2.cvtColor(cv2.resize(cv2.imread(str(img[r["i"]])), (w, h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
@@ -237,6 +282,8 @@ def main(many: bool = False, synthetic: bool = False) -> int:
 
 
 if __name__ == "__main__":
+    if "--tips" in sys.argv:
+        sys.exit(tips(settings()))
     if "--steps" in sys.argv:
         sys.exit(steps(settings()))
     sys.exit(main("--many" in sys.argv, "--allow-synthetic" in sys.argv))

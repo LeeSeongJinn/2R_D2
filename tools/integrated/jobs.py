@@ -226,6 +226,8 @@ class Jobs:
         shape = {**cup, "limits": c["limits"], "others": self.table.others}
         run = BoxRun(c, self.arm, self.cam, self.tissue, self.watch, self.say, self.ask, self.box, None if self.whole else self.aim, shape=shape)
         run.hint = hint
+        if getattr(self.tissue, "place", False):
+            run.tipper = rt.tipper(self.cam, c)
         r = run.run()
         with open(ROOT / "logs/integrated_tissue.jsonl", "a", encoding="utf-8") as f:      # 빗나갔을 때 닫은 자리를 보려고 (사진은 남기지 않는다)
             f.write(json.dumps({"t": time.strftime("%F %T"), "whole": self.whole, "ok": r.ok, "why": r.reason, "closed_at": r.closed_at, "widths": r.widths, "aim": r.aim,

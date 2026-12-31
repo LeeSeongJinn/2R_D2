@@ -226,6 +226,14 @@ def aimer(cam, cfg: dict):
     return aim
 
 
+def tipper(cam, cfg: dict):
+    """(관절, 갑 가운데) → 깊이 사진 한 장으로 잰 휴지 끝 (tissue.tip). 로봇이 서 있을 때만 부른다."""
+    vis = ROOT / "vision/config"
+    hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
+    tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
+    return lambda q, mid: tissue.tip(*cam.depth(), q, hand, tcp, cfg, mid)
+
+
 def pick_speed(speed: dict, slow: bool) -> dict:
     """slow면 가는 속도만 줄인다. 멈추는 한계(tip_max)는 그대로다."""
     return {**speed, **speed["slow"]} if slow else speed

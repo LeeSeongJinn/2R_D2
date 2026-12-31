@@ -52,6 +52,20 @@ def _cut(m) -> bool:
     return len(x) > 0 and bool(min(x.min(), y.min(), m.shape[1] - 1 - x.max(), m.shape[0] - 1 - y.max()) < 4)
 
 
+def tip(depth, k, q, hand, tcp: float, cfg: dict, mid):
+    """깊이 사진 한 장으로 잰 휴지 끝에서 집을 자리 [x, y, z] (m). 위치를 받는 모델에 넣는다: 학습 자료(tools/act/convert.py)와 로봇(act_run.py)이 같이 쓴다.
+    갑 위(aim.z, aim.tilt)가 아니거나, 못 쟀거나, 갑 가운데(mid)에서 tip_far보다 멀면 None. 그때는 앞서 잰 것을 그대로 쓴다. hand: 손목 → 카메라 (mm)"""
+    from bedside_core.safety import joint_path
+    p, r = joint_path.frame(q, cfg["limits"]["links"])
+    if not cfg["aim"]["z"][0] <= p[2] <= cfg["aim"]["z"][1] or np.arccos(np.clip(-r[2, 2], -1, 1)) >= cfg["aim"]["tilt"]:
+        return None
+    try:
+        g = find(points(depth, k, p - r[:, 2] * tcp + r @ hand[:3, 3] / 1000, r @ hand[:3, :3]), cfg["tissue"], mid)
+    except NoTissue:
+        return None
+    return [g.x, g.y, g.z] if np.hypot(g.x - mid[0], g.y - mid[1]) <= cfg["tissue"]["tip_far"] else None
+
+
 EDGE = 30        # 화면 끝에서 이만큼 안쪽만 본다 [px] (임시값)
 NEAR = 0.08      # 홈에서 잰 갑 가운데에서 이만큼 안에 있는 덩어리만 그 갑으로 본다 [m] (임시값)
 
