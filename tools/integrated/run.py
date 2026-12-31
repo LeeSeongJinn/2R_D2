@@ -163,7 +163,7 @@ def main() -> int:
         from bedside_core.memory import tables
         load_env(ROOT / ".env")
         s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"), card=card, screen=screen)
-        s.plugger = Plugger(arm, cfgs["adapter"], table, watch, say, lambda step: s.show("꽂기", step, "running"), s.confirm, lambda text: "화면으로 함 (눈으로 본 것은 적지 않음)")
+        s.plugger = Plugger(arm, cfgs["adapter"], table, watch, say, lambda step: s.show("꽂기", step, "running"), lambda text: "화면으로 함 (눈으로 본 것은 적지 않음)")
         s.feeder = Feeding(arm, act, cam, table, watch, s.tell, lambda step: s.show("과자", step, "running"), s.confirm, s.link)
         signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
         if voice:                                                 # 홈으로 갈 때도 "멈춰"를 듣게 먼저 기다린다

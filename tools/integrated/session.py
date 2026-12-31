@@ -207,10 +207,8 @@ class Session:
         if not self.plugger:
             self.tell("여기서는 충전기를 꽂지 못해요")
             return True
-        if spoken is True and not self.sure("충전기 꽂을까요?", ["충전기"]):      # 화면에서 눌렀으면 바로 옆 사람 확인으로
-            return True
         self.show("꽂기", "find", "running")
-        if spoken and not self.link.soon("충전기를 꽂을게요. 옆 사람이 화면에서 확인해 주세요", 0):
+        if spoken and not self.link.soon("충전기를 꽂을게요", ears.SAY_S):
             self.say(f"{self.link.why()}. 시작하지 않았습니다")
             self.show("꽂기", "find", "cancelled")
             return True

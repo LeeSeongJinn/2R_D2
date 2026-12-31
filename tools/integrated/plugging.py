@@ -1,19 +1,18 @@
-"""충전기를 고정대에서 집어 멀티탭에 끝까지 꽂기. 순서, 사람 확인, 힘 한계는 tools/act/plug_trial.py --press 그대로다 (기존 방식만, 강화학습 모델은 승인 전).
+"""충전기를 고정대에서 집어 멀티탭에 끝까지 꽂기. 순서, 힘 한계는 tools/act/plug_trial.py --press 그대로다 (기존 방식만, 강화학습 모델은 승인 전).
 
-확인은 로봇 옆 사람이 환자 화면이나 터미널에서 출발할 때 한 번만 한다 (2026-12-31 사용자 요청. 전에는 단계마다 물었다). '예'라고 하기 전에는 팔을 움직이지 않는다.
-그 뒤에는 묻지 않고 간다. [멈춤], 말, 힘 한계, 잡은 폭, 닿은 높이로는 그대로 선다.
+시키면 묻지 않고 바로 가서 끝까지 한다 (2026-12-31 사용자 요청. 전에는 옆 사람에게 단계마다 물었다). 준비할 것은 NOTICE로 알리기만 한다.
+[멈춤], 말, 힘 한계, 잡은 폭, 닿은 높이로는 그대로 선다.
 """
 from __future__ import annotations
 
 import plug_push as pp
 import plug_trial as pl
-import record_pick as rp
 from bedside_core.safety import body
 from bedside_robot import plug, side_pick
 
-rt, QUIT, NEAR = rp.rt, "사람이 그만둠", 0.06
-START = ("비상정지 옆에 있고, 근처에 아무도 없습니까? 고정대에 충전선을 뺀 충전기가 서 있고, 멀티탭은 비어 있고 테이프로 붙어 있고 벽에서 빠져 있고, 다른 PC의 로봇 서버를 껐습니까? "
-         "펜던트에서 멀티탭 둘레의 충돌 감도 축소 영역을 켰습니까 (끝나면 끕니다)? 컵·병·휴지 갑은 피해 가니 그 밖의 물건은 없습니까? '예'면 집어서 꽂고, 위에서 40N까지 누르고, 홈으로 올 때까지 묻지 않고 갑니다",)
+QUIT, NEAR = "사람이 그만둠", 0.06
+NOTICE = ("⚠ 묻지 않고 바로 꽂습니다 (마지막에 위에서 40N까지 누름). 미리 되어 있어야 하는 것: 충전기에서 충전선 뺌, 멀티탭 플러그를 벽에서 뺌, 멀티탭이 비어 있고 테이프로 붙어 있음, "
+          "펜던트의 멀티탭 둘레 충돌 감도 축소 영역 켬 (끝나면 끔). 충전기가 기울면 [멈춤]이나 비상정지")
 STANDS = 0.004                                                  # 놓은 충전기의 윗면이, 핀이 plug.rest만큼만 들어갔을 때보다 이만큼 넘게 높으면 곧게 선 것이 아니다 (임시값)
 
 
@@ -23,25 +22,18 @@ def posts(thing: dict) -> list:
 
 
 class Plugger:
-    def __init__(self, arm, cfg: dict, table, watch, say, show=lambda step: None, ask=rt.ask, tell=pp.answer):
-        """cfg: fetch_server.thing_config("adapter"). blocked가 있으면 하지 않는다. show(단계): 화면에 알린다. ask, tell: 옆 사람에게 묻기 (session.confirm)."""
+    def __init__(self, arm, cfg: dict, table, watch, say, show=lambda step: None, tell=pp.answer):
+        """cfg: fetch_server.thing_config("adapter"). blocked가 있으면 하지 않는다. show(단계): 화면에 알린다. tell: 눈으로 본 것을 적는 곳."""
         self.arm, self.cfg, self.table, self.watch, self.say = arm, cfg, table, watch, say
-        self.show, self.human, self.tell = show, ask, tell
+        self.show, self.tell = show, tell
         self.step = self.after = "find"
 
     def _to(self, step: str) -> None:
         self.step = step
         self.show(step)
 
-    def _ask(self, text: str) -> bool:
-        """묻는 동안 멈추라고 했으면 Enter를 눌러도 아니오다."""
-        self._to("plug_check")
-        ok = self.human(text) and not self.watch()
-        self._to(self.after)
-        return ok
-
     def _on(self, text: str) -> bool:
-        """출발한 뒤의 물음에는 스스로 예라고 한다. 멈추라고 했으면 아니오."""
+        """plug_trial.py와 plug_push.py가 묻는 것에는 스스로 예라고 한다. 멈추라고 했으면 아니오."""
         return not self.watch()
 
     def _others(self) -> list:
@@ -71,9 +63,10 @@ class Plugger:
             run = pl.hover(pl.make(c, self.arm, "rule", self.watch, self.say))
         except side_pick.NoWay as e:
             return "refused", str(e)
-        if not all(self._ask(t) for t in START):
+        print("  " + NOTICE, flush=True)
+        if self.watch():
             return "refused", QUIT
-        self.table.fixed = [*self.table.fixed, *(p for p in posts(c["things"]["adapter"]) if p not in self.table.fixed)]      # 있다고 사람이 확인했다. 이제 다른 일도 피해 간다
+        self.table.fixed = [*self.table.fixed, *(p for p in posts(c["things"]["adapter"]) if p not in self.table.fixed)]      # 꽂기를 시켰으니 있는 것이다. 이제 다른 일도 피해 간다
         old, self.arm.speed = self.arm.speed, c["speed"]
         if hasattr(self.arm, "g"):
             self.arm.g.g["force_n"] = c["things"]["adapter"]["force_n"]

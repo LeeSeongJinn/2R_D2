@@ -35,7 +35,7 @@ def bench(monkeypatch, tmp_path):
         monkeypatch.setattr(pl, "last_full", lambda: m.arm.arm.full)
         asked, steps, watch = [], [], Watch()
         table = N(fixed=[], got=seen or {}, survey=lambda *a, **k: [])
-        p = plugging.Plugger(arm, cfg, table, watch, lambda t: None, steps.append, lambda t: asked.append(t) or answer(t), lambda t: "모의")
+        p = plugging.Plugger(arm, cfg, table, watch, lambda t: None, steps.append, lambda t: "모의")
         p.pusher = lambda run: m
         return N(p=p, arm=arm, cfg=cfg, press=m, asked=asked, steps=steps, watch=watch, table=table)
     return make
@@ -45,21 +45,14 @@ def test_it_plugs_all_the_way_and_the_screen_follows(bench):
     b = bench()
     assert b.p.do() == ("done", "충전기를 끝까지 꽂았어요")
     order = [s for i, s in enumerate(b.steps) if s != "plug_check" and s not in b.steps[:i]]
-    assert order == ["find", "grasp", "plug", "press"] and "plug_check" in b.steps
+    assert order == ["find", "grasp", "plug", "press"] and "plug_check" not in b.steps      # 묻지 않는다
     assert b.arm.bodies[0].y == pytest.approx(-0.10, abs=0.004) and pp.at_home(b.press)
-    assert b.asked == list(plugging.START) and "40N" in b.asked[0]      # 한 번만 묻는다
     assert [p.name for p in b.table.fixed].count("멀티탭") == 1
 
 
-@pytest.mark.parametrize("n", [0])
-def test_nothing_moves_until_a_person_says_yes(bench, n):
-    b = bench(answer=lambda t: t != plugging.START[n])
-    assert b.p.do() == ("refused", plugging.QUIT) and b.arm.log == [] and b.arm.grips == [] and b.table.fixed == []
-
-
-def test_a_stop_while_it_asks_is_not_undone_by_enter(bench):
+def test_a_stop_before_it_starts_keeps_it_home(bench):
     b = bench()
-    b.p.human = lambda t: setattr(b.watch, "why", "사람이 말로 멈춤") or True
+    b.watch.why = "사람이 말로 멈춤"
     assert b.p.do()[0] == "refused" and b.arm.log == []
 
 
@@ -164,12 +157,6 @@ def test_typed_and_spoken_both_plug_and_show(spoken, result, again, last):
     t = talk(result, spoken)
     assert t.s.once("충전기 꽂아 줘", spoken) is again
     assert t.did == [1] and t.v.shown[0] == ("plug", "find", "running") and t.v.shown[-1] == last
-
-
-def test_spoken_plugging_is_asked_about_first():
-    t = talk(("done", ""))
-    t.v.reply = False
-    assert t.s.once("충전기 꽂아 줘", True) is True and t.did == []
 
 
 @pytest.mark.parametrize("said,want", [(("점심 뭐 먹지", "응"), True), (("컵 줘", "아니"), False), (("취소",), False)])
