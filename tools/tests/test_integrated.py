@@ -546,7 +546,7 @@ def test_cup_and_water_keep_the_clearance_they_were_recorded_with():
 
 
 def test_mix_asks_each_job_from_its_own_model(monkeypatch):
-    """셋 다 v3에, 그 모델이 배운 단계별 글로 묻는다. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
+    """휴지와 컵은 v3에 단계별 글로, 병과 붓기는 v1에 두 글로 묻는다. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
     from integrated import run
     sent, closed = [], []
 
@@ -573,8 +573,8 @@ def test_mix_asks_each_job_from_its_own_model(monkeypatch):
         tasks.at(name).step("reach").ask(None, None, None)
     for name in ("cup", "grasp", "carry", "tilt", "upright"):       # 단계를 안 알리고 묻는 것 (모델은 다가가기만, 붓기)
         tasks.at(name).ask(None, None, None)
-    assert sent == [(8791, "move to the tissue box"), (8793, "move to the cup"), (8792, "move to the bottle"), (8793, "move to the cup"), (8792, "move to the bottle"),
-                    (8792, "carry the bottle to the cup"), (8792, "tilt the bottle to pour into the cup"), (8792, "set the bottle upright")]
+    assert sent == [(8791, "move to the tissue box"), (8793, "move to the cup"), (8792, "pick up the bottle"), (8793, "move to the cup"), (8792, "pick up the bottle"),
+                    *[(8792, "pour from the bottle into the cup")] * 3]
     dead = 8792
     with pytest.raises(SystemExit):
         run.models(act, cfgs)

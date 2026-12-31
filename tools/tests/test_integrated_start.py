@@ -23,7 +23,9 @@ def start(tmp_path):
     for d in ("tools/integrated", "tools/robot", "m"):
         (tmp_path / d).mkdir(parents=True)
     shutil.copy(ROOT / "tools/integrated/start.sh", tmp_path / "tools/integrated/start.sh")
-    (tmp_path / "m/model.safetensors").touch()
+    for d in ("m", "v3"):
+        (tmp_path / d).mkdir(exist_ok=True)
+        (tmp_path / d / "model.safetensors").touch()
     (tmp_path / "tools/robot/camera_env.sh").touch()
     (tmp_path / "tools/robot/arm_run.sh").write_text('#!/bin/bash\necho "RUN $*" >> "$LOG"\n[[ "$*" != *arm_halt* ]] || exit ${HALT:-0}\n[[ "$*" != *--check* ]] || exit ${CHECK:-0}\nexit ${RUN:-0}\n')
     for f in [*(tmp_path / "bin").iterdir(), *(tmp_path / "tools").rglob("*.sh")]:
@@ -32,7 +34,7 @@ def start(tmp_path):
     log.touch()
 
     def run(args, keys="", check=0, ends=0, halt=0):
-        env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "LOG": str(log), "HOME": str(tmp_path), "CUP_MODEL": str(tmp_path / "m"), "CHECK": str(check), "RUN": str(ends), "HALT": str(halt)}
+        env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "LOG": str(log), "HOME": str(tmp_path), "CUP_MODEL": str(tmp_path / "m"), "V3_MODEL": str(tmp_path / "v3"), "CHECK": str(check), "RUN": str(ends), "HALT": str(halt)}
         r = subprocess.run([str(tmp_path / "tools/integrated/start.sh"), *args], input=keys, env=env, capture_output=True, text=True, timeout=50)
         names = {"arm_driver": "드라이버", "camera_topic": "카메라", "port 8792": "모델", "screen.sh": "화면"}
         did = [line if line.startswith("RUN") else next(v for k, v in names.items() if k in line) for line in log.read_text().splitlines() if "port 8791" not in line and "port 8793" not in line]      # 모델 셋은 함께 켜므로 하나로 센다
@@ -221,4 +223,4 @@ def test_three_models_are_turned_on(start, tmp_path):
     start(["--all", "--text"])
     log = (tmp_path / "log").read_text()
     assert all(f"--port {p} --model" in log for p in (8791, 8792, 8793))
-    assert log.count(f"--model {tmp_path / 'm'}") == 3              # 셋 다 같은 모델 (v3)
+    assert f"--port 8792 --model {tmp_path / 'm'}" in log and log.count(f"--model {tmp_path / 'v3'}") == 2      # 물은 v1, 휴지와 컵은 v3

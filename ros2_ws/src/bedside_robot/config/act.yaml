@@ -31,13 +31,13 @@ smolvla_pour:                  # pour_trial.py --vla와 로봇 서버의 물 따
     carry: carry the bottle to the cup
     tilt: tilt the bottle to pour into the cup
     upright: set the bottle upright
-mix:                           # 통합 프로그램(start.sh)이 쓴다: 셋 다 cup-pour-smolvla v3 (2026-12-31 사용자). 파일은 tools/integrated/start.sh. 승인 전, 이 조합은 실물 시험 전
+mix:                           # 통합 프로그램(start.sh)이 쓴다: 휴지와 컵은 cup-pour-smolvla v3, 물은 v1 (2026-12-31 사용자). 파일은 tools/integrated/start.sh. v3은 승인 전, 이 조합은 실물 시험 전
   tissue:                      # 2026-12-31 사용자: ACT 대신 SmolVLA v3로. 승인 전. 글은 위 smolvla_pour와 같게 (전 값: tissue-act v1, sha256 a0ec18745e23dd0c899982f9c0a4291a1dde3f60a919ed3bb14c80cb26cb1ef5, 파일 runs/first/checkpoints/050000, 글 tissue: pull a tissue out of the box)
     {name: cup-pour-smolvla, version: 3, port: 8791, sha256: 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af, tasks: {tissue_reach: move to the tissue box, tissue_close: grasp the tissue, tissue_lift: pull the tissue out of the box}}
   cup:                         # cup: 단계를 안 알리고 물을 때 (모델은 다가가기만). 전 값: cup-smolvla v1, sha256 e9f9d4e05b139ab31a7846170a099ae99bb7c9310192b83ab53997340fc346cb, 파일 runs/cup_v1/checkpoints/010000, 글 cup: pick up the cup
     {name: cup-pour-smolvla, version: 3, port: 8793, sha256: 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af, tasks: {cup: move to the cup, cup_reach: move to the cup, cup_close: grasp the cup, cup_lift: lift the cup}}
-  pour:                        # 전 값: v1, sha256 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84, 파일 runs/cup_pour_v1/checkpoints/020000, 글 grasp: pick up the bottle, pour: pour from the bottle into the cup (2026-12-29 실물 붓기 5회 성공 때. 다가간 뒤에는 잰 자리로)
-    {name: cup-pour-smolvla, version: 3, port: 8792, sha256: 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af, tasks: {grasp: move to the bottle, grasp_reach: move to the bottle, grasp_close: grasp the bottle, grasp_lift: lift the bottle, carry: carry the bottle to the cup, tilt: tilt the bottle to pour into the cup, upright: set the bottle upright}}
+  pour:                        # 2026-12-31 사용자: 붓기는 처음 모델(v1)로. 2026-12-29 실물 붓기 5회 성공 때 (다가간 뒤에는 잰 자리로). v3으로 바꾸려면 위 smolvla_pour의 version, sha256, 병 글 6개
+    {name: cup-pour-smolvla, version: 1, port: 8792, sha256: 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84, tasks: {grasp: pick up the bottle, pour: pour from the bottle into the cup}}
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)
   use_steps: 30                # 갑 위에서 내려가 집을 때: 답의 앞 3초까지 (닫으라는 때가 있으면 거기까지)
