@@ -44,6 +44,7 @@ def options():
     ap.add_argument("--check", action="store_true", help="움직이지 않고 재기만 (홈에서)")
     ap.add_argument("--measured", action="store_true", help="모델은 다가가기만, 나머지는 잰 자리와 코드로")
     ap.add_argument("--step", action="store_true", help="모델이 움직이기 전마다 Enter")
+    ap.add_argument("--mix", action="store_true", help="일마다 전에 배운 모델: 휴지 ACT, 컵만 배운 SmolVLA, 붓기 SmolVLA v1 (act.yaml mix)")
     a = ap.parse_args()
     a.whole = not a.measured                                      # 배운 구간(가기, 잡기, 들기, 붓고 세우기)은 모두 모델이 (2026-12-29 사용자 결정). 건네기, 병 제자리 놓기, 홈, 충전기는 코드
     a.names = chosen(" ".join(a.jobs))
@@ -78,8 +79,10 @@ def configs(a) -> tuple:
     return act, cfgs
 
 
-def one_model(act: dict, cfgs: dict):
+def one_model(act: dict, cfgs: dict, mix: bool = False):
     """휴지, 컵, 물을 모두 배운 모델 하나 (act.yaml smolvla_pour). 할 일 글만 바꿔 묻는다 (2026-12-29 사용자 결정, 전에는 휴지만 tissue-smolvla)."""
+    if mix:
+        return pt.mixed({**cfgs["bottle_open"], "mix": act["mix"]})
     tasks = pt.model(cfgs["bottle_open"])
     tasks.tasks = {**tasks.tasks, "cup": cfgs["cup"]["things"]["cup"]["task"], "tissue": act["smolvla"]["task"]}
     return tasks
@@ -122,7 +125,7 @@ def main() -> int:
             from integrated.voice import Voice
             print("음성을 켭니다 (마이크가 켜집니다. 들은 말은 저장하지 않습니다)", flush=True)
             voice = Voice(ROOT, a.heard)
-        tasks = one_model(act, cfgs)                              # 모델이 없으면 로봇에 연결하기 전에 끝난다
+        tasks = one_model(act, cfgs, a.mix)                       # 모델이 없으면 로봇에 연결하기 전에 끝난다
         cam = rt.topic_camera()
         if cam is None:
             raise SystemExit("카메라 토픽이 없습니다. 다른 터미널에서 먼저: CAM_FPS=30 tools/robot/camera_topic.sh")

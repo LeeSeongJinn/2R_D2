@@ -113,6 +113,32 @@ class Tasks:
         self.client.close()
 
 
+class Mixed:
+    """일마다 다른 모델에 묻는다 (act.yaml mix). at(이름)은 Tasks와 같다. 휴지와 컵이 아닌 것은 모두 붓기 모델."""
+
+    def __init__(self, by: dict):
+        self.by = by
+
+    def at(self, name: str, at=None):
+        return self.by.get(name, self.by["pour"]).at(name, at)
+
+    def close(self) -> None:
+        for t in self.by.values():
+            t.close()
+
+
+def mixed(cfg: dict) -> Mixed:
+    by = {}
+    try:
+        for k, m in cfg["mix"].items():
+            by[k] = model({**cfg, "smolvla_pour": m})
+    except SystemExit:                                            # 하나라도 다르거나 꺼져 있으면 시작하지 않는다
+        for t in by.values():
+            t.close()
+        raise
+    return Mixed(by)
+
+
 def model(cfg: dict) -> Tasks:
     """붓기를 배운 모델 (act.yaml smolvla_pour)에 연결한다."""
     from bedside_vla.client import PolicyClient, PolicyError

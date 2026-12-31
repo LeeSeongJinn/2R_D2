@@ -31,6 +31,10 @@ smolvla_pour:                  # pour_trial.py --vla와 로봇 서버의 물 따
     carry: carry the bottle to the cup
     tilt: tilt the bottle to pour into the cup
     upright: set the bottle upright
+mix:                           # 통합 프로그램 --mix에서만: 일마다 전에 배운 모델을 따로 쓴다 (2026-12-31 사용자 요청). 파일은 tools/integrated/start.sh. 셋 다 물건을 하나씩 놓고 배움. 이 조합은 실물 시험 전
+  tissue: {name: tissue-act, version: 1, port: 8791, sha256: a0ec18745e23dd0c899982f9c0a4291a1dde3f60a919ed3bb14c80cb26cb1ef5, tasks: {tissue: pull a tissue out of the box}}      # ACT. 글은 쓰지 않는다. 승인 전
+  cup: {name: cup-smolvla, version: 1, port: 8793, sha256: e9f9d4e05b139ab31a7846170a099ae99bb7c9310192b83ab53997340fc346cb, tasks: {cup: pick up the cup}}      # 컵만 배움. 승인 전
+  pour: {name: cup-pour-smolvla, version: 1, port: 8792, sha256: 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84, tasks: {grasp: pick up the bottle, pour: pour from the bottle into the cup}}      # 2026-12-29 실물 붓기 5회 성공 때 (다가간 뒤에는 잰 자리로)
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)
   use_steps: 30                # 갑 위에서 내려가 집을 때: 답의 앞 3초까지 (닫으라는 때가 있으면 거기까지)
