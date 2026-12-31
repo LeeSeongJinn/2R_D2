@@ -414,7 +414,7 @@ def _pulls(r):
     r.do.say = r.table.trial.say = say
 
 
-@pytest.mark.parametrize("model", [False, True])                 # True: 배운 구간은 모두 모델이 (기본), False: --measured
+@pytest.mark.parametrize("model", [False, True])                 # config.yaml model.whole. True: 배운 구간은 모두 모델이, False: 모델은 다가가기만 (기본)
 @pytest.mark.parametrize("blocked", [False, True])
 def test_after_pouring_it_goes_straight_to_the_cup(rig, monkeypatch, blocked, model):
     """따른 뒤 병을 제자리에 놓고 홈에 들르지 않고 컵을 집어 건넨다. 곧장 갈 길이 없으면 전처럼 홈에 들른다 (2026-12-29 사용자)."""

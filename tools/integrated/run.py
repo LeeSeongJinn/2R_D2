@@ -5,7 +5,6 @@
     tools/robot/arm_run.sh tools/integrated/run.py 컵            # ⚠ 움직임: 몇 초 뒤 그것만 하고 끝난다
     뒤에 --check                                                 # 안 움직임 (홈에서만): 할 수 있는 자리인지 본다
     뒤에 --heard                                                 # --voice에서 들은 말과 버린 이유도 보여 준다
-    뒤에 --measured                                              # 모델은 다가가기만, 맞추기·잡기·붓기는 잰 자리와 코드로 (전의 기본. 모델이 자꾸 빗나갈 때)
     뒤에 --step                                                  # 모델이 움직이기 전마다 Enter
 
 먼저 켤 것과 파일별 일은 README.md. 사람이 비상정지 옆에서 직접 실행한다. 병은 빈 병. 사람 감시가 없으니 팔 근처에 아무도 없을 때만.
@@ -42,10 +41,9 @@ def options():
     ap.add_argument("--voice", action="store_true", help="전부 말로 (글로 쳐도 된다)")
     ap.add_argument("--heard", action="store_true", help="--voice에서 들은 말과 버린 이유도 보여 준다 (말이 안 먹힐 때)")
     ap.add_argument("--check", action="store_true", help="움직이지 않고 재기만 (홈에서)")
-    ap.add_argument("--measured", action="store_true", help="모델은 다가가기만, 나머지는 잰 자리와 코드로")
     ap.add_argument("--step", action="store_true", help="모델이 움직이기 전마다 Enter")
     a = ap.parse_args()
-    a.whole = not a.measured                                      # 배운 구간(가기, 잡기, 들기, 붓고 세우기)은 모두 모델이 (2026-12-29 사용자 결정). 건네기, 병 제자리 놓기, 홈, 충전기는 코드
+    a.whole = C["model"]["whole"]                                 # False: 모델은 다가가기만, 맞추기·잡기·붓기는 잰 자리와 코드로 (2026-12-31 사용자). True: 배운 구간은 모두 모델이
     a.names = chosen(" ".join(a.jobs))
     if a.jobs and not a.names:
         raise SystemExit(f"{', '.join(JOBS)} 가운데에서 골라 주세요")
