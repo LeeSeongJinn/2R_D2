@@ -546,7 +546,7 @@ def test_cup_and_water_keep_the_clearance_they_were_recorded_with():
 
 
 def test_mix_asks_each_job_from_its_own_model(monkeypatch):
-    """휴지는 ACT, 컵은 컵만 배운 모델, 병과 붓기는 v1. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
+    """셋 다 v3에, 그 모델이 배운 단계별 글로 묻는다. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
     from integrated import run
     sent, closed = [], []
 
@@ -569,12 +569,12 @@ def test_mix_asks_each_job_from_its_own_model(monkeypatch):
     monkeypatch.setattr(run.pt, "model", model)
     act, cfgs = run.configs(N(check=True, step=False))
     tasks = run.models(act, cfgs)
-    for name in ("tissue", "cup", "grasp", "carry", "tilt", "upright"):
-        tasks.at(name).ask(None, None, None)
+    for name in ("tissue", "cup", "grasp"):
         tasks.at(name).step("reach").ask(None, None, None)
-    pour = (8792, "pour from the bottle into the cup")
-    want = [(8791, "pull a tissue out of the box"), (8793, "pick up the cup"), (8792, "pick up the bottle"), pour, pour, pour]
-    assert sent == [w for w in want for _ in range(2)]
+    for name in ("cup", "grasp", "carry", "tilt", "upright"):       # 단계를 안 알리고 묻는 것 (모델은 다가가기만, 붓기)
+        tasks.at(name).ask(None, None, None)
+    assert sent == [(8791, "move to the tissue box"), (8793, "move to the cup"), (8792, "move to the bottle"), (8793, "move to the cup"), (8792, "move to the bottle"),
+                    (8792, "carry the bottle to the cup"), (8792, "tilt the bottle to pour into the cup"), (8792, "set the bottle upright")]
     dead = 8792
     with pytest.raises(SystemExit):
         run.models(act, cfgs)

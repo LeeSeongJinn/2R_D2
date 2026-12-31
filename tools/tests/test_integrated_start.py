@@ -24,10 +24,6 @@ def start(tmp_path):
         (tmp_path / d).mkdir(parents=True)
     shutil.copy(ROOT / "tools/integrated/start.sh", tmp_path / "tools/integrated/start.sh")
     (tmp_path / "m/model.safetensors").touch()
-    for d in ("all_1230_v1/checkpoints/020000", "cup_v1/checkpoints/010000"):
-        p = tmp_path / "ros2_ws/src/bedside_robot/handover/data/act/runs" / d / "pretrained_model"
-        p.mkdir(parents=True)
-        (p / "model.safetensors").touch()
     (tmp_path / "tools/robot/camera_env.sh").touch()
     (tmp_path / "tools/robot/arm_run.sh").write_text('#!/bin/bash\necho "RUN $*" >> "$LOG"\n[[ "$*" != *arm_halt* ]] || exit ${HALT:-0}\n[[ "$*" != *--check* ]] || exit ${CHECK:-0}\nexit ${RUN:-0}\n')
     for f in [*(tmp_path / "bin").iterdir(), *(tmp_path / "tools").rglob("*.sh")]:
@@ -225,4 +221,4 @@ def test_three_models_are_turned_on(start, tmp_path):
     start(["--all", "--text"])
     log = (tmp_path / "log").read_text()
     assert all(f"--port {p} --model" in log for p in (8791, 8792, 8793))
-    assert "all_1230_v1/checkpoints/020000" in log and "cup_v1/checkpoints/010000" in log
+    assert log.count(f"--model {tmp_path / 'm'}") == 3              # 셋 다 같은 모델 (v3)

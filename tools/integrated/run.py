@@ -77,7 +77,7 @@ def configs(a) -> tuple:
 
 
 def models(act: dict, cfgs: dict):
-    """일마다 전에 배운 모델 (act.yaml mix): 휴지 cup-pour-smolvla v3, 컵만 배운 SmolVLA, 붓기 SmolVLA v1 (2026-12-31 사용자 결정, 전에는 모두 모델 하나)."""
+    """휴지, 컵, 물의 모델 (act.yaml mix). 지금은 셋 다 cup-pour-smolvla v3 (2026-12-31 사용자 결정)."""
     return pt.mixed({**cfgs["bottle_open"], "mix": act["mix"]})
 
 
