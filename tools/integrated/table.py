@@ -33,6 +33,8 @@ def desk() -> list:
 
 class Table:
     """홈에서 잰 물건들. 물건 하나를 끝낼 때마다 새로 잰다."""
+    away = frozenset()                                         # 책상 밖에 보인 것들의 이름 (_sense가 채운다)
+
 
     def __init__(self, bottle, cup, charger=None):
         """bottle, cup, charger: record_pick.Station (mode "fetch")."""
@@ -100,7 +102,7 @@ class Table:
 
     def _sense(self) -> dict:
         """홈에서 보이는 물건들 {label: [body.Post]}. 사진 몇 장을 합친다: 한 장에서 놓친 물건도 피해 가야 한다 (2026-12-29 실물: 병이 가끔 안 잡힘)."""
-        got = {k: [] for k in SEE["rough"]}
+        got, self.away = {k: [] for k in SEE["rough"]}, set()       # away: 책상 밖에 보인 것들의 이름
         for _ in range(SEE["looks"]):
             for label, posts in self._sense_once().items():
                 got[label] += [o for o in posts if all(math.hypot(o.x - k.x, o.y - k.y) > 0.05 for k in got[label])]
@@ -111,7 +113,10 @@ class Table:
         st, got = self.bottle, {k: [] for k in SEE["rough"]}
         img, d, _ = st._new(time.monotonic())
         pose = sp.camera_pose(st.arm.joints(), st.links, st.hand, st.tcp)
-        for f in (f for f in st.eyes.find(img) if f.label in got and not sp.standing_at(f.mask, d, st.k, pose, self.fixed)):
+        found = st.eyes.find(img)
+        near = sp.on_desk(found, d, st.k, pose, st.pcfg)
+        self.away |= {f.label for f in found if not any(f is n for n in near)}
+        for f in (f for f in near if f.label in got and not sp.standing_at(f.mask, d, st.k, pose, self.fixed)):
             try:
                 posts = sp.around(sp.table_of([f], d, st.k, pose, "", st.names, st.pcfg), "", st.names, st.all_things)
             except sp.NotYet:
@@ -123,7 +128,10 @@ class Table:
                 top, mine = float(np.percentile(p[:, 2], 98)), st.all_things.get(f.label, {})
                 x, y = np.median(p[p[:, 2] > top - 0.03][:, :2], axis=0)
                 posts = [body.Post(st.names.get(f.label, f.label), float(x), float(y), max(mine.get("widest", 0.0), mine.get("half", 0.0), SEE["rough"][f.label]), 0.0, top, round=True)]
-            got[f.label] += posts
+            here = [o for o in posts if o.top > SEE["table_z"] + 0.005]      # 책상보다 낮은 것은 책상 끝 너머의 것이다 (실물 2026-12-30: 앞 98cm의 휴지 갑, 높이가 음수라 계산이 깨졌다)
+            if len(here) < len(posts):
+                self.away.add(f.label)
+            got[f.label] += here
         return got
 
     def paper(self):

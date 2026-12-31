@@ -19,6 +19,11 @@ from .give import home_paths
 from .side_pick import Miss, Spot, held_by, post_of
 from .top_pick import TopRun
 
+
+class Kept(Miss):
+    """거치대에 도로 넣지 못해 쥔 채 홈으로 왔다."""
+
+
 HOLDER, SOCKET, STRIP = "holder", "socket", "strip"
 
 
@@ -73,6 +78,7 @@ class PlugRun(TopRun):
     """pick() → plug(). plug가 구멍을 못 찾으면 Miss이고 어댑터는 손에 있다: back()으로 거치대에 도로 둔다."""
     above = None                                                       # 손끝 높이. 있으면 덜 들어가고 막혀도 rest만큼 들어갔으면 놓고, 홈으로 가지 않고 이 높이에 선다 (위에서 마저 누르는 것은 부른 쪽이 한다)
     left = 0.0                                                         # 놓을 때 덜 들어간 깊이
+    deep = 0.0                                                         # 놓을 만큼은 아니지만 가장 깊이 들어간 것
 
     def __init__(self, cfg: dict, arm, routes: tuple, thing: dict, watch=lambda: "", say=lambda s: None):
         self.over, self.put = routes[1], routes[2]
@@ -120,21 +126,20 @@ class PlugRun(TopRun):
             done = self._down(at, full, g["touch_n"], "내려가 보기")
             z = float(self._tip(self.arm.joints())[0][2])
             if done or face - z > g["catch"]:                      # 핀이 구멍에 들어갔다
-                break
-            self._lift(at, clear)
-            self._check_held("search", "어댑터를 놓쳤어요")
-        else:
-            self._give_up(goal)
-        if not done and not self._down(at, full, g["push_n"], "눌러 넣기"):
-            z = float(self._tip(self.arm.joints())[0][2])
-            self.left = max(0.0, z - full)
-            if z - full > g["short"] and not self._rests(face - z):
+                if done or self._down(at, full, g["push_n"], "눌러 넣기"):
+                    self.left = 0.0
+                    return at
+                z = float(self._tip(self.arm.joints())[0][2])
+                self.left = max(0.0, z - full)
+                if z - full <= g["short"] or self._rests(face - z):
+                    return at
                 if self.above is None:
                     raise Halt(f"{self.thing['name']}가 {(z - full) * 1000:.0f}mm 덜 들어가고 막혔어요")
-                self._lift(at, clear)
-                self._up_over(goal)
-                raise Miss(f"핀이 {(face - z) * 1000:.0f}mm만 들어가고 막혔어요 (놓으려면 {g['rest'] * 1000:.0f}mm)")
-        return at
+                self.deep = max(self.deep, face - z)               # 얕게 걸린 것이다. 들어서 옆자리를 눌러 본다 (실물 2026-12-31 09:41: 5mm에서 막혔는데 한 자리만 보고 그만뒀다)
+                self.say(f"핀이 {(face - z) * 1000:.0f}mm만 들어가고 막혔어요. 옆자리를 눌러 봅니다")
+            self._lift(at, clear)
+            self._check_held("search", "어댑터를 놓쳤어요")
+        self._give_up(goal)
 
     def _lift(self, xy, z: float) -> None:
         """누르다 선 자리에서 든다. 눌린 힘이 남아 있어(시뮬에서 18N까지) 평소 한계(15N)로 보면 들지도 못하고 선다. 힘이 줄어드는지를 보며 든다 (ActRun._ease).
@@ -155,7 +160,39 @@ class PlugRun(TopRun):
     def _give_up(self, goal: Spot) -> None:
         """못 꽂았다. 멀티탭 위로 올라가 Miss: back()으로 거치대에 도로 둘 수 있다."""
         self._up_over(goal)
-        raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요")
+        raise Miss(f"{self.tries}곳을 눌러 봤지만 구멍을 못 찾았어요" + (f" (가장 깊이 들어간 것 {self.deep * 1000:.0f}mm, 놓으려면 {self.thing['plug']['rest'] * 1000:.0f}mm)" if self.deep else ""))
+
+    def _set_down(self) -> None:
+        """거치대에 도로 넣는다. 가까이서는 천천히, push_n까지만. 닿으면 들어서 조금 옆으로 다시 넣고, 끝내 안 되면 쥔 채 홈으로 가서 Kept.
+        전에는 35mm/s로 내려가다 닿으면 거기 섰다 (실물 2026-12-31 09:41, 18.9N). 이보다 높은 곳에서 닿으면 전처럼 선다."""
+        g, s, old = self.thing["plug"], self.c["side"], self.c
+        x, y, z = (float(v) for v in self.p.grasp)
+        low, high = z + s["drop"], z + s["drop"] + g["near"]
+        self.end += g["max_s"]
+        self._slide((x, y), high, "거치대 위로 내려가기")
+        try:
+            self.c = slow(old, self.thing)
+            for dx, dy in spiral(g["step"], g["back"]):
+                at = (x + dx, y + dy)
+                self._slide(at, high, "거치대에 맞추기")
+                self._settle()
+                self.force0 = np.asarray(self.arm.force(), float)
+                if self._down(at, low, g["push_n"], "거치대에 내려놓기") or float(self._tip(self.arm.joints())[0][2]) <= z + s["slip"]:
+                    self.post = None                                   # 조금 옆에 놓였을 수 있다. 올라갈 때의 틈은 보지 않는다 (꽂은 뒤와 같다)
+                    self.leg = "near"
+                    return
+                self._lift(at, high)
+                self._check_held("put_back", "어댑터를 놓쳤어요")
+        finally:
+            self.c = old
+        self._go([self.p.legs["up"][-1]], "거치대 위로 올라가기")
+        ups = home_paths(np.asarray(self.arm.joints(), float), self.c)
+        if isinstance(ups, str):
+            raise Halt(ups)
+        for path in ups:
+            self._go(path, "쥔 채 홈으로")
+        self.leg = ""
+        raise Kept("거치대에 도로 넣지 못해 쥔 채 홈으로 왔어요")
 
     def _up_over(self, goal: Spot) -> None:
         self._slide((goal.x, goal.y), float(joint_path.pose(self.over[-1], self.c["limits"]["links"])[0][2]), "올라가기")

@@ -274,8 +274,12 @@ class Voice(Screen):
             time.sleep(0.1)
         return False
 
+    def lost(self) -> bool:
+        """음성이 끊겼는지. "멈춰"를 들을 수 없다."""
+        return time.monotonic() - self.beat > LOST_S
+
     def why(self) -> str:
-        return super().why() or ("음성이 끊겨 멈추라는 말을 들을 수 없음" if self.busy and time.monotonic() - self.beat > LOST_S else "")
+        return super().why() or ("음성이 끊겨 멈추라는 말을 들을 수 없음" if self.busy and self.lost() else "")
 
     def speak(self, text: str) -> None:
         if classify(text, True) is None:                      # 로봇이 스스로 한 말에 멈추지 않게, 정지어가 든 글은 소리 내지 않는다

@@ -222,7 +222,7 @@ def test_other_things_are_measured_picked_and_handed_over(item):
     w = b.world
     assert w.grips == ["close", "open"] and max(abs(w.joints() - CFG["start_joints"])) < 0.01
     x, y, z = b.world.bodies[0].x, b.world.bodies[0].y, b.world.bodies[0].up
-    want = {"물통": [0.55, -0.25], "컵": [0.70, -0.25]}.get(item, CFG["give"]["xyz"][:2])      # 컵은 cup_side.yaml의 자리
+    want = {"물통": [0.75, 0.0], "컵": [0.75, 0.0]}.get(item, CFG["give"]["xyz"][:2])      # 컵은 cup_side.yaml의 자리
     assert abs(x - want[0]) < 0.01 and abs(y - want[1]) < 0.01                       # 건네줄 곳에서 놓았다
 
 

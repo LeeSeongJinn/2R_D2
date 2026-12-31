@@ -448,6 +448,20 @@ class Feeder:
             raise Halted("홈에 도착하지 못했어요")
 
     # ── 멈춘 뒤 ──
+    def homeward(self, watch) -> str:
+        """온 길을 모를 때 (프로그램을 다시 켬) 물러난 뒤 홈으로. 사람이 비켜났는지는 부르는 쪽이 먼저 묻는다. 그리퍼는 건드리지 않는다. 못 간 이유, 도착하면 "".
+        갈 길이 없으면 움직이지 않고 NoWay."""
+        away, rest = path.homeward(self.arm.joints(), self.c)
+        try:
+            self._stop_if(watch)
+            if away:
+                self._move(away, watch, self.c["near_tip"])
+            self._stop_if(watch)
+            self._move(rest, watch)
+        except Halted as e:
+            return str(e)
+        return "" if self._home() else "홈에 도착하지 못했어요"
+
     def recover(self, ask, watch) -> bool:
         """사람이 확인한 뒤 온 길로 돌아간다. 들고 있던 과자는 쥐었던 자리(접시)에서만 놓는다."""
         if not ask("비상정지 옆에 있고 로봇 근처에 아무도 없습니까? 온 길로 돌아갑니다"):

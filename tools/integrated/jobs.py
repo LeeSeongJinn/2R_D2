@@ -213,6 +213,8 @@ class Jobs:
     def _pull(self) -> tuple:
         c, cup, hint = copy.deepcopy(self.act), self.cfgs["cup"], None
         self._use(c, self.grip)
+        if "tissue_box" in self.table.away and not self.table.boxes:
+            return "refused", "휴지 갑이 책상 밖에 있어요. 책상 위로 옮겨 주세요"
         if not rt.see_box(self.cam, self.det, c["gate"]):
             if self.search:
                 self.say("휴지 갑이 안 보여 좌우를 둘러봅니다")

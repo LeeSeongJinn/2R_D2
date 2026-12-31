@@ -110,6 +110,8 @@ def trial(run, way: str, ask) -> tuple:
         return "halted", f"집다가 멈춤: {why}"
     if why or way == "hold" or not ask("집었습니다. 멀티탭 플러그가 벽에서 빠져 있고 근처에 손이 없습니까? 멀티탭으로 가서 꽂습니다 (q = 거치대에 도로 둠)"):
         back = run.leave()
+        if isinstance(run.why, plug.Kept):
+            return "missed", back
         if back:
             return "halted", f"도로 두다가 멈춤: {back}"
         return ("missed", f"집지 못함: {why}") if why else ("ok" if way == "hold" else "missed", "거치대에 도로 두고 홈으로 왔어요")
@@ -123,6 +125,8 @@ def trial(run, way: str, ask) -> tuple:
     if not ask(f"{why}. 거치대로 돌아가 도로 둘까요?"):
         return "halted", f"{why}. 멀티탭 위에 들고 서 있음"
     back = run.back()
+    if isinstance(run.why, plug.Kept):
+        return "missed", f"{why}. {back}"
     return ("halted", f"돌아오다가 멈춤: {back}") if back else ("missed", f"{why}. 거치대에 도로 두었어요")
 
 

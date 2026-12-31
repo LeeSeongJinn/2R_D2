@@ -138,21 +138,20 @@ def test_the_stop_button_while_feeding_waits_for_a_person_then_goes_on(table):
     assert s.cancel() and home(t) and not s.away and len(t.asked) == 5
 
 
-def test_a_spoken_stop_while_feeding_ends_the_program_and_restart_asks(table):
+def test_a_spoken_stop_while_feeding_leaves_the_arm_and_restart_asks(table):
     t = table(bite=1e9)
     s = talk(t)
     s.link.by_screen = False
     show = t.f.show
     t.f.show = lambda step: show(step) or step == "eat" and setattr(t.watch, "why", "사람이 말로 멈춤")
-    assert s.once("과자 줘", "screen") is False and not s.cancel() and not home(t)
-    went = []
-    again = talk(t)
-    again.jobs.home = lambda: went.append(1) or ""
-    t.arm.width = lambda: 0.1
+    assert s.once("과자 줘", "screen") is False and not home(t)
+    again, was = talk(t), np.array(t.arm.joints())
+    t.arm.width = lambda: 0.1                                       # 쥔 것이 없을 때만 간다
+    again.jobs.home = lambda: "5번 관절이 배운 범위를 벗어나요"          # 휴지·컵 기준으로는 늘 거부한다 (실물 2026-12-30)
     again.link.confirm = lambda text: False
-    assert again.homeward() is False and went == [] and feeding.MARK.exists()
+    assert again.homeward() is False and np.allclose(t.arm.joints(), was) and feeding.MARK.exists()
     again.link.confirm = lambda text: True
-    assert again.homeward() is True and went == [1] and not feeding.MARK.exists()
+    assert again.homeward() is True and home(t) and not feeding.MARK.exists() and t.arm.grips == ["close"]      # 쥔 과자는 놓지 않는다
 
 
 @pytest.mark.parametrize("said", ["과자 줘", "과자", "과자 먹여 줘", "간식 먹고 싶어", "막대과자 주세요"])

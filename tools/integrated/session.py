@@ -17,6 +17,9 @@ rt, THIN = rp.rt, C["hand"]["thin"]
 SPEAK = "\n말씀하세요: \"휴지 줘 / 컵 갖다줘 / 물 줘 / 충전기 줘 / 충전기 꽂아 줘 / 과자 줘 / 저장해 / 아까처럼 해 줘\". 멈추기: \"멈춰\" (글로 쳐도 됩니다, q = 끝)"
 TYPE = "\n무엇을 할까요? 휴지 / 컵 / 물 / 충전기 / 꽂기 / 과자 / 저장 / 되돌리기, 저장과 되돌리기는 편하게 말해도 됩니다 (q = 끝):"
 TOPIC = {"휴지": "휴지는", "컵": "컵은", "물": "물은", "충전기": "충전기는", "과자": "과자는"}
+CTRL_C = "사람이 멈춤"                                        # 터미널의 Ctrl+C (real_trial.Watch). 이때는 프로그램을 끝낸다
+UNSURE = "확인을 받지 못해 팔은 그 자리에 있어요"
+CLEAR = "멈춘 자리입니다. 비상정지 옆에 있고, 까닭을 확인했고, 팔과 홈 사이가 비어 있습니까? 홈으로 갑니다"
 STANDING = "로봇은 그 자리에 서 있습니다. 더 움직이지 말고 알려 주세요"
 
 
@@ -39,7 +42,8 @@ class Session:
         self.card, self.screen, self.plugger, self.feeder = card, screen, plugger, feeder
         self.ok = False                                           # 마지막으로 가져다준 일이 다 됐는지
         self.halt = ""                                            # 팔이 멈춰 선 이유
-        self.away = self.held = False                             # 화면의 [멈춤]으로 선 자리에 있는지, 그때 무언가를 쥐고 있는지
+        self.unsure = False                                       # 화면의 [멈춤] 말고 다른 까닭으로 섰다. 옆 사람이 확인해야 다시 움직인다
+        self.away = self.held = False                             # 멈춰 선 자리에 있는지, 그때 무언가를 쥐고 있는지
 
     def tell(self, text: str) -> None:
         """화면에도 쓰고 소리로도 말한다."""
@@ -67,21 +71,22 @@ class Session:
     # --- 팔이 움직이는 일 ---
     def _start(self) -> bool:
         """새로 시킨 일을 시작해도 되는지. 시킨 뒤에 말로 멈추라고 했으면 시작하지 않는다."""
-        self.watch.why = self.link.why() if self.link else ""
+        if self.watch.why != CTRL_C:                              # 방금 누른 Ctrl+C는 지우지 않는다
+            self.watch.why = self.link.why() if self.link else ""
         if self.watch.why:
             self.say(f"{self.watch.why}. 시작하지 않았습니다")
         return not self.watch.why
 
     def _open(self) -> bool:
-        """그리퍼를 연다. 컵이나 병을 쥐고 있으면 떨어뜨리지 않게 열지 않고 False. 화면의 [멈춤]으로 선 자리면 먼저 홈으로 간다."""
+        """그리퍼를 연다. 컵이나 병을 쥐고 있으면 떨어뜨리지 않게 열지 않고 False. 멈춰 선 자리면 먼저 홈으로 간다."""
         self.halt = ""
         if self.away and not rt.at_home(self.arm, self.act):
             self.tell("먼저 홈으로 가요. 팔 근처를 비워 주세요")
-            self.halt = self.jobs.home()
+            self.halt = self._homing()
             if self.halt:
-                self.say(f"홈으로 가지 못함: {self.halt}")
+                self.tell(f"홈으로 가지 못했어요: {self.halt}")
                 return False
-        self.away = False
+        self.away = self.unsure = False
         if self.arm.width() < THIN:                               # 빈손이거나 휴지다 (컵과 병은 이보다 두껍다). 떨어뜨려도 되니 열고 시작한다 (2026-12-29 사용자 요청)
             self.say("그리퍼가 닫혀 있어 엽니다")
             self.jobs._use(self.act, self.grip)
@@ -91,11 +96,28 @@ class Session:
             return False
         return True
 
+    def _homing(self) -> str:
+        """멈춰 선 자리에서 홈으로. 화면의 [멈춤] 말고 다른 까닭(힘, 오류, 말)으로 섰으면 옆 사람이 확인한 뒤에만. 못 갔으면 이유."""
+        meal = feeding.MARK.exists() and not rt.at_home(self.arm, self.act)      # 먹이다 선 자리. 얼굴 앞일 수 있다
+        if (self.unsure or meal) and not self.confirm(feeding.AGAIN if meal else CLEAR):
+            return self.watch() or UNSURE
+        why = self._from_meal() if meal else self.jobs.home()
+        if not why:
+            self.away = self.unsure = False
+            if meal:
+                feeding.MARK.unlink(missing_ok=True)
+            if self.feeder:
+                self.feeder.feeder = None                         # 온 길은 이제 쓰지 않는다
+        return why
+
     def cancel(self) -> bool:
-        """팔이 멈춰 선 뒤: 화면의 [멈춤] 때문이고 정말 섰으면 하던 일만 취소하고 True (2026-12-30 사용자). 다른 이유면 False (프로그램을 끝낸다).
-        팔은 선 자리에 있다. 다음 일을 시키면 홈부터 간다."""
-        if not self.link or not self.link.by_screen or ears.Screen.STOPPED not in self.halt:
+        """팔이 멈춰 선 뒤: 정말 섰으면 하던 일만 취소하고 True. 까닭이 무엇이든 프로그램은 켜 둔다 (2026-12-30, 12-31 사용자).
+        팔은 선 자리에 있다. 다음 일을 시키면 홈부터 간다. 화면의 [멈춤]이 아니었으면 그 전에 옆 사람의 확인을 받는다.
+        False(프로그램을 끝낸다): Ctrl+C, 음성이 끊겨 "멈춰"를 못 들음, 멈춘 것을 확인하지 못함 (로봇이 스스로 안전 정지한 것 포함)."""
+        if not self.link or CTRL_C in (self.halt, self.watch.why) or getattr(self.link, "lost", lambda: False)():
             return False
+        pressed = self.link.by_screen and ears.Screen.STOPPED in self.halt
+        self.unsure = self.unsure or not pressed
         try:
             self.arm.stop()                                       # 다시 보내고 멈춘 것을 확인한다. 확인하지 못하면 예외
             if hasattr(self.arm, "ready"):
@@ -107,15 +129,15 @@ class Session:
         if self.feeder and self.feeder.standing:                  # 얼굴 앞일 수 있다. 다음 일을 골라도 저절로 홈으로 가지 않게, 먼저 물러난다
             return self.step_back()
         self.away = True
-        self.link.show("", "", "cancelled", "화면 정지")
-        self.tell("하던 일을 취소했어요. 팔은 이 자리에 있어요")
+        self.link.show("", "", "cancelled", "화면 정지" if pressed else self.halt)
+        self.tell("하던 일을 취소했어요. 팔은 이 자리에 있어요" if pressed else f"멈췄어요{': ' + self.halt if self.halt else ''}. 팔은 이 자리에 있어요. 다음 일을 고르면 옆 사람에게 확인하고 홈부터 가요")
         if self.held:
             self.link.holds()
             self.tell("쥔 것을 손으로 받치고 화면의 놓기를 눌러 주세요")
         return True
 
     def step_back(self) -> bool:
-        """먹이다가 화면의 [멈춤]으로 선 뒤: 옆 사람이 확인할 때까지 기다렸다가 온 길로 홈에 간다. 다른 까닭으로 또 서면 False (프로그램을 끝낸다)."""
+        """먹이다가 선 뒤: 옆 사람이 확인할 때까지 기다렸다가 온 길로 홈에 간다. 다른 까닭으로 또 서면 온 길은 버리고 cancel()처럼 그 자리에 둔다."""
         self.tell("멈췄어요. 옆 사람이 화면에서 확인하면 물러날게요")
         while True:
             self.link.mark()                                      # 이제부터의 [멈춤]만 물러나는 것을 세운다
@@ -130,7 +152,8 @@ class Session:
                 self.halt = why or "온 길로 돌아가지 못했어요"
                 self.show("과자", "back", "stopped")
                 print(f"{self.halt}. {STANDING}", flush=True)
-                return False
+                self.feeder.feeder = None                         # 온 길로는 못 간다. 먹이던 자리라는 표시(MARK)는 남아 있어 다음에는 _homing이 묻는다
+                return self.cancel()
 
     def let_go(self) -> None:
         """사람이 받친 것을 놓는다. 그리퍼만 연다."""
@@ -236,6 +259,12 @@ class Session:
         else:
             self.show("꽂기", *(("find", "refused") if result == "refused" else (self.plugger.step, "failed")), why)
             self.tell(f"충전기를 꽂지 못했어요: {why}")
+            self.held = THIN <= self.arm.width() < self.act["gripper"]["open_min"]      # 고정대에 도로 넣지 못하면 쥔 채 홈에 있다 (plug.Kept)
+            if self.held:
+                self.tell("충전기를 손으로 받치고 화면의 놓기를 눌러 주세요")
+                if self.link:
+                    self.link.show("", "", "cancelled")                # 화면의 [놓기]는 하던 일이 없는 화면에만 나온다
+                    self.link.holds()
         return True
 
     def feed(self, spoken=False) -> bool:
@@ -297,6 +326,20 @@ class Session:
         print(f"{why + '. ' if why else ''}{STANDING}", flush=True)
         return False
 
+    def _from_meal(self) -> str:
+        """먹이다 끝난 자리에서 홈으로. 손을 눕힌 자세는 휴지·컵의 관절 범위 밖이라 jobs.home()은 늘 거부했다 (실물 2026-12-30). 먹여주기의 한계로 보고 간다."""
+        from bedside_robot.feeding.run import Feeder
+        c, old = feeding.path.settings(feeding.ROOT, self.act), getattr(self.arm, "speed", None)
+        if c["approved"] is not True:
+            return self.jobs.home()
+        self.arm.speed = c["speed"]
+        try:
+            return Feeder(self.arm, c, None).homeward(self.watch)
+        except feeding.path.NoWay as e:
+            return self.jobs.home() and f"{e}"                    # 둘 다 안 되면 먹여주기 쪽 이유를 말한다
+        finally:
+            self.arm.speed = old
+
     def homeward(self) -> bool:
         """켤 때 홈이 아니면 알리고 바로 홈으로 간다 (2026-12-30 사용자. 기다리지 않는다). 가다가 섰거나 갈 수 없으면 False.
         이미 멈추라고 했거나 무언가를 쥐고 있으면 움직이지 않고 True."""
@@ -324,7 +367,7 @@ class Session:
                 if self.watch():
                     self.tell("홈으로 가지 않았어요")
                     return True
-                why = self.jobs.home()
+                why = self._from_meal() if feeding.MARK.exists() else self.jobs.home()
         finally:
             if link:
                 link.busy = False
@@ -357,7 +400,7 @@ class Session:
         away = not rt.at_home(self.arm, self.act)
         if away:
             self.show("", "grasp", "running")
-        why = self.jobs.home() if away else ""
+        why = "" if not away else self._homing() if self._start() else self.watch.why
         if away:
             self.show()
         goals = {} if why else memory.remember(self.table, self.say, seen)
@@ -470,6 +513,9 @@ class Session:
     def run(self) -> int:
         again = True                                              # 안내를 다시 적을지. 상관없는 말을 넘긴 뒤에는 조용히 계속 듣는다
         while True:
+            if self.watch.why == CTRL_C:                          # 일하는 중이나 묻는 중에 누른 Ctrl+C
+                print("Ctrl+C를 눌러 끝냅니다", flush=True)
+                return 0 if rt.at_home(self.arm, self.act) else 1
             try:
                 if self.voice:
                     self.voice.forget()                           # 움직이는 동안 들은 말로 또 움직이지 않는다
@@ -480,7 +526,17 @@ class Session:
                     text, spoken = rp.wait(TYPE).strip(), False   # 움직이는 동안 미리 친 글은 버린다
                 if text in ("q", "Q"):
                     return 0
-                done = self.once(text, spoken) if text else True
+                try:
+                    done = self.once(text, spoken) if text else True
+                except Exception as e:                            # 생각 못 한 오류. 팔을 세우고 다음 일을 받는다
+                    import traceback
+                    traceback.print_exc()
+                    self.halt, done = str(e) or type(e).__name__, False
+                    try:
+                        self.arm.stop()
+                    except Exception as bad:                      # cancel()이 다시 세워 보고, 안 되면 끝낸다
+                        print(f"  멈춘 것을 확인하지 못했습니다: {bad}. 비상정지를 누르세요", flush=True)
+                    self.show("", "grasp", "stopped")
                 if done is False and not self.cancel():
                     return 1
                 again = done is not None

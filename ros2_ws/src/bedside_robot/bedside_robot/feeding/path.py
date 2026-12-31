@@ -164,6 +164,36 @@ def bad(now, legs: dict, c: dict, mouth=None) -> str:
     return ""
 
 
+def homeward(now, c: dict) -> tuple:
+    """온 길을 모를 때 (먹이다 멈춘 뒤 프로그램을 다시 켬) 지금 자세에서 홈까지: (물러나는 점들, 홈으로 가는 점들). 없으면 NoWay.
+    낮으면 똑바로 올라간다. 높으면 사람 반대쪽으로 곧게 물러난다: 손이 온 방향, 그다음 -x. 입 앞에서 돌린 손목(stop.turn_deg)은 필요하면 먼저 되돌린다.
+    가장 짧게 물러나는 것부터. 한계는 먹여주기의 것 그대로다."""
+    lim, now, why = c["limits"], np.asarray(now, float), "홈까지 갈 길이 없어요"
+    p, r = joint_path.frame(now, lim["links"])
+    if p[2] < lim["low"]["max"][2]:
+        moves = [np.array([0, 0, z]) for z in (0.0, 0.10, 0.20, 0.30, 0.40, 0.50)]
+    else:
+        came = -r[:, 2] * [1, 1, 0]
+        ways = [w / np.linalg.norm(w) for w in (came, np.array([-1.0, 0, 0])) if np.linalg.norm(w) > 0.5 and w[0] < 0]
+        moves = [w * d + [0, 0, z] for z in (0.0, -0.01, -0.03) for d in np.arange(0.0, 0.65, 0.05) for w in ways or [np.array([-1.0, 0, 0])]]
+    turn = math.radians(c["stop"]["turn_deg"])
+    for spin in (0.0, -turn, turn):
+        base = now + [0, 0, 0, 0, 0, spin]
+        for m in moves:
+            first = joint_path.line(base, p + m, lim["links"]) if np.any(m) else []
+            if first is None:
+                continue
+            legs, at, bad = ([base, *first] if spin else first, [np.asarray(c["start_joints"], float)]), now, ""
+            for leg in legs:
+                if leg and not bad:
+                    bad = joint_path.check(at, split(at, leg, c), lim) or body.check(at, leg, lim["links"], c["body"], c["floor"], walls=lim["forbidden_boxes"])
+                    at = leg[-1]
+            if not bad:
+                return legs
+            why = bad
+    raise NoWay(why)
+
+
 def split(now, points, c: dict) -> list:
     return list(joint_path.split(now, points, c["limits"]["first_jump"] * 0.9)[1:])
 

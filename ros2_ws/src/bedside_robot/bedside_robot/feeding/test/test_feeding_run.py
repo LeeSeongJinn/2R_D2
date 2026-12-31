@@ -510,3 +510,26 @@ def test_joined_legs_take_a_new_force_base_where_they_used_to_stop():
     assert seen[0] is None and seen[1] is None                # 과자 위로, 내려가기
     assert seen[2][1] == 1 and abs(seen[2][0] - 0.045) < 0.01
     assert seen[3] == seen[4] == (step,) and seen[5] is None and seen.count((step,)) >= 4
+
+
+@pytest.mark.parametrize("mouth", [(1.10, -0.06, 0.57), (1.155, 0.0, 0.60), (1.16, 0.06, 0.64)])
+def test_home_from_every_place_without_knowing_the_way_it_came(mouth):
+    """먹이다 멈춘 뒤 프로그램을 다시 켜면 온 길을 모른다. 손을 눕힌 자세마다 홈으로 가지 못했다 (실물 2026-12-30)."""
+    there = SimpleNamespace(point=np.array(mouth), facing=MOUTH.facing)
+    f, arm = setup(measure=lambda: there, find=lambda: (0.47, 0.0, None))
+    f.scan, stops, go = True, {}, f._go
+    f._go = lambda name, *a, **k: (go(name, *a, **k), stops.update({name: arm.joints().copy()}))
+    assert run(f)[0] == "handed" and {"scan", "above", "down", "up", "carry", "near", "turn"} <= set(stops)
+    for name, q in stops.items():
+        again = MockJointArm(q, held_width=0.015, fast=600.0)
+        tip = path.joint_path.frame(q, C["limits"]["links"])[0]
+        g = Feeder(again, f.c, None)
+        away, _ = path.homeward(q, f.c)
+        assert all(path.joint_path.frame(p, C["limits"]["links"])[0][0] <= tip[0] + 0.003 for p in away), name      # 사람 쪽으로 가지 않는다
+        assert g.homeward(lambda: "") == "" and g._home() and again.grips == [], name
+
+
+def test_home_without_the_way_stops_when_told():
+    f, arm = setup()
+    was = arm.joints().copy()
+    assert f.homeward(lambda: "사람이 멈춤") == "사람이 멈춤" and np.allclose(arm.joints(), was)
