@@ -71,6 +71,8 @@ class VlaSideRun(SideRun):
                 self._go(points, f"{text} (모델)")
             if there:
                 self._event("model_done", segments=self.r.segments)
+                if self.rescue:
+                    self._to_look(end, gone)
                 return
             still = 0 if points else still + 1
             if still >= self.c["loop"]["stuck"]:
@@ -96,6 +98,18 @@ class VlaSideRun(SideRun):
         if not points and not there:
             return [], False, "움직이지 않으려 함"
         return points, there, ""
+
+    def _to_look(self, end, gone: list) -> None:
+        """모델이 다 온 뒤, 다시 재는 자리(규칙 길의 끝)로 옮긴다. 길이 막히면 온 자리에서 그대로 잰다.
+        v3가 멈춘 자리는 병을 거의 바로 위에서 봐서(카메라 기울기 7~10도) 투명한 병의 깊이가 비어 두 번 다 못 쟀다. 잰 사진들은 13~19도 (실물 2026-12-30, 31)."""
+        now = np.asarray(self.arm.joints(), float)
+        points = list(joint_path.split(now, [end], 0.05)[1:])
+        why = joint_path.check(now, points, self.c["limits"]) or guard(now, points, self.c, self.post)
+        if why:
+            self.say(f"재는 자리로 옮길 길이 없어 여기서 잽니다 ({why})")
+            return
+        gone += [np.asarray(q, float) for q in points]
+        self._go(points, "재는 자리로")
 
     def _by_rule(self, now, end, gone: list, text: str) -> None:
         """지금 자리에서 규칙 길의 다시 재는 자리로 곧장. 길이 막히면 Miss (아무것도 건드리지 않았으니 온 길로 홈에 돌아간다)."""

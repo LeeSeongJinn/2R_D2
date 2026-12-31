@@ -244,7 +244,12 @@ class Jobs:
         if r.ok and self.hands:                                   # 건네고, 당기면 놓고, 홈으로 (give.py. 2026-12-29 사용자 요청)
             blocked = give.Straight().there(np.asarray(self.arm.joints(), float), give.slow_cfg(near))
             if not isinstance(blocked, str):
+                self.arm.trace = []                               # 건네고 돌아오다 멈추면 구간마다의 힘을 남긴다: 닿은 것인지 헛멈춤인지 (실물 2026-12-31, 홈으로 가다 15.0N)
                 g = give.give(self.arm, near, self.watch, self.say)
+                if not g.ok:
+                    with open(ROOT / "logs/give_stops.jsonl", "a", encoding="utf-8") as f:
+                        f.write(json.dumps({"t": time.strftime("%F %T"), "why": g.reason, "stage": g.stage, "released": g.released, "joints": np.asarray(self.arm.joints(), float).round(4).tolist(),
+                                            "trace": self.arm.trace}, ensure_ascii=False, default=str) + "\n")
                 return ("done", g.reason) if g.ok else ("halted", f"{g.reason} (단계: {g.stage}{', 놓음' if g.released else ''})")
             self.say(f"건네줄 곳으로 갈 길이 없어 홈에서 놓습니다 ({blocked})")
         why = self.home(near)
