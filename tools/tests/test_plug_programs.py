@@ -579,3 +579,11 @@ def test_starting_off_the_hole_on_purpose_stays_inside_the_search():
 def test_report_compares_the_two_ways():
     rows = [{"way": w, "result": r, "tries": n, "seek_s": 10.0 * n, "peak_n": 9.0} for w, r, n in (("rule", "ok", 3), ("rule", "missed", 29), ("rl", "ok", 2), ("rl", "missed", 0))]
     assert pt.report(rows).splitlines()[0].startswith("기존 방식: 성공 1 / 2") and "강화학습: 성공 1 / 1" in pt.report(rows)
+
+
+def test_the_full_depth_comes_from_the_settings_not_from_local_logs():
+    """2026-12-30: 잰 높이가 git에 없는 logs/에만 있어 다른 PC에서 출발하지 못했다."""
+    from bedside_core.config import config_path, load_config
+    plug = load_config(config_path(ROOT, "top.yaml"))["things"]["adapter"]["plug"]
+    assert pp.notes() == []                                       # 기록이 하나도 없는 PC
+    assert pt.last_full() == plug["full"] and 0.005 < plug["full"] - plug["socket"][2] < 0.05      # 꽂힌 것을 쥔 손끝보다 윗면이 조금 높다

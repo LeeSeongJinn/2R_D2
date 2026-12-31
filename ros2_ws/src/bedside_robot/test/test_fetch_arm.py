@@ -407,3 +407,64 @@ def test_stop_word_in_front_of_the_mouth_stops_there(make):
 def test_snack_needs_checked_ingredients(make):
     rig = snack_rig(make, None)
     assert not snack_goal(rig).accepted and rig.back.commands() == 0
+
+
+def test_cancel_while_carrying_the_snack_says_it_is_still_held(make):
+    """과자를 들고 입 쪽으로 가는 중에는 '쥐고 있음'이 아니어서, 그때 취소하면 간호사를 부르지 않았다 (2026-12-27)."""
+    rig = snack_rig(make)
+    close = rig.back.arm.close_gripper
+
+    def close_and_linger():
+        close()
+        time.sleep(2.0)                # 쥔 채 가는 동안 노드가 상태를 물을 틈
+    rig.back.arm.close_gripper = close_and_linger
+    handle = snack_goal(rig)
+    assert handle.accepted
+    assert rig.wait(lambda: rig.state().holding_object_id == "snack", 30)
+    assert not rig.node.arm.feeding
+    rig.future(handle.cancel_goal_async())
+    r = result(rig, handle)
+    assert not r.success and rig.state().holding_object_id == "snack"
+
+
+@pytest.mark.parametrize("extra,want", [({"holding": True}, True), ({}, None)])
+def test_what_is_held_at_the_end_of_a_job_is_told_and_an_old_server_clears_nothing(extra, want):
+    """끝난 때 쥐고 있는지 알린다. holding을 보내지 않는 예전 서버는 알던 것을 지우지 않는다."""
+    link = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml"))["fetch_link"]
+    seen = [dict(mode="mock", state="idle", job=6)]
+
+    class Arm(FetchArm):
+        def _call(self, path, body=None, timeout=None, headers=None):
+            if path.startswith("/state"):
+                return 200, dict(seen[-1])
+            if path == "/fetch":
+                seen.append(dict(mode="mock", state="working", job=7))
+                done = {"job": 7, "result": "missed", "message": "못 집었어요", **extra}
+                threading.Timer(0.4, lambda: seen.append(dict(mode="mock", state="idle", job=7, done=done))).start()
+                return 202, {"job": 7}
+            return 200, {}
+    arm, told = Arm(link, "mock"), []
+    try:
+        time.sleep(0.2)
+        arm.deliver("water", threading.Event(), lambda phase, holding: told.append(holding))
+        assert (True in told) == bool(want) and (want is None or told[-1] is True)
+    finally:
+        arm.close()
+
+
+def test_after_the_server_recovers_the_next_request_is_taken(make):
+    """과자를 들고 가다 취소하면 서버가 복구한 뒤에도 '물건을 쥐고 있음'으로 거부하면 안 된다."""
+    rig = snack_rig(make)
+    close = rig.back.arm.close_gripper
+
+    def close_and_linger():
+        close()
+        time.sleep(2.0)
+    rig.back.arm.close_gripper = close_and_linger
+    handle = snack_goal(rig)
+    assert rig.wait(lambda: rig.state().holding_object_id == "snack", 30)
+    rig.future(handle.cancel_goal_async())
+    result(rig, handle)
+    rig.back.arm.close_gripper = close
+    assert rig.wait(lambda: not rig.node.arm.fault and rig.node.arm.state().get("holding") is False, 20)
+    assert snack_goal(rig).accepted, rig.node.refused

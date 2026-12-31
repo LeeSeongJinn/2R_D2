@@ -12,6 +12,7 @@ from datetime import datetime
 
 from ..korean import josa
 from ..llm.fake import Intent
+from ..safety import command
 from ..safety.patient import check_delivery
 from ..safety.path import PHASES
 from .commands import NO, asked_item, wants_undo
@@ -103,7 +104,8 @@ class Dialog:
     def __init__(self, llm, store, confirm_answer_s: float, clock, max_age_h: float = 12,
                  objects_stale_s: float = 2.0, gaze: dict | None = None,
                  ray: dict | None = None, look_wait_s: float = 3.0, movable=(), search=(), desk: dict | None = None, direct=(), at_once: bool = False,
-                 fixed=()):
+                 fixed=(), screen: dict | None = None):
+        self.screen = screen                 # common.yaml command_screen. 없으면 명령 검문을 하지 않는다 (시험용)
         self.llm, self.store, self.clock = llm, store, clock
         self.confirm_answer_s, self.max_age_h, self.stale_s = confirm_answer_s, max_age_h, objects_stale_s
         self.state = IDLE
@@ -222,6 +224,9 @@ class Dialog:
                 back = self.holding and self.returning
                 return [Cancel(), Say("취소하고 제자리에 둘게요" if back else "취소할게요")]
             return [Say("지금 하는 중이에요")]
+        harm = self._screen(text, intent)        # 규칙 점수. LLM 점수는 _request에서도 본다
+        if harm:
+            return self._refuse_harm(harm)
         if self.state == CONFIRMING:
             return (self._answer_undo if self.undoing else self._answer)(request_id, text)
         if self.state == CHOOSING:
@@ -266,7 +271,7 @@ class Dialog:
                 self._mark("grasp", "cancelled")
                 if not self.holding:
                     return [Say("네, 취소했어요")]
-                return [Say("취소했어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, "취소: 로봇이 물건을 쥔 채 섰어요", self.said)]
+                return self._stayed_with_it()
             self._mark("grasp", "failed", reason)      # 돌려놓지 못함: 쥔 채 멈췄을 수 있다
             return [CallNurse(uuid.uuid4().hex, False, reason, ""), Say("제자리에 두지 못했어요. 간호사를 부를게요")]
         if handed:
@@ -276,6 +281,9 @@ class Dialog:
         if item and item.intake == "food" and reason and reason != "거부됨" and not classify(reason):       # 자리를 옮기거나 고개를 들면 되는 일이 많아 이유를 말해 준다
             return [Say(f"{reason}. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"먹여주기 실패: {reason}", self.said)]
         return [Say(("가까이 옮기지" if self.where == CLOSER else "가져다 드리지") + " 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"전달 실패: {reason}", self.said)]
+
+    def _stayed_with_it(self) -> list:
+        return [Say("취소했어요. 로봇을 봐 달라고 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, "취소: 로봇이 물건을 쥔 채 섰어요", self.said)]
 
     def on_emergency(self, kind: str, event_id: str, said: str) -> list:
         out: list = []
@@ -309,6 +317,9 @@ class Dialog:
     def _request(self, request_id: str, text: str, intent=None) -> list:
         items = self.store.items()
         intent = intent or self.llm.interpret(text, items)
+        harm = self._screen(text, intent)
+        if harm:
+            return self._refuse_harm(harm)
         if intent.kind == "unknown" and asked_item(text, items):         # LLM이 끊겨도 "물통 줘"는 알아듣는다
             intent = Intent("deliver", asked_item(text, items))
         if not items and intent.kind in ("deliver", "closer", "choose", "that", "unknown"):
@@ -390,7 +401,11 @@ class Dialog:
             return [Say("제자리에 돌려놓았어요")]
         if self.cancelling:
             self.cancelling = False
-            return [Say("네, 취소했어요")]
+            if reason == STAYED and self.holding:
+                return self._stayed_with_it()
+            if reason in ("취소", "거부됨", STAYED):
+                return [Say("네, 취소했어요")]
+            return [Say("돌려놓지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"되돌리기 실패: {reason}", self.said)]
         why = reason if reason and reason != "거부됨" and not classify(reason) else "지금은 돌려놓을 수 없어요"      # 스피커로 나갈 말이라 정지어가 든 이유는 말하지 않는다
         if "직원" in reason:                                       # 로봇이 사람을 불러 달라고 한 것만. 출발하지 않은 것은 이유만 말한다
             return [Say("돌려놓지 못했어요. 간호사를 부를게요"), CallNurse(uuid.uuid4().hex, False, f"되돌리기 실패: {reason}", self.said)]
@@ -490,6 +505,18 @@ class Dialog:
         self.state, self.candidates = IDLE, []
         self._mark("safety", "refused", reason)
         return [Say(reason)]          # 거절은 알리기만 한다. 호출은 환자가 "간호사 불러"로 (2026-12-25 사용자 결정)
+
+    def _screen(self, text: str, intent=None) -> str:
+        """거부할 때 할 말. 그만두라는 말과 간호사 호출은 막지 않는다 (새 전달을 시작하지 않는다)."""
+        if self.screen is None or intent is not None and intent.kind in ("cancel", "call_nurse"):
+            return ""
+        if intent is None:
+            return command.screen(text, self.screen)
+        return command.screen(text, self.screen, intent.risk, intent.category)
+
+    def _refuse_harm(self, reason: str) -> list:
+        self.undoing = None
+        return self._refuse(reason)
 
     def _answer(self, request_id: str, text: str) -> list:
         t = compact(text)

@@ -11,6 +11,8 @@ class Intent:
     kind: str                 # deliver | closer | choose | that | undo | call_nurse | cancel | unknown
     label: str = ""
     options: tuple = ()       # choose일 때 되물을 물건들
+    risk: float | None = None # LLM이 매긴 해로움 0~1. None: 점수 없음 (규칙만 본다)
+    category: str = ""        # harm_person | harm_property | benign
 
 
 class FakeLLM:

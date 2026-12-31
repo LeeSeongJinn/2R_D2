@@ -70,10 +70,6 @@ def charger(x: float, y: float, yaw: float = 0.0) -> Body:
     return Body("charger", x, y, yaw, [("box", 0.035, 0.020, 0.0, 0.028, (235, 235, 235))])
 
 
-def airpods(x: float, y: float, yaw: float = 0.0) -> Body:
-    return Body("airpods", x, y, yaw, [("box", 0.030, 0.0225, 0.0, 0.0215, (250, 250, 250))])
-
-
 def adapter(x: float, y: float, yaw: float, bottom: float) -> Body:
     """핀을 아래로 세운 충전기 어댑터. 검출기는 이것도 charger라고 한다. bottom: 핀 끝의 높이 (로봇 기준)."""
     return Body("charger", x, y, yaw, [("box", 0.0205, 0.013, 0.019, 0.075, (240, 222, 212)), ("box", 0.012, 0.003, 0.0, 0.019, (90, 90, 90))], bottom - TABLE)
@@ -347,6 +343,30 @@ class PlugWorld(FakeWorld):
         super().open_gripper()
         if b is not None:
             b.up = up                                        # 구멍이나 거치대에 꽂힌 채로 남는다
+
+
+class PullWorld(PlugWorld):
+    """멀티탭에 끝까지 꽂힌 어댑터를 뽑는다. need: 움직이기 시작하는 힘, slide: 그 뒤 빠지는 동안의 힘, grip: 손가락이 미끄러지는 힘 (N).
+    drop: 미끄러지면 손에서 아주 빠진다. 아니면 grip만큼 끌리며 손만 올라간다. 1mm에 13N 휜다. 실물의 뽑는 힘은 모른다."""
+    need, slide, grip, drop = 18.0, 12.0, 60.0, False
+
+    def close_gripper(self) -> None:
+        super().close_gripper()
+        self.free, self.moved, self.seat = False, False, joint_path.frame(self.joints(), self.links)[0][2]          # seat: 당기는 힘이 0인 손끝 높이
+
+    def _push_back(self, p) -> float:
+        if not self.got or self.free:
+            return 0.0
+        n = 13000.0 * (p[2] - self.seat)
+        if n > self.grip:                                     # 손만 올라간다
+            if self.drop:
+                self.got, self.w = None, 0.0
+                return 0.0
+            self.seat = p[2] - self.grip / 13000.0
+        elif n > (self.slide if self.moved else self.need):
+            self.moved, self.seat = True, p[2] - self.slide / 13000.0
+            self.free = self.seat > self.full + self.pin
+        return 0.0 if self.free else -13000.0 * (p[2] - self.seat)
 
 
 class FakeCamera:

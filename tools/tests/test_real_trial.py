@@ -122,6 +122,17 @@ def test_go_still_stops_without_a_box_or_after_a_failure(arm, monkeypatch, tmp_p
     assert "멈춤: 갑 전체가 안 보여요" in capsys.readouterr().out                         # 멈춘 이유는 줄여도 꼭 보인다
 
 
+def test_open_works_without_a_camera(arm, monkeypatch):
+    def no_camera():
+        raise RuntimeError("No device connected")
+    opened, arm.q = [], np.array(CFG["start_joints"])
+    arm.open_gripper = lambda: opened.append(1)
+    for name, f in (("connect", lambda *a: arm), ("topic_camera", no_camera), ("Camera", no_camera)):
+        monkeypatch.setattr(rt, name, f)
+    monkeypatch.setattr(sys, "argv", ["real_trial.py", "--open"])
+    assert rt.main() == 0 and opened == [1] and arm.log == []
+
+
 def test_open_only_opens_at_home_and_never_moves_the_arm(arm, monkeypatch):
     opened = []
     monkeypatch.setattr(arm, "open_gripper", lambda: opened.append(1))

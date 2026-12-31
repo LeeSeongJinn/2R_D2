@@ -135,6 +135,8 @@ def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=(), on_th
 class SimArm:
     """ActArm과 같은 모양의 팔. 물리는 Clock.sleep에서만 진행된다."""
 
+    holding = False                      # 그리퍼를 닫은 뒤 아직 열지 않았다
+
     def __init__(self, start, links, parts: dict, bodies: list, c: dict, dice: dict, frame=None, every: float = 1 / 30, walls=(), on_thing: str = "", around: str = ""):
         self.c, self.dice, self.links, self.things = c, dice, links, bodies
         self.m = mujoco.MjModel.from_xml_string(build(links, parts, bodies, c, dice, walls, on_thing, around))
@@ -292,6 +294,7 @@ class SimArm:
 
     def close_gripper(self) -> None:
         self.marks["before"], self.marks["early"] = self.at(), {k: v for k, v in self.log.items() if k[0] == "판"}      # 닫기 전에 손가락이 닿은 것
+        self.holding = True
         self.grip(2 * self.dice["force"])
         self._until_still()
         self.marks["closed"] = self.at()
@@ -302,6 +305,7 @@ class SimArm:
             self.held_at = self.at()[0]
         self.grip(-2 * 40.0)
         self._until_still()
+        self.holding = False
         self.grip(-5.0)                            # 끝까지 벌린 뒤에는 세게 밀지 않는다. 밀면 끝을 넘어 실물(10cm)보다 더 벌어진다
 
     # ── 카메라가 보는 테이블 ──

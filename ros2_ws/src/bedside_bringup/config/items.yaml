@@ -3,5 +3,4 @@ water:   {names: [물, 물통, 생수], intake: drink, ml: 200, ingredients: []}
 cup:     {names: [컵, 물컵, 종이컵], intake: drink, ml: 200, ingredients: []}      # 비었는지 모르므로 물이 든 것으로 본다
 tissue:  {names: [곽티슈, 휴지, 티슈], intake: none, ml: 0, ingredients: []}
 charger: {names: [충전기, 충전선], intake: none, ml: 0, ingredients: []}
-airpods: {names: [에어팟, 이어폰], intake: none, ml: 0, ingredients: []}
-snack:   {names: [과자, 막대과자], intake: food, ml: 0, ingredients: null}      # 먹여주기. ★확인: 쓸 과자의 포장에 적힌 성분을 적는다. 비어 있는 동안은 거부한다
+snack:   {names: [간식, 과자, 막대과자], intake: food, ml: 0, ingredients: [wheat, milk, sugar, egg, soy, peanut, nuts]}      # 먹여주기. ★확인: 포장을 본 값이 아니다. 흔한 알레르기 성분을 넓게 적었다 (2026-12-30 사용자 요청). 과자를 정하면 포장대로 고친다

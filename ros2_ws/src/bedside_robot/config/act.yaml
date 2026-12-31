@@ -161,9 +161,6 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
     충전기: charger
     충전선: charger
     charger: charger
-    에어팟: airpods
-    이어폰: airpods
-    airpods: airpods
     휴지: tissue
     티슈: tissue
     곽티슈: tissue
@@ -189,6 +186,6 @@ fetch:                         # 시선 화면 → 로봇 서버 (tools/act/fetc
   mock:                        # 모의 실행 (가짜 팔). 장비를 안 움직인다
     fast: 4.0                  # 가짜 팔이 실제 시간보다 이만큼 빨리 움직인다
     box: [0.40, 0.00, 0.36]    # 티슈를 뽑아 든 손끝 위치 (녹화의 done_z 근처)
-    things: {bottle: [0.65, -0.05, 0.4], cup: [0.65, -0.05], charger: [0.45, -0.05, 0.4], airpods: [0.45, 0.05, 2.0], tissue_box: [0.45, 0.06, 0.2]}   # 만들어 낸 테이블에 놓는 자리 (x, y, 방향)
-    put: {bottle: [0.62, 0.12, 0.9], cup: [0.62, 0.12], charger: [0.42, 0.10, 1.2], airpods: [0.42, -0.10, 0.5]}      # 건네받은 사람이 다시 내려놓는 자리 (되돌리기를 보려고)
+    things: {bottle: [0.65, -0.05, 0.4], cup: [0.65, -0.05], charger: [0.45, -0.05, 0.4], tissue_box: [0.45, 0.06, 0.2]}   # 만들어 낸 테이블에 놓는 자리 (x, y, 방향)
+    put: {bottle: [0.62, 0.12, 0.9], cup: [0.62, 0.12], charger: [0.42, 0.10, 1.2]}      # 건네받은 사람이 다시 내려놓는 자리 (되돌리기를 보려고)
     lift_s: 3.0                # 건네줄 곳에 선 뒤 이만큼 지나면 사람이 당긴 것으로 친다

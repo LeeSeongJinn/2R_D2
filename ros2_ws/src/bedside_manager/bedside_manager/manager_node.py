@@ -15,7 +15,7 @@ from std_msgs.msg import Bool
 from bedside_core.config import config_path, load_config
 from bedside_core.dialog import fsm
 from bedside_core.dialog.commands import points_at, wants_closer, wants_undo
-from bedside_core.dialog.emergency_words import compact, wants_help
+from bedside_core.dialog.emergency_words import calls_nurse, compact, wants_help
 from bedside_core.env import load_env
 from bedside_core.llm.fake import FakeLLM
 from bedside_core.store import make_store
@@ -36,7 +36,8 @@ class ManagerNode(Node):
                                  cfg["card_max_age_h"], cfg["objects_stale_s"], cfg["gaze"],
                                  cfg["gaze_ray"], cfg["timeouts"]["look_wait_s"],
                                  cfg["fetch_link"]["closer"]["items"], cfg["fetch_link"]["search"], cfg["desk_camera"],
-                                 cfg["fetch_link"]["direct"], direct, cfg["fetch_link"]["fixed"])
+                                 cfg["fetch_link"]["direct"], direct, cfg["fetch_link"]["fixed"],
+                                 screen=cfg["command_screen"])
         self.pub_prompt = self.create_publisher(PatientPrompt, "patient_prompt", 10)
         # 간호사 화면(backend)이 잠깐 꺼져 있어도 다시 켜지면 받도록 최근 호출을 들고 있는다
         self.pub_call = self.create_publisher(NurseCall, "nurse_call", QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -65,7 +66,7 @@ class ManagerNode(Node):
 
     def _on_utterance(self, m) -> None:
         self.request_id = m.request_id
-        if self.remote and self.dialog.state == fsm.IDLE and not (wants_help(m.text) or "간호사" in compact(m.text)):
+        if self.remote and self.dialog.state == fsm.IDLE and not (wants_help(m.text) or "간호사" in compact(m.text) or calls_nurse(m.text)):
             self.asked += 1             # 새 요청이 오면 앞말의 늦은 해석은 버린다
             if points_at(m.text) or wants_undo(m.text) or wants_closer(m.text, self.store.items()):        # 규칙으로 아는 말은 LLM에 묻지 않는다
                 self._run(self.dialog.on_utterance(m.request_id, m.text))

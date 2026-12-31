@@ -210,7 +210,7 @@ def test_detector_folder_is_found_from_the_repo_not_the_current_folder(monkeypat
         fs.open_gate_detector(cfg)
 
 
-@pytest.mark.parametrize("item", ["물통", "컵", "충전기", "에어팟"])
+@pytest.mark.parametrize("item", ["물통", "컵", "충전기"])
 def test_other_things_are_measured_picked_and_handed_over(item):
     svc, b = service()
     done = threading.Event()
@@ -253,11 +253,11 @@ def test_cups_and_bottles_go_down_without_the_low_limit_and_the_handover_keeps_i
         c = fs.thing_config(t, moves=False)
         assert c["force"]["down"] == c["force"]["travel"] == 40.0, t
         assert max(slow_cfg(c)["force"][k] for k in ("down", "travel", "total")) <= CFG["give"]["force_n"] == 15.0
-    assert all(fs.thing_config(t, moves=False)["force"]["down"] == CFG["force"]["down"] == 8.0 for t in ("charger", "airpods"))
+    assert all(fs.thing_config(t, moves=False)["force"]["down"] == CFG["force"]["down"] == 8.0 for t in ("charger",))
 
 
 def test_real_arm_refuses_things_nobody_approved():
-    for t in ("airpods", "adapter"):
+    for t in ("adapter",):
         with pytest.raises(Exception, match="승인"):
             fs.thing_config(t, moves=True)
     for t in ("bottle", "bottle_lying", "cup", "cup_lying", "charger"):       # 컵은 2026-12-26, 충전기는 2026-12-29 사용자 승인
@@ -286,7 +286,7 @@ def do(svc, start):
 def test_undo_one_by_one_and_tissue_is_not_on_the_list():
     svc, b = service()
     assert svc.undo()[0] == 400 and svc.status.get()["undo"] is None
-    assert do(svc, lambda: svc.fetch("에어팟"))["result"] == "handed"
+    assert do(svc, lambda: svc.fetch("컵"))["result"] == "handed"
     assert do(svc, lambda: svc.fetch("충전기"))["result"] == "handed"
     assert do(svc, lambda: svc.fetch("휴지"))["result"] == "handed"
     u = svc.status.get()["undo"]
@@ -297,7 +297,7 @@ def test_undo_one_by_one_and_tissue_is_not_on_the_list():
     assert st["result"] == "returned", st["message"]
     home = CFG["fetch"]["mock"]["things"]["charger"]
     assert b.at["charger"][:2] == pytest.approx(home[:2], abs=0.006)
-    assert svc.status.get()["undo"]["name"] == "에어팟"
+    assert svc.status.get()["undo"]["name"] == "컵"
     assert do(svc, svc.undo)["result"] == "returned" and svc.status.get()["undo"] is None and svc.undo()[0] == 400
 
 

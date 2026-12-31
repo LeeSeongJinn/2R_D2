@@ -26,8 +26,7 @@ def trial(tmp_path, *args) -> dict:
     ("--thing", "bottle", "--seed", "12", "--set", "spike=0", "advance=1.6", "mass=2.0", "pad=0.45", "mu=0.4"),      # side.back이 0이면 마디가 34N으로 밀고 미끄러졌다
     ("--thing", "cup", "--seed", "200", "--kind", "near", "--set", "spike=5"),                                       # 옆의 병을 컵으로 셌다
     ("--thing", "charger", "--seed", "0", "--set", "spike=0"),
-    ("--thing", "airpods", "--seed", "0", "--set", "spike=0"),
-], ids=["bottle_heavy", "cup_beside_bottle", "charger", "airpods"])
+], ids=["bottle_heavy", "cup_beside_bottle", "charger"])
 def test_picks_and_hands_over_cleanly(args, tmp_path):
     r = trial(tmp_path, *args)
     assert r["ok"], (r["result"], r["text"], r["bad"])

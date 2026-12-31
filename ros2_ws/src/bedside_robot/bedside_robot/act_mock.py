@@ -9,6 +9,8 @@ from bedside_core.safety.joint_path import split
 
 
 class MockJointArm:
+    holding = False                      # 그리퍼를 닫은 뒤 아직 열지 않았다 (로봇 서버가 알린다)
+
     def __init__(self, start, held_width: float = 0.0012, fast: float = 1.0):
         self.q, self.w, self.held, self.fast = np.array(start, float), 0.1, held_width, fast
         self.path, self.t0, self.seconds, self.stops, self.push = None, 0.0, 1.0, 0, np.zeros(3)
@@ -47,11 +49,11 @@ class MockJointArm:
         self.path, self.stops = None, self.stops + 1
 
     def close_gripper(self) -> None:
-        self.w = self.held
+        self.w, self.holding = self.held, True
         self.grips.append("close")
 
     def open_gripper(self) -> None:
-        self.w = 0.1
+        self.w, self.holding = 0.1, False
         self.grips.append("open")
 
 

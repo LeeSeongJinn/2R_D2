@@ -16,6 +16,16 @@ tar -xf data/download/20261223_192018.tar -C data/vla
 ```
 브라우저로도 된다: http://192.168.1.5:9001 (계정 `bedside`).
 
+## 목소리 견본 받기 (화자 확인)
+조원 4명(충만, 성진, 선우, 승우)의 견본이다. 녹음이 아니라 숫자 묶음이지만 생체정보라 **팀 밖으로 옮기지 않고 git에 올리지 않는다.** 본인이 원하면 지운다.
+```bash
+tools/data_put.sh get voice_id/v1/voiceprint.npz data/voice_id     # 저장소 최상위에서. 이미 있으면 먼저 옮긴다
+venvs/speaker/bin/python tools/voice_id/enroll.py --list
+```
+- 같은 모델(`voice.yaml`의 `voice_id.model`)이 `models/speaker/`에 있어야 한다. 없으면 MLflow `speaker-campplus` v1.
+- 마이크가 다르면 점수가 달라질 수 있다 (확인 안 함). 자주 거부되면 그 PC에서 다시 등록한다.
+- 사람이 늘거나 다시 등록하면 `voice_id/v2`로 올린다.
+
 ## 저장 위치 규칙
 ```
 act/<작업>/raw/<녹화 시각>.tar     원본 녹화 1회 = 파일 하나
