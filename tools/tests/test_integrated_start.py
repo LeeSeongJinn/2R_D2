@@ -215,3 +215,18 @@ def test_a_slow_driver_still_linked_is_not_killed(real, tmp_path):
     f.write_text(f.read_text().replace("driver 60 driver_ready", "driver 1 driver_ready"))
     r, _ = start([])
     assert r.returncode == 1 and left() == 3 and "껐다 켭니다" not in r.stdout
+
+
+def test_mix_turns_on_three_models_and_tells_the_program(start, tmp_path):
+    ss = tmp_path / "bin/ss"
+    ss.write_text(ss.read_text().replace('case "$*" in', 'case "$*" in *8791*) grep -q "port 8791" "$LOG" && echo x;; *8793*) grep -q "port 8793" "$LOG" && echo x;;', 1))
+    for d in ("first/checkpoints/050000", "cup_v1/checkpoints/010000"):
+        p = tmp_path / "ros2_ws/src/bedside_robot/handover/data/act/runs" / d / "pretrained_model"
+        p.mkdir(parents=True)
+        (p / "model.safetensors").touch()
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "HOME": str(tmp_path), "CUP_MODEL": str(tmp_path / "m")}
+    r = subprocess.run([str(tmp_path / "tools/integrated/start.sh"), "--all", "--mix", "--text", "--measured"], env=env, capture_output=True, text=True, timeout=50)
+    log = (tmp_path / "log").read_text()
+    assert all(f"--port {p} --model" in log for p in (8791, 8792, 8793)), (r.stdout, r.stderr)
+    assert "first/checkpoints/050000" in log and "cup_v1/checkpoints/010000" in log
+    assert "RUN tools/integrated/run.py --measured --mix" in log

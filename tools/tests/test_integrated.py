@@ -559,6 +559,42 @@ def test_one_model_is_asked_for_all_three_in_the_words_it_learned(monkeypatch):
     assert sent == [*words, words[0]] and len(made) == 1
 
 
+def test_mix_asks_each_job_from_its_own_model(monkeypatch):
+    """--mix: 휴지는 ACT, 컵은 컵만 배운 모델, 병과 붓기는 v1. 하나라도 못 이으면 나머지 연결을 닫고 끝낸다."""
+    from integrated import run
+    sent, closed = [], []
+
+    class Client:
+        def __init__(self, m):
+            self.m = m
+
+        def ask(self, *a):
+            sent.append((self.m["port"], self.m["task"]))
+
+        def close(self):
+            closed.append(self.m["port"])
+
+    def model(cfg):
+        m = cfg["smolvla_pour"]
+        if m["port"] == dead:
+            raise SystemExit("꺼져 있음")
+        return run.pt.Tasks(Client(m), m["tasks"])
+    dead = None
+    monkeypatch.setattr(run.pt, "model", model)
+    act, cfgs = run.configs(N(check=True, step=False))
+    tasks = run.one_model(act, cfgs, True)
+    for name in ("tissue", "cup", "grasp", "carry", "tilt", "upright"):
+        tasks.at(name).ask(None, None, None)
+        tasks.at(name).step("reach").ask(None, None, None)
+    pour = (8792, "pour from the bottle into the cup")
+    want = [(8791, "pull a tissue out of the box"), (8793, "pick up the cup"), (8792, "pick up the bottle"), pour, pour, pour]
+    assert sent == [w for w in want for _ in range(2)]
+    dead = 8792
+    with pytest.raises(SystemExit):
+        run.one_model(act, cfgs, True)
+    assert sorted(closed) == [8791, 8793]
+
+
 def test_the_charger_is_kept_out_of_the_pictures_for_the_models(monkeypatch, rig):
     r = rig(CHARGER)
     r.table.survey(["물"], ways=False)

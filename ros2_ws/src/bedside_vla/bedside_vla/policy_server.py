@@ -1,6 +1,6 @@
 """학습한 모델을 켜 두고 물으면 답한다. 이 스크립트는 로봇을 움직이지 않는다. 이 PC 안에서만 접속된다.
   cd ~/leash_arm && env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py --port 8790 --model <pretrained_model 폴더>
-SmolVLA만 켠다. 포트는 act.yaml과 같아야 한다.
+SmolVLA와 ACT(휴지, 통합 프로그램 --mix)를 켠다. 포트는 act.yaml과 같아야 한다.
 """
 import argparse
 import hashlib
@@ -23,7 +23,7 @@ class Policy:
         import torch
         from lerobot.policies.factory import get_policy_class, make_pre_post_processors
         self.kind = json.loads((Path(path) / "config.json").read_text(encoding="utf-8"))["type"]
-        if self.kind != "smolvla":
+        if self.kind not in ("smolvla", "act"):
             raise SystemExit(f"이 프로그램이 모르는 모델입니다: {self.kind}")
         self.torch, self.sha256 = torch, hashlib.sha256((Path(path) / "model.safetensors").read_bytes()).hexdigest()
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -35,19 +35,21 @@ class Policy:
         self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.size, "warm up")       # 첫 답은 느리다
 
     def __call__(self, image_bgr, state, task: str = "") -> np.ndarray:
-        """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py). task: SmolVLA에게 줄 할 일 글."""
+        """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py). task: SmolVLA에게 줄 할 일 글. ACT는 글을 배우지 않아 쓰지 않는다."""
         import cv2
         rgb = cv2.cvtColor(cv2.resize(image_bgr, SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
         t = self.torch
         x = {"observation.images.wrist": t.from_numpy(rgb).permute(2, 0, 1)[None].float() / 255.0,
              "observation.state": t.tensor([state], dtype=t.float32)}
-        if not task:
-            raise ValueError("SmolVLA에는 할 일 글(task)이 있어야 합니다")
-        x["task"] = [task]
-        c = self.net.config                      # 무작위 대신 늘 0에서 시작한다: 같은 사진이면 같은 답 (2026-12-24 비교에서 정함)
-        noise = t.zeros((1, c.chunk_size, c.max_action_dim), device=self.device)
+        more = {}
+        if self.kind == "smolvla":
+            if not task:
+                raise ValueError("SmolVLA에는 할 일 글(task)이 있어야 합니다")
+            x["task"] = [task]
+            c = self.net.config                  # 무작위 대신 늘 0에서 시작한다: 같은 사진이면 같은 답 (2026-12-24 비교에서 정함)
+            more["noise"] = t.zeros((1, c.chunk_size, c.max_action_dim), device=self.device)
         with t.inference_mode():
-            return self.post(self.net.predict_action_chunk(self.pre(x), noise=noise)).float().cpu().numpy()[0]
+            return self.post(self.net.predict_action_chunk(self.pre(x), **more)).float().cpu().numpy()[0]
 
 
 def answer(policy, head: dict, body: bytes) -> dict:
