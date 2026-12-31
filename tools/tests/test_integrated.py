@@ -32,6 +32,12 @@ class Wrong:
         return q + (self.goal - q) * np.linspace(0.02, 1, 50)[:, None], np.ones(50)
 
 
+@pytest.fixture(autouse=True)
+def no_stood_charger(monkeypatch):
+    """이 책상에는 고정대에 세워 둔 충전기(config.yaml stood)가 없다. 있을 때는 test_integrated_fixtures.py에서 본다."""
+    monkeypatch.setitem(desk.C, "stood", None)
+
+
 @pytest.fixture
 def rig(monkeypatch, tmp_path):
     def make(spots=SPOTS, wrong=True, stop=lambda w: ""):
