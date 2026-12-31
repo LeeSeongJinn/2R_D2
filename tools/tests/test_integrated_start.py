@@ -24,7 +24,7 @@ def start(tmp_path):
         (tmp_path / d).mkdir(parents=True)
     shutil.copy(ROOT / "tools/integrated/start.sh", tmp_path / "tools/integrated/start.sh")
     (tmp_path / "m/model.safetensors").touch()
-    for d in ("first/checkpoints/050000", "cup_v1/checkpoints/010000"):
+    for d in ("smolvla1/checkpoints/010000", "cup_v1/checkpoints/010000"):
         p = tmp_path / "ros2_ws/src/bedside_robot/handover/data/act/runs" / d / "pretrained_model"
         p.mkdir(parents=True)
         (p / "model.safetensors").touch()
@@ -225,4 +225,4 @@ def test_three_models_are_turned_on(start, tmp_path):
     start(["--all", "--text"])
     log = (tmp_path / "log").read_text()
     assert all(f"--port {p} --model" in log for p in (8791, 8792, 8793))
-    assert "first/checkpoints/050000" in log and "cup_v1/checkpoints/010000" in log
+    assert "smolvla1/checkpoints/010000" in log and "cup_v1/checkpoints/010000" in log
