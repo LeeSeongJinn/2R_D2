@@ -31,13 +31,17 @@ smolvla_pour:                  # pour_trial.py --vla와 로봇 서버의 물 따
     carry: carry the bottle to the cup
     tilt: tilt the bottle to pour into the cup
     upright: set the bottle upright
-mix:                           # 통합 프로그램(start.sh)이 쓴다: 휴지와 컵은 cup-pour-smolvla v3, 물은 v1 (2026-12-31 사용자). 파일은 tools/integrated/start.sh. v3은 승인 전, 이 조합은 실물 시험 전
-  tissue:                      # 2026-12-31 사용자: ACT 대신 SmolVLA v3로. 승인 전. 글은 위 smolvla_pour와 같게 (전 값: tissue-act v1, sha256 a0ec18745e23dd0c899982f9c0a4291a1dde3f60a919ed3bb14c80cb26cb1ef5, 파일 runs/first/checkpoints/050000, 글 tissue: pull a tissue out of the box)
-    {name: cup-pour-smolvla, version: 3, port: 8791, sha256: 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af, tasks: {tissue_reach: move to the tissue box, tissue_close: grasp the tissue, tissue_lift: pull the tissue out of the box}}
-  cup:                         # cup: 단계를 안 알리고 물을 때 (모델은 다가가기만). 전 값: cup-smolvla v1, sha256 e9f9d4e05b139ab31a7846170a099ae99bb7c9310192b83ab53997340fc346cb, 파일 runs/cup_v1/checkpoints/010000, 글 cup: pick up the cup
-    {name: cup-pour-smolvla, version: 3, port: 8793, sha256: 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af, tasks: {cup: move to the cup, cup_reach: move to the cup, cup_close: grasp the cup, cup_lift: lift the cup}}
-  pour:                        # 2026-12-31 사용자: 붓기는 처음 모델(v1)로. 2026-12-29 실물 붓기 5회 성공 때 (다가간 뒤에는 잰 자리로). v3으로 바꾸려면 위 smolvla_pour의 version, sha256, 병 글 6개
-    {name: cup-pour-smolvla, version: 1, port: 8792, sha256: 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84, tasks: {grasp: pick up the bottle, pour: pour from the bottle into the cup}}
+mix:                           # 통합 프로그램(start.sh)이 쓴다. 2026-12-31 사용자: 셋 다 MLflow의 새 모델 spot-smolvla v1로. 승인 전, 실물 시험 전. 셋의 port와 sha256이 같으면 하나를 같이 쓴다
+                               # place: 손끝에서 물건까지의 거리를 준다. tissue_z: 휴지 갑 윗면 높이 (배울 때 값, tools/config/act.yaml). 휴지 자리는 갑 가운데로 배웠다 (휴지 끝으로 배운 모델이면 tip: true)
+                               # spots: 물건 표시 사진을 준다 (tools/act/spotlight.py, objects-rfdetr v4). 글은 배울 때 그대로 (data/act/spot3_1230.yaml)
+                               # 전 값: 휴지(8791)와 컵(8793)은 cup-pour-smolvla v3, sha256 03f4feba12e977e97bbc51a391e5b7491753a4c2ed477b129789fe7bcf3231af, 파일 runs/all_1230_v1/checkpoints/020000 (글은 같다)
+                               #        물(8792)은 cup-pour-smolvla v1, sha256 9aa6ddab42fd65c0ac6ca88665d0f0ff605d128b94d9a037ce182e865fb33b84, 파일 runs/cup_pour_v1/checkpoints/020000, 글 {grasp: pick up the bottle, pour: pour from the bottle into the cup}
+  tissue:
+    {name: spot-smolvla, version: 1, port: 8792, sha256: &spot c497cbf482ca9e5ab6ab0b5c81d345401d8db8e64c6d5948c3a8e7635e987dd2, place: true, spots: true, tissue_z: 0.118, tasks: {tissue_reach: move to the tissue box, tissue_close: grasp the tissue, tissue_lift: pull the tissue out of the box}}
+  cup:                         # cup, grasp: 단계를 안 알리고 물을 때
+    {name: spot-smolvla, version: 1, port: 8792, sha256: *spot, place: true, spots: true, tasks: {cup: move to the cup, cup_reach: move to the cup, cup_close: grasp the cup, cup_lift: lift the cup}}
+  pour:
+    {name: spot-smolvla, version: 1, port: 8792, sha256: *spot, place: true, spots: true, tasks: {grasp: move to the bottle, grasp_reach: move to the bottle, grasp_close: grasp the bottle, grasp_lift: lift the bottle, carry: carry the bottle to the cup, tilt: tilt the bottle to pour into the cup, upright: set the bottle upright}}
 loop:
   joints_late_s: 0.5           # 움직이는 동안 관절값이 이보다 오래 안 오면 멈춘다 (속도를 볼 수 없으므로)
   use_steps: 30                # 갑 위에서 내려가 집을 때: 답의 앞 3초까지 (닫으라는 때가 있으면 거기까지)
@@ -147,6 +151,14 @@ give:                          # 뽑은 티슈를 환자에게 건네기 (give.p
                                #   계산으로만 확인 (2026-12-24): 뽑은 뒤 자세 9개(갑 x 0.35~0.45, y -0.05~0.05, 손가락 0/60/120도) → 여기 → 홈 길이
                                #   모두 limits 검사 통과. [0.50, -0.30]도 통과했지만 2·3번 관절이 배운 범위 끝에 가까워 7cm 안쪽으로
                                #   실물에서 시선 시험 8번 점(환자 쪽 줄 가운데) 쪽인지 느린 속도로 확인한다
+  laid:                        # 휴지와 충전기를 컵과 같은 자리로 (laid_give.py, 통합 프로그램만). 2026-12-31 사용자: 뒤로 갔다 가지 않게, 건네는 곳은 다른 물건과 같게. ★확인: 실물
+    xyz: [0.85, 0.0, 0.30]     # side.yaml 컵 give와 같게 (전 값: 위의 xyz)
+    ways: [[60, 0.40], [75, 0.34], [75, 0.30], [60, 0.34], [60, 0.30], [85, 0.34]]      # [손을 눕히는 각도(수평이 90), 그 자리에서 먼저 올라갈 높이]. 앞에서부터
+    joint_min_deg: [-75, -52, 25, -26, -90, -70]      # 이 길에서만 limits.joint_min·max에 더해 허용하는 범위. 과자 먹여주기(feeding.yaml limits)와 같은 값
+    joint_max_deg: [23, 72, 140, 125, 128, 98]
+    tilt_deg: 88               # 이 길에서만 손이 기울어도 되는 각도 (전 값 낮은 곳 8, 높은 곳 45). 컵과 같은 값
+    lift: [0.30, 0.27, 0.25]   # 휴지를 잡고 똑바로 뽑아 올릴 높이. 높은 것부터. 전에는 로봇 쪽으로 당기며 0.375까지
+  over: [0.32, 0.36, 0.40]     # 건네러 갈 때 손끝을 먼저 이 높이까지 똑바로 든 다음 간다. 높은 것부터, 길이 없으면 낮게 (2026-12-31 사용자. 전에는 든 높이에서 곧장). ★확인: 실물
   turns: [0.0, 0.5236, -0.5236, 1.0472, -1.0472]   # 그대로 옮기면 손목이 배운 범위를 벗어날 때, 옮기면서 돌려 볼 각도 (30, 60도). 2026-12-24 계산: 안 돌리면 120자리 중 14자리를 거부했다
   joint: 0.1745                # 10도/s
   tip: 0.050                   # 50mm/s. legacy wrist.vel_handover 50

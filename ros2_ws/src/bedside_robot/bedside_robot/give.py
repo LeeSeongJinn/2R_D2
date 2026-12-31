@@ -115,6 +115,18 @@ class Straight:
         return back if isinstance(back, str) else ""
 
     def there(self, now, cfg: dict):
+        """먼저 똑바로 든 다음 (give.over, 높은 것부터) 건네줄 곳으로 (2026-12-31 사용자). 어느 높이로도 안 되면 곧바로."""
+        links = cfg["limits"]["links"]
+        p = joint_path.frame(np.asarray(now, float), links)[0]
+        for z in sorted(cfg["give"].get("over") or (), reverse=True):
+            up = joint_path.line(np.asarray(now, float), [p[0], p[1], z], links) if z > p[2] + 0.005 else None
+            if up and not (joint_path.check(now, up, cfg["limits"]) or self._clear(now, [up], cfg, self.held)):
+                rest = self._across(up[-1], cfg)
+                if not isinstance(rest, str):
+                    return [*up, *rest]
+        return self._across(now, cfg)
+
+    def _across(self, now, cfg: dict):
         """손목이 범위를 벗어나면 옮기면서 조금 돌린다 (give.turns). 아래를 보고 있어 어느 쪽으로 돌아가 있어도 건네는 데는 같다."""
         first = ""
         for turn in cfg["give"]["turns"]:
@@ -178,6 +190,9 @@ def give(arm, cfg: dict, watch=lambda: "", say=lambda s: None, waiting=lambda: N
         paths = way.home(np.asarray(arm.joints(), float), c)
         if isinstance(paths, str):
             raise Halt(paths)
+        tips = [joint_path.pose(q, c["limits"]["links"])[0][2] for p in paths for q in p]
+        if tips and min(tips) > c["speed"]["low"]["below"]:            # 이어서 한 번에 간다 (2026-12-31 사용자: 중간에 섰다 가지 않게). 낮은 곳이 있으면 나눠야 거기만 느리다
+            paths = [[q for p in paths for q in p]]
         for p in paths:
             now = np.asarray(arm.joints(), float)
             why = joint_path.check(now, p, c["limits"])

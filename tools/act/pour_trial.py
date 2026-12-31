@@ -94,6 +94,8 @@ class Tasks:
         self.client, self.tasks, self.links = client, tasks, links
         m = getattr(client, "m", None) or {}
         self.place, self.tissue_z = bool(m.get("place")), m.get("tissue_z")
+        self.tip = bool(m.get("tip"))                              # 휴지 자리로 갑 가운데가 아니라 잰 휴지 끝을 배웠는지
+        self.spots, self.see = bool(m.get("spots")), None          # 물건 표시 사진도 배운 모델인지와, 그것을 만드는 함수 (spotlight.seer. 카메라를 켠 뒤에 넣는다)
 
     def at(self, name: str, at=None):
         """at: 물건 자리 (x, y, 윗면 높이) [m]. 자리를 배운 모델(act.yaml smolvla_pour.place)만 쓰고, 그런 모델에 안 주면 묻지 않는다."""
@@ -105,8 +107,13 @@ class Tasks:
                     raise ValueError(f"물건 자리를 모르는 채로 모델에 물었습니다 ({said})")
                 m["toward"] = joint_path.toward(joints, at, self.links).tolist()
             self.client.m = m
+            if self.spots:
+                if self.see is None:
+                    raise ValueError("물건 표시 사진을 만들 수 없는 채로 모델에 물었습니다")
+                label = "tissue_box" if name == "tissue" else "cup" if name in ("cup", "carry", "tilt", "upright") else "bottle"
+                return self.client.ask(img, joints, width, self.see(img, joints, at, label))
             return self.client.ask(img, joints, width)
-        return SimpleNamespace(ask=ask, place=self.place, tissue_z=self.tissue_z,
+        return SimpleNamespace(ask=ask, place=self.place, tip=self.tip, tissue_z=self.tissue_z,
                                step=lambda step, at=at: SimpleNamespace(ask=lambda *a: ask(*a, step=step, at=at)))      # step: 집는 일 안의 단계 (vla_whole.py). 그 글을 안 배운 모델이면 하나로 묻는다
 
     def close(self) -> None:
@@ -122,6 +129,20 @@ class Mixed:
     def at(self, name: str, at=None):
         return self.by.get(name, self.by["pour"]).at(name, at)
 
+    def show(self, see) -> None:
+        """물건 표시 사진을 만드는 함수 (spotlight.seer)."""
+        for t in self.by.values():
+            t.see = see
+
+    @property
+    def place(self) -> bool:
+        """붓기 모델이 컵 자리도 받는지 (Trial.once가 본다)."""
+        return self.by["pour"].place
+
+    @property
+    def spots(self) -> bool:
+        return any(t.spots for t in self.by.values())
+
     def close(self) -> None:
         for t in self.by.values():
             t.close()
@@ -131,7 +152,8 @@ def mixed(cfg: dict) -> Mixed:
     by = {}
     try:
         for k, m in cfg["mix"].items():
-            by[k] = model({**cfg, "smolvla_pour": m})
+            same = next((t for t in by.values() if (t.client.m["port"], t.client.m["sha256"]) == (m["port"], m["sha256"])), None)
+            by[k] = Tasks(same.client, m["tasks"], cfg["limits"]["links"]) if same else model({**cfg, "smolvla_pour": m})      # 같은 모델은 하나만 켜서 같이 쓴다. 서버는 한 번에 한 곳만 상대한다
     except SystemExit:                                            # 하나라도 다르거나 꺼져 있으면 시작하지 않는다
         for t in by.values():
             t.close()

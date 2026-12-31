@@ -12,6 +12,7 @@ import json
 import os
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -23,17 +24,31 @@ sys.path.insert(0, str(ROOT / "ros2_ws/src/bedside_core"))
 
 from backend.app.input import SAFE, allowed, answer_text, deliver, eyes_level, eyes_pick, named, own_origins, pin_mock_env, same_page  # noqa: E402
 from backend.app.state import NAMES, State  # noqa: E402
+from bedside_core.memory.tables import Tables, say_time  # noqa: E402
 
 BODY_MAX, CALIB_MAX = 200, 600
 NO_CACHE = {"Cache-Control": "no-cache"}
+VOLUMES, SAVED_MOST = (0, 40, 100), 12          # 로봇 말소리: 끔, 작게, 크게. 목록에 보일 저장의 수
 
 
-def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all", eye_pick: bool = False, patients=None):
+def saved_list(entries: list) -> list:
+    """저장한 책상들 (bedside_core/memory/tables.py, 오래된 것부터) → 화면의 목록, 최근 것부터. 되돌릴 수 있는 컵과 병이 있는 것만."""
+    out = []
+    for e in reversed(entries):
+        things = [{"id": o["label"], "name": o["name"], "x": round(o["spot"]["x"], 3), "y": round(o["spot"]["y"], 3)}
+                  for o in e["objects"] if o.get("label") in ("cup", "bottle") and isinstance(o.get("spot"), dict)]
+        if things:
+            out.append({"id": e["id"], "when": say_time(e, datetime.now()), "name": e["name"], "things": things})
+    return out[:SAVED_MOST]
+
+
+def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str = "all", eye_pick: bool = False, patients=None, saved=None):
     """sender: 화면 입력을 보내는 것 (ros_send.Sender). 없으면 보기만 한다.
     level: 누를 수 있는 범위 safe | all (input.py).
     tracker: 시선 자식 (gaze_proc.GazeProcess). 없으면 눌러서만 고른다. 눈으로 고르기 모드인 화면이 있는 동안만 켠다 (웹캠도 그때만).
     eye_pick: 눈으로 고른 물건과 "예"를 받는다. False면 연습.
-    patients: 환자 고르기 (patients.Patients). 없으면 화면에 없다."""
+    patients: 환자 고르기 (patients.Patients). 없으면 화면에 없다.
+    saved: 저장한 책상들 (bedside_core.memory.tables.Tables). 통합 프로그램의 화면만."""
     from fastapi import FastAPI
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -42,13 +57,14 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
     web = ROOT / "frontend" / "patient"
     origins = own_origins(cfg["host"], cfg["port"])
     labels = (cfg.get("gaze") or {}).get("labels") or {}
+    voice = {"listen": True, "volume": 100}       # 화면의 [음성], [소리]. 저장하지 않는다 (ros_send.py가 켤 때 같은 값을 보낸다)
     gaze_on, switching = True, asyncio.Lock()     # 화면의 시선 켬/끔. 저장하지 않는다
 
     @app.get("/api/state")
     def get_state():
         now = state.view()
         return {**now, "mock": mock, "input": sender is not None, "picks": allowed("" if not sender else "safe" if now["held"] else level, state.picks), "release": sender is not None, "gaze_url": "/events/gaze" if tracker else "", "eye_pick": eye_pick and sender is not None,
-                "gaze_on": gaze_on, "gaze_toggle": sender is not None,
+                "listen": voice["listen"], "volume": voice["volume"], "gaze_on": gaze_on, "gaze_toggle": sender is not None,
                 "patient": patients.view() if patients else None, "patient_free": sender is not None and state.resting()}
 
     async def read_json(request: Request, most: int = BODY_MAX):
@@ -158,6 +174,54 @@ def make_app(state, cfg: dict, mock: bool, sender=None, tracker=None, level: str
         if not state.view()["held"]:
             return Response(status_code=409)
         sender.send("놓기")
+        return Response(status_code=200)
+
+    def table_text(text: str) -> int:
+        """저장과 되돌리기 (통합 프로그램만). 첫 화면에서, 쥔 것이 없을 때만 보낸다."""
+        now = state.view()
+        if not now["restore"] or now["held"] or now["screen"] not in ("idle", "done"):
+            return 409
+        sender.send(text)
+        return 200
+
+    @app.get("/api/saved")
+    def saved_tables():
+        """저장한 책상들, 최근 것부터. 이 PC의 data/tables를 읽기만 한다."""
+        return JSONResponse(saved_list(saved.all() if saved else []))
+
+    @app.post("/save")
+    async def save(request: Request):
+        """지금 컵과 병의 자리를 저장한다. 누르기만 된다 (눈으로는 고를 수 없다)."""
+        if sender is None or level != "all":
+            return Response(status_code=404)
+        _, refused = await read_json(request)
+        return refused or Response(status_code=table_text("저장"))
+
+    @app.post("/restore")
+    async def restore(request: Request):
+        """목록에서 고른 저장으로 되돌린다. 팔이 움직인다. 누르기만 된다."""
+        if sender is None or level != "all":
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        if data.get("id") not in [e["id"] for e in saved_list(saved.all() if saved else [])]:
+            return Response(status_code=400)
+        return Response(status_code=table_text(f"되돌리기 {data['id']}"))
+
+    @app.post("/voice-setting")
+    async def voice_setting(request: Request):
+        """음성 명령 켬/끔과 로봇 말소리 크기. 팔을 움직이지 않는다. 꺼도 "멈춰"와 "아파"는 듣는다."""
+        if sender is None:
+            return Response(status_code=404)
+        data, refused = await read_json(request)
+        if refused:
+            return refused
+        listen, volume = data.get("listen"), data.get("volume")
+        if not isinstance(listen, bool) or type(volume) is not int or volume not in VOLUMES:
+            return Response(status_code=400)
+        voice.update(listen=listen, volume=volume)
+        sender.voice(listen, volume)
         return Response(status_code=200)
 
     @app.post("/answer")
@@ -284,7 +348,7 @@ def main() -> None:
     cfg["host"] = a.host or cfg["host"]
     mock = os.environ.get("ROS_DOMAIN_ID") == "77"
     core = load_config(config_path(ROOT, "common.yaml"), config_path(ROOT, "mock.yaml" if mock else "real.yaml"))
-    store = make_store(core, ROOT, a.store, a.patient)          # 물건 목록과, 고른 환자에게 카드가 있는지만 읽는다
+    store = make_store(core, ROOT, a.store, a.patient, local=a.plug)          # 물건 목록과, 고른 환자에게 카드가 있는지만 읽는다. 통합 프로그램의 화면(--plug)은 통합 프로그램처럼 DB가 끊기면 저장한 것을 쓴다
     voice = yaml.safe_load((ROOT / "ros2_ws/src/bedside_voice/config/voice.yaml").read_text(encoding="utf-8"))["voice_id"]
     who = make_who(core, ROOT)
     patients = Patients(who, store, ROOT / voice["voiceprint"], core["card_max_age_h"]) if who else None
@@ -310,7 +374,7 @@ def main() -> None:
     threading.Thread(target=rclpy.spin, args=(node,), daemon=True).start()
     print(f"환자 화면: http://{cfg['host']}:{cfg['port']}  (ROS_DOMAIN_ID={os.environ.get('ROS_DOMAIN_ID', '0')})", flush=True)
     try:
-        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all", a.eyes or eyes_pick(a.input, a.touch, gaze), patients), host=cfg["host"], port=cfg["port"], log_level="warning",
+        uvicorn.run(make_app(state, cfg, mock, sender, tracker, a.touch or "all", a.eyes or eyes_pick(a.input, a.touch, gaze), patients, Tables(ROOT / "data") if a.plug else None), host=cfg["host"], port=cfg["port"], log_level="warning",
                     timeout_graceful_shutdown=1)     # 열려 있는 시선 연결 때문에 안 꺼지지 않게
     finally:
         if tracker:

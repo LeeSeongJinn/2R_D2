@@ -43,6 +43,8 @@ def parts(rows: list, events: list, near: float = 0.275, over: float = 0.03, abo
     붓기는 이어서 carry: 든 병을 컵 옆까지, tilt: 기울여 붓기, upright: 다시 세우기.
     grasp(앞의 셋)와 pour(뒤의 셋)는 합친 것이다. cup-pour-smolvla v1이 그렇게 배웠다."""
     t = {e["name"]: e["t"] for e in events}
+    if "strayed" in t:                                 # 일부러 벗어난 녹화 (stray.py): 벗어나는 움직임은 빼고 돌아오는 것부터
+        rows = [r for r in rows if r["t"] >= t["strayed"]]
     if "lift_done" not in t and "look" not in t and "close_done" in t:      # 휴지. reach: 손끝이 above(m) 아래, 곧 갑 위에 설 때까지. close, lift는 같다 (로봇: act_run.py)
         z = [r["tcp"][2] / 1000 for r in rows]
         there, soon = (next((i for i, v in enumerate(z) if v < h), None) for h in (above, above + over))

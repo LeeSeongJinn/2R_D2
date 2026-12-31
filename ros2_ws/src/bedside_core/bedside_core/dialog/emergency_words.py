@@ -16,6 +16,7 @@ STOP_WORDS = ("멈춰", "멈추", "멈쳐", "멈처", "멈췄", "멈춤", "정�
 # 평소 대답에도 쓰는 말이라 로봇이 움직이는 중에만 정지로 본다
 MOVING_STOP_WORDS = ("잠깐", "잠시만", "기다려", "하지마", "안돼", "안되", "비켜", "저리가", "부딪", "조심", "무서")
 IGNORE = ("아파트",)
+_AS_MUCH = re.compile(r"그만큼|그만한(?!다|대)")      # "그만"이 들어 있지만 정지어가 아닌 말 (2026-12-31). "이제 그만한다"는 정지어다
 # 정지할 일은 아니지만 사람의 도움이 필요해 보이는 말 → 간호사 호출. "아니"가 섞여도 부르는 쪽으로 본다
 HELP_WORDS = ("어지러", "어지럽", "토할", "토나", "도와", "불편", "구역질", "메스꺼", "울렁", "속이안좋", "선생님불러", "사람불러", "사람좀불러", "누구없", "누가좀", "넘어졌", "넘어질", "떨어질것같")
 
@@ -36,7 +37,16 @@ def classify(text: Optional[str], moving: bool = False) -> Optional[str]:
 
 def stops(text: Optional[str], moving: bool = False) -> bool:
     """정지어가 있는지. 긴급어는 보지 않는다."""
-    return any(w in compact(text) for w in STOP_WORDS + (MOVING_STOP_WORDS if moving else ()))
+    t = _AS_MUCH.sub(" ", compact(text))
+    return any(w in t for w in STOP_WORDS + (MOVING_STOP_WORDS if moving else ()))
+
+
+_STOP_ONCE = re.compile("|".join(STOP_WORDS))
+
+
+def stop_count(text: Optional[str]) -> int:
+    """늘 정지로 보는 말이 몇 번 나오는지. "멈춰 멈춰"는 2."""
+    return len(_STOP_ONCE.findall(_AS_MUCH.sub(" ", compact(text))))
 
 
 def wants_help(text: Optional[str]) -> bool:

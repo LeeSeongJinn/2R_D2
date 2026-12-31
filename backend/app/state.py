@@ -60,7 +60,8 @@ class State:
         """items: label → 이름들. cfg: backend.yaml. plug, feed: [충전기 꽂기], [과자] 칸을 보인다. 눈으로는 책상의 멀티탭(꽂기)이나 과자를 본다 (통합 프로그램의 화면에서만)."""
         self.cfg, self.clock, self.lock = cfg, clock, threading.Lock()
         self.items = items
-        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items and not (feed and i == "snack")]      # feed: 간식 칸이 둘이 되지 않게
+        twin = {k for k, on in (("snack", feed), ("charger", plug)) if on}      # 같은 물건의 칸이 둘이 되지 않게. 충전기는 꽂기만 보인다 (2026-12-31 사용자)
+        self.tiles = [{"id": i, "name": NAMES.get(i, items[i][0])} for i in cfg["tiles"] if i in items and i not in twin]
         self.jobs = [k for k, on in (("plug", plug), ("feed", feed)) if on]
         self.tiles += [{"id": k, "name": JOBS[k]["tile"], "card": JOBS[k].get("card", k)} for k in self.jobs]      # card: 줄 수 없는 이유를 찾을 물건 이름
         self.picks = {**items, **{k: (JOBS[k]["word"],) for k in self.jobs}}      # 누를 수 있는 것 → 이름들
@@ -221,7 +222,7 @@ class State:
             if held:
                 title, sub = "로봇이 물건을 쥐고 있어요", "쥔 것을 손으로 받친 뒤 [놓기]를 누르세요"
             return {"screen": screen, "held": held, "title": title, "sub": sub, "steps": job["steps"] if job else STEPS, "ask": question(t) if screen == "moving" else None, "done": done, "mark": mark,
-                    "show_steps": bool(done or mark), "tiles": self.tiles, "item": t["item"], "voice": voice,
+                    "show_steps": bool(done or mark), "tiles": self.tiles, "restore": bool(self.jobs), "item": t["item"], "voice": voice,
                     "robot": robot, "called": called, "nurse_watching": fresh(self.watch_at, WATCH_S), "prompt": self.prompt if voice else "",
                     "camera": fresh(self.image_at),
                     "boxes": self._boxes(fresh) if screen in ("choose", "idle", "done") else []}

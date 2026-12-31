@@ -31,9 +31,10 @@ def download(root: Path, name: str, version: str, dest: Path) -> None:
 
 
 def ensure(folder: Path, root: Path = ROOT, get=download) -> bool:
-    """folder에 info.json이 있으면(또는 받아서 생기면) True. vision/models/<이름>_v<번호>가 아니면 받지 않는다."""
+    """folder에 info.json(물건 인식)이나 config.json(SmolVLA)이 있으면(또는 받아서 생기면) True. vision/models/<이름>_v<번호>가 아니면 받지 않는다."""
     folder, root = Path(folder), Path(root)
-    if (folder / "info.json").is_file():
+    whole = lambda d: any((d / f).is_file() for f in ("info.json", "config.json"))  # noqa: E731
+    if whole(folder):
         return True
     m = re.fullmatch(r"(.+)_v(\d+)", folder.name)
     if not m or folder.parent != root / "vision/models" or folder.exists():
@@ -44,13 +45,13 @@ def ensure(folder: Path, root: Path = ROOT, get=download) -> bool:
     try:
         print(f"MLflow에서 받는 중: {name} v{version} → {folder}", flush=True)
         get(root, name, version, tmp)
-        if not (tmp / "info.json").is_file():
-            raise RuntimeError("받은 것에 info.json이 없어요")
+        if not whole(tmp):
+            raise RuntimeError("받은 것에 info.json이나 config.json이 없어요")
         tmp.chmod(0o755)
         tmp.rename(folder)
         return True
     except Exception as e:
         print(f"MLflow에서 받지 못함: {name} v{version}: {e}", flush=True)
-        return (folder / "info.json").is_file()                        # 다른 프로그램이 먼저 받았으면 True
+        return whole(folder)                        # 다른 프로그램이 먼저 받았으면 True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -57,9 +57,10 @@ def settings(root, base: dict | None = None) -> dict:
     speed = {**g, "joint": min(g["joint"], s["joint"]), "tip": min(g["tip"], s["tip"]), "tip_max": min(g["tip_max"], s["tip_max"])}
     speed["low"] = {**g["low"], "tip": min(g["low"]["tip"], s["tip"]), "tip_max": min(g["low"]["tip_max"], s["tip_max"])}
     force = {**act["force"], **{k: min(act["force"][k], c["force_n"]) for k in ("down", "travel", "total")}}
-    c = snack_settings(c)
-    return {**c, "limits": lim, "floor": m["floor"], "speed": speed, "near_tip": s["near"], "force": force, "loop": {**act["loop"], "max_s": c["max_s"]},
-            "gripper": act["gripper"], "start_joints": act["start_joints"], "body": load_config(config_path(root, "side.yaml"))["body"]}
+    open_above = force.pop("open_above", None)                                      # 과자를 들고 얼굴로 갈 때는 힘 한계를 없애지 않는다. 빈손으로 멀리 지나갈 때만 (run.py _force)
+    c, side = snack_settings(c), load_config(config_path(root, "side.yaml"))
+    return {**c, "limits": lim, "floor": m["floor"], "speed": speed, "near_tip": s["near"], "force": force, "open_above": open_above, "loop": {**act["loop"], "max_s": c["max_s"]},
+            "gripper": act["gripper"], "start_joints": act["start_joints"], "body": side["body"], "space": side["side"]["space"]}
 
 
 def _edge(box: dict) -> bool:
@@ -151,11 +152,14 @@ def bad(now, legs: dict, c: dict, mouth=None) -> str:
         held = name not in FREE                                              # 과자를 들고 있다
         why = joint_path.check(path[0], split(path[0], points, c), lim)
         why = why or body.check(path[0], path[1:], lim["links"], c["body"], c["floor"], None if held else post, s["gap"], walls=[*lim["forbidden_boxes"], bowl])
+        why = why or _hits(path[0], path[1:], c)
         if not why and held and name != "up":                                # up: 접시에 선 과자를 똑바로 드는 길. 아래 끝은 처음에 접시에 닿아 있다
             ends = tips(path, c)
             why = "" if min(p[2] for p in ends) >= c["floor"] else "과자 끝이 테이블에 너무 가까워요"
             why = why or next((f"과자가 금지 구역을 지나요{joint_path.named(x)}" for x in lim["forbidden_boxes"] for p in ends
                                if all(a <= v <= b for v, a, b in zip(p, x["min"], x["max"]))), "")
+            near = c.get("space", 0.0) + s["width"] / 2                      # 쥔 과자도 책상의 다른 물건에 닿지 않게. 끝점의 틈에 과자 폭의 절반을 더한다
+            why = why or next((f"과자가 지나는 길에 {o.name} 있음" for o in c.get("others") or () if float(body.distance(np.array(ends), o).min()) < near), "")
             if not why and mouth is not None:
                 why = feed.clear(ends, mouth, c["stop"]["gap"] - c["stop"]["slack"])[1]
         if why:
@@ -186,12 +190,17 @@ def homeward(now, c: dict) -> tuple:
             legs, at, bad = ([base, *first] if spin else first, [np.asarray(c["start_joints"], float)]), now, ""
             for leg in legs:
                 if leg and not bad:
-                    bad = joint_path.check(at, split(at, leg, c), lim) or body.check(at, leg, lim["links"], c["body"], c["floor"], walls=lim["forbidden_boxes"])
+                    bad = joint_path.check(at, split(at, leg, c), lim) or body.check(at, leg, lim["links"], c["body"], c["floor"], walls=lim["forbidden_boxes"]) or _hits(at, leg, c)
                     at = leg[-1]
             if not bad:
                 return legs
             why = bad
     raise NoWay(why)
+
+
+def _hits(now, points, c: dict) -> str:
+    """책상의 다른 물건(c["others"], body.Post들. 통합 프로그램만 넣는다)에 닿는지. 금지 구역과 틈이 달라 따로 본다."""
+    return body.check(now, points, c["limits"]["links"], c["body"], c["floor"], others=c["others"], space=c["space"]) if c.get("others") else ""
 
 
 def split(now, points, c: dict) -> list:
@@ -236,15 +245,18 @@ def offer(mouth, facing, start, c: dict) -> dict:
     links, start, whys = c["limits"]["links"], np.asarray(start, float), []
     az0 = math.radians(c["look"]["rise"]["az_deg"])
     top = c["limits"]["high"]["max"][2] - s["below_top"]
-    for az in directions(facing, c):
+    ways = directions(facing, c)
+    # 앞으로 가면서 손을 맞추는 대각선 길부터 본다 (2026-12-31 사용자: 제자리에서 정렬하지 않게. 계산: 12~22초 → 8~11초). 얼굴을 마주 보는 쪽에 가까운 셋만
+    for az, slant in [*((a, True) for a in ways[:3]), *((a, False) for a in ways)]:
         toward = flat(az)[:, 2]
         stop = np.array(feed.stop_point(mouth, s["gap"], c["stick"], toward))
         stop[2] = min(stop[2], top)                     # 손끝 높이 한계를 넘지 않는다. 과자 끝은 입보다 그만큼 낮고, 앞뒤로는 gap 그대로다
         ready = stop - toward * s["run_up"]
         p0 = joint_path.frame(start, links)[0]
-        # 그 자리에서 먼저 똑바로 올리며 돌리고, 그 높이로 앞으로 간다. 대각선으로 곧게 가면 6번 관절이 한계(98도)를 넘는다 (tools/sim/feed_front.py, 2026-12-28)
-        up = _to(start, np.array([p0[0], p0[1], ready[2]]), az0, az, links, lay0=c["look"]["rise"].get("lay", 1.0))
-        ahead = up and _to(up[-1], ready, az, az, links)
+        # 대각선이 안 되면 그 자리에서 먼저 똑바로 올리며 돌리고, 그 높이로 앞으로 간다. 대각선은 방향에 따라 6번 관절이 한계(98도)를 넘는다 (tools/sim/feed_front.py, 2026-12-28)
+        up = [] if slant else _to(start, np.array([p0[0], p0[1], ready[2]]), az0, az, links, lay0=c["look"]["rise"].get("lay", 1.0))
+        lay = c["look"]["rise"].get("lay", 1.0)
+        ahead = _to(start, ready, az0, az, links, lay0=lay) if slant else up and _to(up[-1], ready, az, az, links)
         carry = up + ahead if ahead else None
         near = carry and _to(carry[-1], stop, az, az, links, 0.01)
         if not near:

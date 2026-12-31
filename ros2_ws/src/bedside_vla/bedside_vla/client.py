@@ -44,14 +44,16 @@ class PolicyClient:
             self.close()
             raise PolicyError("켜져 있는 모델이 설정의 모델과 다릅니다")
 
-    def ask(self, image_bgr: np.ndarray, joints, width: float) -> tuple:
-        """(관절 길 [n, 6] rad, 그리퍼 열기 값 [n]). 늦거나 이상하면 PolicyError. 그 뒤로는 이 연결을 쓰지 않는다."""
+    def ask(self, image_bgr: np.ndarray, joints, width: float, spot=None) -> tuple:
+        """(관절 길 [n, 6] rad, 그리퍼 열기 값 [n]). 늦거나 이상하면 PolicyError. 그 뒤로는 이 연결을 쓰지 않는다.
+        spot: 물건 표시 사진 (회색 한 장). 그것을 배운 모델(act.yaml mix의 spots)만."""
         self.n += 1
         try:
             end = time.monotonic() + self.m["timeout_s"]
             self.sock.settimeout(self.m["timeout_s"])
             state = [*np.degrees(joints).tolist(), min(float(width) / WIDTH_MAX, 1.0), *self.m.get("toward", ())]      # toward: 손끝에서 물건까지 (자리를 배운 모델만)
-            wire.send(self.sock, {"n": self.n, "shape": list(image_bgr.shape), "state": state, "task": self.m.get("task", "")}, np.ascontiguousarray(image_bgr).tobytes())
+            wire.send(self.sock, {"n": self.n, "shape": list(image_bgr.shape), "state": state, "task": self.m.get("task", ""), "spot": spot is not None},
+                      np.ascontiguousarray(image_bgr).tobytes() + (b"" if spot is None else np.ascontiguousarray(spot).tobytes()))
             head, _ = wire.recv(self.sock)
             if time.monotonic() > end:
                 raise PolicyError("모델의 답이 늦습니다")

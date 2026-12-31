@@ -41,20 +41,27 @@ def measurer(root, arm, cam, links):
 def finder(root, arm, cam, links, plate: dict, snack: dict, seen=None):
     """부르면 홈 자세의 손목 카메라 깊이로 접시를 찾고 그 위에 세운 과자를 찾아 (x, y, 쥘 방향[도], 접시)를 돌려주는 함수 (bedside_perception/snack.py). 못 찾으면 NoWay(이유).
     자리와 방향은 늘 깊이로 잰다. 깊이는 과자인지 다른 물건인지 구별하지 못하고, 높이와 꼭대기 크기로만 거른다.
-    seen(사진, 홈인지) → 과자 윤곽들: 학습한 모델 (tools/act/eyes.py snack_check). 있으면 잰 자리에 모델도 과자를 봐야 한다. 못 보거나 모델이 답하지 않으면 NoWay."""
+    seen(사진, 홈인지) → (과자 윤곽들, 다른 물건 윤곽들): 학습한 모델 (tools/act/eyes.py snack_check). 있으면 모델이 과자라고 한 곳만 재고, 잰 자리에 모델도 과자를 봐야 한다. 못 보거나 모델이 답하지 않으면 NoWay."""
     from bedside_perception import snack as finding
     c = load_config(config_path(root, "perception.yaml"))["snack"]
     hand, tcp = np.load(config_path(root, "perception.yaml").parent / "flange_to_cam.npy"), load_config(config_path(root, "real.yaml"))["arm"]["tcp_length"]
     home = np.asarray(load_config(config_path(root, "act.yaml"))["start_joints"], float)
 
+    def ask(img, q):
+        try:
+            return seen(img, bool(np.abs(q - home).max() < 0.02))
+        except RuntimeError as e:
+            raise NoWay(f"과자를 알아보는 모델이 답하지 않아요 ({e})") from e
+
     def shot():
         before = arm.joints()
-        _, mm, _ = cam.read()
+        img, mm, _ = cam.read()
         now = arm.joints()
         if np.abs(now - before).max() > STILL:
             raise finding.NotSeen("팔이 움직이는 중이라 찾지 않아요")
         fx, fy, cx, cy = cam.depth()[1]
-        return finding.look(mm * 0.001, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]]), joint_path.camera(now, links, hand, tcp), plate, snack, c)
+        return finding.look(mm * 0.001, np.array([[fx, 0, cx], [0, fy, cy], [0, 0, 1.0]]), joint_path.camera(now, links, hand, tcp), plate, snack, c,
+                            None if seen is None else ask(img, now))
 
     def find():
         try:
@@ -77,10 +84,7 @@ def finder(root, arm, cam, links, plate: dict, snack: dict, seen=None):
             T = joint_path.camera(q, links, hand, tcp)
             p = (np.array([s.x, s.y, s.top - c["seen_below_m"]]) - T[:3, 3]) @ T[:3, :3]
             u, v, r = int(round(fx * p[0] / p[2] + cx)), int(round(fy * p[1] / p[2] + cy)), c["seen_px"]
-            try:
-                masks = seen(img, bool(np.abs(q - home).max() < 0.02))
-            except RuntimeError as e:
-                raise NoWay(f"과자를 알아보는 모델이 답하지 않아요 ({e})") from e
+            masks, _ = ask(img, q)
             if any(np.asarray(m)[max(v - r, 0):v + r + 1, max(u - r, 0):u + r + 1].any() for m in masks):
                 return True
         return False

@@ -82,6 +82,8 @@ def ate(text: str) -> bool:
 
 
 _ANSWER = re.compile(r"(확인|아니오) (\d+)")      # 화면의 [확인했어요], [아니오]가 보내는 글 (backend/app/input.py answer_text)
+SAVE, BACK = "저장", "되돌리기"                    # 화면의 [저장]이 보내는 글과, 터미널에 치는 글
+_CHOSEN = re.compile(rf"{BACK} (\w+)")            # 화면의 [되돌리기] 목록에서 고른 것: "되돌리기 <저장 번호>" (backend/app/main.py)
 RELEASE, HOLDS = "놓기", "쥐고 섬"      # 화면의 [놓기]가 보내는 글, 물건을 쥔 채 선 것을 알리는 단계 (backend/app/state.py와 같은 글자)
 
 
@@ -125,7 +127,7 @@ class Screen:
 
     def _other(self, text: str, how=True) -> None:
         """취소가 아닌 말. 마이크가 없으므로 환자 화면에서 눈으로 고른 물건("컵 줘")뿐이다. 움직이는 동안 고른 것은 버린다."""
-        if not self.busy and (wanted(text) or how == "screen" and (text == RELEASE or plugs(text) or feeds(text))):
+        if not self.busy and (wanted(text) or how == "screen" and (text in (RELEASE, SAVE) or _CHOSEN.fullmatch(text) or plugs(text) or feeds(text))):
             self.heard.put((text, how))
 
     def forget(self) -> None:
@@ -347,6 +349,12 @@ class Voice(Screen):
         super().close()
 
 
+def chosen_table(text: str) -> str:
+    """화면의 목록에서 고른 저장 번호. 아니면 ""."""
+    m = _CHOSEN.fullmatch(text)
+    return m[1] if m else ""
+
+
 def about_table(text: str) -> bool:
     """저장·되돌리기에 관한 말로 보이는지."""
     return any(w in compact(text) for w in TALK)
@@ -418,6 +426,9 @@ def open_config(root) -> str:
     c["wake"]["engine"] = "off"
     c["stt"]["max_command_chars"] = c["stt"]["max_called_chars"]
     c["stt"]["short_answers"] = [*c["stt"]["short_answers"], *SHORT]
+    c["echo"]["talk_over"] = False                            # 로봇이 말하는 동안에는 정지·긴급·도움과 짧은 대답만 듣는다 (2026-12-31 사용자: 로봇 목소리 걸러 줘)
+    c["stop"].update(C["voice"]["stop"])                      # 움직이는 동안 불분명한 "멈춰"는 두 번 들려야 선다 (2026-12-31 사용자)
+    c["stt"].update(C["voice"]["command"])                    # 작거나 확신이 낮은 말은 명령으로 받지 않는다 (2026-12-31 사용자: 민감도 조금 낮춤)
     c["tts"]["chime_hz"] = 0                                  # 잡담마다 "띵" 하지 않게
     c["tts"]["warm"] = [*c["tts"]["warm"], "충전기 꽂을까요?"]
     to.mkdir(parents=True, exist_ok=True)

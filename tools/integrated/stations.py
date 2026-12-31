@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import time
 
+import numpy as np
 import pour_trial as pt
 import record_pick as rp
 import spot as sp
@@ -58,11 +59,28 @@ class Station(rp.Station):
         rp.any_size(self.pcfg)                                  # 깊이로 잰 크기로 거절하지 않는다
         self.usual = {k: self.cfg["side"][k] for k in ("tilt", "skew", "spread", "past", "detours")}
 
+    def _known(self, every, d, pose):
+        """과자 윤곽도 아는 것으로 친다 (snacks.py). 전에는 옆에 선 과자를 손으로 세어 출발하지 않았다."""
+        return np.any([super()._known(every, d, pose), *getattr(self.eyes, "masks", ())], axis=0)
+
     def runner(self, spot, plan, **kw):
         if not (self.whole and self.policy):
             return super().runner(spot, plan, **kw)
         self.spot = spot
-        return WholeVlaRun(self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw)
+        return WholeVlaRun(self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **{**kw, **self.looks()})      # looks: 막혀서 코드가 이어받을 때 가까이에서 다시 잰다
+
+    def _around(self, found: list, d, pose) -> None:
+        """크기를 못 잰 충전기가 이미 피해 갈 것(self.fixed)으로 아는 자리에 있으면 거절하지 않는다. v4가 고정대의 충전기를 알아본 뒤로 컵을 거절했다 (실물 2026-12-31 16:14)."""
+        def known(f) -> bool:
+            if f.label != "charger" or self.label == "charger":
+                return False
+            try:
+                sp.table_of([f], d, self.k, pose, "", self.names, self.pcfg)
+                return False
+            except sp.NotYet:
+                p = sp._points(d, np.asarray(f.mask).astype(bool), self.k, pose)
+                return len(p) > 0 and any("충전기" in o.name and math.hypot(o.x - np.median(p[:, 0]), o.y - np.median(p[:, 1])) < 0.05 for o in self.fixed)
+        super()._around([f for f in found if not known(f)], d, pose)
 
     def measure(self, first=lambda s: "", ok=None, spot=None) -> tuple:
         self.noway = False

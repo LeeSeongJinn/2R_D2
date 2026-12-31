@@ -42,22 +42,21 @@ class Sideways:
             out.append(self._over(now, cfg, a))
             if not isinstance(out[-1], str) and not isinstance(self.home(out[-1][-1], cfg), str):
                 return out[-1]
-        return out[0]
+        whys = [o if isinstance(o, str) else self.home(o[-1], cfg) for o in out]
+        why = next((w for w in whys if isinstance(w, str) and "닿지 않아요" not in w), None)      # 한 방향은 안 닿고 다른 방향은 옆 물건에 막혔으면 막힌 것을 알린다
+        return why or out[0]
 
     def _over(self, now, cfg: dict, spin: float):
-        """곧바로 도는 길. 다른 물건이 막으면 그 위로 넘어가게 더 든 다음 돈다."""
-        first = self._turn(now, cfg, spin)
-        if not isinstance(first, str) or not cfg.get("others"):
-            return first
+        """먼저 똑바로 든 다음 (side.give.over, 높은 것부터) 건네줄 곳으로 가는 길 (2026-12-31 사용자). 어느 높이로도 안 되면 곧바로 도는 길."""
         links = cfg["limits"]["links"]
         p = joint_path.frame(now, links)[0]
-        for z in cfg["side"]["give"]["over"]:
+        for z in sorted(cfg["side"]["give"]["over"], reverse=True):
             up = joint_path.line(now, [p[0], p[1], z], links) if z > p[2] + 0.005 else None
             if up and not _ok(now, up, cfg, self.held):
                 rest = self._turn(up[-1], cfg, spin)
                 if not isinstance(rest, str):
                     return [*up, *rest]
-        return first
+        return self._turn(now, cfg, spin)
 
     def _turn(self, now, cfg: dict, spin: float = 0.0):
         now, links, goal = np.asarray(now, float), cfg["limits"]["links"], np.array(cfg["side"]["give"]["xyz"], float)

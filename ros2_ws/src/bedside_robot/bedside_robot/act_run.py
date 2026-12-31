@@ -156,6 +156,7 @@ class ActRun:
         self.nearer = None                                     # nearer(Grasp): 끝 대신 집을 자리들 (tissue.nearer). 없으면 끝만 집는다
         self.far = False                                       # 집을 자리가 없어 그만둔 것. 갑 위 높은 곳에 서 있고 아무것도 건드리지 않았다
         self.pressed = False                                   # 무언가에 닿은 채로 서 있다. 다음 움직임은 힘이 풀리는지 보며 떨어지는 것부터 (_ease)
+        self.backup, self.cuts = None, 0                       # backup: 모델이 막히면 이어받아 집을 때 쓸 aim. 있으면 막힌 답은 한 번 막히기 전까지만 가서 다시 묻는다
         self.r, self.unseen = Result(False, ""), ""             # unseen: 티슈를 마지막으로 못 잰 이유
 
     def _tip(self, q):
@@ -243,7 +244,8 @@ class ActRun:
             if not seg["forces"] or time.monotonic() - t0 - seg["forces"][-1][0] >= 0.05 or push > limit or total > f["total"]:
                 seg["forces"].append([round(time.monotonic() - t0, 2), round(push, 1), round(total, 1)])      # 언제 힘이 튀었는지 (헛멈춤인지 닿은 것인지 가리려고)
             least = min(least, total)
-            if not np.isfinite(total) or (total > max(min(limit, f["total"]), least + f["ease"]) if easing else push > limit or total > f["total"]):
+            free = not easing and f.get("open_above") is not None and seen_p[2] >= f["open_above"]      # 손끝이 이보다 높으면 힘으로 멈추지 않는다 (통합 프로그램만. 2026-12-31 사용자)
+            if not np.isfinite(total) or not free and (total > max(min(limit, f["total"]), least + f["ease"]) if easing else push > limit or total > f["total"]):
                 raise Touch(f"무언가에 닿은 것 같아요 ({max(push, total):.1f}N)")
             if time.monotonic() - seen_t >= 0.1:         # 예상보다 빠르면 멈춘다
                 t, q = self._joints_at()
@@ -365,12 +367,15 @@ class ActRun:
         self._go(above, "티슈 위로 맞추기")
         self._go(joint_path.line(self.arm.joints(), [g.x, g.y, g.z], links), "내려가기")
         self._close()
-        ups = rise(self.arm.joints(), self.c)                    # 모델에 맡기지 않는다: 2026-12-24 먼 자리에서 옆으로 흔들며 250mm/s로 튀었다
+        ups = self._ups()                                        # 모델에 맡기지 않는다: 2026-12-24 먼 자리에서 옆으로 흔들며 250mm/s로 튀었다
         if ups is None:
             raise Halt("잡았지만 여기서는 위로 올릴 길이 없어요")
         for path, text in zip(ups, ("뽑아 올리기", "당기며 올리기")):
             self._go(path, text)
         return True
+
+    def _ups(self):
+        return rise(self.arm.joints(), self.c)
 
     def _loop(self) -> None:
         c, lc, closed, still = self.c, self.c["loop"], False, 0
@@ -415,6 +420,12 @@ class ActRun:
             self.r.segments += 1
             if points:
                 why = joint_path.check(now, points, c["limits"])
+                if why and self.backup and not closed and not self.cuts:
+                    self.cuts += 1
+                    cut = next((points[:n] for n in range(len(points) - 1, 0, -1) if not joint_path.check(now, points[:n], c["limits"])), None)
+                    if cut:
+                        self.say(f"모델의 답 끝이 막혀 있어 그 앞까지만 가서 다시 봅니다 ({why})")
+                        points, shut, why = cut, False, ""
                 if why:
                     raise Halt(why)
                 goal = self._tip(points[-1])[0]

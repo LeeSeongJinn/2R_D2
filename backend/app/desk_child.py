@@ -3,7 +3,7 @@
 카메라, 물건 찾기, 시선, 보정은 backend/gaze/desk_loop.py의 것을 부른다.
   표준출력(한 줄에 JSON 하나): {"type":"gaze",...} (Worker.line) 또는 {"type":"reply","id",...}
   표준입력: {"id","cmd": "status"|"frame"|"desk"|"check"|"points"|"start"|"keep"|"cancel", "corners","grid","eye"}
-좌표는 모두 책상 영상에 대한 비율(0~1). 표준입력이 닫히면 끝난다. 영상은 저장하지 않는다.
+좌표는 모두 화면에 보이는 책상 영상에 대한 비율(0~1). backend.yaml desk_turn이면 여기서만 돌린다. 표준입력이 닫히면 끝난다. 영상은 저장하지 않는다.
 """
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -80,6 +82,25 @@ def use_cards(env, apart: float, least: float) -> bool:
     return env.get("GAZE_CARDS") != "0" and apart > least
 
 
+def turn(p):
+    """돌리기 전 영상의 비율 → 왼쪽으로 90도 돌린 화면의 비율."""
+    return [p[1], 1 - p[0]]
+
+
+def unturn(corners):
+    """turn의 반대 (화면이 보낸 점들). 모양이 틀린 것은 그대로 넘긴다."""
+    try:
+        return [[1 - float(y), float(x)] for x, y in corners]
+    except (TypeError, ValueError):
+        return corners
+
+
+def turned(line: dict) -> dict:
+    """Worker.line을 돌린 화면에 맞춘다."""
+    return {**line, "aspect": round(1 / line["aspect"], 4), "spot": line["spot"] and turn(line["spot"]), "cards": [turn(p) for p in line["cards"]],
+            "boxes": [{**b, "x": b["y"], "y": 1 - b["x"] - b["w"], "w": b["h"], "h": b["w"]} for b in line["boxes"]]}
+
+
 def to_pixels(corners, size):
     """화면이 보낸 비율 → 화소. 모양이 틀린 것은 그대로 넘겨 check_points가 거절하게 한다."""
     try:
@@ -96,7 +117,8 @@ class Desk:
         import desk_loop as web
         self.web, self.gr, S = web, web.gr, web.S
         import yaml
-        conf = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))["gaze"].get("min_conf") or {}
+        gaze = yaml.safe_load((ROOT / "backend/config/backend.yaml").read_text(encoding="utf-8"))["gaze"]
+        conf, self.turn = gaze.get("min_conf") or {}, gaze.get("desk_turn") == "left"
         table = None
         try:
             with open(self.gr.SETUP) as f:
@@ -116,9 +138,10 @@ class Desk:
             import strip
             seg = strip.added(seg)
         S.update(table=table, est=est, engine=engine, calibrated=calibrated, seg=seg,
-                 cards=None, items=[], skipped=[], face=web.FaceLoop(est, 0.5), desk=web.DeskLoop())
+                 cards=None, items=[], skipped=[], face=web.FaceLoop(est, 0.5), desk=web.DeskLoop(self.turn))
         S["calib"] = web.cb.Calib(self.gr.apart, web.say, self._use)
         self.S, self.items_at = S, 0.0
+        self.center = web.cb.Center(self.gr.apart)        # 켤 때마다 가운데 점을 한 번 본다 (이 프로그램은 눈으로 고르기를 켤 때 새로 켜진다)
         self.worker = Worker(self.gr.apart, self.gr.APART)
         self._cards()
         for t in (S["face"], S["desk"], threading.Thread(target=self._look, daemon=True)):
@@ -131,6 +154,7 @@ class Desk:
 
     def _use(self, table, est) -> None:
         self.web.use_calib(table, est)
+        self.center.skip()
         self._cards()
 
     def _look(self) -> None:
@@ -154,11 +178,20 @@ class Desk:
     def line(self) -> dict:
         S, now = self.S, time.time()
         table, face, desk, busy = S["table"], S["face"], S["desk"], S["calib"].active
-        g, items = face.gaze, list(S["items"])
+        g, items, align = face.gaze, list(S["items"]), None
         ready = bool(table and S["calibrated"] and not busy)
+        if ready:
+            five = table.points[4]
+            self.center.step(g.get("angle") if g["state"] == "ok" and now - g["t"] < FACE_FRESH_S else None, g["t"], table.angle(*five))
+            ready = self.center.state == "done"
+            if not ready:
+                align = {"text": self.center.text, "n": self.center.n, "failed": self.center.state == "failed", "at": self._ratios([table.px(*five)])[0]}
+            if g.get("angle"):
+                g = {**g, "angle": (np.asarray(g["angle"]) + self.center.shift).tolist()}
         cards = [(table.px(*c), table.angle(*c, self.gr.CARD_HEIGHT)) for c in table.cards] if table and S["cards"] else []
         spot = self.web.seen_at(table, g["angle"]) if ready and g.get("angle") else None
-        return self.worker.line(now, face.ok, g, desk.ok and now - desk.t < DESK_FRESH_S, self.size(), ready, items, self.items_at, cards, spot, list(S["skipped"]))
+        out = self.worker.line(now, face.ok, g, desk.ok and now - desk.t < DESK_FRESH_S, self.size(), ready, items, self.items_at, cards, spot, list(S["skipped"]))
+        return {**(turned(out) if self.turn else out), "align": align}
 
     def _clicked(self, c):
         """(Table, 오류, 주의). 점을 보내지 않았으면 저장된 점."""
@@ -167,12 +200,14 @@ class Desk:
             return table, "" if table else "책상 점을 먼저 찍어 주세요", ""
         if not self.S["desk"].ok:
             return None, "책상 카메라 사진이 없어요", ""
-        v, err, warn = self.web.cb.check_points(to_pixels(c["corners"], self.size()), c.get("grid"), c.get("eye"), self.size())
+        corners = unturn(c["corners"]) if self.turn else c["corners"]
+        v, err, warn = self.web.cb.check_points(to_pixels(corners, self.size()), c.get("grid"), c.get("eye"), self.size())
         return (None if err else self.web.make_table(**v)), err, warn
 
     def _ratios(self, points):
         w, h = self.size()
-        return [[u / w, v / h] for u, v in points]
+        out = [[u / w, v / h] for u, v in points]
+        return [turn(p) for p in out] if self.turn else out
 
     def command(self, c: dict) -> dict:
         S, cmd = self.S, c.get("cmd")
@@ -208,6 +243,7 @@ class Desk:
             if [*old.grid, *old.eye_arg] != [*table.grid, *table.eye_arg]:
                 return {"ok": False, "msg": "거리가 바뀌면 시선도 다시 맞춰야 해요"}
             self.web.use_table(table)
+            self.center.restart()
             self._cards()
             return {"ok": True}
         if not S["face"].ok:

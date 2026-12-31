@@ -29,6 +29,7 @@ class WholeVlaRun(VlaSideRun):
 
     def __init__(self, cfg: dict, *a, **kw):
         super().__init__({**cfg, "side": {**cfg["side"], "gap": min(GAP, cfg["side"]["gap"])}}, *a, **kw)
+        self.rule, self.gap = self.p, cfg["side"]["gap"]         # 모델이 막혔을 때 이어 갈 잰 길과, 그 길이 지키는 틈
         self.p = copy.copy(self.p)
 
     def _bad(self, now, points) -> str:
@@ -102,7 +103,10 @@ class WholeVlaRun(VlaSideRun):
         self.force0 = np.asarray(self.arm.force(), float)
         self.p.legs = {"far": [home], "front": [], "near": [], "up": []}
         self.leg = "far"
-        self._drive("far", f"{name} 잡으러 가기", lambda shut: shut)
+        try:
+            self._drive("far", f"{name} 잡으러 가기", lambda shut: shut)
+        except Miss as e:
+            return self._take_over(e)
         self._rest()
         why = self.before("그리퍼 닫기 (모델)")
         if why:
@@ -122,6 +126,36 @@ class WholeVlaRun(VlaSideRun):
         self.leg = "up"
         high = tip[2] + self.c["side"]["lift"] * LIFTED
         self._drive("up", "들어 올리기", lambda shut: self._tip(self.arm.joints())[0][2] >= high)
+        self._rest()
+        try:
+            self._check_held("lift_done", "올리다가 놓쳤어요")
+        except Miss:
+            self.lost = True
+            raise
+
+    def _take_over(self, e) -> None:
+        """모델이 막혀 그만두면(움직이기 전에 거부한 답, 아직 안 쥠) 코드가 이어받아 잰 자리에 맞춰 잡아 올린다 (2026-12-31 사용자).
+        온 길을 되짚어, 다시 재는 자리로 갈 길이 열리는 데까지만 물러난다. 홈까지 물러나면 출발 전에 찾은 길이 있다."""
+        gone, rule = [np.asarray(q, float) for q in self.p.legs["far"]], self.rule
+        c, far = {**self.c, "side": {**self.c["side"], "gap": self.gap}}, [np.asarray(q, float) for q in rule.legs["far"]]
+        k, more = 0, far[1:]
+        for i in [*range(len(gone) - 1, 0, -4), 0]:
+            way = list(joint_path.split(gone[i], [far[-1]], 0.05)[1:])
+            if not (joint_path.check(gone[i], way, c["limits"]) or guard(gone[i], way, c, self.post)):
+                k, more = i, way
+                break
+        self.say(f"모델이 막혀 코드가 이어받습니다 ({e})")
+        self._event("model_left", why=str(e), segments=self.r.segments)
+        back = gone[k:-1][::-1]
+        if back:
+            self._go(back, "조금 물러나기")
+        self.c, self.p = c, copy.copy(rule)
+        self.p.legs = {**rule.legs, "far": [*gone[:k + 1], *more]}      # 온 길로 돌아갈 때 쓴다
+        if more:
+            self._go(more, "재는 자리로")
+        self._finish()
+        self._shut()
+        self._to("up", "들어 올리기")
         self._rest()
         try:
             self._check_held("lift_done", "올리다가 놓쳤어요")

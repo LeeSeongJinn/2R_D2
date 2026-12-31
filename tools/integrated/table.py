@@ -14,6 +14,7 @@ from bedside_robot import side_pick
 
 from .hide import Alone
 from .settings import C
+from .snacks import posts as snack_posts
 from .stations import Trial
 
 JOBS = ("휴지", "컵", "물", "충전기")
@@ -33,6 +34,8 @@ def desk() -> list:
 
 class Table:
     """홈에서 잰 물건들. 물건 하나를 끝낼 때마다 새로 잰다."""
+    snacks = ()                                                # 책상에 선 과자들 [body.Post] (_sense가 채운다)
+    learned = {}                                               # 모델이 배운 물건 자리 (config.yaml model.learned). 모델이 다 할 때만 run.py가 넣는다
     away = frozenset()                                         # 책상 밖에 보인 것들의 이름 (_sense가 채운다)
 
 
@@ -51,15 +54,16 @@ class Table:
         self.box, self.mug, self.at, self.plug = (next(iter(got[k]), None) for k in ("tissue_box", "cup", "bottle", "charger"))
         self.got, self.boxes = got, []
         stood = self.stood(got["charger"])
-        self.others = [*got["bottle"], *got["cup"], *got["charger"], *stood, *self.fixed]  # 휴지를 뽑을 때 피해 갈 것
+        snacks = self.snacks                                      # 선 과자만. 접시는 넣지 않는다 (2026-12-31 사용자)
+        self.others = [*got["bottle"], *got["cup"], *got["charger"], *stood, *snacks, *self.fixed]  # 휴지를 뽑을 때 피해 갈 것
         paper = self.paper() if len(got["tissue_box"]) == 1 else None
         boxes = [body.Post("휴지 갑", o.x, o.y, o.half, o.yaw, o.top + (self.bottle.c["paper"]["up"] if paper is None else 0.0), o.half2, o.round) for o in got["tissue_box"]] + (paper or [])
         self.boxes = boxes
-        c.fixed = [*self.fixed, *got["bottle"], *got["charger"], *stood, *boxes]           # 컵을 집을 때 피해 갈 것
-        b.fixed = [*self.fixed, *got["charger"], *stood, *boxes]          # 컵은 붓는 코드가 따로 잰다
+        c.fixed = [*self.fixed, *got["bottle"], *got["charger"], *stood, *snacks, *boxes]           # 컵을 집을 때 피해 갈 것
+        b.fixed = [*self.fixed, *got["charger"], *stood, *snacks, *boxes]          # 컵은 붓는 코드가 따로 잰다
         todo = [("컵", "컵", c.measure), ("물", "물", self.trial.measure)]
         if self.charger:
-            self.charger.fixed = [*self.fixed, *got["bottle"], *got["cup"], *boxes]
+            self.charger.fixed = [*self.fixed, *got["bottle"], *got["cup"], *snacks, *boxes]
             todo.append(("충전기", "충전기", self.charger.measure))
         for job, name, measure in todo:
             if ways and job in jobs:
@@ -102,7 +106,7 @@ class Table:
 
     def _sense(self) -> dict:
         """홈에서 보이는 물건들 {label: [body.Post]}. 사진 몇 장을 합친다: 한 장에서 놓친 물건도 피해 가야 한다 (2026-12-29 실물: 병이 가끔 안 잡힘)."""
-        got, self.away = {k: [] for k in SEE["rough"]}, set()       # away: 책상 밖에 보인 것들의 이름
+        got, self.away, self.snacks = {k: [] for k in SEE["rough"]}, set(), []       # away: 책상 밖에 보인 것들의 이름
         for _ in range(SEE["looks"]):
             for label, posts in self._sense_once().items():
                 got[label] += [o for o in posts if all(math.hypot(o.x - k.x, o.y - k.y) > 0.05 for k in got[label])]
@@ -114,6 +118,7 @@ class Table:
         img, d, _ = st._new(time.monotonic())
         pose = sp.camera_pose(st.arm.joints(), st.links, st.hand, st.tcp)
         found = st.eyes.find(img)
+        self.snacks += [o for o in snack_posts(getattr(st.eyes, "masks", ()), d, st.k, pose) if all(math.hypot(o.x - q.x, o.y - q.y) > 0.05 for q in self.snacks)]
         near = sp.on_desk(found, d, st.k, pose, st.pcfg)
         self.away |= {f.label for f in found if not any(f is n for n in near)}
         for f in (f for f in near if f.label in got and not sp.standing_at(f.mask, d, st.k, pose, self.fixed)):
@@ -189,6 +194,23 @@ class Table:
         mine = {"휴지": lambda: self.boxes, "컵": lambda: self.got["cup"], "물": lambda: [*self.got["bottle"], *self.got["cup"]]}[job]
         hide = {"휴지": lambda: [o for o in self.others if o not in self.fixed], "컵": lambda: [*self.got["bottle"], *self.got["charger"], *self.boxes], "물": lambda: [*self.boxes, *self.got["charger"]]}[job]
         return Alone(policy, self.bottle, hide, mine)
+
+    def outside(self, job: str) -> str:
+        """시킬 물건이 모델이 배운 자리 밖이면 어디로 옮길지. 안이거나 안 보이면 ""."""
+        o, name = {"휴지": (self.box, "휴지 갑"), "컵": (self.mug, "컵"), "물": (self.at, "병")}.get(job, (None, ""))
+        if o is None or job not in self.learned:
+            return ""
+        (near, far), (right, left) = self.learned[job]
+        cm, out = lambda v: math.ceil(v * 100 + 1), []  # noqa: E731
+        if o.x > far:
+            out.append(f"로봇 쪽으로 {cm(o.x - far)}cm")
+        elif o.x < near:
+            out.append(f"로봇에서 멀리 {cm(near - o.x)}cm")
+        if o.y > left:
+            out.append(f"로봇이 볼 때 오른쪽으로 {cm(o.y - left)}cm")
+        elif o.y < right:
+            out.append(f"로봇이 볼 때 왼쪽으로 {cm(right - o.y)}cm")
+        return f"{name} 자리를 모델이 배우지 않았어요. {', '.join(out)} 옮겨 주세요" if out else ""
 
     def told(self) -> str:
         where = lambda o: "안 보임" if o is None else f"앞 {o.x * 100:.0f} 왼쪽 {o.y * 100:.0f}cm"  # noqa: E731

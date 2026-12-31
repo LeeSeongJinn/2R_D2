@@ -7,9 +7,10 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-s="offline">
-<header><div class="title" aria-live="polite"><h1 id="title">연결하는 중이에요</h1><p id="sub"></p><button type="button" id="fix" hidden>지금 맞추기</button></div><span class="badge" id="mock" hidden>모의</span><span class="chips"><button type="button" class="chip" id="cWho" aria-expanded="false" aria-controls="who" hidden></button><button type="button" class="chip" id="eyeCalib" hidden>시선 맞추기</button><button type="button" class="chip" id="cGaze" aria-pressed="true" hidden></button><span class="chip" id="cMic"></span><span class="chip" id="cRobot"></span></span></header>
+<header><div class="title" aria-live="polite"><h1 id="title">연결하는 중이에요</h1><p id="sub"></p><button type="button" id="fix" hidden>지금 맞추기</button></div><span class="badge" id="mock" hidden>모의</span><span class="chips"><button type="button" class="chip" id="cWho" aria-expanded="false" aria-controls="who" hidden></button><button type="button" class="chip" id="eyeCalib" hidden>시선 맞추기</button><button type="button" class="chip" id="cGaze" aria-pressed="true" hidden></button><button type="button" class="chip" id="cMic" aria-pressed="true"></button><button type="button" class="chip" id="cSound" hidden></button><span class="chip" id="cRobot"></span></span></header>
 <div id="who" role="group" aria-label="환자 고르기" hidden></div>
 <main id="main"></main>
+<div id="saved" role="dialog" aria-label="되돌릴 때 고르기" hidden><div class="savedTop"><p id="savedMsg" aria-live="polite"></p><button type="button" id="savedClose">닫기</button></div><div id="savedList"></div></div>
 <div id="calib" role="group" aria-label="시선 맞추기" hidden>
     <div class="calibView"><div id="calibStage"><img id="calibDesk" data-feed="desk" alt="책상 카메라 화면" hidden><div id="calibMarks"></div></div></div>
     <div class="calibSide">

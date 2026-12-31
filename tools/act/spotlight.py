@@ -21,7 +21,7 @@ SHAPE = {"cup": (0.039, True), "bottle": (0.0424, True), "tissue_box": (0.060, F
 
 def target(thing: str, step: str) -> str:
     """녹화 종류와 단계 → 갈 물건. 붓기의 뒤 단계는 컵."""
-    return "cup" if thing.startswith("cup") or step in ("carry", "tilt", "upright", "pour") else "bottle" if thing.startswith("pour") else "tissue_box"
+    return "cup" if thing.startswith("cup") or step in ("carry", "tilt", "upright", "pour") else "bottle" if thing.startswith(("pour", "bottle")) else "tissue_box"
 
 
 def outline(at, label: str, pose, k, hw=(480, 848)) -> np.ndarray:
@@ -52,6 +52,15 @@ def draw(masks: list, where: np.ndarray, size=SIZE) -> np.ndarray:
 def finder():
     from eyes import open_eyes, settings
     return open_eyes({**settings()["eyes"], "rfdetr": MODEL, "rfdetr_conf": LOW}, "rfdetr")
+
+
+def seer(eyes, links, hand, tcp, k):
+    """로봇에서: (사진, 관절, 자리, 물건 이름) → 모델에 줄 표시 사진 (회색). eyes: 켜 둔 MODEL (eyes.Detr). 배울 때처럼 LOW까지 받는다. 켜 둔 프로그램은 같이 쓴다."""
+    import copy
+    import spot as sp
+    eyes = copy.copy(eyes)
+    eyes.low = LOW
+    return lambda img, joints, at, label: draw([s.mask for s in eyes.find(img, whole=True)], outline(at, label, sp.camera_pose(joints, links, hand, tcp), k, img.shape[:2]))[..., 0]
 
 
 def main(to: str) -> int:

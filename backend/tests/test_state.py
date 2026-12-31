@@ -209,6 +209,7 @@ def make_plug():
 def test_plug_tile_only_when_asked():
     assert "plug" not in [x["id"] for x in make()[0].view()["tiles"]]
     assert make_plug()[0].view()["tiles"][-1] == {"id": "plug", "name": "충전기 꽂기", "card": "plug"}
+    assert "charger" not in [x["id"] for x in make_plug()[0].view()["tiles"]]      # 충전기 칸은 꽂기 하나만
 
 
 def test_plug_steps_have_their_own_words():

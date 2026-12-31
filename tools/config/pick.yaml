@@ -2,6 +2,7 @@
 eyes:                                      # 위에서부터 있는 것을 쓴다: rfdetr → team → spare
   rfdetr: vision/models/objects-rfdetr_v2  # MLflow objects-rfdetr v2를 받아 둔 폴더 (approve 전, 실물 미확인). 손·팔과 눕힌 컵 27장: 27/27, 착각 0 (v1은 18/27, 착각 17)
   desk_rfdetr: vision/models/objects-rfdetr_v4   # 책상 카메라(눈으로 고르기)만. 2026-12-30 사용자 승인. 책상 카메라 30장, 한 자리: 과자·병·컵·휴지·충전기 모두 30/30, 책상 위 착각 0 (v2는 과자·충전기 0). 책상 밖 착각 최고 0.71
+  snack_rfdetr: vision/models/objects-rfdetr_v4  # 통합 프로그램의 손목 카메라: 과자, 그리고 병·컵·휴지 갑·충전기도 (2026-12-31, 전에는 과자만 v4, 나머지는 v2. v2가 병을 놓침). 2026-12-31 사용자: 과자 인식을 쓰라고 함. v2는 과자를 모른다. 손목 홈 사진 1장: 과자 0.81, 병·컵·휴지·충전기도 맞음. 과자를 가까이서 볼 때는 ★확인: 실물
   rfdetr_conf: 0.75                        # 시험 사진 80장: 착각 최고 0.67, 맞음 최소 0.77 (2026-12-26 1242 로그)
   rfdetr_python: venvs/detect/bin/python
   start_s: 60                              # 켜지기를 기다리는 최대 시간

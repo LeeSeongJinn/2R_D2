@@ -14,7 +14,7 @@ SNACK = {"width": 0.030, "thick": 0.015, "top": 0.165}
 AREA = {"min": [0.40, -0.12], "max": [0.52, 0.05]}
 FIND = {"area": AREA, "radius": 0.080, "height": 0.015}                  # 여기서 테이블은 z 0
 C = {"edge_px": 8, "plate_area_tol": 0.35, "plate_r_tol_m": 0.015, "flat_below_m": 0.012, "rim_m": 0.005, "plate_tol_m": 0.012, "min_plate_points": 300, "rise_m": 0.03, "cell_m": 0.006, "min_points": 40,
-     "top_tol_m": 0.02, "top_band_m": 0.012, "min_top_points": 20, "size_tol_m": 0.012, "size_under_m": 0.020, "ghost_z_m": 0.08, "ghost_points": 300, "sure_m": 0.006, "edge_pct": 3, "edge_scale": 1.064,
+     "top_tol_m": 0.02, "top_band_m": 0.012, "min_top_points": 20, "size_tol_m": 0.012, "size_under_m": 0.020, "ghost_z_m": 0.08, "ghost_points": 300, "sure_m": 0.006, "seen_px": 6, "other_px": 8, "skirt_m": 0.020, "edge_pct": 3, "edge_scale": 1.064,
      "frames": 3, "still_m": 0.004, "still_deg": 10, "timeout_s": 0.5}
 
 
@@ -184,3 +184,43 @@ def test_a_snack_that_looks_narrow_is_found_but_not_a_much_narrower_one():
     T, d = _flat_scene(w=0.024)
     with pytest.raises(snack.NotSeen, match="크기가 과자와"):
         snack.look(d, K, T, FLAT, REAL, C)
+
+
+BOX, CUP, HAND = (0.38, 0.03, 0, 0.06, 0.05, 0.0, 0.118), (0.53, -0.17, 0, 0.035, 0.035, 0.0, 0.10), (0.50, -0.10, 0, 0.03, 0.03, 0.05, 0.07)
+
+
+def _pointed(snack_at, known=(), unknown=(), told=True):
+    """그린 장면과, 모델이 주었을 윤곽들. known: 모델이 아는 물건, unknown: 모르는 것."""
+    T, plate = camera(look=(0.46, -0.035, 0.0)), {**PLATE, "at": list(snack_at), "radius": 0.09, "top": 0.004}
+    bar_ = (*snack_at, 5, 0.025, 0.005, 0.004, 0.049)
+    draw = lambda *b: depth(T, b, plate=plate)  # noqa: E731
+    full, bare = draw(bar_, *known, *unknown), draw()
+    masks = lambda b: np.abs(draw(b) - bare) > 1e-6  # noqa: E731
+    return snack.look(full, K, T, FLAT, REAL, C, ([masks(bar_)] if told else [], [masks(b) for b in known]))
+
+
+def test_the_model_points_at_the_snack_among_other_things():
+    """실물 2026-12-31: 물통, 휴지 갑, 컵의 가장자리를 세어 "선 것이 3개예요"라고 했다. 과자는 하나였다."""
+    s = _pointed((0.47, -0.06), known=(BOX, CUP))
+    assert math.hypot(s.x - 0.47, s.y + 0.06) < 0.004
+
+
+def test_an_unknown_thing_near_the_snack_or_no_snack_is_refused():
+    with pytest.raises(snack.NotSeen, match="모르는 것"):
+        _pointed((0.47, -0.03), known=(CUP,), unknown=(HAND,))
+    with pytest.raises(snack.NotSeen, match="과자가 안 보여요"):
+        _pointed((0.47, -0.03), known=(BOX, CUP), told=False)
+
+
+def test_a_plate_too_far_is_told_where_it_is():
+    with pytest.raises(snack.NotSeen, match="앞 58, 오른쪽 1cm"):
+        _pointed((0.58, -0.01), known=(CUP,))
+
+
+def test_depth_smeared_off_the_snack_is_the_snack_but_a_hand_touching_it_is_not():
+    """2026-12-31 사용자: 다른 물건과 가까운지는 과자만 보고. 과자 옆 1.5cm까지 번진 깊이는 과자, 거기서 이어진 손은 모르는 것."""
+    smear, hand = (0.47, -0.041, 5, 0.020, 0.004, 0.004, 0.045), (0.47, 0.0, 0, 0.03, 0.045, 0.0, 0.06)
+    s = _pointed((0.47, -0.06), unknown=(smear,))
+    assert math.hypot(s.x - 0.47, s.y + 0.06) < 0.006
+    with pytest.raises(snack.NotSeen, match="모르는 것"):
+        _pointed((0.47, -0.06), unknown=(hand,))

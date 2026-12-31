@@ -32,15 +32,18 @@ class Policy:
         self.net = get_policy_class(self.kind).from_pretrained(path).eval().to(self.device)
         self.pre, self.post = make_pre_post_processors(self.net.config, pretrained_path=path, preprocessor_overrides={"device_processor": {"device": self.device}})
         self.size = self.net.config.input_features["observation.state"].shape[0]      # 7, 물건 자리를 배운 모델은 10
-        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.size, "warm up")       # 첫 답은 느리다
+        self.spot = "observation.images.spot" in self.net.config.input_features      # 물건 표시 사진도 받는 모델 (tools/act/spotlight.py)
+        self(np.zeros((480, 848, 3), np.uint8), [0.0] * self.size, "warm up", np.zeros(SIZE[::-1], np.uint8) if self.spot else None)       # 첫 답은 느리다
 
-    def __call__(self, image_bgr, state, task: str = "") -> np.ndarray:
-        """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py). task: SmolVLA에게 줄 할 일 글. ACT는 글을 배우지 않아 쓰지 않는다."""
+    def __call__(self, image_bgr, state, task: str = "", spot=None) -> np.ndarray:
+        """학습 때와 같은 순서로 줄이고 색을 바꾼다 (tools/act/convert.py). task: SmolVLA에게 줄 할 일 글. ACT는 글을 배우지 않아 쓰지 않는다. spot: 물건 표시 사진 (240, 424) 회색."""
         import cv2
         rgb = cv2.cvtColor(cv2.resize(image_bgr, SIZE, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
         t = self.torch
         x = {"observation.images.wrist": t.from_numpy(rgb).permute(2, 0, 1)[None].float() / 255.0,
              "observation.state": t.tensor([state], dtype=t.float32)}
+        if self.spot:
+            x["observation.images.spot"] = t.from_numpy(np.repeat(spot[None], 3, 0).copy())[None].float() / 255.0
         more = {}
         if self.kind == "smolvla":
             if not task:
@@ -59,7 +62,12 @@ def answer(policy, head: dict, body: bytes) -> dict:
         shape, state = head["shape"], head["state"]
         if len(shape) != 3 or shape[2] != 3 or len(state) != getattr(policy, "size", 7):
             raise ValueError(f"입력 모양이 다릅니다: 그림 {shape}, 상태 {len(state)}")
-        return {"n": head["n"], "action": policy(np.frombuffer(body, np.uint8).reshape(shape), state, head.get("task", "")).tolist()}
+        size, more = int(np.prod(shape)), ()
+        if bool(head.get("spot")) != getattr(policy, "spot", False):
+            raise ValueError("물건 표시 사진이 있어야 하는 모델인데 없거나, 받지 않는 모델인데 왔습니다")
+        if head.get("spot"):                     # 손목 사진 뒤에 이어 온다
+            more = (np.frombuffer(body[size:], np.uint8).reshape(SIZE[::-1]),)
+        return {"n": head["n"], "action": policy(np.frombuffer(body[:size], np.uint8).reshape(shape), state, head.get("task", ""), *more).tolist()}
     except Exception as e:
         return {"n": head.get("n"), "error": f"{type(e).__name__}: {e}"}
 

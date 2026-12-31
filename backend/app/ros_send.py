@@ -1,11 +1,12 @@
 """화면 입력을 ROS로 보낸다. `--input`(모의)이나 `--touch`(실제)일 때만 만든다. 받는 쪽은 ros_bridge.py."""
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 
 from bedside_interfaces.msg import Emergency, Utterance
 from bedside_interfaces.srv import ReleaseStop
@@ -18,6 +19,8 @@ class Sender:
         self.pub_stop = node.create_publisher(Emergency, "emergency", 10)
         self.release_client = node.create_client(ReleaseStop, "release_stop")
         self.pub_gaze = node.create_publisher(Bool, "gaze_enabled", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.pub_voice = node.create_publisher(String, "voice_setting", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.voice(True, 100)             # 화면을 다시 켜면 음성도 소리도 켠다
         self.gaze(True)                   # 처음은 켬. 끈 채로 죽었던 것도 다시 켜진다
 
     def release(self, wait_s: float = 3.0) -> tuple:
@@ -35,6 +38,10 @@ class Sender:
 
     def gaze(self, on: bool) -> None:
         self.pub_gaze.publish(Bool(data=on))
+
+    def voice(self, listen: bool, volume: int) -> None:
+        """음성 명령을 받을지와 로봇 말소리 크기 (voice_node.py). 꺼도 "멈춰"는 듣는다."""
+        self.pub_voice.publish(String(data=json.dumps({"listen": listen, "volume": volume})))
 
     def send(self, text: str) -> None:
         self.node.get_logger().info(f"화면에서: {text}")

@@ -64,7 +64,12 @@ def snack_check(open_them, c: dict | None = None, root: Path = ROOT):
     eyes = open_them()
     if "snack" not in eyes.knows:                      # RF-DETR을 못 켜 다른 모델로 바뀜
         return None
-    return lambda img, home: [s.mask for s in eyes.find(img, whole=not home) if s.label == "snack"]
+
+    def look(img, home) -> tuple:
+        """(과자 윤곽들, 다른 물건 윤곽들)"""
+        found = eyes.find(img, whole=not home)
+        return [s.mask for s in found if s.label == "snack"], [s.mask for s in found if s.label != "snack"]
+    return look
 
 
 def unpack(found: list, body: bytes, h: int, w: int) -> list:

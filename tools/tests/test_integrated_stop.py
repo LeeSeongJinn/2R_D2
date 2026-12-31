@@ -63,19 +63,12 @@ def test_the_arm_does_not_move_by_itself_after_the_stop(rig):  # noqa: F811
 
 
 @pytest.mark.parametrize("why,by_screen", [("무언가에 닿은 것 같아요 (31.0N)", True), ("사람이 말로 멈춤", False)])
-def test_any_other_stop_keeps_the_program_and_asks_before_going_home(rig, why, by_screen):  # noqa: F811
-    """오류로 멈춰도 프로그램은 꺼지지 않는다 (2026-12-30 사용자). 팔은 옆 사람이 확인한 뒤에만 다시 움직인다."""
+def test_any_other_stop_keeps_the_program_and_goes_home_without_asking(rig, why, by_screen):  # noqa: F811
+    """왜 멈췄든 프로그램은 꺼지지 않고, 다음 일을 고르면 묻지 않고 홈부터 간다 (2026-12-31 사용자)."""
     r, asked = rig(), []
-    t = make(r, [PICK, PICK, PICK], why, by_screen)
-    t.link.confirm = lambda text: asked.append(text) or len(asked) > 1       # 아니오, 예
-    assert t.s.run() == 0 and t.did == [True, True] and len(asked) == 2
-
-
-def test_the_arm_stays_when_nobody_confirms(rig):  # noqa: F811
-    r = rig()
-    t = make(r, [PICK, PICK], "무언가에 닿은 것 같아요 (31.0N)", False)
-    t.link.confirm = lambda text: False
-    assert t.s.run() == 0 and len(t.did) == 1 and not session.rt.at_home(r.w, r.do.act)
+    t = make(r, [PICK, PICK], why, by_screen)
+    t.link.confirm = lambda text: asked.append(text) or False
+    assert t.s.run() == 0 and t.did == [True, True] and not asked
 
 
 @pytest.mark.parametrize("why,lost", [("사람이 멈춤", False), ("음성이 끊겨 멈추라는 말을 들을 수 없음", True)])

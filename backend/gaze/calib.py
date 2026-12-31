@@ -157,3 +157,56 @@ class Calib:
                     "dot": self.table.px(*self.table.points[ORDER[self.k]]) if on else None,
                     "number": ORDER[self.k] + 1 if on else None, "done": self.k if on else 0, "total": len(ORDER),
                     "progress": round(float(np.clip((now - self.begin) / STARE_S, 0, 1)), 3) if on else 0.0}
+
+
+CENTER = "책상 가운데 점을 봐 주세요"
+OFF_DEG, SHAKE_DEG = 8.0, 3.0                # 이보다 많이 어긋났거나 눈이 돌아다녔으면 쓰지 않는다 (OFF_DEG는 gaze_real ALIGN_MAX와 같음. SHAKE_DEG는 임시값)
+
+
+class Center:
+    """눈으로 고르기를 켤 때마다 가운데 5번 점을 한 번 보게 해, 저장된 9점 보정에서 어긋난 만큼 시선을 옮긴다 (2026-12-31 사용자. gaze_real.Gaze.recenter와 같은 방법).
+    done이 되기 전에는 고르지 못한다. 옮긴 값은 저장하지 않는다."""
+
+    def __init__(self, apart, clock=time.monotonic):
+        self.apart, self.clock, self.n = apart, clock, 0      # n: 안내를 할 때마다 1씩. 화면이 새 안내인지 안다
+        self.restart()
+
+    def restart(self) -> None:
+        self.shift, self.state, self.text, self.tries, self.got, self.begin = np.zeros(2), "wait", CENTER, 0, {}, 0.0
+
+    def skip(self) -> None:
+        """9점 보정을 막 끝냈다. 더 볼 것이 없다."""
+        self.restart()
+        self.state = "done"
+
+    def _ask(self, text, wait) -> None:
+        self.state, self.text, self.got, self.begin, self.n = "look", text, {}, self.clock() + wait, self.n + 1
+
+    def step(self, angle, t, target) -> None:
+        """angle: 옮기기 전 시선 (도). 얼굴이 없거나 눈을 감았으면 None. t: 그 시선을 잰 시각. target: 5번 점의 각도."""
+        if self.state in ("done", "failed"):
+            return
+        if self.state == "wait":                              # 얼굴이 보이면 시작한다
+            if angle is not None:
+                self._ask(CENTER, WAIT_S)
+            return
+        now = self.clock()
+        if angle is not None and now >= self.begin:
+            self.got[t] = np.asarray(angle, float)
+        if now < self.begin + STARE_S:
+            return
+        why = "눈이 잘 안 보여요"
+        if len(self.got) >= MIN_FEATS:
+            all_ = np.array(list(self.got.values()))
+            mid = np.median(all_, axis=0)
+            off, shake = self.apart(target, mid), float(np.percentile([self.apart(a, mid) for a in all_], 80))
+            print(f"가운데 점: {off:.1f}도 어긋남, 흔들림 {shake:.1f}도", flush=True)
+            if off <= OFF_DEG and shake <= SHAKE_DEG:
+                self.shift, self.state = np.asarray(target, float) - mid, "done"
+                return
+            why = "눈이 움직였어요" if shake > SHAKE_DEG else "시선이 많이 어긋났어요"
+        self.tries += 1
+        if self.tries < TRIES:
+            return self._ask(f"{why}. {CENTER}", AGAIN_S)
+        self._ask(f"{why}. 시선 맞추기를 다시 해 주세요", 0)
+        self.state = "failed"

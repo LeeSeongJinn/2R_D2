@@ -78,9 +78,10 @@ class FaceLoop(threading.Thread):
 class DeskLoop(threading.Thread):
     """책상 카메라(C270) 최신 장면."""
 
-    def __init__(self):
+    def __init__(self, turn=False):
+        """turn: 화면에 보일 사진(jpg)만 왼쪽으로 90도 돌린다. frame은 그대로."""
         super().__init__(daemon=True)
-        self.frame, self.jpg, self.ok, self.t = None, None, False, 0.0
+        self.turn, self.frame, self.jpg, self.ok, self.t = turn, None, None, False, 0.0
 
     def run(self):
         cap, flip = None, ""
@@ -107,7 +108,8 @@ class DeskLoop(threading.Thread):
                 continue
             frame = fix_desk(frame, flip)
             self.ok, self.frame, self.t = True, frame, time.time()
-            self.jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+            shown = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE) if self.turn else frame
+            self.jpg = cv2.imencode(".jpg", shown, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
 
 
 def find():

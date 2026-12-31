@@ -124,6 +124,14 @@ class Feeder:
                 told = time.monotonic()
             time.sleep(c["loop"]["poll_s"])
 
+    def _seen(self, early, c: dict):
+        """올라오면서 이미 잰 입과 거기까지 가는 길. 덜 쟀거나 갈 수 없으면 None: 서서 다시 잰다."""
+        m = early.settled(c["guard"]["fresh_s"]) if early else None
+        try:
+            return m and (m, path.offer(m.point, m.facing, self.arm.joints(), c))
+        except path.NoWay:
+            return None
+
     def _look_down(self, watch) -> tuple:
         """과자 위로 가서 잰 find()의 답. 그 자리에 서 있다. 못 찾으면 NoWay (run이 홈으로 돌려보낸다)."""
         self._go("scan", self.way(), watch)
@@ -161,6 +169,9 @@ class Feeder:
                 c = {**c, "plate": {**c["plate"], **found[0]}}
             if np.hypot(x - c["plate"]["at"][0], y - c["plate"]["at"][1]) > c["snack"]["near"]:
                 raise path.NoWay("과자가 접시 가운데에 없어요")
+            wrong = [o for o in c.get("doubt") or () if np.hypot(o.x - x, o.y - y) < c["snack"]["near"]]      # 과자를 충전기나 휴지 갑으로 잘못 본 것. 진짜면 가운데가 이보다 멀다
+            c = {**c, "others": [o for o in c.get("others") or () if not any(o is w for w in wrong)]}
+            blocked = ""
             for i, az in enumerate([None] if yaw is None else [yaw, yaw + 180.0]):   # 그리퍼는 앞뒤가 같아 반 바퀴 돌려 쥐어도 된다. 6번 관절 범위에 드는 쪽
                 try:
                     legs, lifted = _plan({**path.snack_settings(c, (x, y), az), "start_joints": self.arm.joints()})      # 지금 자세(홈 또는 스캔 자리)에서 출발
@@ -168,6 +179,9 @@ class Feeder:
                 except path.NoWay as e:
                     if yaw is None:
                         raise
+                    blocked = blocked or (str(e) if any(o.name in str(e) for o in c.get("others") or ()) else "")
+                    if i == 1 and blocked:                   # 관절 범위가 아니라 옆 물건이 막았다. 과자를 돌리라고 하지 않는다
+                        raise path.NoWay(f"다른 물건이 막아 과자를 집을 수 없어요. 옮겨 주세요 ({blocked})") from e
                     if i == 1:                               # 2026-12-28 계산: 약 -30~-6도는 두 쪽 다 관절 범위 밖
                         raise path.NoWay(f"이 방향({yaw:.0f}도)으로 선 과자는 팔이 쥘 수 없어요. 과자를 조금 돌려 세워 주세요 ({e})") from e
             self.c = c = path.snack_settings(c, (x, y), az)
@@ -186,14 +200,18 @@ class Feeder:
         if self.arm.width() < low:
             raise path.NoWay("과자가 제자리에 없어요")
         self.rebase = (c["lift_z"] - c["grip_at"][2], 1)     # 전에 나눠 가던 자리(접시에서 뗀 높이)에서 힘의 기준을 한 번 새로 잡는다
+        say("얼굴을 볼게요. 가만히 계세요")
+        early = self.follow if hasattr(self.follow, "settled") else None
+        if early:
+            early.start()                                    # 얼굴은 올라오는 끝 약 2초부터 화면에 든다. 그때부터 재서, 다 올라오면 서지 않고 이어 간다 (2026-12-31 사용자)
         try:
             self._go("up", [*legs["up"], *lifted], watch)    # 접시에서 떼기와 손을 눕히며 올리기를 한 번에
+            self._holding()
+            m, out = self._seen(early, c) or self._find_person(self.arm.joints(), c, watch, say, holding=True)
         finally:
             self.rebase = None
-        self._holding()
-
-        say("얼굴을 볼게요. 가만히 계세요")
-        m, out = self._find_person(self.arm.joints(), c, watch, say, holding=True)
+            if early:
+                early.stop()
         why = head.start(self.heads(), m.point) if self.heads else ""
         if why:
             raise path.NoWay(why)
@@ -383,7 +401,7 @@ class Feeder:
         away = x[-1] < x[0] - 0.02 and x.max() <= x[0] + 0.01             # 사람은 앞(+x)에 있다
         free = (tip is None and joint is None and self.arm.width() >= c["gripper"]["open_min"]
                 and (x.max() <= e["max_x"] or away) and p[:, 2].min() >= c["grip_at"][2] + e["over"])
-        return {**c["force"], "down": e["n"], "travel": e["n"], "total": e["n"]} if free else c["force"]
+        return {**c["force"], "down": e["n"], "travel": e["n"], "total": e["n"], "open_above": c.get("open_above")} if free else c["force"]
 
     def _move(self, points, watch, tip: float | None = None, joint: float | None = None) -> None:
         """검사한 길을 간다. 문제면 멈추고 Halted. tip: 이 구간만 더 느린 손끝 속도. joint: 이 구간만의 관절 속도 (손목만 돌릴 때)."""

@@ -338,7 +338,7 @@ def test_pressing_from_above_is_slow_near_the_charger():
     pp.top(run, YES, lambda t: "", keep=False)
     down = [(joint_path.pose(q0, run.c["limits"]["links"])[0][2] - joint_path.pose(pts[-1], run.c["limits"]["links"])[0][2], sec) for q0, pts, sec in run.arm.log]
     down = [far / sec for far, sec in down if far > 0]        # 올라가는 것은 뺀다
-    assert len(down) >= 4 and down[0] <= pp.FAST * 1.05 and max(down[1:]) <= pp.TIP * 1.05
+    assert len(down) >= 4 and down[0] <= pp.DROP * 1.05 and max(down[1:]) <= pp.TIP * 1.05
 
 
 @pytest.mark.parametrize("what", ("no", "full", "nothing"))
@@ -385,7 +385,7 @@ def test_the_carry_to_the_strip_is_slow_and_uses_the_travel_limit():
     """실물 2026-12-29: 닿은 것이 없는데 빨리 출발하느라 8.4N으로 읽혀 멈췄다."""
     _, _, run, _, thing = go("rule")
     far = [t for t in run.r.trace if t["to"][1] < 0 and t["to"][2] > 0.2]
-    assert far and far[0]["limit"][:2] == [15.0, 15.0] and far[0]["s"] > 0.27 / 0.030
+    assert far and far[0]["limit"][:2] == [15.0, 15.0] and far[0]["s"] > 0.27 / thing["plug"]["carry"]
     g, at = thing["plug"], [t for t in run.r.trace if t["to"][1] < 0]
     z, quick, slow = g["socket"][2] + g["pin"] + g["clear"], at[1], at[2]      # 구멍 조금 위까지는 빨리, 거기서부터 천천히. 둘 다 8N
     assert quick["to"][2] == pytest.approx(z + g["near"], abs=0.002) and slow["to"][2] == pytest.approx(z, abs=0.002)

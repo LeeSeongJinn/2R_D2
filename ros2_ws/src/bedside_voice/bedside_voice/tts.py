@@ -33,8 +33,8 @@ def _mp3(text: str, cfg: dict) -> bytes:
     return data
 
 
-def _play(data: bytes, timeout: float) -> None:
-    subprocess.run(["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "-"],
+def _play(data: bytes, timeout: float, volume: int = 100) -> None:
+    subprocess.run(["ffplay", "-nodisp", "-volume", str(volume), "-autoexit", "-loglevel", "quiet", "-i", "-"],
                    input=data, check=True, timeout=timeout)
 
 
@@ -71,12 +71,13 @@ def chime(cfg: dict) -> None:
 
 
 def _edge(text: str, cfg: dict) -> None:
-    _play(_mp3(text, cfg), cfg["timeout_s"] + 10)
+    _play(_mp3(text, cfg), cfg["timeout_s"] + 10, cfg.get("volume", 100))
 
 
 def _pyttsx3(text: str, cfg: dict) -> None:
     import pyttsx3
     engine = pyttsx3.init()
+    engine.setProperty("volume", cfg.get("volume", 100) / 100)
     engine.say(text)
     engine.runAndWait()
 

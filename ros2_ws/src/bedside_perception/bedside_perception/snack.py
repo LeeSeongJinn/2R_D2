@@ -214,8 +214,17 @@ def area_in_view(area: dict, z: float, K: np.ndarray, T: np.ndarray, size, edge_
     return bool((uv >= edge_px).all() and (uv[:, 0] <= size[0] - edge_px).all() and (uv[:, 1] <= size[1] - edge_px).all())
 
 
-def find_flat(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack: dict, c: dict) -> Snack:
+def _grown(masks, shape, px: int) -> np.ndarray:
+    """윤곽들을 합쳐 px만큼 넓힌 것 (H, W) bool."""
+    out = np.zeros(shape, np.uint8)
+    for m in masks:
+        out |= np.asarray(m, bool).astype(np.uint8)
+    return cv2.dilate(out, np.ones((2 * px + 1, 2 * px + 1), np.uint8)) > 0
+
+
+def find_flat(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack: dict, c: dict, seen=None) -> Snack:
     """높이가 거의 없는 접시: 깊이로는 접시가 테이블과 구별되지 않아, 구역(plate.area) 안에서 테이블 위로 솟은 과자를 바로 찾는다.
+    seen: (과자 윤곽들, 다른 물건 윤곽들). 있으면 과자 윤곽 안만 재고, 다른 물건은 구역에 있어도 된다 (2026-12-31 사용자). 모델이 모르는 것(손 등)이 솟아 있으면 전처럼 거부한다.
     접시 자리는 모르므로 돌려주는 Plate는 과자 자리를 가운데로 둔다 (그리퍼가 피할 높이는 테이블 + height라 거의 없다)."""
     lo, hi = np.asarray(plate["area"]["min"], float), np.asarray(plate["area"]["max"], float)
     h, w = depth.shape
@@ -233,6 +242,8 @@ def find_flat(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snac
     face = table + plate["height"]
     m = snack["width"] / 2 + 0.01                                       # 구역 끝에 선 과자도 꼭대기가 잘리지 않게
     inside = pts[(pts[:, 0] >= lo[0] - m) & (pts[:, 0] <= hi[0] + m) & (pts[:, 1] >= lo[1] - m) & (pts[:, 1] <= hi[1] + m)]
+    if seen is not None:
+        return _pointed(depth, K, T, inside_of=lambda p: (p[:, :2] >= lo - m).all(1) & (p[:, :2] <= hi + m).all(1), face=face, table=table, plate=plate, snack=snack, c=c, seen=seen)
     up = inside[:, 2] > face + c["ghost_z_m"]                            # 과자 위 허공에 가끔 생기는 가짜 깊이 점. 손이나 큰 물건처럼 많으면 빼지 않아 아래에서 거부된다
     if up.sum() < c["ghost_points"]:
         inside = inside[~up]
@@ -242,11 +253,47 @@ def find_flat(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snac
     return Snack(s.x, s.y, s.yaw, s.top, s.long, s.short, Plate(s.x, s.y, plate["radius"], face, table))
 
 
-def look(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack: dict, c: dict) -> Snack:
+def _pointed(depth, K, T, inside_of, face: float, table: float, plate: dict, snack: dict, c: dict, seen) -> Snack:
+    """모델이 과자라고 한 화소의 깊이만 잰다."""
+    snacks, others = seen
+    if not len(snacks):
+        raise NotSeen("과자가 안 보여요")
+    solid = _grown(others, depth.shape, 0)
+    mine = _grown(snacks, depth.shape, c["seen_px"]) & ~solid
+    calm = lambda p: p if (p[:, 2] > face + c["ghost_z_m"]).sum() >= c["ghost_points"] else p[p[:, 2] <= face + c["ghost_z_m"]]  # noqa: E731  허공의 가짜 점
+    rest = cloud(np.where(mine | _grown(others, depth.shape, c["other_px"]), 0, depth), K, T)
+    rest = calm(rest[inside_of(rest)])
+    rest = rest[rest[:, 2] > face + c["rise_m"]]
+    s = bad = None
+    for m in (mine, _grown(snacks, depth.shape, 0) & ~solid):            # 넓힌 윤곽에 옆의 점이 섞여 못 재면 과자 윤곽 그대로 다시
+        try:
+            s = _standing(calm(cloud(np.where(m, depth, 0), K, T)), face, {**snack, "top": face + snack["length"]}, c, "접시에")
+            break
+        except NotSeen as e:
+            bad = bad or e
+    if s is not None:                                                    # 과자에 붙은 점은 과자 가장자리에서 번진 깊이다. 손은 이보다 멀리까지 이어져 남는다
+        a = math.radians(s.yaw)
+        q = np.abs((rest[:, :2] - [s.x, s.y]) @ np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]]))
+        rest = rest[np.linalg.norm(np.maximum(q - [s.long / 2, s.short / 2], 0), axis=1) > c["skirt_m"]]
+    lumps = [i for i in _components(rest[:, :2], rest[:, :2].min(0), c["cell_m"]) if len(i) >= c["min_points"]] if len(rest) else []
+    if lumps:
+        p = rest[max(lumps, key=len)]
+        x, y, up = np.median(p[:, 0]) * 100, np.median(p[:, 1]) * 100, (p[:, 2].max() - table) * 100
+        raise NotSeen(f"과자 둘레에 모르는 것이 있어요 (앞 {x:.0f}, {'왼쪽' if y >= 0 else '오른쪽'} {abs(y):.0f}cm, 높이 {up:.0f}cm). 손이나 다른 물건을 치워 주세요")
+    if s is None:
+        raise bad
+    lo, hi = plate["area"]["min"], plate["area"]["max"]
+    if not (lo[0] <= s.x <= hi[0] and lo[1] <= s.y <= hi[1]):
+        raise NotSeen(f"과자가 앞 {s.x * 100:.0f}, {'왼쪽' if s.y >= 0 else '오른쪽'} {abs(s.y) * 100:.0f}cm에 있어 집을 수 없어요. 접시를 앞 {lo[0] * 100:.0f}~{hi[0] * 100:.0f}, "
+                      f"오른쪽 {-lo[1] * 100:.0f}~왼쪽 {hi[1] * 100:.0f}cm 안으로 옮겨 주세요")
+    return Snack(s.x, s.y, s.yaw, s.top, s.long, s.short, Plate(s.x, s.y, plate["radius"], face, table))
+
+
+def look(depth: np.ndarray, K: np.ndarray, T: np.ndarray, plate: dict, snack: dict, c: dict, seen=None) -> Snack:
     """깊이 한 장 → 접시를 찾고 그 위의 과자를 찾는다. snack의 꼭대기 높이는 찾은 접시 윗면 + length.
     접시가 flat_below_m보다 낮으면 접시는 찾지 않고 구역 안의 과자를 바로 찾는다 (find_flat)."""
     if plate["height"] < c["flat_below_m"]:
-        return find_flat(depth, K, T, plate, snack, c)
+        return find_flat(depth, K, T, plate, snack, c, seen)
     p = find_plate(depth, K, T, plate, c)
     s = measure(depth, K, T, p.as_dict(), {**snack, "top": p.top + snack["length"]}, c)
     return Snack(s.x, s.y, s.yaw, s.top, s.long, s.short, p)

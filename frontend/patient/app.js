@@ -63,7 +63,7 @@ function body(v) {
   if (v.screen === "eating") return live("그림", "") + only("full", answer("full", "그만 먹을래요", '<path d="M5 13l4 4L19 7"/>', "#475569")) + stopTile();
   // 시선을 켜면 물건 타일 대신 로봇 카메라에서 고른다. 영상이 없으면 타일 (빈 화면이면 고를 것이 없다)
   if (onCamera(v)) return PICKVIEW + eyesTile();
-  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.card || t.id])).join("") + eyesTile();
+  if (v.screen === "idle" || v.screen === "done") return v.tiles.map(t => thing(t, v.patient?.cannot?.[t.card || t.id])).join("") + (v.restore ? `<div class="sidecol">${eyesTile()}${saveTile()}${restoreTile()}</div>` : eyesTile());
   // 취소는 팔이 물건을 가져가기 전에만 (움직이는 중의 팔은 취소해도 제자리로 못 돌아가고 선다. 그때는 멈춤)
   if (v.screen === "busy" || v.screen === "moving" || v.screen === "stopped")
     // 물건은 가져가는 중에만 그린다 (들고 있지 않은데 든 것처럼 보이면 안 된다. 꽂기는 확인하거나 누르는 동안 들고 있지 않아서 그리지 않는다)
@@ -87,7 +87,7 @@ function eyeBody(v) {
   return DESKVIEW + `<div class="eyeside">${ROBOTVIEW}${asks || cancel ? `<div class="eyerow">${asks}${cancel}</div>` : ""}<div class="eyebtns">${stopTile()}</div></div>`;        // 간호사 버튼은 두지 않는다 (2026-12-29 사용자). 말로는 부를 수 있다
 }
 const EYE_PROBLEM = { "끊김": "시선 프로그램을 켜고 있어요", "책상 카메라 없음": "책상 카메라가 안 보여요", "얼굴 카메라 없음": "얼굴 카메라가 안 보여요",
-  "얼굴 안 보임": "얼굴이 안 보여요", "보정 필요": "시선을 먼저 맞춰 주세요" };
+  "얼굴 안 보임": "얼굴이 안 보여요", "보정 필요": "시선을 먼저 맞춰 주세요", "가운데 보기": "책상 가운데 점을 봐 주세요", "맞추기 실패": "시선이 어긋났어요. 다시 맞춰 주세요" };
 // 제목 아래에 쓰는 말 (재기에서는 제목 자리). ""이면 원래 말을 쓴다
 function eyeSay(v) {
   const problem = Gaze.problem(), boxes = Gaze.boxes().filter(b => b.id);
@@ -104,6 +104,14 @@ function eyeSay(v) {
   if (v.screen !== "idle") return "";
   if (!boxes.length) return Gaze.whyNot() || "보이는 물건이 없어요";
   return v.eye_pick ? "책상의 물건을 3초 보거나 말씀하세요" : practiced ? `연습: ${practiced} 고름` : "연습이에요. 골라도 로봇은 움직이지 않아요";
+}
+// 가운데 점 안내는 책상을 보고 있어 화면을 못 보므로 소리로도 한다
+let alignSaid = 0;
+function sayAlign() {
+  const a = Gaze.align(), speak = text => { window.speechSynthesis?.cancel(); window.speechSynthesis?.speak(Object.assign(new SpeechSynthesisUtterance(text), { lang: "ko-KR" })); };
+  if (!eyes || Calib.active) return (alignSaid = 0);
+  if (a && a.n && a.n !== alignSaid) { alignSaid = a.n; speak(a.text); }
+  else if (!a && alignSaid && !Gaze.problem()) { alignSaid = 0; speak("맞췄어요"); }
 }
 const gazeMode = on => fetch("/gaze-mode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on }) }).then(r => r.ok, () => false);
 async function setEyes(on) {
@@ -129,6 +137,60 @@ async function letGo() {
   } catch {
     $("sub").textContent = "누른 것이 전달되지 않았어요. 다시 눌러 주세요";
   }
+}
+
+// 저장과 되돌리기 (통합 프로그램만). data-pick을 붙이지 않는다: 눈으로는 고를 수 없다
+const saveTile = () => `<button type="button" class="tile small" data-save><b>저장</b></button>`;
+const restoreTile = () => `<button type="button" class="tile small" data-restore><b>되돌리기</b></button>`;
+const LATER = "누른 것이 전달되지 않았어요. 다시 눌러 주세요";
+async function post(url, data) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  if (!r.ok) throw new Error(r.status);
+}
+async function save() {
+  if (sending || !canInput) return;
+  sending = true;
+  try { await post("/save", {}); $("sub").textContent = "저장하는 중이에요"; } catch { $("sub").textContent = LATER; }
+  setTimeout(() => (sending = false), 800);
+}
+
+// 되돌리기 목록. 위가 로봇 쪽인 작은 그림으로 컵과 병이 어디 있었는지 보인다. 로봇의 왼쪽(+y)은 마주 앉은 사람의 오른쪽
+let savedAt = 0;
+const spotX = y => Math.max(8, Math.min(92, 50 + y * 120)), spotY = x => Math.max(8, Math.min(62, (x - 0.2) * 100));
+const savedMap = things => `<svg viewBox="0 0 100 70" aria-hidden="true"><rect x="1" y="1" width="98" height="68" rx="5" fill="#e6eef5"/><path d="M42 1h16v4H42z" fill="#475569"/>${things.map(o => {
+  const b = o.id === "bottle", x = spotX(o.y), y = spotY(o.x);
+  return `<circle cx="${x}" cy="${y}" r="7.5" fill="${b ? "#0369a1" : "#bfe3f7"}" stroke="#0369a1" stroke-width="1.5"/><text x="${x}" y="${y + 3.2}" text-anchor="middle" font-size="9" font-weight="800" fill="${b ? "#fff" : "#0c2f47"}">${b ? "병" : "컵"}</text>`;
+}).join("")}</svg>`;
+const closeSaved = () => { $("saved").hidden = true; };
+async function openSaved() {
+  if (!canInput) return;
+  try {
+    const r = await fetch("/api/saved", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    const got = await r.json();
+    $("savedMsg").textContent = got.length ? "언제로 되돌릴까요? 누르면 바로 움직여요" : "저장한 것이 없어요. [저장]을 먼저 눌러 주세요";
+    $("savedList").innerHTML = got.map((e, i) => `<button type="button" data-saved="${esc(e.id)}">${savedMap(e.things)}<b>${esc(e.when)}</b><small>${esc([i ? "" : "가장 최근", e.name, e.things.map(o => o.name).join(", ")].filter(Boolean).join(" · "))}</small></button>`).join("");
+    $("saved").hidden = false;
+    savedAt = performance.now();
+  } catch {
+    $("sub").textContent = "저장한 목록을 읽지 못했어요. 다시 눌러 주세요";
+  }
+}
+async function pickSaved(id) {
+  if (sending || !canInput || performance.now() - savedAt < 500) return;      // 두 번 누르기가 첫 칸까지 고르지 않게
+  sending = true;
+  try { await post("/restore", { id }); closeSaved(); } catch { $("savedMsg").textContent = LATER; }
+  setTimeout(() => (sending = false), 800);
+}
+
+// 음성 명령과 로봇 말소리. 음성을 꺼도 "멈춰"와 "아파"는 듣는다
+const SOUND = { 0: "끔", 40: "작게", 100: "크게" }, NEXT = { 100: 40, 40: 0, 0: 100 };
+async function voiceSet(change) {
+  if (!canInput || !last) return;
+  try {
+    await post("/voice-setting", { listen: last.listen, volume: last.volume, ...change });
+    render({ ...last, ...change });
+  } catch { $("sub").textContent = LATER; }
 }
 
 // 정지 해제. data-pick을 붙이지 않는다: 눈으로는 고를 수 없다
@@ -176,7 +238,8 @@ function placeEyes(v) {
   if (!frame) return;
   frame.style.setProperty("--aspect", Gaze.aspect());
   const cards = v.screen === "confirm" && !eyeTest ? Gaze.cards().map(([x, y], i) => ({ key: "card" + i, cls: "eyecard", id: ["yes", "no"][i], name: ["예", "아니오"][i], x, y, w: 0, h: 0 })) : [];
-  const things = [...Gaze.boxes().map(b => ({ ...b, key: "box" + b.n, cls: "eyebox" })), ...cards];
+  const align = Gaze.align();                    // 가운데 점을 보는 동안은 그 점만
+  const things = align ? (align.failed ? [] : [{ key: "align", cls: "eyealign", id: "", name: "책상의 이 점을 보세요", x: align.at[0], y: align.at[1], w: 0, h: 0 }]) : [...Gaze.boxes().map(b => ({ ...b, key: "box" + b.n, cls: "eyebox" })), ...cards];
   const keep = new Set(things.map(t => t.key));
   frame.querySelectorAll("[data-key]").forEach(el => keep.has(el.dataset.key) || el.remove());
   for (const t of things) {
@@ -255,7 +318,7 @@ function render(v) {
   if (v.called) $("sub").textContent = `${eyeHtml ? "" : $("sub").textContent + " · "}${v.nurse_watching ? "간호사 호출을 보냈어요" : "침대 호출벨을 눌러 주세요"}`;      // 말로 부른 것. 화면에는 부르는 단추가 없다 (2026-12-29 사용자)
   if (performance.now() - stopFailedAt < 5000) $("sub").textContent = STOP_FAILED;
   // 사람이 고쳐야 하는 것은 눈에 띄게. 시선 쪽이면 바로 맞추기로 간다
-  const refit = !!eyeHtml && v.screen === "idle" && canCalibrate && (Gaze.outside() || Gaze.problem() === "보정 필요");
+  const refit = !!eyeHtml && v.screen === "idle" && canCalibrate && (Gaze.outside() || ["보정 필요", "맞추기 실패"].includes(Gaze.problem()));
   $("fix").hidden = !refit;
   $("fix").textContent = Gaze.outside() ? "점 다시 찍기" : "시선 맞추기";
   $("sub").classList.toggle("warn", refit || !!v.patient?.problem && v.screen === "idle" || $("sub").textContent === STOP_FAILED);
@@ -269,9 +332,19 @@ function render(v) {
     $("sub").classList.remove("warn");
     $("fix").hidden = $("eyeCalib").hidden = true;
   }
+  const deaf = v.input && v.voice && v.listen === false;
+  if (v.input && v.voice && !lost) $("cMic").innerHTML = `<span class="sw" aria-hidden="true"></span>음성 ${deaf ? "끔" : "켬"}`;
+  $("cMic").setAttribute("aria-pressed", !deaf);
+  $("cMic").disabled = !v.input || !v.voice || lost;
+  $("cSound").hidden = !v.input || lost;
+  $("cSound").textContent = `소리 ${SOUND[v.volume] || "크게"}`;
+  $("cSound").classList.toggle("mute", v.volume === 0);
+  if (!v.restore || v.held || !["idle", "done"].includes(v.screen)) closeSaved();
+  if (deaf && v.screen === "idle" && $("sub").textContent.endsWith("말씀하세요")) $("sub").textContent = "눌러서 고르세요";
   if (v.screen !== "stopped") closeRelease();
   const html = eyeHtml || body(v) + (v.screen === "stopped" && v.release ? releaseTile() : "");
   if (html !== drawn) $("main").innerHTML = drawn = html;      // 같으면 다시 그리지 않는다 (움직임·초점 유지)
+  sayAlign();
   if (eyeHtml) placeEyes(v);
   else if (v.screen === "choose" || onCamera(v)) placeBoxes(v.boxes || []);
   $("steps").style.display = v.show_steps && !lost ? "" : "none";
@@ -282,7 +355,7 @@ function render(v) {
   $("say").style.display = lost ? "none" : "";
   // "듣고 있어요"와 "멈춰"는 음성이 살아 있을 때만 말한다
   $("say").innerHTML = v.voice
-    ? `<span class="micbtn" aria-hidden="true">${I.mic}</span><span>${esc(v.prompt ? `“${v.prompt}”` : "듣고 있어요")}</span><span class="stop"><em>멈춰</em> 하면 섭니다</span>`
+    ? `<span class="micbtn" aria-hidden="true">${I.mic}</span><span>${esc(v.prompt ? `“${v.prompt}”` : deaf ? "음성을 껐어요. 눌러서 고르세요" : "듣고 있어요")}</span><span class="stop"><em>멈춰</em> 하면 섭니다</span>`
     : `<span>음성이 안 들려요. 급하면 병상의 호출 버튼을 누르세요</span>`;
 }
 
@@ -291,6 +364,8 @@ $("releaseNo").addEventListener("click", closeRelease);
 $("main").addEventListener("click", e => {
   if (e.target.closest("[data-release]")) return ($("release").hidden = false);
   if (e.target.closest("[data-letgo]")) return letGo();
+  if (e.target.closest("[data-save]")) return save();
+  if (e.target.closest("[data-restore]")) return openSaved();
   const said = e.target.closest("[data-answer]");
   if (said) return reply(!!said.dataset.answer);
   if (e.target.closest("[data-eyes]")) return setEyes(true);
@@ -302,6 +377,10 @@ $("cGaze").addEventListener("click", () => {
   setEyes(false);
   if (canInput) { gazeOn = false; gazeMode(false); }      // "저거"의 시선도 같이 끈다
 });
+$("cMic").addEventListener("click", () => voiceSet({ listen: !last?.listen }));
+$("cSound").addEventListener("click", () => voiceSet({ volume: NEXT[last?.volume] ?? 100 }));
+$("savedClose").addEventListener("click", closeSaved);
+$("savedList").addEventListener("click", e => { const b = e.target.closest("[data-saved]"); if (b) pickSaved(b.dataset.saved); });
 $("cWho").addEventListener("click", () => { if (!last?.input) return; whoOpen = !whoOpen; whoSaid = ""; drawWho(last); });
 $("who").addEventListener("click", e => { const b = e.target.closest("[data-who]"); if (b && !b.disabled) choose(b.dataset.who); });
 $("fix").addEventListener("click", () => canCalibrate && (Calib.open(Gaze.outside()), render(last)));

@@ -46,6 +46,8 @@ def make(cfg: dict, arm, way: str, watch=lambda: "", say=lambda s: None):
     thing, slow = cfg["things"]["adapter"], slow_cfg(cfg)
     if plug.missing(thing):
         raise side_pick.NoWay(plug.missing(thing))
+    if way != "rl":
+        slow["speed"].update(thing["plug"]["free"])
     a = (slow, arm, plug.plan(thing, slow), thing, watch, say)
     return LearnedPlug(Brain(MODEL), *a) if way == "rl" else plug.PlugRun(*a)
 
@@ -156,7 +158,7 @@ def table(at: str = "holder", rub: float = 4.0, hole=(0.0016, -0.0009), fast: fl
     import fake_scene as sc
     from fetch_server import thing_config
     cfg = thing_config("adapter", moves=False)
-    for v in (cfg["speed"], cfg["speed"]["low"], cfg["give"]):
+    for v in (cfg["speed"], cfg["speed"]["low"], cfg["give"], cfg["things"]["adapter"]["plug"]["free"]):
         v["tip_max"] = 1e9                                     # 가짜 팔은 실제보다 빨리 움직인다
     cfg["loop"].update(settle_s=0.0, poll_s=0.002, start_wait_s=0.01)
     thing = cfg["things"]["adapter"]

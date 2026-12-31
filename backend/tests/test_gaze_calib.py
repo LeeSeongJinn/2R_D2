@@ -96,3 +96,29 @@ if __name__ == "__main__":
         if n.startswith("test_"):
             f()
             print("ok", n)
+
+
+def center(angle, seconds=60.0, face=True):
+    """가운데 점(0, -37.5)을 보라고 한 뒤 angle(시각)을 본다."""
+    now, target = [0.0], [0.0, -37.5]
+    c = cb.Center(lambda a, b: float(np.hypot(*np.subtract(a, b))), clock=lambda: now[0])
+    while now[0] < seconds and c.state not in ("done", "failed"):
+        now[0] += 0.05
+        c.step(angle(now[0]) if face else None, now[0], target)
+    return c, now[0]
+
+
+def test_one_look_at_the_center_moves_the_gaze():
+    c, took = center(lambda t: [4.0, -40.0])
+    assert c.state == "done" and np.allclose(c.shift, [-4.0, 2.5]) and took < cb.WAIT_S + cb.STARE_S + 0.3 and c.n == 1
+    c.restart()
+    assert c.state == "wait" and not c.shift.any()
+
+
+def test_a_wrong_look_is_asked_again_and_never_used():
+    for bad in (lambda t: [20.0, -37.5], lambda t: [6 * np.sin(5 * t), -37.5]):      # 딴 곳, 돌아다닌 눈
+        c, _ = center(bad)
+        assert c.state == "failed" and not c.shift.any() and c.n == cb.TRIES + 1
+    c, _ = center(lambda t: [20.0, -37.5] if t < 6 else [1.0, -37.5])                 # 두 번째에 제대로 봄
+    assert c.state == "done" and np.allclose(c.shift, [-1.0, 0.0])
+    assert center(None, face=False)[0].state == "wait"                               # 얼굴이 보일 때까지 기다린다

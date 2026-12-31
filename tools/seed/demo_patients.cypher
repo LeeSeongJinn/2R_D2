@@ -22,18 +22,13 @@ MERGE (x)-[:CONTAINS]->(i);
 UNWIND [
   {id: 'demo-01', npo: false, swallow: 'normal',   head_up: true, limit: 400},    // 수분 한도: 물 200ml 두 번까지, 세 번째는 거절
   {id: 'demo-02', npo: true,  swallow: 'normal',   head_up: true, limit: 1500},
-  {id: 'demo-03', npo: false, swallow: 'normal',   head_up: true, limit: 1000},
+  {id: 'demo-03', npo: false, swallow: 'normal',   head_up: true, limit: 'unlimited'},    // 2026-12-31 사용자: 아무 조건도 없게 (전에는 1000, 우유 알레르기, 당뇨)
   {id: 'demo-04', npo: false, swallow: 'impaired', head_up: false, limit: 1500}
 ] AS d
 MERGE (p:Patient {id: d.id})
 SET p.npo = d.npo, p.swallow = d.swallow, p.head_up = d.head_up, p.fluid_limit_ml = d.limit,
     p.allergy_checked = true, p.updated_at = localdatetime($now), p.updated_by = 'seed';
 
-// demo-03: 우유 알레르기, 당뇨(당 금지)
-MATCH (p:Patient {id: 'demo-03'})
-MERGE (m:Ingredient {id: 'milk'})
-MERGE (s:Ingredient {id: 'sugar'})
-MERGE (c:Condition {id: 'diabetes'})
-MERGE (p)-[:ALLERGIC_TO]->(m)
-MERGE (c)-[:FORBIDS_INGREDIENT]->(s)
-MERGE (p)-[:HAS_CONDITION]->(c);
+// demo-03: 조건 없음. 전에 넣은 연결이 있으면 지운다
+MATCH (:Patient {id: 'demo-03'})-[r:ALLERGIC_TO|HAS_CONDITION|TAKES]->()
+DELETE r;

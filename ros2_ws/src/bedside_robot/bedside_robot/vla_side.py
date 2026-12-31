@@ -50,6 +50,12 @@ class VlaSideRun(SideRun):
         self.leg = "far"
         self._far(text)
 
+    def _policy(self, now):
+        """다가갈 때 묻는 것. 물건 자리도 받는 모델에는 홈에서 잰 자리를 준다."""
+        if getattr(self.policy, "place", False):
+            return self.policy.step("reach", at=(self.spot.x, self.spot.y, self.spot.top))
+        return self.policy
+
     def _far(self, text: str) -> None:
         gone, still, most = [np.asarray(self.arm.joints(), float)], 0, self.c["loop"]["max_segments"]
         end = np.asarray(self.p.legs["far"][-1], float)    # 규칙으로 만든 길에서 다시 재는 자리
@@ -57,7 +63,7 @@ class VlaSideRun(SideRun):
         for _ in range(most):
             img = self._look()
             now = np.asarray(self.arm.joints(), float)
-            answer = self.policy.ask(img, now, self.arm.width())
+            answer = self._policy(now).ask(img, now, self.arm.width())
             if self.rescue:
                 points, there, why = self._try(answer, now)
                 if why:

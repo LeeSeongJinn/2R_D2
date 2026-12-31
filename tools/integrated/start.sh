@@ -13,10 +13,8 @@
 # 오류로 끝나거나 죽어도, 터미널을 닫아도: 팔에 정지를 보내 선 것을 확인하고 모두 끈다 (2026-12-30 사용자. 전에는 켜 두었다). 확인이 안 되면 드라이버를 남긴다. --prepare와 --check 뒤에는 켜 둔다.
 # ros2 launch로 묶지 않은 까닭: Ctrl+C가 드라이버에도 한꺼번에 가서, 움직이는 팔을 세우기 전에 드라이버가 꺼질 수 있다.
 cd "$(dirname "$0")/../.." || exit 1
-runs="$PWD/ros2_ws/src/bedside_robot/handover/data/act/runs"
-# 휴지(8791)와 컵(8793)은 cup-pour-smolvla v3, 물(8792)은 v1 (act.yaml mix와 같아야 한다. 2026-12-31 사용자). 다른 PC는 MLflow에서 받아 CUP_MODEL(물), V3_MODEL(휴지, 컵)로 폴더를 지정한다
-model="${CUP_MODEL:-$runs/cup_pour_v1/checkpoints/020000/pretrained_model}"
-tissue_model="${V3_MODEL:-$runs/all_1230_v1/checkpoints/020000/pretrained_model}"; cup_model="$tissue_model"
+# 휴지, 컵, 물 모두 spot-smolvla v1 하나로 (act.yaml mix와 같아야 한다. 2026-12-31 사용자). 폴더가 없으면 MLflow에서 이 버전을 받는다
+model="$PWD/vision/models/spot-smolvla_v1"
 logs="$PWD/logs/integrated"; pids="$logs/pids"; new="$logs/pids.new"; mkdir -p "$logs"      # new: 이번에 켠 것만
 
 port() { [ -n "$(ss -Hltn "sport = :$1")" ]; }
@@ -45,7 +43,7 @@ steps=1; enter=""; rest=()
 for o in "$@"; do case "$o" in --all) steps="";; --steps) enter=1;; *) rest+=("$o");; esac; done
 set -- "${rest[@]}"
 case "${1:-}" in
-  --status) if driver && ! linked; then echo "  끊김  로봇 드라이버 (켜져 있지만 로봇과 이어져 있지 않음. start.sh를 켜면 껐다 켠다)"; else state "로봇 드라이버" driver; fi; state "손목 카메라" camera; state "붓기 모델 (8792)" port 8792; state "휴지 모델 (8791)" port 8791; state "컵 모델 (8793)" port 8793; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
+  --status) if driver && ! linked; then echo "  끊김  로봇 드라이버 (켜져 있지만 로봇과 이어져 있지 않음. start.sh를 켜면 껐다 켠다)"; else state "로봇 드라이버" driver; fi; state "손목 카메라" camera; state "모델 (8792)" port 8792; state "환자 화면 (8000)" screen; state "통합 프로그램" program; exit 0;;
   --stop)
     program && { echo "통합 프로그램이 켜져 있습니다. 먼저 그 터미널에서 q로 끝내세요"; exit 1; }
     stop_all; exit $?;;
@@ -61,7 +59,7 @@ alone=""; for o in "$@"; do case "$o" in --check|휴지|컵|물|충전기) alone
 case " $* " in
   *" --prepare "*) ;;
   *" --check "*) todo+=("물건 자리 재기 (안 움직임)");;
-  *) [ -n "$alone" ] || todo+=("환자 화면"); todo+=("통합 프로그램 (⚠ 팔이 움직임)");;
+  *) todo+=("통합 프로그램 (⚠ 팔이 움직임)"); [ -n "$alone" ] || todo+=("환자 화면 (다 준비되면 켜짐)");;
 esac
 board() {
   [ -n "$steps" ] || return 0
@@ -90,8 +88,7 @@ ready() {      # ready <이름> <기록 파일> <최대 초> <확인 명령...>
   done
   echo "  준비됨: $1"
 }
-[ -f "$model/model.safetensors" ] || { echo "모델이 없습니다: $model (CUP_MODEL로 폴더를 지정하세요)"; exit 1; }
-for m in "$tissue_model" "$cup_model"; do [ -f "$m/model.safetensors" ] || { echo "모델이 없습니다: $m"; exit 1; }; done
+[ -f "$model/model.safetensors" ] || env -u PYTHONPATH venvs/bedside/bin/python -c 'import sys; from pathlib import Path; sys.path.insert(0, "tools"); import model_fetch; sys.exit(not model_fetch.ensure(Path(sys.argv[1])))' "$model" || { echo "모델이 없습니다: $model"; exit 1; }
 serve=(env -u PYTHONPATH venvs/smolvla/bin/python ros2_ws/src/bedside_vla/bedside_vla/policy_server.py)
 env_ros() { bash -c 'source tools/robot/camera_env.sh > /dev/null 2>&1; '"$1"; }
 stop_service() { env_ros 'timeout 8 ros2 service list --no-daemon 2>/dev/null | grep -q "^/dsr01/.*move_stop$"'; }
@@ -119,16 +116,14 @@ boot() {
   case "$1" in
     driver) revive; driver || begin "로봇 드라이버" driver tools/robot/arm_driver.sh;;
     camera) camera || begin "손목 카메라" camera env CAM_FPS=30 tools/robot/camera_topic.sh;;
-    model) port 8792 || begin "모델" model "${serve[@]}" --port 8792 --model "$model"
-      port 8791 || begin "휴지 모델" model_tissue "${serve[@]}" --port 8791 --model "$tissue_model"; port 8793 || begin "컵 모델" model_cup "${serve[@]}" --port 8793 --model "$cup_model";;
+    model) port 8792 || begin "모델" model "${serve[@]}" --port 8792 --model "$model";;
   esac
 }
 await() {
   case "$1" in
     driver) ready "로봇 드라이버" driver 60 driver_ready;;
     camera) ready "손목 카메라" camera 40 picture;;
-    model) ready "모델" model 90 port 8792
-      ready "휴지 모델" model_tissue 90 port 8791; ready "컵 모델" model_cup 90 port 8793;;
+    model) ready "모델" model 90 port 8792;;
   esac
 }
 if [ -n "$steps" ]; then
@@ -143,19 +138,31 @@ fi
 case "${1:-}" in --text) shift;; ""|--heard) set -- --voice "$@";; esac
 if [ -z "$alone" ] && ! screen; then      # 재기만 하거나 하나만 하고 끝날 때는 화면과 이어지지 않는다
   port 8000 && { echo "8000번에 다른 환자 화면이 켜져 있습니다. 그것을 끄고 다시 켜세요 (그 화면의 [멈춤]은 이 프로그램에 닿지 않습니다)"; exit 1; }
-  pause 3 "환자 화면 켜기"
-  begin "환자 화면" screen tools/robot/screen.sh
-  ready "환자 화면 http://127.0.0.1:8000" screen 30 port 8000
 fi
-if [ -n "$steps" ] && [ -z "$alone" ]; then
+opened="$logs/ready"; rm -f "$opened"; late=""      # run.py가 시킬 일을 받을 수 있게 되면 만드는 파일
+late_screen() {      # 뒤에서 기다렸다가 환자 화면을 켠다. 먼저 켜면 눌러도 버려진다 (2026-12-31 사용자). 안 켜져도 팔이 움직일 수 있으니 아무것도 끄지 않고 알리기만 한다
+  until [ -e "$opened" ]; do kill -0 $$ 2>/dev/null || exit; sleep 0.2; done
+  trap : TERM HUP      # 켜고 목록에 적는 사이에 끊기면 끌 수 없는 화면이 남는다
   tick 3
-  pause 4 "⚠ 통합 프로그램 시작 (홈이 아니면 켜지자마자 홈으로 간다. 그다음 물건 자리를 재고, 못 하는 일을 알린다). 그 뒤로도 시키면 팔이 움직인다. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인"
+  screen || begin "환자 화면" screen tools/robot/screen.sh
+  local end=$((SECONDS + 30))
+  until port 8000; do
+    [ -e "$opened" ] || exit      # 통합 프로그램이 끝났다
+    [ $SECONDS -lt $end ] || { tick 4 ✗; board; echo "⚠ 환자 화면이 30초 안에 켜지지 않았습니다. 말과 글로는 시킬 수 있습니다. 기록의 끝 ($logs/screen.log):"; tail -n 12 "$logs/screen.log"; exit; }
+    sleep 0.5
+  done
+  tick 4; board; echo "  다 준비됐습니다. 이제 누르면 됩니다: http://127.0.0.1:8000"
+}
+if [ -n "$steps" ] && [ -z "$alone" ]; then
+  pause 3 "⚠ 통합 프로그램 시작 (홈이 아니면 켜지자마자 홈으로 간다. 그다음 물건 자리를 재고, 못 하는 일을 알린다). 그 뒤로도 시키면 팔이 움직인다. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인"
 elif [ -n "$steps" ] && [[ " $* " != *" --check "* ]]; then
   pause 3 "⚠ 바로 팔이 움직인다: $*. 비상정지 옆에 있고, 팔 근처를 비웠는지 확인" ask      # 시키지 않아도 켜자마자 움직이는 것은 늘 묻는다
 fi
+[ -n "$alone" ] || { late_screen & late=$!; }
 trap : INT HUP TERM                                                  # Ctrl+C는 run.py가 받아 팔을 세운다
 tools/robot/arm_run.sh tools/integrated/run.py "$@"; code=$?
 trap '' INT HUP TERM                                                # 끄는 동안 Ctrl+C를 또 눌러도 끊기지 않게
+rm -f "$opened"; [ -z "$late" ] || { kill "$late" 2>/dev/null; wait "$late" 2>/dev/null; }      # 끄는 동안 화면이 새로 켜지지 않게
 if [[ " $* " == *" --check "* ]]; then      # 움직이지 않는다. 코드 1은 "할 수 없는 자리"이기도 하다
   echo "나머지는 켜 둡니다. 이어서: tools/integrated/start.sh   모두 끄기: tools/integrated/start.sh --stop"
 else
@@ -167,7 +174,7 @@ else
   else
     echo "통합 프로그램이 끝나서 나머지도 끕니다"
   fi
-  stop_all && for k in "로봇 드라이버:driver" "손목 카메라:camera" "모델:port 8792" "휴지 모델:port 8791" "컵 모델:port 8793" "환자 화면:screen"; do ${k#*:} && echo "  그대로 둠 (따로 켠 것): ${k%%:*}"; done
+  stop_all && for k in "로봇 드라이버:driver" "손목 카메라:camera" "모델:port 8792" "환자 화면:screen"; do ${k#*:} && echo "  그대로 둠 (따로 켠 것): ${k%%:*}"; done
   [ $code = 0 ] || echo "  팔은 선 자리에 있습니다. 쥔 것이 있으면 받으세요. 팔과 홈 사이를 비우고 다시 켜면 바로 홈으로 갑니다 (⚠ 움직임): tools/integrated/start.sh"
 fi
 exit $code

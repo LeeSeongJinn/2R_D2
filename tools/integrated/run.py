@@ -23,12 +23,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import integrated  # noqa: E402,F401  (tools/act를 찾게)
 import pour_trial as pt  # noqa: E402
 import record_pick as rp  # noqa: E402
+import spotlight  # noqa: E402
 from integrated.card import open_card  # noqa: E402
 from integrated.jobs import Jobs, chosen  # noqa: E402
 from integrated.plugging import Plugger  # noqa: E402
 from integrated.feeding import Feeding  # noqa: E402
 from integrated.session import Session  # noqa: E402
 from integrated.settings import C  # noqa: E402
+from integrated.snacks import with_snack  # noqa: E402
 from integrated.stations import Station, Trial  # noqa: E402
 from integrated.table import JOBS, Table, fixtures  # noqa: E402
 
@@ -71,13 +73,15 @@ def configs(a) -> tuple:
         cfgs["adapter"] = {**zones(thing_config("adapter", moves=False), "real"), "blocked": "충전기 꽂기는 아직 실제 로봇 사용 승인 전이에요 (top.yaml adapter approved)"}
     for k in ("cup", "bottle_open"):                              # 모델이 하는 컵과 물만, 녹화할 때와 같은 틈으로
         cfgs[k]["side"]["space"] = C["paths"]["space"]
+    for c in (act, cfgs["cup"], cfgs["charger"]):                 # 붓기(40N)와 꽂기(누르는 힘)는 그대로
+        c["force"]["open_above"], c["give"]["force_n"] = C["move"]["open_above"], C["move"]["give_n"]
     if a.step:
         act["loop"]["max_s"] = cfgs["cup"]["loop"]["max_s"] = 1800            # 사람이 Enter를 누르기까지 기다리는 시간도 들어간다
     return act, cfgs
 
 
 def models(act: dict, cfgs: dict):
-    """휴지, 컵, 물의 모델 (act.yaml mix). 휴지와 컵은 cup-pour-smolvla v3, 물은 v1 (2026-12-31 사용자 결정)."""
+    """휴지, 컵, 물의 모델 (act.yaml mix). 셋 다 spot-smolvla v1, 한 번만 켠다 (2026-12-31 사용자)."""
     return pt.mixed({**cfgs["bottle_open"], "mix": act["mix"]})
 
 
@@ -99,7 +103,7 @@ def main() -> int:
     a = options()
     act, cfgs = configs(a)
     rt.warn_zones()
-    voice = screen = arm = cam = eyes = tasks = None
+    voice = screen = arm = cam = eyes = tasks = meal = None
     card = None if a.check else open_card(ROOT)                   # 로봇에 연결하기 전에. DB 비밀번호가 없으면 여기서 끝난다
     if card:
         stop = card.refuse("물")
@@ -107,6 +111,8 @@ def main() -> int:
 
     def say(text: str) -> None:
         print("  " + text, flush=True)
+        with open(ROOT / "logs/integrated/said.log", "a", encoding="utf-8") as f:      # 막힌 이유를 나중에 볼 수 있게 (2026-12-31)
+            f.write(f"{time.strftime('%F %T')} {text}\n")
         if voice or screen:
             (voice or screen).aloud(text)
     ask = (lambda text: "" if rp.wait(f"  다음: {text} (Enter = 예, q = 그만)") == "" else "사람이 그만둠") if a.step else (lambda text: "")
@@ -122,7 +128,9 @@ def main() -> int:
         cam = rt.topic_camera()
         if cam is None:
             raise SystemExit("카메라 토픽이 없습니다. 다른 터미널에서 먼저: CAM_FPS=30 tools/robot/camera_topic.sh")
-        eyes, det = rp.open_eyes(rp.settings()["eyes"]), rt.open_detector()
+        eyes, det = with_snack(rp.settings()["eyes"]), None      # det: 휴지 갑을 또 보던 YOLOE. 이제 쓰지 않는다 (jobs.py _pull)
+        if tasks.spots and getattr(eyes, "snack", None) is None:
+            raise SystemExit("모델에 줄 물건 표시 사진을 만들 수 없습니다 (objects-rfdetr v4가 켜지지 않음)")
         real = rp.load_config(rp.config_path(ROOT, "real.yaml"))
         grip = real["gripper"]["force_n"]
         arm = rt.connect(act, real)
@@ -131,6 +139,8 @@ def main() -> int:
             return Station(arm, cam, eyes, cfgs[label], label, None, ROOT / "logs/integrated", "fetch", tasks.at(task))
         bottle, cup = make("bottle_open", "grasp"), make("cup", "cup")
         charger = Station(arm, cam, eyes, cfgs["charger"], "charger", None, ROOT / "logs/integrated", "fetch")      # 모델 없이
+        if tasks.spots:                                           # 이미 켠 과자 모델(objects-rfdetr v4)이 표시 사진을 만들 때 쓴 것과 같다 (spotlight.MODEL)
+            tasks.show(spotlight.seer(eyes.snack, bottle.links, bottle.hand, bottle.tcp, bottle.k))
         cup.watch = charger.watch = watch = bottle.watch                          # 정지(Ctrl+C, 화면, 말)는 하나로 모은다
         watch.window = False                                      # 카메라 창은 띄우지 않는다 (2026-12-29 사용자). 환자 화면이 있다
         for st in (bottle, cup, charger):
@@ -139,6 +149,7 @@ def main() -> int:
             st.c = {**st.c, "paper": {**st.c["paper"], "up": C["see"]["paper_up"]}}
         table = Table(bottle, cup, charger)
         table.trial = Trial(bottle, ask, say)
+        table.learned = C["model"]["learned"] if a.whole else {}
         table.trial.model = tasks if a.whole else None            # 든 병을 옮기고, 기울이고, 세우는 것도 모델이 (vla_pour.py)
         bottle.policy, cup.policy = table.alone(bottle.policy, "물"), table.alone(cup.policy, "컵")
         if a.check:
@@ -162,7 +173,7 @@ def main() -> int:
         load_env(ROOT / ".env")
         s = Session(arm, act, cfgs, table, jobs, watch, say, ask, grip, voice, tables.Tables(ROOT / "data"), card=card, screen=screen)
         s.plugger = Plugger(arm, cfgs["adapter"], table, watch, say, lambda step: s.show("꽂기", step, "running"), lambda text: "화면으로 함 (눈으로 본 것은 적지 않음)")
-        s.feeder = Feeding(arm, act, cam, table, watch, s.tell, lambda step: s.show("과자", step, "running"), s.confirm, s.link)
+        s.feeder = meal = Feeding(arm, act, cam, table, watch, s.tell, lambda step: s.show("과자", step, "running"), s.confirm, s.link)
         signal.signal(signal.SIGTSTP, lambda *_: setattr(watch, "why", "사람이 멈춤"))      # 그냥 두면 Ctrl+Z에 감시하는 프로그램만 얼고 팔은 계속 간다
         if voice:                                                 # 홈으로 갈 때도 "멈춰"를 듣게 먼저 기다린다
             print("음성 모델을 기다립니다", flush=True)
@@ -173,9 +184,10 @@ def main() -> int:
         if rt.at_home(arm, act):
             print("물건 자리를 재고 기억합니다 (안 움직임)", flush=True)
             s.begin()
+        (ROOT / "logs/integrated/ready").touch()                  # start.sh가 이것을 보고 환자 화면을 켠다. 이보다 먼저 누른 것은 run()이 버린다
         return s.run()
     finally:
-        for x in (eyes, cam, tasks, voice, screen):
+        for x in (eyes, meal, cam, tasks, voice, screen):
             if x is not None:
                 x.close()
 

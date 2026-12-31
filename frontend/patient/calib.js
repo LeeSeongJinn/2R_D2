@@ -3,6 +3,8 @@
 const BAD_DEG = 8;      // 이보다 틀린 점은 빨갛게. 시선이 물건에서 8도 안이어야 고른 것이 된다 (desk_child.py LIMIT)
 // 아직 안 누른 점의 예시 자리 (비율). 누르기 전에는 화면에 점이 하나도 없어 무엇을 하라는지 알 수 없었다 (2026-12-29 사용자)
 const HINTS = [[0.12, 0.26], [0.58, 0.26], [0.6, 0.8], [0.1, 0.84]];
+const TALL = [[0.26, 0.45], [0.82, 0.44], [0.84, 0.95], [0.26, 0.89]];      // 세로로 돌린 영상 (backend.yaml desk_turn): 2026-12-31에 찍은 자리. 환자는 로봇 맞은편, 화면 아래쪽
+const hints = () => (Gaze.aspect() < 1 ? TALL : HINTS);
 const CORNERS = ["1번 (먼 왼쪽)", "3번 (먼 오른쪽)", "9번 (앞 오른쪽)", "7번 (앞 왼쪽)"];
 
 // 지금 보여 줄 글과 버튼. s: {ready, calibrated, corners, checked, warn, error, calib, outside}. outside: 물건이 저장된 점 밖에 있다 (gaze.js whyNot)
@@ -81,7 +83,7 @@ const Calib = (() => {
     const lines = s.marking && !dot ? rulers(s.corners, sizes()) : [];
     el("calibMarks").innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${lines.map(l => `<line x1="${l.from[0] * 100}" y1="${l.from[1] * 100}" x2="${l.to[0] * 100}" y2="${l.to[1] * 100}"/>`).join("")}</svg>`
       + lines.map(l => `<b class="${l.text.startsWith("눈") ? "end" : ""}" style="left:${(l.from[0] * 0.74 + l.to[0] * 0.26) * 100}%;top:${(l.from[1] * 0.74 + l.to[1] * 0.26) * 100}%">${l.text}</b>`).join("") + marks.map(([[x, y], n]) => `<i class="${dot ? "now" : ""}" style="left:${x * 100}%;top:${y * 100}%">${n}</i>`).join("")
-      + (s.marking && !dot ? HINTS : []).map(([x, y], i) => (i < s.corners.length ? "" : `<i class="hint${i === s.corners.length ? " next" : ""}" style="left:${x * 100}%;top:${y * 100}%">${[1, 3, 9, 7][i]}</i>`)).join("");
+      + (s.marking && !dot ? hints() : []).map(([x, y], i) => (i < s.corners.length ? "" : `<i class="hint${i === s.corners.length ? " next" : ""}" style="left:${x * 100}%;top:${y * 100}%">${[1, 3, 9, 7][i]}</i>`)).join("");
   }
   async function check(mine) {
     const at = ++s.touched, corners = s.corners.map(short), r = await post("check", { corners, ...sizes() });

@@ -41,6 +41,7 @@ const Gaze = (() => {
     if (!msg.desk) return "책상 카메라 없음";
     if (mouse) return "";
     if (!msg.cam) return "얼굴 카메라 없음";
+    if (msg.align) return msg.align.failed ? "맞추기 실패" : msg.face ? "가운데 보기" : "얼굴 안 보임";      // 켤 때마다 가운데 점을 한 번 본다 (calib.py Center)
     if (!msg.ready) return "보정 필요";
     return msg.face ? "" : "얼굴 안 보임";
   }
@@ -83,6 +84,7 @@ const Gaze = (() => {
     whyNot: () => (fresh() && msg.desk ? whyNot(msg.skipped) : ""),
     outside: () => fresh() && msg.desk && (msg.skipped || []).some(s => s.why === "책상 밖"),
     cards: () => (fresh() && msg.desk ? msg.cards : []),
+    align: () => (!mouse && fresh() && msg.desk && msg.align) || null,
     aspect: () => msg?.aspect || 4 / 3,
     // 돌려주는 값: 지금 켜져 있나 (시선 프로그램이 없는 PC에서는 켜지지 않는다)
     mode(value, gazeUrl) { on = value && !!gazeUrl; url = gazeUrl; connect(); dwell.reset(); return on; },

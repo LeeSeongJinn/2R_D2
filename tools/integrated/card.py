@@ -1,6 +1,6 @@
 """고른 환자의 카드로 가져다줘도 되는지 본다. 규칙은 로봇 노드, 로봇 서버와 같다 (bedside_core/safety/patient.py). 로봇을 움직이지 않는다.
 
-환자는 화면에서 고른 사람(data/patient/who.json)이고, 카드와 마신 양은 config.yaml의 card.store(neo4j | file)에서 읽는다. 읽지 못하면 가져다주지 않는다.
+환자는 화면에서 고른 사람(data/patient/who.json)이고, 카드와 마신 양은 config.yaml의 card.store(neo4j | file)에서 읽는다. DB에 연결되지 않으면 이 PC에 저장한 것을 쓴다 (2026-12-31 사용자 결정). 그것도 없으면 가져다주지 않는다.
 """
 from __future__ import annotations
 
@@ -81,6 +81,6 @@ def open_card(root) -> Card:
     from bedside_core.config import config_path, load_config
     from bedside_core.store import make_store
     cfg = load_config(config_path(root, "common.yaml"), config_path(root, "real.yaml"))
-    card = Card(make_store(cfg, root, C["card"]["store"]), cfg["card_max_age_h"], cfg["card_recheck_s"], LABELS)
+    card = Card(make_store(cfg, root, C["card"]["store"], local=True), cfg["card_max_age_h"], cfg["card_recheck_s"], LABELS)
     card.spare = make_store(cfg, root, "file").items()
     return card

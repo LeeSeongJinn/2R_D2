@@ -16,7 +16,8 @@
                                                             도중에 옮길 때는 팔이 멈춰 기다린다. 그동안은 녹화하지 않는다. data/vla/<물건>_many에 저장
                                                             처음에는 --many --test로 한 번, 천천히, 묻지 않고 몇 초 뒤 (학습에는 안 쓴다).
   python tools/act/record_pick.py --thing cup --many --auto 40      위와 같되 잡은 물건은 스스로 다른 빈 자리로 옮기며 모두 40회까지. 다른 물건은 피해 가고 건드리지 않는다.
-                                                            도중에 옮기는 것(moved)은 하지 않으니 끝나고 --many로 마저 모은다
+                                                            컵과 병은 물건 가까이에서 일부러 2~5cm 벗어났다가 돌아와 집는다 (2026-12-31, stray.py). data/vla/<물건>_back에 따로 저장하고 횟수도 따로 센다
+                                                            처음에는 --many --test로 한 번. 이것도 벗어났다가 돌아온다. 물건 하나만 있어도 된다
                                                             놓을 자리는 길이 있는 곳으로 권한다. 멀티탭·고정대는 그대로 두고 한다. 휴지는 record_tissue.py
 
 녹화할 때는 되는 길 가운데 가장 짧은 길로 간다 (side.yaml record.shortest). 병은 똑바로 잡는 길들 가운데서.
@@ -146,12 +147,13 @@ def any_size(pcfg: dict) -> None:
 class Station:
     """한 물건을 되풀이해 잡으며 녹화한다."""
 
-    def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None, many: bool = False):
+    def __init__(self, arm, cam, eyes, cfg: dict, label: str, stream, root: Path, mode: str, policy=None, many: bool = False, back: bool = False):
         """many: 여러 물건을 놓고 하는 녹화 (--many). label: side.yaml·top.yaml things의 이름. policy: PolicyClient가 있으면 물건 가까이까지는 모델이 데려간다 (vla_side.py)."""
+        self.back = back                                   # 일부러 벗어났다가 돌아와 잡는다 (stray.py). data/vla/<물건>_back에 따로
         self.policy, self.kind = policy, top_pick if top_pick.from_top(cfg["things"][label]) else side_pick
         self.arm, self.cam, self.eyes, self.cfg, self.key, self.thing, self.mode = arm, cam, eyes, cfg, label, cfg["things"][label], mode
         self.label = self.thing.get("label", label)        # 카메라가 부르는 이름. 누운 병(bottle_lying)도 bottle로 보인다
-        self.links, self.c, self.root = cfg["limits"]["links"], cfg["record"], root / (label + "_many" * many)
+        self.links, self.c, self.root = cfg["limits"]["links"], cfg["record"], root / (label + ("_back" if back else "_many" * many))
         vis, pick = ROOT / "vision/config", settings()
         self.hand = np.load((vis.parent / load_config(vis / "config.yaml")["capture"]["hand_eye_file"]).resolve())
         self.tcp = load_config(config_path(ROOT, "real.yaml"))["arm"]["tcp_length"]
@@ -542,6 +544,11 @@ class Station:
         kinds = (top_pick.TopRun, top_pick.VlaTopRun) if self.kind is top_pick else (side_pick.SideRun, VlaSideRun)
         if self.policy:
             return self.equip(kinds[1](self.cfg, self.arm, self.cam, self.policy, plan, spot, self.thing, **kw))
+        if self.back:
+            from stray import BackRun
+            run = BackRun(self.cfg, self.arm, plan, spot, self.thing, **kw)
+            run.turn = len(self.spots)
+            return self.equip(run)
         return self.equip(kinds[0](self.cfg, self.arm, plan, spot, self.thing, **kw))
 
     def said_as(self) -> str:
@@ -865,7 +872,7 @@ class Station:
                 if self.go:
                     return 1
                 continue
-            real = self.arranged_as = self.arranged_now(spot)
+            real = self.arranged_as = self.arranged_now(spot) or ("free" if self.back else "")      # 돌아오기 녹화는 물건 하나만 있어도 한다
             if not real:
                 print(f"  {name}만 보입니다. 다른 물건도 하나 이상 놓아 주세요")
                 if self.go:
@@ -1033,7 +1040,7 @@ def main() -> int:
             if mode != "check":
                 from bedside_vla.stream import RobotStream
                 stream = RobotStream(real["arm"]["id"], cfg["record"]["force_hz"])
-        st = Station(arm, cam, eyes, cfg, a.thing, stream, root, mode, policy, a.many)
+        st = Station(arm, cam, eyes, cfg, a.thing, stream, root, mode, policy, a.many, back=a.many and (a.auto > 0 or mode == "test") and not top_pick.from_top(cfg["things"][a.thing]))
 
         if a.many:
             sys.path.insert(0, str(ROOT / "tools"))

@@ -1,6 +1,6 @@
 """과자 먹여주기를 통합 프로그램에 잇는다. 길, 거리, 힘 한계, 얼굴 재기는 bedside_robot/feeding의 Feeder 그대로다 (로봇 서버와 같은 코드).
 
-옆 사람이 화면이나 터미널에서 확인하기 전에는 팔을 움직이지 않는다. 멈춰 서면 저절로 물러나지 않는다: 사람이 확인하면 온 길로만 돌아간다 (recover).
+묻지 않고 바로 시작한다 (2026-12-31 사용자. 전에는 옆 사람이 확인해야 출발했다). 멈춰 서면 저절로 물러나지 않는다: 사람이 확인하면 온 길로만 돌아간다 (recover).
 고정 카메라의 사람 감시는 없다. 입은 손목 카메라로만 본다 (feeding.yaml guard).
 """
 from __future__ import annotations
@@ -11,15 +11,13 @@ from pathlib import Path
 
 import record_pick as rp
 from bedside_robot.feeding import path
-from eyes import snack_check
+from eyes import open_eyes, settings, snack_check
 
 from .plugging import QUIT
 
 rt = rp.rt
 ROOT = Path(__file__).resolve().parents[2]
 MARK = ROOT / "logs/integrated/feeding_open"             # 먹이느라 홈을 떠나 있다. 도중에 끝난 뒤 다시 켤 때, 얼굴 앞에서 저절로 홈으로 가지 않게 남긴다
-START = ("비상정지 옆에 있고, 책상에는 접시에 세운 과자 하나만 있고 (고정대와 멀티탭도 치움), 다른 PC의 로봇 서버를 껐고, 드실 분이 앞에 앉아 있습니까? "
-         "과자를 집어 입 앞 {gap:.0f}cm까지 갑니다")
 AGAIN = "먹이다가 멈춘 자리입니다. 비상정지 옆에 있고, 앉은 분이 비켜났고, 팔과 홈 사이가 비어 있습니까? 홈으로 갑니다"
 SAID = (("얼굴을 볼게요", "face"), ("도로 둘게요", "back"), ("홈으로 돌아", "back"))      # Feeder가 하는 말 → 화면의 단계
 
@@ -47,7 +45,8 @@ class Feeding:
         self.arm, self.act, self.cam, self.table, self.watch = arm, act, cam, table, watch
         self.tell, self.show, self.human, self.hold = tell, show, ask, Hold(link)
         self.build, self.feeder, self.c, self.follow, self.measure = build or self._build, None, None, None, None
-        self.note = ""                                            # 확인할 때 덧붙일 말 (성분을 모르는 과자. card.note)
+        self.eyes, self.doubt = None, []                          # eyes: 과자를 아는 모델 (처음 먹일 때 켠다, 약 3초). doubt: 과자를 잘못 본 것일 수 있는 물건
+        self.note = ""                                            # 출발할 때 알릴 말 (성분을 모르는 과자. card.note)
         self.step, self.no = "find", False                        # no: 마지막 물음에 사람이 아니라고 했다
 
     @property
@@ -85,15 +84,26 @@ class Feeding:
                 self.follow = camera.follower(ROOT, self.arm, self.cam, links)
             except Exception as e:
                 print(f"움직이며 얼굴 재기를 켜지 못했어요: {e}", flush=True)
-        seen = snack_check(lambda: self.table.bottle.eyes)        # 모델이 과자를 알면 그것이 과자인지도 본다
+        c_eyes = {**settings()["eyes"], "rfdetr": settings()["eyes"]["snack_rfdetr"]}
+
+        def opened():
+            self.eyes = getattr(self.table.bottle.eyes, "snack", None) or self.eyes or open_eyes(c_eyes)      # 이미 켠 것을 같이 쓴다 (snacks.py)
+            return self.eyes
+        seen = snack_check(opened, c_eyes)                        # 모델이 과자라고 한 것만 잰다. 다른 물건이 옆에 있어도 된다
+        if seen is None:
+            raise RuntimeError(f"과자를 아는 모델이 없어요 ({c_eyes['rfdetr']})")
         return Feeder(self.arm, c, self.measure, find=camera.finder(ROOT, self.arm, self.cam, links, c["plate"], c["snack"], seen), scan=True, follow=self.follow)
 
-    def _others(self) -> str:
-        """접시 자리 밖에 보이는 것들. 먹이는 길은 다른 물건을 피해 가지 않는다. 눈은 과자를 충전기나 휴지 갑으로 볼 수 있어 접시 자리 안의 그것만 봐준다."""
+    def _others(self) -> list:
+        """먹이는 길에서 피할 것들 [body.Post] (2026-12-31 사용자. 전에는 보이기만 해도 출발하지 않았다): 늘 있는 고정대·멀티탭과, 지금 보이는 컵·병·휴지 갑·충전기.
+        눈은 과자를 충전기나 휴지 갑으로 볼 수 있다. 접시 자리 안의 그것은 doubt에 적어, 찾은 과자와 자리가 겹치면 뺀다 (feeding/run.py)."""
         self.table.survey([], ways=False)
         low, high = self.c["plate"]["area"]["min"], self.c["plate"]["area"]["max"]
         mine = lambda label, o: label in ("charger", "tissue_box") and low[0] <= o.x <= high[0] and low[1] <= o.y <= high[1]  # noqa: E731
-        return ", ".join(dict.fromkeys(o.name for label, seen in self.table.got.items() for o in seen if not mine(label, o)))
+        got = self.table.got
+        seen = [o for label in got for o in (self.table.boxes if label == "tissue_box" else got[label])]
+        self.doubt = [o for label in got for o in (self.table.boxes if label == "tissue_box" else got[label]) if mine(label, o)]      # boxes: 갑 위로 나온 휴지까지
+        return [*seen, *self.table.stood(got["charger"]), *self.table.fixed]
 
     @contextmanager
     def _tuned(self):
@@ -129,15 +139,18 @@ class Feeding:
         c = self.c = path.settings(ROOT, self.act)
         if c["approved"] is not True:
             return "refused", "먹여주기는 아직 실제 로봇 사용 승인 전이에요 (feeding.yaml approved)"
-        others = self._others()
-        if others:
-            return "refused", f"먹여 드릴 때는 책상에 접시와 과자만 있어야 해요. 보이는 것: {others}"
+        c["others"] = self._others()
+        c["doubt"] = self.doubt                                   # 길이 없으면 과자를 집기 전에 거절한다 (path.bad)
+        print(f"  피해 갈 것: {', '.join(dict.fromkeys(o.name for o in c['others'])) or '없음'}", flush=True)
         try:
             feeder = self.build(c)
         except Exception as e:                                    # 얼굴 모델을 못 읽음 등. 아직 움직이지 않았다
             return "refused", f"먹여주기를 준비하지 못했어요: {e}"
-        if not self._ask(START.format(gap=c["stop"]["gap"] * 100) + self.note, "feed_check", "pick"):
+        if self.watch():
             return "refused", QUIT
+        if self.note:
+            print(f"  ⚠{self.note}", flush=True)
+        self._to("pick")
         self.feeder = feeder
         MARK.parent.mkdir(parents=True, exist_ok=True)
         MARK.touch()
@@ -150,6 +163,10 @@ class Feeding:
         finally:
             self._ended()
         return {"handed": "done", "gone": "halted"}.get(res, res), why
+
+    def close(self) -> None:
+        if self.eyes is not None:
+            self.eyes.close()
 
     def recover(self) -> bool:
         """멈춰 선 뒤: 옆 사람이 확인하면 온 길로 홈에 간다. 쥔 과자는 쥐었던 자리에서, 다시 물어본 뒤에만 놓는다."""

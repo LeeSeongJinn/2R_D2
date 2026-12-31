@@ -16,7 +16,7 @@ from bedside_core.safety import body, joint_path
 from . import put_back, top_pick
 from .act_run import Halt, Touch
 from .give import home_paths
-from .side_pick import Miss, Spot, held_by, post_of
+from .side_pick import Miss, NoWay, Spot, guard, held_by, post_of
 from .top_pick import TopRun
 
 
@@ -66,7 +66,12 @@ def spiral(step: float, most: float) -> list:
 
 
 def plan(thing: dict, cfg: dict) -> tuple:
-    """(거치대에서 집는 길, 든 채로 옮기는 길, 멀티탭에 놓는 길). 없으면 NoWay."""
+    """(거치대에서 집는 길, 든 채로 옮기는 길, 멀티탭에 놓는 길). 없으면 NoWay.
+    거치대에서 빠질 만큼(plug.rise)만 들고 그 높이 그대로 옮긴다 (2026-12-31 사용자). 그럴 길이 없으면 전처럼 side.lift까지 든다."""
+    try:
+        return _level(thing, cfg)
+    except NoWay:
+        pass
     start, goal = spot_of(thing, HOLDER), spot_of(thing, SOCKET)
     pick = top_pick.plan(start, thing, cfg, turns=(0.0,))
     held = held_by(pick, start, thing, cfg["limits"]["links"])
@@ -74,11 +79,28 @@ def plan(thing: dict, cfg: dict) -> tuple:
     return pick, over, put
 
 
+def _level(thing: dict, cfg: dict) -> tuple:
+    start, goal, rise, links = spot_of(thing, HOLDER), spot_of(thing, SOCKET), thing["plug"]["rise"], cfg["limits"]["links"]
+    low, whys = {**cfg, "side": {**cfg["side"], "lift": rise}}, []
+    pick = top_pick.plan(start, thing, low, turns=(0.0,))
+    held, now = held_by(pick, start, thing, links), pick.legs["up"][-1]
+    for put in put_back._places(goal, pick.tilt, thing, low, whys):
+        top = joint_path.line(put.legs["up"][-1], [goal.x, goal.y, start.z + rise], links)
+        over = top and put_back.sweep(now, top[-1], links)
+        why = "팔이 닿지 않아요" if not over else joint_path.check(now, over, cfg["limits"]) or guard(now, over, cfg, None, held)
+        if not why:
+            return pick, over, put
+        whys.append(why)
+    raise NoWay(whys[0] if whys else "옆으로 옮길 길이 없어요")
+
+
 class PlugRun(TopRun):
     """pick() → plug(). plug가 구멍을 못 찾으면 Miss이고 어댑터는 손에 있다: back()으로 거치대에 도로 둔다."""
     above = None                                                       # 손끝 높이. 있으면 덜 들어가고 막혀도 rest만큼 들어갔으면 놓고, 홈으로 가지 않고 이 높이에 선다 (위에서 마저 누르는 것은 부른 쪽이 한다)
     left = 0.0                                                         # 놓을 때 덜 들어간 깊이
     deep = 0.0                                                         # 놓을 만큼은 아니지만 가장 깊이 들어간 것
+
+    across = False                                                     # 든 채 멀티탭 위에 와 있다
 
     def __init__(self, cfg: dict, arm, routes: tuple, thing: dict, watch=lambda: "", say=lambda s: None):
         self.over, self.put = routes[1], routes[2]
@@ -89,12 +111,51 @@ class PlugRun(TopRun):
         """덮개에 막혔지만, 놓아도 서 있을 만큼 들어갔다."""
         return self.above is not None and deep >= self.thing["plug"]["rest"]
 
+    def _go(self, points, text: str) -> None:
+        """이미 그 자리면 움직이지 않는다. 전에는 제자리에서 0.5초씩 움직이는 명령을 냈다 (실물 2026-12-31, 한 번에 2번)."""
+        if points:
+            now = np.asarray(self.arm.joints(), float)
+            if np.abs(np.asarray(points, float) - now).max() < 0.001 and np.linalg.norm(self._tip(points[-1])[0] - self._tip(now)[0]) < 0.0003:
+                return
+        super()._go(points, text)
+
+    def _carry_slow(self) -> dict:
+        """들고 옮기는 동안의 설정."""
+        c = slow(self.c, self.thing, "carry")
+        c["force"]["down"] = c["force"]["travel"]                      # 이 구간만 8N을 쓰지 않고 다른 이동과 같은 15N (2026-12-29 사용자 결정: 닿은 것이 없는데 출발하자마자 8.4N으로 읽혀 멈췄다)
+        return c
+
+    def _pick(self) -> None:
+        """잡은 뒤 멈추지 않고, 거치대에서 빼서 그대로 멀티탭 위까지 (2026-12-31 사용자)."""
+        self._reach()
+        self._shut()
+        old, self.c, self.leg, self.across = self.c, self._carry_slow(), "up", True
+        try:
+            self._go([*self.p.legs["up"][1:], *self.over], "빼서 멀티탭 위로 옮기기")
+        finally:
+            self.c = old
+        self._rest()
+        try:
+            self._check_held("lift_done", "옮기다가 놓쳤어요")
+        except Miss:
+            self.lost = True
+            raise
+
+    def _return(self) -> None:
+        self._go([*self.over[-2::-1], self.p.legs["up"][-1]], "거치대로 돌아가기")
+        self.across = False
+
+    def _leave(self) -> None:
+        if self.held and self.across and not self.lost:                # 거치대 위로 돌아간 다음 내려놓는다. 여기서 곧장 내려가면 거치대에 부딪힌다
+            self._return()
+        super()._leave()
+
     def plug(self) -> str:
         return self._safely(self._plug)
 
     def back(self) -> str:
         def todo():
-            self._go([*self.over[-2::-1], self.p.legs["up"][-1]], "거치대로 돌아가기")
+            self._return()
             self.leg = "up"
             self._leave()
         return self._safely(todo)
@@ -202,10 +263,10 @@ class PlugRun(TopRun):
         g, goal = self.thing["plug"], spot_of(self.thing, SOCKET)
         self.end += g["max_s"]
         full, face, clear = goal.z, goal.z + g["pin"], goal.z + g["pin"] + g["clear"]
-        old, self.c = self.c, slow(self.c, self.thing, "carry")
-        self.c["force"]["down"] = self.c["force"]["travel"]            # 이 구간만 8N을 쓰지 않고 다른 이동과 같은 15N (2026-12-29 사용자 결정: 닿은 것이 없는데 출발하자마자 8.4N으로 읽혀 멈췄다). 구멍 위에서 내려갈 때는 전과 같다
+        old, self.c = self.c, self._carry_slow()
         try:
-            self._go(self.over, "멀티탭 위로 옮기기")
+            if not self.across:
+                self._go(self.over, "멀티탭 위로 옮기기")
             self.c = {**old, "loop": self.c["loop"]}
             self._near(goal, clear + g["near"])
             self.c = slow(old, self.thing)

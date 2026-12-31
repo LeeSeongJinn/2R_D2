@@ -47,7 +47,8 @@ from bedside_robot import side_pick  # noqa: E402
 
 PLACE = ROOT / "logs/plug_push_place.json"
 OUT, MOST_N, TIP, LEAN, UP = ROOT / "logs/plug_push", 15.0, 0.003, math.radians(3.0), 0.10
-STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH, TRAVEL = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180, {"joint": 0.3, "tip": 0.06}     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이, 홈을 오갈 때의 속도 (rad/s, m/s)
+STEPS, TOUCH_N, REAL_N, FAST, NEAR, SHUT, REACH, SPRING, HIGH, TRAVEL = (20.0, 25.0), 5.0, 2.0, 0.006, 0.050, 0.010, UP + 0.02, 13000.0, 0.180, {"joint": 0.3491, "tip": 0.08, "tip_max": 0.15}     # --top: 누르는 순서, 내려가다 서는 힘 (허공에서 움직이기만 해도 3.0N까지 읽힌다: 실물 2026-12-29), 선 뒤에도 남아야 진짜 닿은 힘 (허공 0.5N, 닿았을 때 4.9N 이상), 처음 NEAR만큼 내려가는 속도, 닫은 손의 폭, 가장 많이 내려갈 거리, 휘는 정도 N/m (실물 2026-12-29), 옆으로 가도 되는 높이, 홈을 오갈 때의 속도 (rad/s, m/s). 2026-12-31 사용자: 더 빠르게, top.yaml plug.free와 같게 (전 값 0.3, 0.06, tip_max 0.1)
+DROP = 0.012      # --top에서 처음 NEAR만큼 내려가는 속도. 2026-12-31 사용자: 더 빠르게 (전에는 FAST 6mm/s). 충전기 윗면은 7cm쯤 아래다. 그 아래로 닿고 누르는 속도는 그대로. ★확인: 실물
 
 FIND = (25.0, 30.0, *(float(n) for n in range(31, 41)))      # --find: 40N은 팀 설정에서 이미 쓰는 가장 큰 값 (병·컵). 그보다 크게는 하지 않는다
 HARD, GENTLE = 30.0, 0.0015      # --to30: 25N 다음에 한 번 더 누르는 힘과 그때의 속도. 힘은 0.1초마다 새로 와서 3mm/s면 3~4N씩 뛴다. 천천히 눌러 넘치는 것을 줄인다
@@ -189,11 +190,11 @@ def read(rows: list, zero=None) -> dict:
     return {"deep_mm": round(float(deep.max()), 1), "peak_n": round(float(n.max()), 1), "slide_n": round(float(slid.max()), 1) if len(slid) else None, "by_mm": by}
 
 
-def ready(run: Push, far: float, up: float = UP) -> str:
-    """누를 수 있는 자세인지. 움직이지 않는다. 괜찮으면 ""."""
+def ready(run: Push, far: float, up: float = UP, quiet: bool = False) -> str:
+    """누를 수 있는 자세인지. 움직이지 않는다. 괜찮으면 "". quiet: 지금 자세를 적지 않는다."""
     q = np.asarray(run.arm.joints(), float)
     p, lean = joint_path.pose(q, run.c["limits"]["links"])
-    print(f"손끝 ({p[0] * 1000:.0f}, {p[1] * 1000:.0f}, {p[2] * 1000:.0f})mm, 기울기 {math.degrees(lean):.1f}도, 그리퍼 폭 {run.arm.width() * 1000:.1f}mm, 힘과 토크 {np.round(run.arm.wrench(), 2).tolist()}", flush=True)
+    quiet or print(f"손끝 ({p[0] * 1000:.0f}, {p[1] * 1000:.0f}, {p[2] * 1000:.0f})mm, 기울기 {math.degrees(lean):.1f}도, 그리퍼 폭 {run.arm.width() * 1000:.1f}mm, 힘과 토크 {np.round(run.arm.wrench(), 2).tolist()}", flush=True)
     if lean > LEAN:
         return f"그리퍼가 {math.degrees(lean):.1f}도 기울었어요. 3도 안으로 세워 주세요"
     for dz in (-far, up) if up else (-far,):
@@ -286,7 +287,7 @@ def sides(run: Push, ask, zero, legs: list, start: float, full: float | None) ->
 
 def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | None = None, full: float | None = None, rock: bool = False, tall: float | None = None) -> int:
     """닫은 손가락으로 위에서 누른다. tall: 사람이 곧게 섰는지 보지 않을 때, 닿은 윗면이 full보다 이만큼 넘게 높거나 3mm 넘게 낮으면 누르지 않고 올라온다. steps가 비었으면 닿기만 한다. before: 비교할 앞의 기록. full: 끝까지 꽂혔을 때의 윗면 높이. 거기 오면 더 누르지 않는다."""
-    why, high = ready(run, REACH, 0.0), joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]          # 올라올 때는 내려온 길로 출발한 높이까지만 간다
+    why, high = ready(run, REACH, 0.0, quiet=tall is not None), joint_path.pose(run.arm.joints(), run.c["limits"]["links"])[0][2]          # 올라올 때는 내려온 길로 출발한 높이까지만 간다
     if why:
         print("누르지 않음:", why)
         return 1
@@ -307,7 +308,7 @@ def top(run: Push, ask, tell, steps=STEPS, keep: bool = True, before: dict | Non
         gone = high - joint_path.pose(run.arm.joints(), links)[0][2]
         if gone > REACH - 0.001:
             break
-        why = run.push(NEAR - gone if gone < NEAR - 0.001 else REACH - gone, TOUCH_N, zero, FAST if gone < NEAR - 0.001 else TIP)
+        why = run.push(NEAR - gone if gone < NEAR - 0.001 else REACH - gone, TOUCH_N, zero, DROP if gone < NEAR - 0.001 else TIP)
         if why:
             break
         if run.touched:

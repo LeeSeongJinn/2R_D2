@@ -32,6 +32,12 @@ def carry(path, grip, now, p, axis, cfg: dict) -> tuple:
                 return [path[0]], False                  # 도착한 것이 아니라 튄 답이니 길 검사가 거부한다
             n, there = i, True
             break
+    if not there and n:
+        # near 안에 못 들고 옆을 지나쳐 멀어지면 가장 가까운 데까지만. 나머지는 잰 자리에 맞춘다. 전에는 약 4cm 옆을 지난 뒤 계속 물어 로봇 쪽으로 14cm 더 갔다 (실물 2026-12-31 16:08)
+        far = np.array([np.linalg.norm(joint_path.frame(q, links)[0] - goal) for q in (now, *path[:n])])
+        best = int(far.argmin())
+        if far[best] <= v["off_max"] and far[best:].max() > far[best] + v["past"] and (best or np.abs(path[0] - now).max() <= cfg["limits"]["first_jump"]):
+            n, there = best, True
     if (np.asarray(grip)[:n + there] > 0.5).any():
         raise Halt("모델이 병을 든 채로 그리퍼를 열려 해요")
     return (choose(path[:n], np.zeros(n), now, True, {**c, "use_steps": n})[0] if n else []), there
@@ -166,6 +172,9 @@ class VlaPouring(Pouring):
             raise Halt("들어 올린 자리가 아니에요")
         self._carry()
         there = [self.p.tilt[0]]
+        why = self._blocked(np.asarray(run.arm.joints(), float), there)
+        if why:
+            raise Halt(why)
         self._add(there)
         run._go(there, "부을 자리로 맞추기")
         self.base = list(self.path)                        # 기울이기 전까지 온 길

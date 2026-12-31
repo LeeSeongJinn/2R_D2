@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.app.desk_child import Worker, latest_table, nearest, stricter, to_pixels, use_cards  # noqa: E402
+from backend.app.desk_child import Worker, latest_table, nearest, stricter, to_pixels, turn, turned, unturn, use_cards  # noqa: E402
 
 CUP = {"label": "컵", "name": "cup", "box": [64, 48, 128, 96], "angle": [-15, -40]}
 TISSUE = {"label": "곽티슈", "name": "tissue_box", "box": [320, 240, 480, 360], "angle": [10, -45]}
@@ -25,6 +25,17 @@ def line(angle=(-15, -40), state="ok", now=10.0, **kw):
 def test_yes_and_no_points_are_off_on_the_screen_that_does_not_ask():
     """켜 두면 점 옆의 컵과 병이 빠진다 (2026-12-29 실물)."""
     assert use_cards({}, 20, 8) and not use_cards({"GAZE_CARDS": "0"}, 20, 8) and not use_cards({}, 7, 8)
+
+
+def test_the_turned_screen_agrees_with_itself():
+    """화면만 왼쪽으로 90도 돌린다 (2026-12-31 사용자: 로봇 베이스가 위로). 고른 것은 그대로다."""
+    v = turned(line())
+    b = v["boxes"][0]
+    assert v["aspect"] == 0.75 and v["target"] == 0 and v["spot"] == [0.15, 0.85]
+    assert [round(b[k], 6) for k in "xywh"] == [0.1, 0.8, 0.1, 0.1]
+    assert turn([1, 0.5]) == [0.5, 0]                    # 오른쪽 끝이 위로
+    assert all(math.isclose(a, c) for a, c in zip(unturn([turn([0.2, 0.7])])[0], [0.2, 0.7])) and unturn("x") == "x"
+    assert turned(line(desk_ok=False))["spot"] is None
 
 
 def test_nearest_needs_the_limit():

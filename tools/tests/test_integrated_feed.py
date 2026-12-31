@@ -36,10 +36,10 @@ def table(monkeypatch, tmp_path):
         return c
     monkeypatch.setattr(feeding.path, "settings", quick)
 
-    def make(answer=lambda t: True, seen=None, bite=0.02):
+    def make(answer=lambda t: True, seen=None, bite=0.02, fixed=None):
         arm, watch, asked, steps = MockJointArm(ACT["start_joints"], held_width=0.010, fast=600.0), Watch(), [], []
         link = N(full=False)
-        desk = N(got=seen or {}, survey=lambda *a, **k: [])
+        desk = N(got={"charger": [], **(seen or {})}, survey=lambda *a, **k: [], fixed=fixed or [], stood=lambda s: [], boxes=(seen or {}).get("tissue_box", []))
         build = lambda c: Feeder(arm, c, lambda: MOUTH, mock=True, bite=lambda t: t > bite, find=lambda: (0.44, -0.01, 10.0, {"at": [0.44, -0.01], "radius": 0.09, "top": 0.0}), scan=True)  # noqa: E731
         f = feeding.Feeding(arm, ACT, None, desk, watch, lambda t: None, steps.append, lambda t: asked.append(t) or answer(t), link, build)
         return N(f=f, arm=arm, watch=watch, asked=asked, steps=steps, link=link)
@@ -55,17 +55,21 @@ def test_it_feeds_and_every_step_has_words_on_the_screen(table):
     t = table()
     assert t.f.do()[0] == "done" and home(t) and not feeding.MARK.exists() and not t.f.standing
     order = list(dict.fromkeys(t.steps))
-    assert order == ["find", "feed_check", "pick", "face", "eat", "back"]
-    assert len(t.asked) == 1 and "18cm" in t.asked[0]
+    assert order == ["find", "pick", "face", "eat", "back"]
+    assert t.asked == []                                          # 묻지 않는다 (2026-12-31 사용자)
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from backend.app.state import JOBS
-    assert set(order) | {"back_check"} == set(JOBS["feed"]["says"])
+    assert set(order) | {"feed_check", "back_check"} == set(JOBS["feed"]["says"])
 
 
-def test_nothing_moves_before_approval_a_clear_desk_and_a_yes(table):
+def test_nothing_moves_before_approval_or_without_a_way(table):
     cup = {"cup": [body.Post("컵", 0.45, -0.05, 0.04, 0.0, 0.10, round=True)]}
-    for t, why in ((table(seen=cup), "컵"), (table(answer=lambda q: False), plugging.QUIT)):
-        assert t.f.do()[0] == "refused" and why in t.f.do()[1] and t.arm.grips == [] and home(t) and not feeding.MARK.exists()
+    wall = [body.Post("고정대", 0.44, 0.03, 0.03, 0.0, 0.20, 0.03)]      # 늘 있는 것은 길에서 피하고, 길이 없으면 집기 전에 그만둔다
+    stopped = table()
+    stopped.watch.why = "사람이 말로 멈춤"
+    for t, why in ((table(seen=cup), "컵"), (table(fixed=wall), ""), (stopped, plugging.QUIT)):
+        result, said = t.f.do()                                 # missed: 과자를 보러 갔다가 집지 않고 돌아옴
+        assert result in ("refused", "missed") and why in said and t.arm.grips == [] and home(t) and not feeding.MARK.exists()
     table.approved = False
     t = table()
     assert t.f.do()[0] == "refused" and t.asked == [] and home(t)
@@ -74,7 +78,17 @@ def test_nothing_moves_before_approval_a_clear_desk_and_a_yes(table):
 def test_the_snack_itself_may_look_like_a_charger(table):
     post = lambda x: {"charger": [body.Post("충전기", x, -0.05, 0.02, 0.0, 0.05)]}  # noqa: E731
     assert table(seen=post(0.45)).f.do()[0] == "done"
-    assert table(seen=post(0.70)).f.do()[0] == "refused"
+    f = table(seen=post(0.70)).f
+    assert f.do()[0] == "done" and [o.x for o in f.c["others"]] == [0.70]      # 접시 자리 밖의 진짜 충전기는 피해 간다
+
+
+def test_it_feeds_around_other_things_and_refuses_when_they_block(table):
+    far = {"cup": [body.Post("컵", 0.70, -0.30, 0.04, 0.0, 0.10, round=True)], "bottle": [body.Post("병", 0.60, -0.22, 0.033, 0.0, 0.20, round=True)]}
+    t = table(seen=far)
+    assert t.f.do()[0] == "done" and home(t)
+    t = table(seen={"tissue_box": [body.Post("휴지 갑", 0.52, -0.01, 0.06, 0.0, 0.25, 0.04)]})
+    result, why = t.f.do()
+    assert result in ("refused", "missed") and "휴지 갑" in why and t.arm.grips == [] and home(t)
 
 
 def test_enough_puts_the_snack_back(table):
@@ -90,7 +104,7 @@ def stopped_at_the_mouth(t):
 
 def test_after_a_stop_it_stays_until_a_person_says_yes(table):
     ok = [False]
-    t = table(answer=lambda q: "18cm" in q or ok[0], bite=1e9)
+    t = table(answer=lambda q: ok[0], bite=1e9)
     assert stopped_at_the_mouth(t) == ("halted", voice.Screen.STOPPED) and t.f.standing and feeding.MARK.exists()
     was, t.watch.why = np.array(t.arm.joints()), ""
     assert not t.f.recover() and t.f.no and np.allclose(t.arm.joints(), was)
@@ -125,17 +139,17 @@ def test_pressing_the_tile_feeds_after_the_card(table):
     assert s.once("과자 줘", "screen") is True and t.asked == [] and s.link.shown[-1] == ("feed", "safety", "refused")
     s = talk(t)
     assert s.once("과자 줘", "screen") is True and s.ok and s.link.shown[-1] == ("feed", "done", "done")
-    assert t.asked[-1].endswith("성분 모름")                          # 옆 사람이 보고 정한다
+    assert t.asked == []
 
 
 def test_the_stop_button_while_feeding_waits_for_a_person_then_goes_on(table):
-    ok = iter([True, False, False, True, True])                     # 출발, 아니오, 아니오, 물러나기, 그리퍼 열기
+    ok = iter([False, False, True, True])                           # 아니오, 아니오, 물러나기, 그리퍼 열기
     t = table(answer=lambda q: next(ok), bite=1e9)
     s = talk(t)
     show = t.f.show
     t.f.show = lambda step: show(step) or step == "eat" and setattr(t.watch, "why", voice.Screen.STOPPED)
     assert s.once("과자 줘", "screen") is False and not home(t)
-    assert s.cancel() and home(t) and not s.away and len(t.asked) == 5
+    assert s.cancel() and home(t) and not s.away and len(t.asked) == 4
 
 
 def test_a_spoken_stop_while_feeding_leaves_the_arm_and_restart_asks(table):

@@ -85,7 +85,6 @@ class Plugger:
         pl.save(run, "rule", res, msg, self.tell("눈으로 본 것을 적어 주세요 (예: 끝까지 꽂힘 / 2mm 덜 들어감 / 손에서 미끄러짐): "))
         if res != "ok":
             return res, msg
-        self.say(msg)
         self.after = "press"
         self._to("press")
         if self.watch():

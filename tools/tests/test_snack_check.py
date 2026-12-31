@@ -36,7 +36,7 @@ def finder(seen, monkeypatch):
 
 def orange(img, home):
     assert home                                   # 홈에서만 가림막을 쓴다
-    return [(img == (40, 80, 160)).all(2)]
+    return [(img == (40, 80, 160)).all(2)], []
 
 
 def test_a_model_that_does_not_know_snacks_changes_nothing(tmp_path):
@@ -48,7 +48,7 @@ def test_a_model_that_knows_snacks_is_asked(tmp_path):
     asked = []
     e = SimpleNamespace(knows=["cup", "snack"], find=lambda img, whole: asked.append(whole) or see)
     look = eyes.snack_check(lambda: e, model(tmp_path, ["cup", "snack"]), tmp_path)
-    assert look("img", True) == [2] and look("img", False) == [2] and asked == [False, True]
+    assert look("img", True) == ([2], [1]) and look("img", False) == ([2], [1]) and asked == [False, True]
 
 
 def test_the_place_still_comes_from_depth_when_the_model_agrees(monkeypatch):
@@ -57,9 +57,9 @@ def test_the_place_still_comes_from_depth_when_the_model_agrees(monkeypatch):
 
 def test_no_snack_there_means_no_way(monkeypatch):
     with pytest.raises(NoWay, match="과자로 보이지"):
-        finder(lambda img, home: [], monkeypatch)()
+        finder(lambda img, home: ([], []), monkeypatch)()
     with pytest.raises(NoWay, match="과자로 보이지"):                       # 다른 곳의 과자
-        finder(lambda img, home: [np.roll(orange(img, home)[0], 120, 1)], monkeypatch)()
+        finder(lambda img, home: ([np.roll(orange(img, home)[0][0], 120, 1)], []), monkeypatch)()
 
 
 def test_a_silent_model_means_no_way(monkeypatch):
