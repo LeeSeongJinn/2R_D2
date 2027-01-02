@@ -89,7 +89,7 @@ def _hides(st, spot, post) -> bool:
 
 def undo(table, goals: dict, use, say, tell=None) -> bool:
     """자리가 달라진 것을 하나씩 돌려놓는다. 로봇이 멈춰 섰으면 False. 갈 길이 없으면 그 물건은 건드리지 않고 안 된다고 말한다 (2026-12-31 사용자).
-    옆 물건과 가깝다고 거절하지 않는다. 넓은 길부터 찾고, 정말 겹칠 때만 안 된다고 한다 (2027-01-02 사용자. 길 찾기는 stations.py _undo). 비켜 놓기는 하지 않는다.
+    옆 물건과의 틈은 넓은 것부터 5mm까지 좁혀 찾는다 (2027-01-02 사용자가 10~15mm 제한을 없애라고 함. 0mm는 시뮬에서 옆 물건을 눌렀다. 길 찾기는 stations.py _undo). 비켜 놓기는 하지 않는다.
     다른 것이 옮겨지면 길이 열릴 수 있어 그때만 다시 해 본다. use(Station): 그 물건의 속도와 쥐는 힘을 팔에 정한다. tell(글): 안 된다는 말을 소리로."""
     watch, near = table.bottle.watch, table.cup.cfg["fetch"]["undo"]["near"]
     was = {st: (st.policy, st.whole, st.search, dict(st.cfg["side"]), st.cfg["things"][st.key]["hold"]) for st in (table.cup, table.bottle)}

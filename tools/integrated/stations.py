@@ -111,7 +111,7 @@ class Station(rp.Station):
 
 
     def _undo(self, s, ok):
-        """되돌리기에서 집는 길 (config.yaml memory.ways). 옆 물건과의 틈이 넓은 것부터 좁혀 가며, 평소 자세와 넓힌 자세에서 찾는다. 틈이 좁다고 거절하지 않는다 (2027-01-02 사용자).
+        """되돌리기에서 집는 길 (config.yaml memory.ways). 옆 물건과의 틈이 넓은 것부터 좁혀 가며, 평소 자세와 넓힌 자세에서 찾는다. 손목, 카메라, 손바닥, 팔뚝은 memory.least만큼 띄운다 (2027-01-02).
         내려놓을 길(ok)도 같은 틈과 자세로 본다. 가까이에서 다시 잰 뒤에는 고른 틈부터 좁혀 가며 다시 찾는다 (side.spaces)."""
         side, m, got = self.cfg["side"], C["memory"], None
         wide, ways = {**m["wide"][self.label], "detours": PATHS["wide_detours"]}, m["ways"]
