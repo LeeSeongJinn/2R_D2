@@ -22,7 +22,7 @@ class Station(rp.Station):
     whole = False                                              # True면 잡아 올릴 때까지 모델이 다 한다 (vla_whole.py)
     search = False                                             # True면 홈에서 안 보일 때 좌우를 둘러보고, 없으면 홈에서 한 번 더 찾는다 (팔이 움직인다)
     noway = False                                              # 방금 measure가 자리는 쟀지만 길을 못 찾았는지. 다시 해도 같다
-    only = None                                                # "usual" 평소 자세만, "wide" 넓게만 찾는다. None이면 차례로 다 (table_memory.py)
+    only = None                                                # "usual" 평소 자세만, "wide" 넓게만, "undo" 되돌리기 (memory.py). None이면 차례로 다
     stuck = ""                                                 # 둘러보다가 멈춰 선 이유. 있으면 스스로 더 움직이지 않는다
     tell = staticmethod(lambda text: None)
 
@@ -57,7 +57,7 @@ class Station(rp.Station):
         super().__init__(*a, **kw)
         self.remembers = True                                   # 한 장에서 놓친 병을 손으로 보지 않는다 (2026-12-30 사용자). 손 확인(22cm)은 그대로
         rp.any_size(self.pcfg)                                  # 깊이로 잰 크기로 거절하지 않는다
-        self.usual = {k: self.cfg["side"][k] for k in ("tilt", "skew", "spread", "past", "detours")}
+        self.usual = {k: self.cfg["side"][k] for k in ("tilt", "skew", "spread", "past", "detours", "space")}
 
     def _known(self, every, d, pose):
         """과자 윤곽도 아는 것으로 친다 (snacks.py). 전에는 옆에 선 과자를 손으로 세어 출발하지 않았다."""
@@ -90,6 +90,9 @@ class Station(rp.Station):
             raise side_pick.NoUse(why)
         side, no = self.cfg["side"], None
         side.update(self.usual)
+        side.pop("spaces", None)
+        if self.only == "undo":
+            return s, self._undo(s, ok)
         more = dict(tilt=[*side["tilt"], *PATHS["steep"]], skew=max(side["skew"], PATHS["skew"])) if len(side["tilt"]) > 1 else {}      # 컵은 늘 같은 자세로 잡는다
         wide = {**more, **PATHS["wide"], "detours": PATHS["wide_detours"], "tilt": more.get("tilt") or [*side["tilt"], *PATHS["cup_tilt"]]}
         # 여유 5mm를 둔 평소 자세 → 여유 없이 더 숙이거나 비뚤게. 옆 물건과의 틈(side.space)과 물건과의 틈(side.gap)은 언제나 지킨다
@@ -105,6 +108,33 @@ class Station(rp.Station):
                 no = no or e
         self.noway = True
         raise no
+
+
+    def _undo(self, s, ok):
+        """되돌리기에서 집는 길 (config.yaml memory.ways). 옆 물건과의 틈이 넓은 것부터 좁혀 가며, 평소 자세와 넓힌 자세에서 찾는다. 틈이 좁다고 거절하지 않는다 (2027-01-02 사용자).
+        내려놓을 길(ok)도 같은 틈과 자세로 본다. 가까이에서 다시 잰 뒤에는 고른 틈부터 좁혀 가며 다시 찾는다 (side.spaces)."""
+        side, m, got = self.cfg["side"], C["memory"], None
+        wide, ways = {**m["wide"][self.label], "detours": PATHS["wide_detours"]}, m["ways"]
+
+        def find(space: float, more: bool) -> tuple:
+            side.update({**self.usual, **(wide if more else {}), "space": space})
+            return self.kind.plan(s, self.thing, self.cfg, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid), space, side["tilt"]
+        try:
+            for i, way in enumerate(ways):
+                if way[1] and not got:                            # 가장 좁은 틈으로도 없으면 그만 찾는다 (틈마다 다 찾으면 안 된다는 말까지 몇 배 걸린다)
+                    got = find(*ways[-1])
+                try:
+                    got = got if i == len(ways) - 1 else find(*way)
+                    break
+                except side_pick.NoWay:
+                    pass
+        except side_pick.NoWay:
+            self.noway = True
+            raise
+        p, space, tilts = got
+        side.update({**self.usual, **(wide if way[1] else {})}, spaces=sorted({w for w, _ in ways if w <= space}, reverse=True), space=ways[-1][0], known=self.usual["space"],
+                    tilt=[p.tilt, *(t for t in tilts if t != p.tilt)])
+        return p
 
 
 class Trial(pt.Trial):

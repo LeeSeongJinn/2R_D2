@@ -90,6 +90,15 @@ MUJOCO_GL=egl venvs/sim/bin/python tools/sim/run.py --thing cup --seed 3 --video
 - 멈춘 30번 중 2번은 출발하지 않았고, 9번은 건넨 뒤에 멈췄다. 옆을 돌아보다가 멈춘 것도 온 길로 홈에 돌아왔다
 - 시도마다 로봇이 길에 시간을 나누는 두 가지 방식을 번갈아 썼다 (점마다 같은 시간 / 관절이 도는 만큼). 결과는 다르지 않았다
 
+## 저장한 컵과 병을 되돌리기 (2027-01-02, `tools/sim/undo_table.py`)
+실제 책상(멀티탭·고정대·세운 충전기는 늘 그 자리)에서 컵과 병을 저장하고, 옮겨 놓고, 통합 프로그램의 되돌리기(`tools/integrated/memory.py`)를 고치지 않고 그대로 돌린다.
+```
+env -u PYTHONPATH MUJOCO_GL=egl OMP_NUM_THREADS=1 venvs/sim/bin/python tools/sim/undo_table.py --n 12                 # 아무 배치 12개
+env -u PYTHONPATH MUJOCO_GL=egl OMP_NUM_THREADS=1 venvs/sim/bin/python tools/sim/undo_table.py --seed 3 --video logs/sim/undo.mp4
+env -u PYTHONPATH MUJOCO_GL=egl OMP_NUM_THREADS=1 venvs/sim/bin/python tools/sim/undo_table.py --map cup --out logs/sim/map.jsonl    # 컵만 5cm 간격으로 옮겨 놓아 본다
+```
+배치의 범위, 재는 오차, 사진에서 읽은 자리는 `sim.yaml`의 `undo`. 결과는 docs/RESULTS.md.
+
 ## 안 됐을 때 로봇이 하는 일
 | 일어난 일 | 로봇 |
 |---|---|

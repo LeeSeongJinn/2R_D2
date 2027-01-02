@@ -118,7 +118,8 @@ def build(links, parts: dict, bodies: list, c: dict, dice: dict, walls=(), on_th
     chain += f'<body name="hand" pos="{pos(links[6])}" gravcomp="1"><site name="tip" size="0.003" rgba="1 0 0 1"/><inertial pos="0 0 -0.2" mass="1.5" diaginertia="0.01 0.01 0.01"/>{"".join(hand)}{fingers}</body>' + end
     objs, mesh = "", ""
     for k, b in enumerate(bodies):
-        geoms, m = thing_xml(b, dice["round"] if k == 0 else 0.0, dice["mass"] if k == 0 else 0.5, dice["mu"] if k == 0 else 0.5)
+        mass, mu = (dice["masses"][k], dice["mu"]) if "masses" in dice else (dice["mass"], dice["mu"]) if k == 0 else (0.5, 0.5)      # masses: 여러 개를 차례로 집을 때
+        geoms, m = thing_xml(b, dice["round"] if k == 0 else 0.0, mass, mu)
         mesh += m
         objs += f'<body name="o{k}" pos="{b.x} {b.y} {fs.TABLE + b.up + 0.0005}" euler="0 0 {b.yaw}"><freejoint/>{geoms}{on_thing if k == 0 else ""}</body>'
     wall = "".join(_box(x["min"], x["max"], f'name="벽{i}" {WORLD} rgba=".55 .7 .85 .45"') for i, x in enumerate(walls))

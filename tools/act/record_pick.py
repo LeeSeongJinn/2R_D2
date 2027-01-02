@@ -466,7 +466,7 @@ class Station:
         """앞에 선 자리에서, 물건이 벌린 손가락 사이로 들어올 자리에 있는지 깊이로 본다. 아니면 그 이유."""
         img, d, _ = self._new(time.monotonic() + self.cfg["loop"]["settle_s"])
         p, r = joint_path.frame(q, self.links)
-        n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing, self.cfg.get("others", ()), self.cfg["side"]["space"],
+        n, a, b = sp.ahead(d, self.k, sp.camera_pose(q, self.links, self.hand, self.tcp), p, r, self.spot.table, self.thing, self.cfg.get("others", ()), self.cfg["side"].get("known", self.cfg["side"]["space"]),
                            max(map(abs, self.c["between"])) + 0.005 if self.goes else 0.0)
         lo, hi = self.c["between"]
         whole = n >= self.c["ahead_points"] and b - a > 1.5 * self.thing.get("half", 0.0)        # 깊이로 병 폭이 거의 다 보이면 깊이를 믿는다

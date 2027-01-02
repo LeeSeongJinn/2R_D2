@@ -73,6 +73,10 @@ def _carry(now, end, cfg: dict, held):
 
 def plan(now, tilt: float, goal: Spot, thing: dict, cfg: dict, held) -> tuple:
     """(옮기는 길, goal에 내려놓을 때 거꾸로 갈 Plan). now: 물건을 쥐고 들어 올린 관절, tilt: 잡을 때의 기울기, held: 쥔 물건의 점들. 없으면 NoWay."""
+    return side_pick.roomiest(cfg, lambda c: _plan(now, tilt, goal, thing, c, held))
+
+
+def _plan(now, tilt: float, goal: Spot, thing: dict, cfg: dict, held) -> tuple:
     whys = []
     for p in _places(goal, tilt, thing, cfg, whys):
         path, why = _carry(np.asarray(now, float), p.legs["up"][-1], cfg, held)

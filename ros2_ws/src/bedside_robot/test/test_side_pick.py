@@ -94,6 +94,26 @@ def test_says_to_turn_the_bottle_when_no_side_faces_the_hand():
         sp.plan(spot(yaw=0.0), BOTTLE, c)
 
 
+def test_undo_narrows_the_space_to_neighbours_only_when_it_must():
+    """되돌리기(side.spaces): 넓은 틈부터 찾고, 없을 때만 좁힌다. 다른 일은 side.space 하나 그대로 거절한다 (2027-01-02 사용자)."""
+    def find(c):
+        tried.append(c["side"]["space"])
+        if c["side"]["space"] > room:
+            raise sp.NoWay("좁다")
+        return c["side"]["space"]
+    undo = {"side": {"spaces": [0.015, 0.010, 0.0], "space": 0.0}}
+    for room, want, n in ((0.020, 0.015, 1), (0.012, 0.010, 2), (0.004, 0.0, 3)):
+        tried = []
+        assert sp.roomiest(undo, find) == want and len(tried) == n
+    tried, room = [], -0.001                                      # 정말 겹치면 끝까지 안 된다
+    with pytest.raises(sp.NoWay):
+        sp.roomiest(undo, find)
+    tried, room = [], 0.004
+    with pytest.raises(sp.NoWay):
+        sp.roomiest({"side": {"space": 0.010}}, find)
+    assert tried == [0.010]
+
+
 def test_too_far_is_refused_before_moving():
     with pytest.raises(sp.NoWay):
         sp.plan(spot(r=0.95), BOTTLE, CFG)

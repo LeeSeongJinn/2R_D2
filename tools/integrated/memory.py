@@ -21,7 +21,7 @@ from .settings import C
 
 sp = rp.sp
 NAMES = {"cup": "컵", "bottle": "병"}
-HIDDEN = C["memory"]["hidden"]
+HIDDEN, LEAST = C["memory"]["hidden"], C["memory"]["ways"][-1][0]
 
 
 def _other(key: str) -> str:
@@ -88,21 +88,22 @@ def _hides(st, spot, post) -> bool:
 
 
 def undo(table, goals: dict, use, say, tell=None) -> bool:
-    """자리가 달라진 것을 하나씩 돌려놓는다. 로봇이 멈춰 섰으면 False. 평소 각도로 갈 길이 없으면 그 물건은 건드리지 않고 안 된다고 말한다 (2026-12-31 사용자).
-    전에는 각도를 넓혀 찾기, 막는 것을 비켜 놓기, 가까운 자리에 놓기까지 했다 (2026-12-29 사용자). 넓힌 각도로 간 병을 내려놓다 로봇이 스스로 멈췄다 (실물 2026-12-31 20:11).
+    """자리가 달라진 것을 하나씩 돌려놓는다. 로봇이 멈춰 섰으면 False. 갈 길이 없으면 그 물건은 건드리지 않고 안 된다고 말한다 (2026-12-31 사용자).
+    옆 물건과 가깝다고 거절하지 않는다. 넓은 길부터 찾고, 정말 겹칠 때만 안 된다고 한다 (2027-01-02 사용자. 길 찾기는 stations.py _undo). 비켜 놓기는 하지 않는다.
     다른 것이 옮겨지면 길이 열릴 수 있어 그때만 다시 해 본다. use(Station): 그 물건의 속도와 쥐는 힘을 팔에 정한다. tell(글): 안 된다는 말을 소리로."""
     watch, near = table.bottle.watch, table.cup.cfg["fetch"]["undo"]["near"]
-    was = {st: (st.policy, st.whole, st.search) for st in (table.cup, table.bottle)}
+    was = {st: (st.policy, st.whole, st.search, dict(st.cfg["side"]), st.cfg["things"][st.key]["hold"]) for st in (table.cup, table.bottle)}
     left, stuck, why = list(goals), set(), {}                     # stuck: 안 된 뒤로 아무것도 옮겨지지 않은 물건. 다시 해도 같다
 
     def put(key: str) -> str:
         st = _station(table, key)
         table.survey([], ways=False)                              # 하나를 옮길 때마다 다시 잰다
         use(st)
-        st.only = "usual"
+        st.only = "undo"
         try:
             for _ in range(3):                                    # 사진이 흔들려 못 잰 것만 다시. 길이 없는 것은 다시 해도 같다
-                st.noway, st.cfg["side"]["tilt"] = False, st.usual["tilt"][:1]      # 각도는 measure가 다시 정한다. put_back이 미리 다 따져 보는 시간을 던다
+                st.noway = False
+                st.cfg["side"].update(tilt=st.usual["tilt"][:1], space=LEAST)       # 각도와 틈은 measure가 다시 정한다. put_back이 미리 다 따져 보는 시간을 던다
                 result, why[key] = ft.put_back(st, goals[key], watch, say, lambda s: None, tries=2, looks=1)
                 if result != "refused" or st.noway or why[key].startswith("원래 자리"):
                     break
@@ -113,16 +114,23 @@ def undo(table, goals: dict, use, say, tell=None) -> bool:
             return "halted"
         return result
 
+    def hides(key: str) -> bool:
+        """여기 두면 아직 옮길 다른 것이 가리는지."""
+        o = _other(key)
+        still = next(iter(table.got[o]), None) if o in left and o not in stuck else None
+        return still is not None and _off(still, goals[o]) > near and _hides(_station(table, key), goals[key], still)
+
     try:
         for st in was:                                            # 실물에서 확인한 그대로: 모델 없이 잰 자리로
             st.policy, st.whole, st.search = None, False, False
+        b = table.bottle                                          # 붓지 않고 옮기기만 하므로, 비뚤게 잡혀도 단단히 쥐었으면 옮긴다. 놓을 때 책상에 누르지 않는다
+        b.cfg["side"]["drop"] = C["memory"]["drop"]
+        b.cfg["things"][b.key]["hold"] = [b.cfg["things"][b.key]["hold"][0], C["memory"]["hold"]]
         while set(left) - stuck:
             table.survey([], ways=False)
-            for k in [k for k in left if k not in stuck]:
-                o = _other(k)
-                still = next(iter(table.got[o]), None) if o in left and o not in stuck else None
-                if still is not None and _off(still, goals[o]) > near and _hides(_station(table, k), goals[k], still):
-                    continue                                      # 여기 두면 아직 옮길 다른 것이 가린다. 그것부터
+            todo = [k for k in left if k not in stuck]
+            todo = [k for k in todo if not hides(k)] or todo[:1]  # 가리지 않는 것부터. 서로 가리면 그냥 앞의 것부터 (전에는 아무것도 못 옮기고 끝없이 돌았다)
+            for k in todo:
                 result = put(k)
                 if result == "halted":
                     return False
@@ -131,6 +139,7 @@ def undo(table, goals: dict, use, say, tell=None) -> bool:
                     left.remove(k)
                     if result == "returned":
                         stuck.clear()
+                        break                                     # 자리가 바뀌었다. 가리는지 다시 본다
                 else:
                     stuck.add(k)
         for k in left:
@@ -139,8 +148,10 @@ def undo(table, goals: dict, use, say, tell=None) -> bool:
                 tell(cannot(NAMES[k], why[k]))
         return True
     finally:
-        for st, (policy, whole, search) in was.items():
-            st.policy, st.whole, st.search = policy, whole, search
+        for st, (policy, whole, search, side, hold) in was.items():
+            st.policy, st.whole, st.search, st.cfg["things"][st.key]["hold"] = policy, whole, search, hold
+            st.cfg["side"].clear()
+            st.cfg["side"].update(side)
 
 
 def cannot(name: str, why: str) -> str:

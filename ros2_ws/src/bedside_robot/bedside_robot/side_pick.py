@@ -236,8 +236,24 @@ def ways(spot: Spot, s: dict, near=None, free: bool = False) -> list:
     return [w[-2:] for w in sorted(out)]
 
 
+def roomiest(cfg: dict, find):
+    """옆 물건과의 틈을 넓은 것부터 좁혀 가며 find(설정)를 해 본다 (side.spaces, 되돌리기만 쓴다). 없으면 side.space 하나로. 끝까지 없으면 가장 좁은 틈의 NoWay."""
+    side = cfg["side"]
+    *more, last = side.get("spaces") or [side["space"]]
+    for space in more:
+        try:
+            return find({**cfg, "side": {**side, "space": space}})
+        except NoWay:
+            pass
+    return find({**cfg, "side": {**side, "space": last}})
+
+
 def plan(spot: Spot, thing: dict, cfg: dict, old: Plan | None = None, ok=None, avoid=()) -> Plan:
     """검사를 모두 통과한 길. old가 있으면 그 far의 끝(지금 선 자리)에서 이어 가는 길. 없으면 NoWay(처음 고른 방향의 이유). ok, avoid: choose 참고."""
+    return roomiest(cfg, lambda c: _plan(spot, thing, c, old, ok, avoid))
+
+
+def _plan(spot: Spot, thing: dict, cfg: dict, old, ok, avoid) -> Plan:
     whys, far = [], []
 
     def found():
