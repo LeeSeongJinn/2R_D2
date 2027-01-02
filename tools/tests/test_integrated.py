@@ -625,15 +625,64 @@ def test_undo_puts_a_moved_cup_back(rig):
     assert not told and np.hypot(r.bodies["cup"].x - 0.55, r.bodies["cup"].y + 0.12) < 0.03, r.said
 
 
-def test_undo_says_no_instead_of_moving_things_aside(rig):
-    """2026-12-31 사용자: 안 되는 길이면 안 된다고 말한다. 맞바꾼 자리는 하나를 비켜 놓아야 해서 되돌리지 않는다."""
+def test_undo_swaps_two_things_by_moving_one_aside(rig):
+    """2027-01-02 사용자: 좁은 탁자에서 되도록 많이 되돌린다. 맞바꾼 자리는 하나를 잠깐 비켜 놓는다."""
     r = rig({"box": (0.349, 0.182), "cup": (0.55, -0.12), "bottle": (0.66, 0.06)}, wrong=False)
     goals = memory.remember(r.table, lambda text: None)
     r.bodies["cup"].x, r.bodies["cup"].y, r.bodies["bottle"].x, r.bodies["bottle"].y = 0.66, 0.06, 0.55, -0.12
     told = []
     assert put_back(r, goals, told.append) and jobs.rt.at_home(r.w, r.do.act)
-    assert len(told) == 2 and all("되돌릴 수 없어요" in t and "(" not in t for t in told), told
-    assert np.hypot(r.bodies["cup"].x - 0.66, r.bodies["cup"].y - 0.06) < 0.005 and np.hypot(r.bodies["bottle"].x - 0.55, r.bodies["bottle"].y + 0.12) < 0.005
+    assert not told and any("비켜 놓습니다" in x for x in r.said), r.said
+    assert np.hypot(r.bodies["cup"].x - 0.55, r.bodies["cup"].y + 0.12) < 0.03 and np.hypot(r.bodies["bottle"].x - 0.66, r.bodies["bottle"].y - 0.06) < 0.03
+    assert all(st.cfg["side"]["space"] != memory.C["memory"]["space"] and "roomy" not in st.cfg["side"] for st in (r.table.cup, r.table.bottle))      # 가져다주기의 틈은 그대로
+
+
+def test_undo_never_moves_away_what_is_already_back(monkeypatch):
+    """저장할 때 없던 병을 비켜 놓고 컵을 제자리에 놓았으면, 병을 돌려놓겠다고 그 컵을 다시 치우지 않는다 (시뮬 2027-01-02)."""
+    N = type("N", (), {"__init__": lambda s, **k: s.__dict__.update(k)})
+    at, asked, said = {"cup": (0.6, -0.1), "bottle": (0.6, 0.05)}, [], []
+    side = lambda: N(policy=None, whole=None, search=None, cfg={"side": {"space": 0.01, "tilt": [0]}, "fetch": {"undo": {"near": 0.03}}}, usual={"tilt": [0]}, watch=lambda: "", only=None, noway=True, thing={})  # noqa: E731
+    t = N(cup=side(), bottle=side(), got={"cup": {1: 1}, "bottle": {1: 1}}, survey=lambda *a, **k: None)
+    key = {id(t.cup): "cup", id(t.bottle): "bottle"}
+    for s in (t.cup, t.bottle):
+        s.look = lambda k=key[id(s)]: at[k]
+
+    def put_back(st, goal, *_, **__):
+        k = key[id(st)]
+        o = "bottle" if k == "cup" else "cup"
+        asked.append((k, goal))
+        if goal == at[o]:
+            return "refused", f"원래 자리에 {memory.NAMES[o]}이 있어요"
+        at[k] = goal
+        return "returned", ""
+    monkeypatch.setattr(memory.ft, "put_back", put_back)
+    monkeypatch.setattr(memory, "_hides", lambda *_: False)
+    monkeypatch.setattr(memory, "_off", lambda *_: 1.0)
+    monkeypatch.setattr(memory, "_aside", lambda *_: [(0.5, -0.2)])
+    monkeypatch.setattr(memory.side_pick, "post_of", lambda *_: 0)
+    assert memory.undo(t, {"cup": (0.6, 0.05)}, lambda s: None, said.append)
+    assert at == {"cup": (0.6, 0.05), "bottle": (0.5, -0.2)} and [k for k, _ in asked].count("cup") == 2, (asked, said)
+
+
+def test_undo_takes_the_widest_way_and_sees_the_upper_arm():
+    """틈이 넓은 방향부터 고르고, 손끝 쪽 검사가 모르는 위팔도 본다 (실물 2026-12-31 16:45: 위팔이 병을 침)."""
+    from bedside_core.safety import body
+    from integrated import room
+    sp, c = jobs.rp.side_pick, jobs.rp.top_pick.setup(*copy.deepcopy(FILES), "cup", moves=False)
+    spot, box = sp.Spot(0.60, -0.05, 0.065, 0.0, 0.089, -0.005), body.Post("휴지 갑", 0.60, 0.08, 0.06, 0.0, 0.113, 0.06)
+    c["others"], ways = [box], sp.ways(sp.Spot(0.60, -0.05, 0.065, 0.0, 0.089, -0.005), c["side"], None, True)
+    c["side"].update(roomy=0.015, space=0.005)
+    got = room.widest(ways, spot, c)
+    assert got and set(got) <= set(ways)
+    plain, old = copy.deepcopy(c), (sp.ways, sp.plan, sp.guard)
+    del plain["side"]["roomy"]
+    with room.opened():
+        assert sp.ways is not old[0] and sp.ways(spot, plain["side"], None, True) == ways      # roomy가 없는 설정(가져다주기)은 바꿔 낀 동안에도 그대로
+    assert (sp.ways, sp.plan, sp.guard) == old                     # 끝나면 원래 함수로
+    links, q = c["limits"]["links"], np.asarray(c["start_joints"], float)
+    elbow = jp._joints(q[:2], links)[0][-1]
+    post = lambda top: [body.Post("병", elbow[0], elbow[1], 0.03, 0.0, top)]  # noqa: E731
+    assert "병" in room.check_arm(q, [q], links, post(elbow[2])) and not room.check_arm(q, [q], links, post(0.05))
 
 
 def test_saving_does_not_mind_an_unknown_thing_nearby_but_picking_does(rig):

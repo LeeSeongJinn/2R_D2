@@ -22,7 +22,7 @@ class Station(rp.Station):
     whole = False                                              # True면 잡아 올릴 때까지 모델이 다 한다 (vla_whole.py)
     search = False                                             # True면 홈에서 안 보일 때 좌우를 둘러보고, 없으면 홈에서 한 번 더 찾는다 (팔이 움직인다)
     noway = False                                              # 방금 measure가 자리는 쟀지만 길을 못 찾았는지. 다시 해도 같다
-    only = None                                                # "usual" 평소 자세만, "wide" 넓게만 찾는다. None이면 차례로 다 (table_memory.py)
+    only = None                                                # "room": 되돌리기 (memory.py). 넓힌 각도 전부에서 옆 물건과 가장 먼 길부터. None이면 평소 자세부터 차례로
     stuck = ""                                                 # 둘러보다가 멈춰 선 이유. 있으면 스스로 더 움직이지 않는다
     tell = staticmethod(lambda text: None)
 
@@ -59,6 +59,17 @@ class Station(rp.Station):
         rp.any_size(self.pcfg)                                  # 깊이로 잰 크기로 거절하지 않는다
         self.usual = {k: self.cfg["side"][k] for k in ("tilt", "skew", "spread", "past", "detours")}
 
+    def ahead(self, q) -> str:
+        """되돌리기에서 줄인 틈(memory.space)은 길에만 쓴다. 손 앞을 볼 때 옆 물건으로 치고 빼는 거리까지 줄이면 갑을 병으로 보고 38mm 벗어났다고 했다 (시뮬 2027-01-02)."""
+        side = self.cfg["side"]
+        if "beside" not in side:
+            return super().ahead(q)
+        self.cfg["side"] = {**side, "space": side["beside"]}
+        try:
+            return super().ahead(q)
+        finally:
+            self.cfg["side"] = side
+
     def _known(self, every, d, pose):
         """과자 윤곽도 아는 것으로 친다 (snacks.py). 전에는 옆에 선 과자를 손으로 세어 출발하지 않았다."""
         return np.any([super()._known(every, d, pose), *getattr(self.eyes, "masks", ())], axis=0)
@@ -94,8 +105,9 @@ class Station(rp.Station):
         wide = {**more, **PATHS["wide"], "detours": PATHS["wide_detours"], "tilt": more.get("tilt") or [*side["tilt"], *PATHS["cup_tilt"]]}
         # 여유 5mm를 둔 평소 자세 → 여유 없이 더 숙이거나 비뚤게. 옆 물건과의 틈(side.space)과 물건과의 틈(side.gap)은 언제나 지킨다
         looser = ((side["spare"], {}), (0.0, {})) if self.kind is top_pick else None      # 위에서 잡는 것(충전기)은 숙이는 각도와 상관없다
-        for spare, extra in looser if looser else ((side["spare"], {}), (0.0, more), (0.0, wide)) if self.only is None else ((side["spare"], {}), (0.0, {})) if self.only == "usual" else ((side["spare"], wide), (side["spare"] / 2, wide), (0.0, wide)):      # 넓게 찾을 때도 여유 있는 길부터. 빠듯한 길은 가까이에서 다시 재면 막혀 헛걸음한다
-            if self.only == "wide":
+        for spare, extra in looser if looser else ((side["spare"], {}), (0.0, more), (0.0, wide)) if self.only is None else ((0.0, wide),):
+            if self.only == "room":
+                extra = {**extra, "tilt": self.usual["tilt"] if more else [*self.usual["tilt"], *C["memory"]["cup_tilt"]]}
                 side.update(extra)                                # 내려놓을 길(ok)도 같은 각도들에서 찾게 먼저 넓힌다
             try:
                 p = self.kind.plan(s, self.thing, {**self.cfg, "side": {**side, "space": side["space"] + spare, **extra}}, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid)
