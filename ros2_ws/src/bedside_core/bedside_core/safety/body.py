@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..korean import josa
-from .joint_path import frame, split
+from .joint_path import WRIST, bones, frame, split
 from .path import zone
 
 
@@ -99,10 +99,21 @@ def in_hand(pts: np.ndarray, q, links) -> np.ndarray:
     return (np.asarray(pts, float) - p) @ r
 
 
-def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None, walls=(), least: dict | None = None) -> str:
+def arm_near(q, links, thick: float, others, space: float) -> str:
+    """팔뚝(어깨~손목의 뼈대, 굵기의 절반 thick)이 다른 물건에 space보다 가까우면 이유. body의 상자는 손목까지라 그 뒤는 여기서 본다."""
+    b = bones(q, links)[:WRIST + 1]
+    pts = np.concatenate([np.linspace(p, n, int(np.ceil(np.linalg.norm(n - p) / 0.015)) + 1) for p, n in zip(b, b[1:])])
+    for o in others:
+        near = float(distance(pts, o).min()) - thick
+        if not near >= space:
+            return f"가는 길에 {josa(o.name, '이가')} 있어요 (팔뚝, 틈 {near * 1000:.0f}mm)"
+    return ""
+
+
+def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None, walls=(), least: dict | None = None, thick: float = 0.0) -> str:
     """안전하면 "", 아니면 이유. floor보다 낮아지거나 물건(post)과 gap보다 가까워지면 안 된다.
     others: 테이블의 다른 물건들. 그리퍼도, 쥔 물건(held, in_hand의 점들)도 space보다 가까이 지나가지 않는다.
-    least: 부품마다 others와 적어도 이만큼은 띄운다 {부품 이름: m}. space가 더 넓으면 space로 본다.
+    least: 부품마다 others와 적어도 이만큼은 띄운다 {부품 이름: m}. space가 더 넓으면 space로 본다. "팔뚝"이 있으면 팔뚝(굵기의 절반 thick)도 본다.
     walls: 금지 구역의 상자들 (벽, 기기, 환자 자리. {min, max}). others와 같게 본다. 손끝 선만 보면 12cm 튀어나온 카메라가 벽을 친다 (2026-12-25 시뮬)."""
     for name, (low, near) in room(now, points, links, body, post).items():
         if not low >= floor:
@@ -114,6 +125,8 @@ def check(now, points, links, body: dict, floor: float, post: Post | None = None
     parts = [(name, np.concatenate([skin(b, 0.015) for b in boxes])) for name, boxes in body.items()] + ([("든 물건", held)] if held is not None else [])
     balls = [_ball(pts) for _, pts in parts]
     for q in split(now, points, 0.035):
+        if "팔뚝" in (least or {}) and (why := arm_near(q, links, thick, others, max(space, least["팔뚝"]))):
+            return why
         p, r = frame(q, links)
         for (name, pts), (mid, big) in zip(parts, balls):
             c, at, need = p + r @ mid, None, max(space, (least or {}).get(name, space))

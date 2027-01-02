@@ -194,7 +194,7 @@ def post_of(spot: Spot, thing: dict) -> body.Post:
 def guard(now, points, cfg: dict, post=None, held=None) -> str:
     """그리퍼·카메라·손목이 테이블, 잡을 물건, 옆의 다른 물건(cfg["others"]), 금지 구역에 닿는지. held: 쥔 물건의 점들 (body.in_hand)."""
     s = cfg["side"]
-    return body.check(now, points, cfg["limits"]["links"], cfg["body"], s["floor"], post, s["gap"], cfg.get("others", ()), s["space"], held, cfg["limits"]["forbidden_boxes"], s.get("least"))
+    return body.check(now, points, cfg["limits"]["links"], cfg["body"], s["floor"], post, s["gap"], cfg.get("others", ()), s["space"], held, cfg["limits"]["forbidden_boxes"], s.get("least"), cfg["limits"].get("arm_radius", 0.0))
 
 
 def held_by(p: Plan, spot: Spot, thing: dict, links) -> np.ndarray:

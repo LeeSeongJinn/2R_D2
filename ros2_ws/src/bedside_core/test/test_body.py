@@ -74,7 +74,7 @@ def test_shell_moves_with_the_hand_and_others_stop_the_way():
 
 
 def test_a_part_can_have_its_own_least_gap():
-    """되돌리기: 손가락은 옆 물건에 바짝 가도 되지만 손목, 카메라, 손바닥은 재는 오차만큼 띄운다 (2027-01-02 시뮬: 0으로 두니 팔뚝이 병을 62N으로 쳤다)."""
+    """되돌리기: 손가락은 옆 물건에 바짝 가도 되지만 손목, 카메라, 손바닥은 재는 오차만큼 띄운다 (2027-01-02)."""
     p = frame(Q, LINKS)[0]
     cup = body.Post("컵", p[0] + 1.0, p[1], 0.03, 0.0, p[2] + 0.3, round=True)
     at = lambda x: body.Post("컵", x, p[1], 0.03, 0.0, p[2] + 0.3, round=True)  # noqa: E731
@@ -86,6 +86,17 @@ def test_a_part_can_have_its_own_least_gap():
     assert see(space=0.0) == "" == see(space=0.0, least={"손목": 0.010})
     assert "컵이 있어요 (손바닥" in see(space=0.0, least={"손바닥": 0.010})
     assert "컵이 있어요 (손바닥" in see(space=0.015, least={"손바닥": 0.0})      # 더 넓은 쪽으로 본다
+
+
+def test_the_forearm_is_seen_only_when_asked():
+    """그리퍼 상자는 손목까지라 그 뒤의 팔뚝은 보지 않았다. 되돌리기에서 낮게 눕혀 가다 팔뚝이 병을 62N으로 눌렀다 (2027-01-02 시뮬). least에 팔뚝이 있으면 본다."""
+    from bedside_core.safety.joint_path import bones
+    b = bones(Q, LINKS)
+    mid = (b[1] + b[2]) / 2                                       # 팔꿈치와 손목 사이
+    see = lambda top, **kw: body.check(Q, [Q], LINKS, BODY, -5.0, others=[body.Post("병", mid[0], mid[1], 0.03, 0.0, top, round=True)], thick=0.055, **kw)  # noqa: E731
+    under = float(min(b[1][2], b[2][2])) - 0.055
+    assert see(mid[2]) == "" and "병이 있어요 (팔뚝" in see(mid[2], least={"팔뚝": 0.010})
+    assert see(under - 0.05, least={"팔뚝": 0.010}) == ""          # 충분히 낮은 것은 그 위로 지나가도 된다
 
 
 @pytest.mark.parametrize("round_", [True, False])
