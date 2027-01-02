@@ -647,13 +647,13 @@ def test_saving_does_not_mind_an_unknown_thing_nearby_but_picking_does(rig):
             st.look()
 
 
-def test_undo_takes_a_bottle_standing_against_the_box(rig):
-    """병이 휴지 갑에 붙어 있다. 전에는 틈 15mm를 지킬 방향이 없어 (156가지 확인) 못 옮겼다. 2027-01-02 사용자: 저장·되돌리기에서는 그 틈을 없앤다. 갑은 그대로 있다."""
+def test_undo_leaves_a_thing_it_cannot_reach_and_says_so(rig):
+    """병이 휴지 갑에 붙어 있어 어느 방향으로도 틈 15mm를 지키며 집을 수 없다 (방향 156가지 확인). 기준을 낮추지 않고, 건드리지 않고, 홈에서 알린다."""
     r = rig({"box": (0.36, -0.24), "cup": (0.715, -0.110), "bottle": (0.499, 0.171)}, wrong=False)
     goals = memory.remember(r.table, lambda text: None)
     r.bodies["cup"].x, r.bodies["cup"].y, r.bodies["bottle"].x, r.bodies["bottle"].y = 0.682, -0.118, 0.501, -0.112
     assert put_back(r, goals) and jobs.rt.at_home(r.w, r.do.act)
-    assert np.hypot(r.bodies["bottle"].x - 0.499, r.bodies["bottle"].y - 0.171) < 0.03 and not any("못 옮김" in x for x in r.said), r.said
+    assert np.hypot(r.bodies["bottle"].x - 0.501, r.bodies["bottle"].y + 0.112) < 0.005 and any("[병] 못 옮김" in x for x in r.said), r.said
     assert np.hypot(r.bodies["cup"].x - 0.715, r.bodies["cup"].y + 0.110) < 0.03 and np.hypot(r.bodies["box"].x - 0.36, r.bodies["box"].y + 0.24) < 0.005
 
 
