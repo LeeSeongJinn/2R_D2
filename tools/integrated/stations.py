@@ -117,7 +117,7 @@ class Station(rp.Station):
         wide, ways = {**m["wide"][self.label], "detours": PATHS["wide_detours"]}, m["ways"]
 
         def find(space: float, more: bool) -> tuple:
-            side.update({**self.usual, **(wide if more else {}), "space": space})
+            side.update({**self.usual, **(wide if more else {}), "space": space, "least": m["least"]})
             return self.kind.plan(s, self.thing, self.cfg, ok=ok and (lambda p: ok(s, p)), avoid=self.avoid), space, side["tilt"]
         try:
             for i, way in enumerate(ways):
@@ -132,7 +132,7 @@ class Station(rp.Station):
             self.noway = True
             raise
         p, space, tilts = got
-        side.update({**self.usual, **(wide if way[1] else {})}, spaces=sorted({w for w, _ in ways if w <= space}, reverse=True), space=ways[-1][0], known=self.usual["space"],
+        side.update({**self.usual, **(wide if way[1] else {})}, spaces=sorted({w for w, _ in ways if w <= space}, reverse=True), space=ways[-1][0], known=self.usual["space"], least=m["least"],
                     tilt=[p.tilt, *(t for t in tilts if t != p.tilt)])
         return p
 

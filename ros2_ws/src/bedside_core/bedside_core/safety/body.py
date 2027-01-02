@@ -99,9 +99,10 @@ def in_hand(pts: np.ndarray, q, links) -> np.ndarray:
     return (np.asarray(pts, float) - p) @ r
 
 
-def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None, walls=()) -> str:
+def check(now, points, links, body: dict, floor: float, post: Post | None = None, gap: float = 0.0, others=(), space: float = 0.0, held=None, walls=(), least: dict | None = None) -> str:
     """안전하면 "", 아니면 이유. floor보다 낮아지거나 물건(post)과 gap보다 가까워지면 안 된다.
     others: 테이블의 다른 물건들. 그리퍼도, 쥔 물건(held, in_hand의 점들)도 space보다 가까이 지나가지 않는다.
+    least: 부품마다 others와 적어도 이만큼은 띄운다 {부품 이름: m}. space가 더 넓으면 space로 본다.
     walls: 금지 구역의 상자들 (벽, 기기, 환자 자리. {min, max}). others와 같게 본다. 손끝 선만 보면 12cm 튀어나온 카메라가 벽을 친다 (2026-12-25 시뮬)."""
     for name, (low, near) in room(now, points, links, body, post).items():
         if not low >= floor:
@@ -115,13 +116,13 @@ def check(now, points, links, body: dict, floor: float, post: Post | None = None
     for q in split(now, points, 0.035):
         p, r = frame(q, links)
         for (name, pts), (mid, big) in zip(parts, balls):
-            c, at = p + r @ mid, None
+            c, at, need = p + r @ mid, None, max(space, (least or {}).get(name, space))
             for o in others:
-                if _at_least(c, big, o) >= space:                 # 닿을 수 없이 먼 것은 점마다 재지 않는다
+                if _at_least(c, big, o) >= need:                 # 닿을 수 없이 먼 것은 점마다 재지 않는다
                     continue
                 at = pts @ r.T + p if at is None else at
                 near = float(distance(at, o).min())
-                if not near >= space:
+                if not near >= need:
                     return f"가는 길에 {josa(o.name, '이가')} 있어요 ({name}, 틈 {near * 1000:.0f}mm)"
             for x in walls:
                 gap = np.maximum(np.asarray(x["min"], float) - c, c - np.asarray(x["max"], float))

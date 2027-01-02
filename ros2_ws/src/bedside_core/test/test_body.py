@@ -73,6 +73,21 @@ def test_shell_moves_with_the_hand_and_others_stop_the_way():
     assert "티슈 갑이 있어요 (손바닥" in body.check(a, [b], LINKS, BODY, -1.0, others=[wall], space=0.015)
 
 
+def test_a_part_can_have_its_own_least_gap():
+    """되돌리기: 손가락은 옆 물건에 바짝 가도 되지만 손목, 카메라, 손바닥은 재는 오차만큼 띄운다 (2027-01-02 시뮬: 0으로 두니 팔뚝이 병을 62N으로 쳤다)."""
+    p = frame(Q, LINKS)[0]
+    cup = body.Post("컵", p[0] + 1.0, p[1], 0.03, 0.0, p[2] + 0.3, round=True)
+    at = lambda x: body.Post("컵", x, p[1], 0.03, 0.0, p[2] + 0.3, round=True)  # noqa: E731
+    gap = lambda o: body.room(Q, [Q], LINKS, BODY, o)["손바닥"][1]  # noqa: E731
+    lo, hi = p[0], cup.x
+    for _ in range(40):                                           # 손바닥에서 5mm 떨어진 자리
+        lo, hi = ((lo + hi) / 2, hi) if gap(at((lo + hi) / 2)) < 0.005 else (lo, (lo + hi) / 2)
+    see = lambda **kw: body.check(Q, [Q], LINKS, BODY, -1.0, others=[at(hi)], **kw)  # noqa: E731
+    assert see(space=0.0) == "" == see(space=0.0, least={"손목": 0.010})
+    assert "컵이 있어요 (손바닥" in see(space=0.0, least={"손바닥": 0.010})
+    assert "컵이 있어요 (손바닥" in see(space=0.015, least={"손바닥": 0.0})      # 더 넓은 쪽으로 본다
+
+
 @pytest.mark.parametrize("round_", [True, False])
 def test_shell_points_sit_on_the_surface(round_):
     post = body.Post("물건", 0.5, 0.1, 0.04, 0.6, 0.12, 0.025, round=round_) if not round_ else body.Post("물건", 0.5, 0.1, 0.04, 0.0, 0.12, round=True)
